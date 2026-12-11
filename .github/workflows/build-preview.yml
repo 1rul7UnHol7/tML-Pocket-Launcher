@@ -4,6 +4,7 @@ on:
   push:
     branches:
       - preview
+      - Dxvk_freeze_debug
   workflow_dispatch:
     inputs:
       build_type:
