@@ -718,6 +718,7 @@ abstract class GameHostActivity : Activity(), InputManager.InputDeviceListener {
     fun main() {
         try {
             val diagnose = crashSession?.let { GameCrashReports.startGameLog(this, it) } ?: false
+            if (diagnose) ThreadSampler.start(this)
             GameRuntime.launch(
                 this,
                 (intent.getStringArrayExtra("launcherArguments") ?: emptyArray()),
