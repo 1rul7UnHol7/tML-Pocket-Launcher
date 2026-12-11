@@ -19,7 +19,7 @@ object RendererLaunchEnvironment {
                 put("DXVK_DXGI_PATH", File(renderer.libraryDirectory, "libdxvk_dxgi.so").absolutePath)
                 put("DXVK_D3D11_PATH", File(renderer.libraryDirectory, "libdxvk_d3d11.so").absolutePath)
                 put("DXVK_LOG_PATH", "none")
-                put("DXVK_LOG_LEVEL", if (diagnostics) "info" else "warn")
+                put("DXVK_LOG_LEVEL", if (diagnostics) "debug" else "warn")
                 put("TML_VULKAN_GLES_FALLBACK", "1")
                 put("FNA3D_FORCE_DRIVER", "D3D11")
                 return@buildMap
