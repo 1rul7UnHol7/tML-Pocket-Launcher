@@ -56,6 +56,7 @@
         android:supportsRtl="true"
         android:usesCleartextTraffic="false"
         android:theme="@style/Theme.MobileLauncher">
+        <profileable android:shell="true" />
         <service android:name=".core.runtime.DedicatedServerService" android:process=":server" android:exported="false" />
         <service android:name=".feature.game.ModLoadingService" android:process=":game"
             android:exported="false" android:stopWithTask="true" android:foregroundServiceType="specialUse">
