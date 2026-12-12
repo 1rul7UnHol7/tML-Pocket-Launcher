@@ -20,6 +20,8 @@ object RendererLaunchEnvironment {
                 put("DXVK_D3D11_PATH", File(renderer.libraryDirectory, "libdxvk_d3d11.so").absolutePath)
                 put("DXVK_LOG_PATH", "none")
                 put("DXVK_LOG_LEVEL", if (diagnostics) "debug" else "warn")
+                val dump = File("/storage/emulated/0/tML Pocket Launcher/vkd3d-dump").apply { mkdirs() }
+                put("VKD3D_SHADER_DUMP_PATH", dump.absolutePath)
                 put("TML_VULKAN_GLES_FALLBACK", "1")
                 put("FNA3D_FORCE_DRIVER", "D3D11")
                 return@buildMap
