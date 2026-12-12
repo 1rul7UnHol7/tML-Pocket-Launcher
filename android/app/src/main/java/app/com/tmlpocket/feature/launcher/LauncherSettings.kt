@@ -248,9 +248,9 @@ class LauncherSettings(private val context: Context) {
     companion object {
         internal const val DEFAULT_CUSTOM_RESOLUTION_WIDTH = 1600
         internal const val DEFAULT_CUSTOM_RESOLUTION_HEIGHT = 720
-        const val MIN_CUSTOM_RESOLUTION_WIDTH = 640
+        const val MIN_CUSTOM_RESOLUTION_WIDTH = 200
         const val MAX_CUSTOM_RESOLUTION_WIDTH = 3840
-        const val MIN_CUSTOM_RESOLUTION_HEIGHT = 480
+        const val MIN_CUSTOM_RESOLUTION_HEIGHT = 100
         const val MAX_CUSTOM_RESOLUTION_HEIGHT = 2160
         const val MIN_RENDER_RESOLUTION_PERCENT = 25
         const val MAX_RENDER_RESOLUTION_PERCENT = 100
