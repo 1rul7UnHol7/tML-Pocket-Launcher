@@ -6,6 +6,7 @@ plugins {
 }
 
 val arm32 = providers.gradleProperty("arm32").isPresent
+val inferTester = providers.gradleProperty("inferTester").isPresent
 abstract class DotnetRuntimeAssets : Exec() {
     @get:OutputDirectory
     abstract val assetsDirectory: DirectoryProperty
@@ -136,7 +137,12 @@ android {
                 "https://raw.githubusercontent.com/FireworkSky/tML-Pocket-Launcher/main/docs/branding/tml-pocket-launcher/current/pocket-launcher-192.png"
             }
         if (antutuCompat) applicationId = "com.antutu.ABenchMark"
-        manifestPlaceholders["launcherLabel"] = if (antutuCompat) "@string/app_name_antutu" else "@string/app_name"
+        else if (inferTester) applicationId = "app.com.tmlpocket.infer"
+        manifestPlaceholders["launcherLabel"] = when {
+            antutuCompat -> "@string/app_name_antutu"
+            inferTester -> "@string/app_name_infer"
+            else -> "@string/app_name"
+        }
         buildConfigField("boolean", "ANTUTU_COMPAT", antutuCompat.toString())
         buildConfigField("long", "DISCORD_APP_ID", "${if (discordSdk.isFile) discordAppId else 0L}L")
         buildConfigField(

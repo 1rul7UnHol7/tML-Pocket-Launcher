@@ -116,6 +116,7 @@ class LauncherSettings(private val context: Context) {
                 "liquidHighlight", "liquidTransparency", "liquidRefraction", "liquidDispersion" -> require(value is Int && value in 0..100)
                 "orientation" -> require(value in listOf("landscape", "portrait"))
                 "motion",
+                "loadingAnimationEnabled",
                 "glassEffects",
                 "touchEnabled",
                 "wifiOnly",

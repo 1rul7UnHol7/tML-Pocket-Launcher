@@ -1,0 +1,1046 @@
+/* ==========================================================================
+   tML Pocket Launcher — Visual Architecture Explorer Styles
+   Extends styles.css while strictly honoring shayann07/liquidglass rules:
+   - Zero backdrop-root breakers (opacity < 1, filter, mask, clip-path)
+     on ancestors of <liquid-glass> elements.
+   - Unclipped shadows (overflow: visible) on <liquid-glass> hosts/wrappers.
+   - Identical metrics across selected/unselected tab states (color-only)
+     so .arch-tab-lens aligns pixel-for-pixel.
+   ========================================================================== */
+
+.arch-hero {
+    padding-bottom: clamp(36px, 5vw, 60px);
+}
+
+.arch-hero-card {
+    box-shadow: var(--shadow-glass-lg);
+}
+
+.arch-hero-inner {
+    padding: clamp(26px, 3.6vw, 44px);
+    display: grid;
+    grid-template-columns: minmax(0, 1.35fr) minmax(0, 0.95fr);
+    gap: clamp(22px, 4vw, 48px);
+    align-items: center;
+}
+
+.arch-hero-stats {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 12px;
+}
+
+.arch-stat-tile {
+    padding: 16px 18px;
+    border-radius: 18px;
+    background: rgba(127, 146, 178, 0.10);
+    border: 1px solid var(--border-subtle);
+}
+
+.arch-stat-tile strong {
+    display: block;
+    font: 800 clamp(1.45rem, 2.5vw, 1.9rem)/1.1 var(--font-mono);
+    letter-spacing: -0.03em;
+    color: var(--accent);
+}
+
+.arch-stat-tile.emerald strong {
+    color: var(--emerald);
+}
+
+.arch-stat-tile.amber strong {
+    color: var(--amber);
+}
+
+.arch-stat-tile span {
+    display: block;
+    margin-top: 4px;
+    font-size: 0.82rem;
+    color: var(--ink-soft);
+}
+
+/* ==========================================================================
+   Explorer Toolbar (GlassTabBar view switcher + Search + Actions)
+   ========================================================================== */
+
+.arch-explorer-band {
+    padding-top: clamp(24px, 4vw, 44px);
+}
+
+.arch-toolbar-glass {
+    box-shadow: var(--shadow-glass);
+    margin-bottom: 18px;
+}
+
+.arch-toolbar {
+    padding: 14px 16px;
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+}
+
+.arch-toolbar-top {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+}
+
+/* Segmented GlassTabBar for switching architecture views (color-only active state!) */
+.arch-view-tabs {
+    position: relative;
+    display: inline-flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 2px;
+    padding: 4px;
+    border-radius: 999px;
+    background: rgba(127, 146, 178, 0.13);
+    border: 1px solid var(--border-subtle);
+}
+
+.arch-tab-lens {
+    position: absolute;
+    z-index: 0;
+    top: 4px;
+    bottom: 4px;
+    left: 0;
+    width: 0;
+    border-radius: 999px;
+    background: var(--bg-elevated);
+    box-shadow: 0 2px 10px rgba(15, 29, 54, 0.14), inset 0 1px 0 rgba(255, 255, 255, 0.55);
+    pointer-events: none;
+    transition: transform 300ms cubic-bezier(0.22, 1.18, 0.36, 1),
+                width 300ms cubic-bezier(0.22, 1.18, 0.36, 1);
+}
+
+html[data-theme="dark"] .arch-tab-lens {
+    background: rgba(90, 169, 255, 0.24);
+    box-shadow: 0 2px 12px rgba(0, 0, 0, 0.35), inset 0 1px 0 rgba(255, 255, 255, 0.22);
+}
+
+.arch-view-tabs button {
+    position: relative;
+    z-index: 1;
+    min-height: 36px;
+    padding: 6px 14px;
+    border-radius: 999px;
+    font-size: 0.85rem;
+    font-weight: 620;
+    color: var(--ink-soft);
+    transition: color 180ms ease;
+    white-space: nowrap;
+}
+
+.arch-view-tabs button:hover,
+.arch-view-tabs button[aria-pressed="true"] {
+    color: var(--accent);
+}
+
+.arch-toolbar-actions {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px;
+}
+
+.arch-search-wrap {
+    position: relative;
+    display: inline-flex;
+    align-items: center;
+}
+
+.arch-search-wrap svg {
+    position: absolute;
+    left: 12px;
+    width: 15px;
+    height: 15px;
+    color: var(--ink-muted);
+    pointer-events: none;
+}
+
+.arch-search-input {
+    width: clamp(190px, 22vw, 270px);
+    height: 38px;
+    padding: 0 14px 0 34px;
+    border-radius: 999px;
+    border: 1px solid var(--border-subtle);
+    background: rgba(127, 146, 178, 0.11);
+    color: var(--ink);
+    font: 500 0.84rem/1 var(--font-sans);
+    transition: border-color 180ms ease, background-color 180ms ease;
+}
+
+.arch-search-input::placeholder {
+    color: var(--ink-muted);
+}
+
+.arch-search-input:focus {
+    outline: none;
+    border-color: var(--accent);
+    background: var(--bg-elevated);
+}
+
+.arch-action-btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    height: 38px;
+    padding: 0 13px;
+    border-radius: 999px;
+    font-size: 0.82rem;
+    font-weight: 620;
+    color: var(--ink);
+    background: rgba(127, 146, 178, 0.12);
+    border: 1px solid var(--border-subtle);
+    transition: background-color 180ms ease, color 180ms ease, border-color 180ms ease;
+    white-space: nowrap;
+}
+
+.arch-action-btn:hover {
+    background: var(--accent-soft);
+    color: var(--accent);
+    border-color: rgba(34, 118, 235, 0.32);
+}
+
+.arch-action-btn.is-primary {
+    background: var(--accent-soft);
+    color: var(--accent);
+    border-color: rgba(34, 118, 235, 0.30);
+}
+
+.arch-toolbar-filters {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px 16px;
+    padding-top: 10px;
+    border-top: 1px solid var(--border-subtle);
+}
+
+.arch-layer-filters,
+.arch-edge-filters {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px;
+}
+
+.arch-chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    min-height: 30px;
+    padding: 4px 11px;
+    border-radius: 999px;
+    font-size: 0.77rem;
+    font-weight: 600;
+    color: var(--ink-muted);
+    background: rgba(127, 146, 178, 0.08);
+    border: 1px solid transparent;
+    transition: color 160ms ease, background-color 160ms ease, border-color 160ms ease;
+}
+
+.arch-chip.is-on {
+    color: var(--ink);
+    background: rgba(127, 146, 178, 0.16);
+    border-color: var(--border-subtle);
+}
+
+.arch-chip-dot {
+    width: 8px;
+    height: 8px;
+    border-radius: 50%;
+    background: var(--chip-dot, var(--pill-color, var(--accent)));
+    flex-shrink: 0;
+}
+
+.arch-edge-heading {
+    font: 650 0.74rem/1 var(--font-mono);
+    color: var(--ink-muted);
+    margin-right: 2px;
+}
+
+.arch-edge-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    min-height: 28px;
+    padding: 3px 9px;
+    border-radius: 999px;
+    font-size: 0.74rem;
+    font-weight: 580;
+    color: var(--ink-muted);
+    background: rgba(127, 146, 178, 0.07);
+    border: 1px solid transparent;
+    transition: color 160ms ease, background-color 160ms ease, border-color 160ms ease;
+}
+
+.arch-edge-pill.is-on {
+    color: var(--ink);
+    background: rgba(127, 146, 178, 0.15);
+    border-color: var(--border-subtle);
+}
+
+/* ==========================================================================
+   Guided Tour Banner (Liquid Glass)
+   ========================================================================== */
+
+.arch-tour-glass {
+    margin-bottom: 18px;
+    box-shadow: var(--shadow-glass);
+}
+
+.arch-tour-inner {
+    padding: 16px 20px;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 14px;
+}
+
+.arch-tour-copy {
+    flex: 1 1 360px;
+}
+
+.arch-tour-meta {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    margin-bottom: 4px;
+    font: 650 0.72rem/1.2 var(--font-mono);
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+    color: var(--emerald);
+}
+
+.arch-tour-meta span:last-child {
+    padding: 2px 8px;
+    border-radius: 999px;
+    background: var(--emerald-soft);
+}
+
+.arch-tour-copy h3 {
+    font-size: 1.02rem;
+    font-weight: 720;
+    color: var(--ink);
+}
+
+.arch-tour-copy p {
+    margin-top: 3px;
+    font-size: 0.88rem;
+    color: var(--ink-soft);
+    line-height: 1.5;
+}
+
+.arch-tour-controls {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+}
+
+.arch-tour-controls button:disabled {
+    opacity: 0.42;
+    cursor: not-allowed;
+}
+
+/* ==========================================================================
+   Main Split Workspace: Interactive SVG Canvas + Liquid Glass Inspector
+   ========================================================================== */
+
+.arch-workspace {
+    display: grid;
+    grid-template-columns: minmax(0, 1.82fr) minmax(300px, 0.88fr);
+    gap: 18px;
+    align-items: start;
+}
+
+.arch-canvas-glass {
+    box-shadow: var(--shadow-glass-lg);
+}
+
+.arch-canvas-shell {
+    padding: 14px;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+}
+
+.arch-canvas-head {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    padding-inline: 4px;
+}
+
+.arch-canvas-head h3 {
+    font-size: 1.02rem;
+    font-weight: 720;
+    letter-spacing: -0.015em;
+    color: var(--ink);
+}
+
+.arch-canvas-head p {
+    font-size: 0.82rem;
+    color: var(--ink-soft);
+    margin-top: 2px;
+}
+
+.arch-zoom-bar {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    padding: 3px;
+    border-radius: 999px;
+    background: rgba(127, 146, 178, 0.13);
+    border: 1px solid var(--border-subtle);
+}
+
+.arch-zoom-bar button {
+    min-width: 30px;
+    height: 30px;
+    padding: 0 9px;
+    border-radius: 999px;
+    font: 650 0.78rem/1 var(--font-mono);
+    color: var(--ink);
+    transition: background-color 160ms ease, color 160ms ease;
+}
+
+.arch-zoom-bar button:hover {
+    background: var(--accent-soft);
+    color: var(--accent);
+}
+
+.arch-zoom-readout {
+    min-width: 44px;
+    text-align: center;
+    font: 600 0.74rem/1 var(--font-mono);
+    color: var(--ink-muted);
+}
+
+.arch-stage {
+    position: relative;
+    width: 100%;
+    height: clamp(500px, 66vh, 720px);
+    border-radius: 18px;
+    overflow: hidden;
+    contain: layout style paint;
+    cursor: grab;
+    touch-action: none;
+    border: 1px solid var(--border-subtle);
+    background:
+        radial-gradient(circle 420px at 16% 18%, var(--orb-a), transparent 72%),
+        radial-gradient(circle 420px at 84% 82%, var(--orb-b), transparent 72%),
+        linear-gradient(var(--grid-line) 1px, transparent 1px),
+        linear-gradient(90deg, var(--grid-line) 1px, transparent 1px),
+        var(--bg-elevated);
+    background-size: auto, auto, 32px 32px, 32px 32px, auto;
+}
+
+.arch-stage.is-grabbing {
+    cursor: grabbing;
+}
+
+.arch-svg {
+    display: block;
+    width: 100%;
+    height: 100%;
+    user-select: none;
+}
+
+#arch-viewport {
+    transform-origin: 0 0;
+    will-change: transform;
+}
+
+.arch-stage.is-grabbing .arch-node,
+.arch-stage.is-grabbing .arch-edge,
+.arch-stage.is-grabbing .arch-lane {
+    transition: none;
+}
+
+/* ==========================================================================
+   Full-Screen Immersive Explorer Mode (100vw x 100vh + Floating Liquid Glass HUD)
+   ========================================================================== */
+
+body.arch-is-fullscreen {
+    overflow: hidden;
+}
+
+body.arch-is-fullscreen .site-header {
+    display: none;
+}
+
+.arch-fs-only {
+    display: none;
+}
+
+.arch-explorer-root.is-fullscreen {
+    position: fixed;
+    inset: 0;
+    z-index: 80;
+    background: var(--bg);
+}
+
+.arch-explorer-root.is-fullscreen .arch-fs-only {
+    display: inline-flex;
+}
+
+.arch-explorer-root.is-fullscreen .arch-workspace {
+    display: block;
+    position: fixed;
+    inset: 0;
+}
+
+.arch-explorer-root.is-fullscreen .arch-canvas-glass {
+    position: fixed;
+    inset: 0;
+    width: 100vw;
+    height: 100vh;
+    border-radius: 0;
+    box-shadow: none;
+    --lg-radius: 0px;
+    --lg-blur: 0px;
+    --lg-tint: transparent;
+}
+
+.arch-explorer-root.is-fullscreen .arch-canvas-shell {
+    position: fixed;
+    inset: 0;
+    padding: 0;
+    gap: 0;
+}
+
+.arch-explorer-root.is-fullscreen .arch-stage {
+    position: fixed;
+    inset: 0;
+    height: 100vh;
+    width: 100vw;
+    border-radius: 0;
+    border: 0;
+}
+
+/* Floating top Liquid Glass toolbar in Full Screen */
+.arch-explorer-root.is-fullscreen .arch-toolbar-glass {
+    position: fixed;
+    z-index: 86;
+    top: 14px;
+    left: 16px;
+    right: 16px;
+    margin: 0;
+    max-width: calc(100vw - 32px);
+    box-shadow: var(--shadow-glass-lg);
+}
+
+.arch-explorer-root.is-fullscreen .arch-toolbar {
+    padding: 10px 14px;
+    gap: 8px;
+}
+
+.arch-explorer-root.is-fullscreen .arch-toolbar-filters {
+    padding-top: 8px;
+}
+
+/* Hide redundant inline title in fullscreen, float zoom bar bottom-left */
+.arch-explorer-root.is-fullscreen .arch-canvas-head-copy {
+    display: none;
+}
+
+.arch-explorer-root.is-fullscreen .arch-canvas-head {
+    position: fixed;
+    z-index: 86;
+    left: 16px;
+    bottom: 16px;
+    padding: 0;
+    pointer-events: none;
+}
+
+.arch-explorer-root.is-fullscreen .arch-zoom-bar {
+    pointer-events: auto;
+    padding: 5px 6px;
+    background: rgba(247, 250, 255, 0.82);
+    -webkit-backdrop-filter: blur(14px) saturate(1.15);
+    backdrop-filter: blur(14px) saturate(1.15);
+    box-shadow: var(--shadow-glass);
+}
+
+html[data-theme="dark"] .arch-explorer-root.is-fullscreen .arch-zoom-bar {
+    background: rgba(18, 25, 40, 0.82);
+}
+
+.arch-explorer-root.is-fullscreen .arch-canvas-foot {
+    position: fixed;
+    z-index: 85;
+    left: 50%;
+    bottom: 18px;
+    transform: translateX(-50%);
+    padding: 6px 14px;
+    border-radius: 999px;
+    background: rgba(247, 250, 255, 0.76);
+    -webkit-backdrop-filter: blur(12px);
+    backdrop-filter: blur(12px);
+    border: 1px solid var(--border-subtle);
+    pointer-events: none;
+}
+
+html[data-theme="dark"] .arch-explorer-root.is-fullscreen .arch-canvas-foot {
+    background: rgba(16, 22, 36, 0.78);
+}
+
+.arch-explorer-root.is-fullscreen .arch-canvas-foot span:last-child {
+    display: none;
+}
+
+/* Floating Guided Tour bar in Full Screen */
+.arch-explorer-root.is-fullscreen .arch-tour-glass {
+    position: fixed;
+    z-index: 87;
+    left: 16px;
+    right: 16px;
+    bottom: 62px;
+    width: min(680px, calc(100vw - 32px));
+    margin-inline: auto;
+    box-shadow: var(--shadow-glass-lg);
+}
+
+/* Floating collapsible Liquid Glass Inspector on the right in Full Screen */
+.arch-explorer-root.is-fullscreen .arch-inspector-glass {
+    position: fixed;
+    z-index: 86;
+    top: 136px;
+    right: 16px;
+    bottom: 16px;
+    width: min(372px, calc(100vw - 32px));
+    box-shadow: var(--shadow-glass-lg);
+}
+
+.arch-explorer-root.is-fullscreen .arch-inspector-body {
+    max-height: 100%;
+    height: 100%;
+}
+
+.arch-node {
+    cursor: pointer;
+    transition: opacity 180ms ease;
+}
+
+.arch-node:focus {
+    outline: none;
+}
+
+.arch-node:focus-visible .arch-node-bg {
+    stroke: var(--accent);
+    stroke-width: 2.6;
+}
+
+.arch-node:hover .arch-node-bg {
+    stroke-width: 2.2;
+}
+
+.arch-edge,
+.arch-lane {
+    transition: opacity 180ms ease;
+}
+
+.arch-svg .is-dim {
+    opacity: 0.20;
+}
+
+.arch-canvas-foot {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding-inline: 4px;
+    font: 500 0.75rem/1.3 var(--font-mono);
+    color: var(--ink-muted);
+}
+
+/* ==========================================================================
+   Liquid Glass Inspector Panel
+   ========================================================================== */
+
+.arch-inspector-glass {
+    position: sticky;
+    top: 90px;
+    box-shadow: var(--shadow-glass-lg);
+}
+
+.arch-inspector-body {
+    padding: 20px;
+    display: flex;
+    flex-direction: column;
+    gap: 16px;
+    max-height: calc(100vh - 116px);
+    overflow-y: auto;
+}
+
+.arch-inspector-empty {
+    padding: 24px 6px;
+    text-align: center;
+}
+
+.arch-inspector-empty h3 {
+    font-size: 1.05rem;
+    color: var(--ink);
+}
+
+.arch-inspector-empty p {
+    margin-top: 8px;
+    font-size: 0.88rem;
+    color: var(--ink-soft);
+}
+
+.arch-inspector-badges {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px;
+    margin-bottom: 10px;
+}
+
+.arch-layer-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 4px 10px;
+    border-radius: 999px;
+    font: 650 0.72rem/1.2 var(--font-mono);
+    color: var(--pill-color, var(--accent));
+    background: rgba(127, 146, 178, 0.14);
+}
+
+.arch-tech-pill {
+    display: inline-flex;
+    align-items: center;
+    padding: 4px 10px;
+    border-radius: 999px;
+    font: 600 0.72rem/1.2 var(--font-mono);
+    color: var(--ink-soft);
+    background: rgba(127, 146, 178, 0.12);
+    border: 1px solid var(--border-subtle);
+}
+
+.arch-inspector-head h3 {
+    font-size: 1.18rem;
+    font-weight: 760;
+    letter-spacing: -0.02em;
+    color: var(--ink);
+    line-height: 1.25;
+}
+
+.arch-inspector-sub {
+    margin-top: 4px;
+    font: 500 0.78rem/1.4 var(--font-mono);
+    color: var(--ink-muted);
+}
+
+.arch-inspector-summary {
+    font-size: 0.9rem;
+    line-height: 1.6;
+    color: var(--ink-soft);
+}
+
+.arch-inspector-section {
+    padding-top: 12px;
+    border-top: 1px solid var(--border-subtle);
+}
+
+.arch-inspector-section h4 {
+    font: 700 0.73rem/1.3 var(--font-mono);
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+    color: var(--ink-muted);
+    margin-bottom: 8px;
+}
+
+.arch-contract-list {
+    margin: 0;
+    padding-left: 1.15em;
+    display: grid;
+    gap: 6px;
+    font-size: 0.85rem;
+    line-height: 1.5;
+    color: var(--ink);
+}
+
+.arch-path-list {
+    display: grid;
+    gap: 6px;
+}
+
+.arch-path-link {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding: 7px 10px;
+    border-radius: 10px;
+    background: rgba(127, 146, 178, 0.10);
+    border: 1px solid var(--border-subtle);
+    font-size: 0.76rem;
+    color: var(--ink);
+    transition: background-color 160ms ease, color 160ms ease, border-color 160ms ease;
+}
+
+.arch-path-link code {
+    font-family: var(--font-mono);
+    overflow-wrap: anywhere;
+}
+
+.arch-path-link:hover {
+    background: var(--accent-soft);
+    color: var(--accent);
+    border-color: rgba(34, 118, 235, 0.30);
+}
+
+.arch-dep-list {
+    display: grid;
+    gap: 6px;
+}
+
+.arch-dep-chip {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    width: 100%;
+    text-align: left;
+    padding: 7px 10px;
+    border-radius: 10px;
+    background: rgba(127, 146, 178, 0.09);
+    border: 1px solid var(--border-subtle);
+    transition: background-color 160ms ease, border-color 160ms ease;
+}
+
+.arch-dep-chip:hover {
+    background: var(--accent-soft);
+    border-color: rgba(34, 118, 235, 0.32);
+}
+
+.arch-dep-dot {
+    width: 8px;
+    height: 8px;
+    border-radius: 50%;
+    flex-shrink: 0;
+}
+
+.arch-dep-name {
+    font-size: 0.82rem;
+    font-weight: 640;
+    color: var(--ink);
+    flex: 1 1 auto;
+}
+
+.arch-dep-rel {
+    font: 500 0.7rem/1.2 var(--font-mono);
+    color: var(--ink-muted);
+    white-space: nowrap;
+}
+
+.arch-empty-note {
+    font-size: 0.82rem;
+    color: var(--ink-muted);
+}
+
+/* ==========================================================================
+   Boundary Contracts & On-Device Storage Sections
+   ========================================================================== */
+
+.contracts-grid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 18px;
+}
+
+.contract-glass {
+    height: 100%;
+    box-shadow: var(--shadow-glass);
+}
+
+.contract-card {
+    padding: 22px 24px;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    height: 100%;
+}
+
+.contract-card-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+}
+
+.contract-tag {
+    padding: 4px 10px;
+    border-radius: 999px;
+    font: 650 0.72rem/1.2 var(--font-mono);
+    color: var(--accent);
+    background: var(--accent-soft);
+}
+
+.contract-tag.emerald {
+    color: var(--emerald);
+    background: var(--emerald-soft);
+}
+
+.contract-tag.amber {
+    color: var(--amber);
+    background: rgba(217, 119, 6, 0.14);
+}
+
+.contract-card h3 {
+    font-size: 1.06rem;
+    font-weight: 730;
+    color: var(--ink);
+}
+
+.contract-card p {
+    font-size: 0.9rem;
+    color: var(--ink-soft);
+    line-height: 1.6;
+}
+
+.contract-code {
+    margin-top: auto;
+    padding: 10px 12px;
+    border-radius: 12px;
+    background: rgba(127, 146, 178, 0.11);
+    border: 1px solid var(--border-subtle);
+    font: 500 0.78rem/1.55 var(--font-mono);
+    color: var(--ink);
+    overflow-x: auto;
+}
+
+/* Storage table card */
+.storage-glass {
+    box-shadow: var(--shadow-glass-lg);
+}
+
+.storage-wrap {
+    padding: clamp(16px, 2.6vw, 28px);
+    overflow-x: auto;
+}
+
+.storage-table {
+    width: 100%;
+    border-collapse: collapse;
+    text-align: left;
+    font-size: 0.9rem;
+}
+
+.storage-table th {
+    padding: 11px 14px;
+    font: 700 0.74rem/1.3 var(--font-mono);
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+    color: var(--ink-muted);
+    border-bottom: 1px solid var(--border-subtle);
+}
+
+.storage-table td {
+    padding: 13px 14px;
+    border-bottom: 1px solid var(--border-subtle);
+    color: var(--ink-soft);
+    vertical-align: top;
+}
+
+.storage-table tr:last-child td {
+    border-bottom: 0;
+}
+
+.storage-table td:first-child code {
+    font-family: var(--font-mono);
+    font-size: 0.84rem;
+    font-weight: 650;
+    color: var(--accent);
+    white-space: nowrap;
+}
+
+.storage-badge {
+    display: inline-flex;
+    padding: 3px 9px;
+    border-radius: 999px;
+    font: 600 0.74rem/1.3 var(--font-mono);
+    background: var(--emerald-soft);
+    color: var(--emerald);
+    white-space: nowrap;
+}
+
+.storage-badge.amber {
+    background: rgba(217, 119, 6, 0.14);
+    color: var(--amber);
+}
+
+/* ==========================================================================
+   Accessibility & Responsive Overrides
+   ========================================================================== */
+
+@media (prefers-reduced-motion: reduce) {
+    .arch-tab-lens,
+    .arch-node,
+    .arch-edge,
+    .arch-lane {
+        transition: none !important;
+    }
+}
+
+@media (max-width: 1080px) {
+    .arch-workspace {
+        grid-template-columns: minmax(0, 1fr);
+    }
+
+    .arch-inspector-glass {
+        position: static;
+    }
+
+    .arch-inspector-body {
+        max-height: none;
+    }
+}
+
+@media (max-width: 900px) {
+    .arch-hero-inner,
+    .contracts-grid {
+        grid-template-columns: minmax(0, 1fr);
+    }
+
+    .arch-explorer-root.is-fullscreen .arch-canvas-foot {
+        display: none;
+    }
+
+    .arch-explorer-root.is-fullscreen .arch-inspector-glass {
+        top: auto;
+        left: 12px;
+        right: 12px;
+        bottom: 66px;
+        width: auto;
+        max-height: 46vh;
+    }
+}
+
+@media (max-width: 640px) {
+    .arch-stage {
+        height: 440px;
+    }
+
+    .arch-search-input {
+        width: 100%;
+    }
+
+    .arch-toolbar-actions {
+        width: 100%;
+    }
+
+    .arch-search-wrap {
+        flex: 1 1 100%;
+    }
+}

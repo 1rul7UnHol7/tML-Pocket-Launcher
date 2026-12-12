@@ -26,6 +26,10 @@
     <string name="launch_starting_tml">正在启动 tModLoader</string>
     <string name="launch_entering">正在进入游戏</string>
     <string name="launch_waiting_frame">正在加载 tModLoader，等待游戏首帧…</string>
+    <string name="launch_tml_initializing">正在初始化 Terraria…</string>
+    <string name="launch_mods_loading">正在加载模组…</string>
+    <string name="launch_mods_configuring">正在配置模组…</string>
+    <string name="launch_mods_finishing">正在完成模组设置…</string>
     <string name="launch_system_renderer">使用系统渲染器</string>
     <string name="launch_vulkan_unavailable">此设备未报告 Vulkan 支持，已回退到 OpenGL ES 3</string>
     <string name="close">关闭</string>

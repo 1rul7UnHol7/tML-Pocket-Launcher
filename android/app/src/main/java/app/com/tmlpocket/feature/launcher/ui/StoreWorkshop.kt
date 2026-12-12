@@ -152,9 +152,38 @@ private data class CatalogQuery(
             }
 }
 
-private data class CachedCatalog(val account: String, val expires: Long, val result: JSONObject)
+private data class CatalogCacheKey(val account: String, val query: CatalogQuery, val page: Int)
+private data class CachedCatalog(val expires: Long, val result: JSONObject)
 
-private var frontPage: CachedCatalog? = null
+private const val CATALOG_CACHE_TTL_MS = 300_000L
+private const val CATALOG_CACHE_LIMIT = 32
+private val catalogCache = linkedMapOf<CatalogCacheKey, CachedCatalog>()
+
+private fun cachedCatalog(account: String, query: CatalogQuery, page: Int): JSONObject? =
+    synchronized(catalogCache) {
+        val key = CatalogCacheKey(account, query, page)
+        val cached = catalogCache[key] ?: return@synchronized null
+        if (cached.expires <= SystemClock.elapsedRealtime()) {
+            catalogCache.remove(key)
+            null
+        } else {
+            catalogCache.remove(key)
+            catalogCache[key] = cached
+            cached.result
+        }
+    }
+
+private fun cacheCatalog(account: String, query: CatalogQuery, page: Int, result: JSONObject) {
+    synchronized(catalogCache) {
+        val key = CatalogCacheKey(account, query, page)
+        catalogCache.remove(key)
+        catalogCache[key] =
+            CachedCatalog(SystemClock.elapsedRealtime() + CATALOG_CACHE_TTL_MS, result)
+        while (catalogCache.size > CATALOG_CACHE_LIMIT) {
+            catalogCache.remove(catalogCache.keys.first())
+        }
+    }
+}
 
 private fun normalize(text: String) =
     Normalizer.normalize(text, Normalizer.Form.NFKC)
@@ -279,19 +308,9 @@ internal fun StoreWorkshop(ui: LauncherUi, initialApp: Int, accountKey: String =
             more = false
         }
         try {
-            val isFront = query == CatalogQuery(MODS) && page == 1
-            val cached =
-                if (isFront && revision == 0)
-                    frontPage
-                        ?.takeIf {
-                            it.account == accountKey && it.expires > SystemClock.elapsedRealtime()
-                        }
-                        ?.result
-                else null
+            val cached = if (revision == 0) cachedCatalog(accountKey, query, page) else null
             val result = cached ?: ui.request("workshop.query", query.args(page)) as JSONObject
-            if (isFront && cached == null)
-                frontPage =
-                    CachedCatalog(accountKey, SystemClock.elapsedRealtime() + 300_000, result)
+            if (cached == null) cacheCatalog(accountKey, query, page, result)
             val items = result.optJSONArray("items").objects()
             val seen = results.mapTo(mutableSetOf()) { it.optString("id") }
             val newItems = items.filter { seen.add(it.optString("id")) }

@@ -10,6 +10,7 @@
     <string name="game_exit_before_first_frame">The game runtime exited before showing its first frame: %1$s</string>
     <string name="game_exit_to_switch_layout">Exit the running game before switching instances or layout packs.</string>
     <string name="app_name">tML Pocket Launcher</string>
+    <string name="app_name_infer">tML Pocket Launcher Infer</string>
     <string name="launch_ready">Getting ready</string>
     <string name="launch_pe_read">Reading Terraria PE textures…</string>
     <string name="launch_pe_warm">Preparing Terraria PE texture cache… %1$d%%</string>
@@ -27,6 +28,10 @@
     <string name="launch_starting_tml">Starting tModLoader</string>
     <string name="launch_entering">Opening the game</string>
     <string name="launch_waiting_frame">Loading tModLoader and waiting for the first frame…</string>
+    <string name="launch_tml_initializing">Initializing Terraria…</string>
+    <string name="launch_mods_loading">Loading mods…</string>
+    <string name="launch_mods_configuring">Configuring mods…</string>
+    <string name="launch_mods_finishing">Finishing mod setup…</string>
     <string name="launch_system_renderer">Using the system renderer</string>
     <string name="launch_vulkan_unavailable">Vulkan is unavailable. Using OpenGL ES 3.</string>
     <string name="close">Close</string>

@@ -26,6 +26,10 @@
     <string name="launch_starting_tml">Iniciando tModLoader</string>
     <string name="launch_entering">Abriendo el juego</string>
     <string name="launch_waiting_frame">Cargando tModLoader y esperando el primer fotograma…</string>
+    <string name="launch_tml_initializing">Inicializando Terraria…</string>
+    <string name="launch_mods_loading">Cargando mods…</string>
+    <string name="launch_mods_configuring">Configurando mods…</string>
+    <string name="launch_mods_finishing">Finalizando la configuración de mods…</string>
     <string name="launch_system_renderer">Usando el renderizador del sistema</string>
     <string name="launch_vulkan_unavailable">Vulkan no está disponible. Se usará OpenGL ES 3.</string>
     <string name="close">Cerrar</string>

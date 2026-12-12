@@ -150,6 +150,7 @@ abstract class GameHostActivity : Activity(), InputManager.InputDeviceListener {
     private var startupProgressBar: ProgressBar? = null
     private var startupPercentText: TextView? = null
     private var startupLastPercent = 45
+    private var startupStringsContext: Context? = null
     private var noticeBanner: GameNoticeView? = null
     private val hideNoticeBanner = Runnable { noticeBanner?.visibility = View.GONE }
     private val startupHistory = ArrayDeque<String>()
@@ -226,6 +227,9 @@ abstract class GameHostActivity : Activity(), InputManager.InputDeviceListener {
         gameSurface.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> updateGameWindowVisibility() }
         val launcherSettings = LauncherSettings(this)
         val preferences = launcherSettings.read()
+        val strings = launcherSettings.localizedContext(preferences)
+        startupStringsContext = strings
+        val loadingAnimationEnabled = preferences.optBoolean("loadingAnimationEnabled", true)
         val wantHighRefresh = preferences.optBoolean("highRefreshRate", true).also {
             highRefreshRateEnabled = it
         }
@@ -243,7 +247,6 @@ abstract class GameHostActivity : Activity(), InputManager.InputDeviceListener {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) {
             val density = resources.displayMetrics.density
             val padH = (24 * density).roundToInt()
-            val padTop = (10 * density).roundToInt()
             val artWidth = (180 * density).roundToInt()
             val artHeight = (158 * density).roundToInt()
             val barWidth = (300 * density).roundToInt()
@@ -255,16 +258,6 @@ abstract class GameHostActivity : Activity(), InputManager.InputDeviceListener {
                     android.content.res.Configuration.UI_MODE_NIGHT_YES
             }
             val colors = if (skin == "liquid") null else launcherColors(skin, dark)
-            val artwork = LoadingArtwork.view(this, skin,
-                preferences.optBoolean("motion", true))
-            val title = TextView(this).apply {
-                text = "TML Pocket Loading..."
-                setTextColor(colors?.onSurface?.toArgb() ?: 0xFFF6F7FB.toInt())
-                textSize = 20f
-                setTypeface(null, android.graphics.Typeface.BOLD)
-                gravity = Gravity.CENTER
-                setPadding(padH, padTop, padH, padTop)
-            }
             val progressBar = ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal).apply {
                 max = 100
                 progress = startupLastPercent
@@ -291,9 +284,15 @@ abstract class GameHostActivity : Activity(), InputManager.InputDeviceListener {
                 orientation = LinearLayout.VERTICAL
                 gravity = Gravity.CENTER
                 setBackgroundColor(if (colors != null && !dark) colors.background.copy(alpha = .78f).toArgb() else 0x38000000)
-                addView(artwork, LinearLayout.LayoutParams(artWidth, artHeight))
-                addView(title, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT))
-                addView(progressBar, LinearLayout.LayoutParams(barWidth, (10 * density).roundToInt()))
+                if (loadingAnimationEnabled) {
+                    addView(
+                        LoadingArtwork.view(this@GameHostActivity, skin, preferences.optBoolean("motion", true), cropFill = true),
+                        LinearLayout.LayoutParams(artWidth, artHeight),
+                    )
+                }
+                addView(progressBar, LinearLayout.LayoutParams(barWidth, (10 * density).roundToInt()).apply {
+                    topMargin = if (loadingAnimationEnabled) (20 * density).roundToInt() else 0
+                })
                 addView(percentLabel, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT))
                 addView(label, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
             }
@@ -301,7 +300,12 @@ abstract class GameHostActivity : Activity(), InputManager.InputDeviceListener {
             startupPercentText = percentLabel
             startupStatusText = label
             val loadingScreen = FrameLayout(this).apply {
-                addView(LoadingArtwork.view(this@GameHostActivity, skin, preferences.optBoolean("motion", true), background = true))
+                addView(LoadingArtwork.view(
+                    this@GameHostActivity,
+                    skin,
+                    preferences.optBoolean("motion", true) && loadingAnimationEnabled,
+                    background = true,
+                ))
                 addView(container)
             }
             startupView = loadingScreen
@@ -310,7 +314,6 @@ abstract class GameHostActivity : Activity(), InputManager.InputDeviceListener {
                 ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT),
             )
         }
-        val strings = launcherSettings.localizedContext(preferences)
         updateStartupStatus(strings.getString(R.string.launch_prepare), 45)
         AndroidBridge.attach(this)
         bridgeAttached = true
@@ -458,13 +461,14 @@ abstract class GameHostActivity : Activity(), InputManager.InputDeviceListener {
     }
 
     fun updateStartupStatus(detail: String, progressPercent: Int) {
-        if (latestDetail != detail) {
-            latestDetail = detail
-            crashSession?.let { GameCrashReports.stage(this, it, detail) }
+        val displayDetail = displayStartupDetail(detail)
+        if (latestDetail != displayDetail) {
+            latestDetail = displayDetail
+            crashSession?.let { GameCrashReports.stage(this, it, displayDetail) }
         }
         if (isFinishing || isDestroyed || !startupVisible) return
-        recordStartupDetail(detail)
-        overlay?.recordDetail(detail)
+        recordStartupDetail(displayDetail)
+        overlay?.recordDetail(displayDetail)
         val effectivePercent = if (progressPercent in 0..100) {
             startupLastPercent = maxOf(startupLastPercent, progressPercent)
             startupLastPercent
@@ -473,11 +477,11 @@ abstract class GameHostActivity : Activity(), InputManager.InputDeviceListener {
         }
         startupProgressBar?.progress = startupLastPercent
         startupPercentText?.text = "$startupLastPercent%"
-        startupStatusText?.text = detail
+        startupStatusText?.text = displayDetail
         launchProgress?.send(
             0,
             Bundle().apply {
-                putString("detail", detail)
+                putString("detail", displayDetail)
                 if (effectivePercent >= 0) putInt("progress", effectivePercent)
             },
         )
@@ -491,8 +495,23 @@ abstract class GameHostActivity : Activity(), InputManager.InputDeviceListener {
     }
 
     fun recordStartupStatus(detail: String) {
-        latestDetail = detail
-        crashSession?.let { GameCrashReports.stage(this, it, detail) }
+        val displayDetail = displayStartupDetail(detail)
+        latestDetail = displayDetail
+        crashSession?.let { GameCrashReports.stage(this, it, displayDetail) }
+    }
+
+    private fun displayStartupDetail(detail: String): String {
+        val separator = detail.indexOf('\n')
+        val token = if (separator >= 0) detail.substring(0, separator) else detail
+        val resource = when (token) {
+            "tml-pocket:status:initializing-terraria" -> R.string.launch_tml_initializing
+            "tml-pocket:status:mods-loading" -> R.string.launch_mods_loading
+            "tml-pocket:status:mods-configuring" -> R.string.launch_mods_configuring
+            "tml-pocket:status:mods-finishing" -> R.string.launch_mods_finishing
+            else -> null
+        } ?: return detail
+        val label = startupStringsContext?.getString(resource) ?: getString(resource)
+        return if (separator < 0) label else label + detail.substring(separator)
     }
 
     fun recordUserExit() {

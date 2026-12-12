@@ -2,8 +2,6 @@ package app.com.tmlpocket.feature.launcher.ui
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.*
-import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.*
 import androidx.compose.foundation.gestures.awaitEachGesture
@@ -11,9 +9,9 @@ import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.foundation.layout.*
@@ -68,15 +66,18 @@ internal fun LauncherTabs(tabs: List<Pair<String,String>>, selected: String, onS
     val tabSetKey = remember(tabs) { tabs.map { it.first } }
     key(tabSetKey) {
         val bounds = remember { mutableStateMapOf<String, Rect>() }
+        val inputs = remember(tabSetKey) { tabs.associate { it.first to MutableInteractionSource() } }
+        val fallbackInput = remember(tabSetKey) { MutableInteractionSource() }
+        val selectedPressed by (inputs[selected] ?: fallbackInput).collectIsPressedAsState()
         val shape = RoundedCornerShape(25.dp)
         val colors = MaterialTheme.colorScheme
         val liquid = LocalLauncherSkin.current == "liquid"
         val backdrop = if (liquid) Modifier.launcherGlass(GlassRole.TopBar, 28.dp, capsule = true).padding(4.dp) else if (segmented) Modifier.background(colors.primaryContainer,shape).border(1.dp,colors.outline,shape).padding(2.dp) else Modifier
         Box(Modifier.horizontalScroll(rememberScrollState()).then(backdrop)) {
-            MovingHighlight(bounds[selected], true, segmented || liquid)
+            MovingHighlight(bounds[selected], true, segmented || liquid, held = selectedPressed)
             Row(horizontalArrangement = Arrangement.spacedBy(if (segmented || liquid) 0.dp else 20.dp), verticalAlignment = Alignment.CenterVertically) {
                 tabs.forEach { (id,label) ->
-                    val tabInput = remember { MutableInteractionSource() }
+                    val tabInput = inputs.getValue(id)
                     Box(Modifier.height(if (segmented) 36.dp else 38.dp).measureHighlight(id,bounds).clickable(interactionSource = tabInput, indication = null) { onSelect(id) }.padding(horizontal = if (segmented && androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp <= 480) 8.dp else if (segmented || liquid) 15.dp else 0.dp),
                         contentAlignment = Alignment.Center) {
                         Text(label, color = if (liquid && id == selected) colors.primary else if (segmented && id == selected) colors.onPrimary else if (id == selected) colors.primary else colors.onSurfaceVariant,
@@ -117,7 +118,7 @@ internal fun LauncherWindow(ui: LauncherUi) {
         val railEntrance = rememberRailEntrance(mainRailMotion, visiblePage)
         LauncherBackground(ui)
         Row(Modifier.fillMaxSize().imePadding()) {
-            if (!portrait && ui.returnToGame == null) LauncherRail(ui, visiblePage, false, railEntrance, mainRailMotion)
+            if (!portrait && ui.returnToGame == null) LauncherRail(ui, visiblePage, false, railEntrance)
             Column(Modifier.weight(1f).fillMaxHeight()) {
                 val labels = when (visiblePage) {
                     "home" -> listOf("dashboard" to "工作台", "overview" to "配置概览","news" to "更新公告")
@@ -281,7 +282,7 @@ internal fun LauncherWindow(ui: LauncherUi) {
                     pageBody(Modifier.weight(1f))
                 }
                 if (visiblePage == "home") LaunchDock(ui,portrait)
-                if (portrait && ui.returnToGame == null) LauncherRail(ui, visiblePage, true, animateIcons = tapAnimation)
+                if (portrait && ui.returnToGame == null) LauncherRail(ui, visiblePage, true)
             }
         }
         val ms = if (LocalLauncherMotion.current) 180 else 0
@@ -314,54 +315,50 @@ private fun LauncherRail(
     page: String,
     horizontal: Boolean,
     entrance: State<Float>? = null,
-    animateIcons: Boolean = false,
 ) {
     val active = mainRailRoute(page)
     val bounds = remember { mutableStateMapOf<String, Rect>() }
-    var tappedRoute by remember(animateIcons) { mutableStateOf<String?>(null) }
-    var tap by remember { mutableIntStateOf(0) }
-    val progress = remember(tap, animateIcons) { Animatable(if (animateIcons && tappedRoute != null) 0f else 1f) }
-    val tapInFlight by remember(progress) { derivedStateOf { progress.value < 1f } }
-    LaunchedEffect(progress) {
-        if (tappedRoute != null) progress.animateTo(1f, tween(RailTapMillis, easing = LinearEasing))
-    }
-    val input = remember { MutableInteractionSource() }
+    val inputs = remember { mainRail.associate { it.first to MutableInteractionSource() } }
     val liquid = LocalLauncherSkin.current == "liquid"
     var railHeight by remember { mutableIntStateOf(0) }
     val currentEntrance by rememberUpdatedState(entrance)
-    val drag = if (!liquid) Modifier else Modifier.pointerInput(horizontal) {
-        fun routeAt(point: Offset): String? {
-            val clock = currentEntrance?.value
-            // Match the painted order when two arriving items briefly overlap.
-            for (index in mainRail.indices.reversed()) {
-                val id = mainRail[index].first
-                val slot = bounds[id] ?: continue
-                val dy = if (clock == null) 0f else railOffsetY(railItemFraction(clock, index), index, slot, railHeight)
-                if (slot.contains(Offset(point.x, point.y - dy))) return id
-            }
-            return null
-        }
+    // The rail owns the pointer gesture: the selection lens follows the finger while it is
+    // down, lifts while held, and the page commits once on release. Items change colour only
+    // with selection; their selectable handling stays for accessibility activation. Tapping
+    // the current page therefore gives lens press feedback and does nothing else, because
+    // navigate() returns immediately for the current page.
+    var pressRoute by remember { mutableStateOf<String?>(null) }
+    var dragRoute by remember { mutableStateOf<String?>(null) }
+    val shown = dragRoute ?: pressRoute ?: active
+    val entering = currentEntrance?.value?.let { it < 1f } == true
+    val drag = Modifier.pointerInput(horizontal) {
         awaitEachGesture {
             val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
-            var last = routeAt(down.position) ?: return@awaitEachGesture
-            do {
-                val event = awaitPointerEvent(PointerEventPass.Initial)
-                val finger = event.changes.firstOrNull { it.id == down.id } ?: break
-                val route = routeAt(finger.position)
-                if (finger.pressed && route != null && route != last) {
+            val start = railRouteAt(down.position, bounds, currentEntrance?.value, railHeight)
+                ?: return@awaitEachGesture
+            down.consume()
+            pressRoute = start
+            dragRoute = start
+            try {
+                var finger = down
+                while (finger.pressed) {
+                    val event = awaitPointerEvent(PointerEventPass.Initial)
+                    finger = event.changes.firstOrNull { it.id == down.id } ?: break
+                    if (!finger.pressed) break
                     finger.consume()
-                    last = route
-                    tappedRoute = null
-                    ui.navigate(route)
+                    dragRoute = railRouteAt(finger.position, bounds, currentEntrance?.value, railHeight) ?: dragRoute
                 }
-            } while (finger.pressed)
+                railRouteAt(finger.position, bounds, currentEntrance?.value, railHeight)?.let { ui.navigate(it) }
+            } finally {
+                pressRoute = null
+                dragRoute = null
+            }
         }
     }
     val entry: @Composable (Int, Pair<String,String>, Modifier) -> Unit = { index, (route,label), modifier ->
         key(route) {
-            val playing = tappedRoute == route && tapInFlight
             val title = ui.t(label)
-            val ink = if (active == route) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
+            val ink = if (shown == route) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
             Box(
                 modifier
                     .then(when (route) {
@@ -371,41 +368,33 @@ private fun LauncherRail(
                     })
                     .measureHighlight(route, bounds)
                     .railEntryLayer(entrance, index, bounds[route], railHeight)
-                    .selectable(active == route, interactionSource = input, indication = null, role = Role.Tab) {
-                        if (animateIcons) {
-                            tappedRoute = route
-                            tap++
-                        }
+                    .selectable(active == route, interactionSource = inputs.getValue(route), indication = null, role = Role.Tab) {
                         ui.navigate(route)
                     },
                 contentAlignment = Alignment.Center,
             ) {
                 Icon(
                     painterResource(routeIcon(route)), title,
-                    Modifier.size(if (liquid) 20.dp else 21.dp)
-                        .then(if (playing) Modifier.railTapFeedback(route, progress.asState(), ink)
-                            .railTapGlyph(route, progress.asState(), ink) else Modifier),
+                    Modifier.size(if (liquid) 20.dp else 21.dp),
                     tint = ink,
-                )
-                if (playing) Text(
-                    title,
-                    Modifier.offset(y = 18.dp).graphicsLayer { alpha = railTapEmphasis(progress.value) }
-                        .clearAndSetSemantics { },
-                    color = ink,
-                    fontSize = if (liquid) 10.sp else 10.5.sp,
-                    lineHeight = 13.sp,
-                    maxLines = 1,
-                    softWrap = false,
-                    overflow = TextOverflow.Ellipsis,
                 )
             }
         }
+    }
+    val lens: @Composable () -> Unit = {
+        MovingHighlight(
+            if (entering) null else bounds[shown],
+            tab = false,
+            verticalRail = !horizontal,
+            held = pressRoute != null,
+        )
     }
     val surface = if (LocalLauncherSkin.current == "tml" && MaterialTheme.colorScheme.background.luminance() > .45f) Color(0xeeeff5fd) else MaterialTheme.colorScheme.surface.copy(alpha = .9f)
     val railSurface = if (liquid) Modifier.launcherGlass(GlassRole.Dock, if (horizontal) 31.dp else 30.dp,
         capsule = horizontal, trackPointerLight = false) else Modifier.background(surface)
     if (horizontal) {
-        Box(if (liquid) Modifier.fillMaxWidth().padding(start = 14.dp, end = 14.dp, bottom = 12.dp).height(62.dp).then(railSurface).padding(horizontal = 5.dp, vertical = 4.dp).then(drag) else Modifier.fillMaxWidth().height(68.dp).then(railSurface).padding(start = 8.dp,end = 8.dp,top = 2.dp,bottom = 10.dp)) {
+        Box(if (liquid) Modifier.fillMaxWidth().padding(start = 14.dp, end = 14.dp, bottom = 12.dp).height(62.dp).then(railSurface).padding(horizontal = 5.dp, vertical = 4.dp).then(drag) else Modifier.fillMaxWidth().height(68.dp).then(railSurface).padding(start = 8.dp,end = 8.dp,top = 2.dp,bottom = 10.dp).then(drag)) {
+            lens()
             Row(Modifier.fillMaxSize(),horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                 mainRail.forEachIndexed { index, item -> entry(index, item, Modifier.weight(1f).fillMaxHeight()) }
             }
@@ -414,6 +403,7 @@ private fun LauncherRail(
         Column(if (liquid) Modifier.width(82.dp).fillMaxHeight().padding(start = 8.dp, top = 8.dp, bottom = 8.dp).then(railSurface).padding(horizontal = 5.dp, vertical = 8.dp) else Modifier.width(76.dp).fillMaxHeight().then(railSurface).padding(horizontal = 8.dp,vertical = 6.dp)) {
             Box(Modifier.fillMaxSize().onSizeChanged { railHeight = it.height }
                 .then(if (entrance == null) Modifier else Modifier.clipToBounds()).then(drag)) {
+                lens()
                 Column(Modifier.fillMaxSize()) {
                     mainRail.forEachIndexed { index, item ->
                         entry(index, item, Modifier.weight(1f).fillMaxWidth())

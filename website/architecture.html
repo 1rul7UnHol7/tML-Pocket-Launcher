@@ -1,0 +1,407 @@
+<!doctype html>
+<html lang="en" data-theme="light">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="theme-color" content="#edf2f8">
+    <meta name="description" content="Interactive visual architecture of tML Pocket Launcher: explore the React offline UI, Kotlin Android services, C++ JNI/CoreCLR host, C# gameplay adapters, and SDL3/FNA3D renderer pipeline.">
+    <title>Architecture · tML Pocket Launcher</title>
+    <link rel="icon" href="./assets/launcher-icon.png" type="image/png">
+    <script>
+        (() => {
+            try {
+                const saved = localStorage.getItem('tml-pocket-launcher.website.theme');
+                const dark = saved === 'dark' || (saved !== 'light' && window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches);
+                document.documentElement.setAttribute('data-theme', dark ? 'dark' : 'light');
+            } catch {}
+        })();
+    </script>
+    <link rel="stylesheet" href="./styles.css">
+    <link rel="stylesheet" href="./architecture.css">
+    <script type="module" src="./liquid-glass.js"></script>
+    <script defer src="./language.js"></script>
+    <script defer src="./architecture.js"></script>
+</head>
+<body>
+    <a class="skip-link" href="#main">Skip to content</a>
+
+    <header class="site-header">
+        <div class="wrap">
+            <liquid-glass class="nav-shell" shape="capsule" variant="regular">
+                <div class="nav-bar">
+                    <a class="wordmark" href="./en.html" data-home-link>
+                        <img src="./assets/launcher-icon.png" width="34" height="34" alt="">
+                        <span>tML Pocket Launcher</span>
+                    </a>
+
+                    <nav class="nav-links" aria-label="Architecture navigation">
+                        <span class="nav-lens" aria-hidden="true"></span>
+                        <a href="./en.html" data-home-link data-i18n="navHome">Home</a>
+                        <a href="#explorer" class="is-active" data-i18n="navExplorer">Interactive Graph</a>
+                        <a href="#contracts" data-i18n="navContracts">Boundary Contracts</a>
+                        <a href="#storage" data-i18n="navStorage">On-Device Layout</a>
+                    </nav>
+
+                    <div class="nav-controls">
+                        <button type="button" id="arch-lang-toggle" class="nav-pill-btn">简体中文</button>
+                        <button
+                            type="button"
+                            id="theme-toggle"
+                            class="nav-pill-btn nav-icon-btn"
+                            aria-label="Switch color theme"
+                            data-label-auto="Theme: System (click for Light)"
+                            data-label-light="Theme: Light (click for Dark)"
+                            data-label-dark="Theme: Dark (click for System)">
+                            <svg data-theme-icon="auto" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                                <circle cx="12" cy="12" r="9"/>
+                                <path d="M12 3a9 9 0 0 1 0 18z" fill="currentColor"/>
+                            </svg>
+                            <svg data-theme-icon="light" hidden viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                                <circle cx="12" cy="12" r="4"/>
+                                <path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M4.93 19.07l1.41-1.41M17.66 6.34l1.41-1.41"/>
+                            </svg>
+                            <svg data-theme-icon="dark" hidden viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                                <path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/>
+                            </svg>
+                        </button>
+                        <a class="nav-pill-btn nav-icon-btn repo-link" href="https://github.com/Infer2/tML-Pocket-Launcher" aria-label="GitHub repository" title="GitHub">
+                            <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+                                <path d="M12 .5C5.65.5.5 5.65.5 12c0 5.08 3.29 9.39 7.86 10.91.57.1.78-.25.78-.55 0-.27-.01-1.16-.02-2.11-3.2.7-3.87-1.36-3.87-1.36-.52-1.33-1.28-1.69-1.28-1.69-1.05-.72.08-.7.08-.7 1.16.08 1.77 1.19 1.77 1.19 1.03 1.77 2.7 1.26 3.36.96.1-.75.4-1.26.73-1.55-2.55-.29-5.23-1.28-5.23-5.68 0-1.26.45-2.28 1.19-3.09-.12-.29-.52-1.46.11-3.05 0 0 .97-.31 3.17 1.18a11.02 11.02 0 0 1 5.77 0c2.2-1.49 3.17-1.18 3.17-1.18.63 1.59.23 2.76.11 3.05.74.81 1.19 1.83 1.19 3.09 0 4.41-2.69 5.39-5.25 5.67.41.36.78 1.06.78 2.14 0 1.54-.01 2.79-.01 3.17 0 .31.21.66.79.55A11.51 11.51 0 0 0 23.5 12C23.5 5.65 18.35.5 12 .5z"/>
+                            </svg>
+                        </a>
+                        <button
+                            type="button"
+                            id="mobile-menu-toggle"
+                            class="nav-pill-btn nav-icon-btn mobile-menu-btn"
+                            aria-label="Toggle navigation menu"
+                            aria-expanded="false"
+                            aria-controls="mobile-drawer">
+                            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true">
+                                <line x1="4" y1="7" x2="20" y2="7"/>
+                                <line x1="4" y1="12" x2="20" y2="12"/>
+                                <line x1="4" y1="17" x2="20" y2="17"/>
+                            </svg>
+                        </button>
+                    </div>
+                </div>
+            </liquid-glass>
+
+            <liquid-glass id="mobile-drawer" class="mobile-drawer" radius="22" hidden>
+                <nav class="mobile-drawer-inner" aria-label="Mobile navigation">
+                    <a href="./en.html" data-home-link><span data-i18n="navHome">Home</span> <span aria-hidden="true">→</span></a>
+                    <a href="#explorer"><span data-i18n="navExplorer">Interactive Graph</span> <span aria-hidden="true">→</span></a>
+                    <a href="#contracts"><span data-i18n="navContracts">Boundary Contracts</span> <span aria-hidden="true">→</span></a>
+                    <a href="#storage"><span data-i18n="navStorage">On-Device Layout</span> <span aria-hidden="true">→</span></a>
+                    <a href="https://github.com/Infer2/tML-Pocket-Launcher">GitHub Repository <span aria-hidden="true">↗</span></a>
+                </nav>
+            </liquid-glass>
+        </div>
+    </header>
+
+    <main id="main" tabindex="-1">
+        <!-- Scenic Hero -->
+        <section class="hero arch-hero" id="top" aria-labelledby="arch-hero-title">
+            <div class="hero-backdrop" aria-hidden="true"></div>
+            <div class="wrap">
+                <liquid-glass class="arch-hero-card" radius="28" variant="regular">
+                    <div class="arch-hero-inner">
+                        <div>
+                            <div class="platform-row">
+                                <span class="platform-chip"><span class="status-dot" aria-hidden="true"></span><span data-i18n="heroKicker">Visual Architecture · Live Map</span></span>
+                                <span class="platform-chip emerald">Kotlin · C++ · C# · React</span>
+                            </div>
+                            <h1 id="arch-hero-title"><span data-i18n="heroTitlePre">Inside </span><em data-i18n="heroTitleEm">tML Pocket</em></h1>
+                            <p class="hero-lead" data-i18n="heroLead">Explore how the offline React launcher, Android Kotlin services, native C++ JNI/CoreCLR host, C# managed adapters, and SDL3/FNA3D renderer stack connect across runtime boundaries.</p>
+                            <div class="hero-actions">
+                                <button type="button" id="hero-open-fullscreen" class="button primary"><span data-i18n="btnFullscreen">Full Screen</span> <span aria-hidden="true">⤢</span></button>
+                                <a class="button secondary" href="#explorer"><span data-i18n="btnExplore">Explore Graph</span> <span aria-hidden="true">↓</span></a>
+                                <button type="button" id="hero-start-tour" class="button secondary" data-i18n="btnTour">Guided Tour</button>
+                                <a class="button secondary" href="https://github.com/Infer2/tML-Pocket-Launcher/blob/main/docs/architecture.md" target="_blank" rel="noopener noreferrer"><span data-i18n="btnRepo">View docs/architecture.md</span> <span aria-hidden="true">↗</span></a>
+                            </div>
+                        </div>
+
+                        <div class="arch-hero-stats" aria-label="Architecture metrics">
+                            <div class="arch-stat-tile">
+                                <strong>7</strong>
+                                <span data-i18n="statLayers">Architectural Layers</span>
+                            </div>
+                            <div class="arch-stat-tile emerald">
+                                <strong>28</strong>
+                                <span data-i18n="statModules">Repo Modules Mapped</span>
+                            </div>
+                            <div class="arch-stat-tile amber">
+                                <strong>5</strong>
+                                <span data-i18n="statViews">Interactive Graph Views</span>
+                            </div>
+                            <div class="arch-stat-tile">
+                                <strong>JNI · ABI</strong>
+                                <span data-i18n="statContracts">Cross-Boundary Contracts</span>
+                            </div>
+                        </div>
+                    </div>
+                </liquid-glass>
+            </div>
+        </section>
+
+        <!-- Interactive Knowledge Graph Explorer -->
+        <section class="band arch-explorer-band" id="explorer" aria-labelledby="explorer-title">
+            <div class="band-ambient mesh-a" aria-hidden="true"></div>
+            <div class="wrap">
+                <div class="section-head">
+                    <span class="section-kicker" data-i18n="explorerKicker">Interactive Knowledge Graph</span>
+                    <h2 class="section-title" id="explorer-title" data-i18n="explorerTitle">System &amp; Pipeline Explorer</h2>
+                    <p class="section-desc" data-i18n="explorerDesc">Switch between the full system topology and focused runtime pipelines. Click any node to inspect its source paths, contracts, and dependencies, or run the guided walkthrough.</p>
+                </div>
+
+                <div id="arch-explorer-root" class="arch-explorer-root">
+                <!-- Liquid Glass Toolbar -->
+                <liquid-glass class="arch-toolbar-glass" radius="24" variant="regular">
+                    <div class="arch-toolbar">
+                        <div class="arch-toolbar-top">
+                            <div class="arch-view-tabs" role="group" aria-label="Architecture views">
+                                <span class="arch-tab-lens" aria-hidden="true"></span>
+                                <button type="button" data-arch-view="full" aria-pressed="true" data-i18n="viewFull">Full Project</button>
+                                <button type="button" data-arch-view="system" aria-pressed="false" data-i18n="viewSystem">Runtime Core</button>
+                                <button type="button" data-arch-view="boot" aria-pressed="false" data-i18n="viewBoot">Boot Lifecycle</button>
+                                <button type="button" data-arch-view="render" aria-pressed="false" data-i18n="viewRender">Render &amp; Plugins</button>
+                                <button type="button" data-arch-view="mods" aria-pressed="false" data-i18n="viewMods">Stores &amp; ModLoad</button>
+                            </div>
+
+                            <div class="arch-toolbar-actions">
+                                <label class="arch-search-wrap">
+                                    <span class="sr-only">Search architecture nodes</span>
+                                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                                        <circle cx="11" cy="11" r="7"/>
+                                        <line x1="21" y1="21" x2="16.65" y2="16.65"/>
+                                    </svg>
+                                    <input id="arch-search" class="arch-search-input" type="search" placeholder="Search nodes, files, scripts… (Enter to jump)" data-i18n-placeholder="searchPlaceholder">
+                                </label>
+                                <button type="button" id="arch-inspector-toggle" class="arch-action-btn arch-fs-only" aria-pressed="true" data-i18n="btnInspector">Inspector</button>
+                                <button type="button" id="arch-start-tour" class="arch-action-btn" data-i18n="btnTour">Guided Tour</button>
+                                <button type="button" id="arch-copy-link" class="arch-action-btn" data-i18n="btnCopyLink">Copy Link</button>
+                                <button type="button" id="arch-export-svg" class="arch-action-btn" data-i18n="btnExport">Export SVG</button>
+                                <button type="button" id="arch-native-fs" class="arch-action-btn arch-fs-only" data-i18n="btnNativeFs">OS Fullscreen</button>
+                                <button type="button" class="arch-action-btn is-primary" data-toggle-fullscreen aria-pressed="false">
+                                    <span data-fs-label>Full Screen</span>
+                                    <span aria-hidden="true">⤢</span>
+                                </button>
+                            </div>
+                        </div>
+
+                        <div class="arch-toolbar-filters">
+                            <div id="arch-layer-filters" class="arch-layer-filters" aria-label="Filter by architectural layer"></div>
+                            <div id="arch-edge-filters" class="arch-edge-filters" aria-label="Filter by dependency type"></div>
+                        </div>
+                    </div>
+                </liquid-glass>
+
+                <!-- Guided Tour Banner (hidden until started) -->
+                <liquid-glass id="arch-tour-bar" class="arch-tour-glass" radius="22" variant="clear" hidden>
+                    <div class="arch-tour-inner">
+                        <div class="arch-tour-copy">
+                            <div class="arch-tour-meta">
+                                <span data-i18n="tourBadge">Guided Walkthrough</span>
+                                <span id="arch-tour-counter">1 / 8</span>
+                            </div>
+                            <h3 id="arch-tour-title"></h3>
+                            <p id="arch-tour-body"></p>
+                        </div>
+                        <div class="arch-tour-controls">
+                            <button type="button" id="arch-tour-prev" class="arch-action-btn" data-i18n="tourPrev">Previous</button>
+                            <button type="button" id="arch-tour-next" class="arch-action-btn is-primary" data-i18n="tourNext">Next</button>
+                            <button type="button" id="arch-tour-close" class="arch-action-btn" data-i18n="tourClose">Exit Tour</button>
+                        </div>
+                    </div>
+                </liquid-glass>
+
+                <!-- Main Graph + Inspector Split -->
+                <div class="arch-workspace">
+                    <liquid-glass class="arch-canvas-glass" radius="26" variant="regular" lensing="off">
+                        <div class="arch-canvas-shell">
+                            <div class="arch-canvas-head">
+                                <div class="arch-canvas-head-copy">
+                                    <h3 id="arch-view-heading">Full Project Map (All 28 Modules)</h3>
+                                    <p id="arch-view-sub">Every major subsystem across the repository: Launcher UI, Android Services, Native C++/JNI, Managed .NET &amp; BossEffects, Graphics Stack, Storage, and Build/Website Tooling.</p>
+                                </div>
+                                <div class="arch-zoom-bar" role="group" aria-label="Graph zoom controls">
+                                    <button type="button" id="arch-zoom-out" aria-label="Zoom out">−</button>
+                                    <span id="arch-zoom-readout" class="arch-zoom-readout">100%</span>
+                                    <button type="button" id="arch-zoom-in" aria-label="Zoom in">+</button>
+                                    <button type="button" id="arch-zoom-fit" data-i18n="btnFit">Fit</button>
+                                    <button type="button" id="arch-reset" data-i18n="btnReset">Reset</button>
+                                    <button type="button" data-toggle-fullscreen aria-pressed="false" title="Full Screen (F)">⤢</button>
+                                </div>
+                            </div>
+
+                            <div id="arch-stage" class="arch-stage">
+                                <svg id="arch-svg" class="arch-svg" role="img" aria-label="Interactive tML Pocket Launcher architecture graph"></svg>
+                            </div>
+
+                            <div class="arch-canvas-foot">
+                                <span id="arch-hint-text" data-i18n="hintNav">Drag to pan · Ctrl + Scroll (or Scroll in Full Screen) to zoom · Press F for Full Screen</span>
+                                <span>SVG · GitHub Pages Ready</span>
+                            </div>
+                        </div>
+                    </liquid-glass>
+
+                    <liquid-glass id="arch-inspector-host" class="arch-inspector-glass" radius="24" variant="regular">
+                        <aside id="arch-inspector-body" class="arch-inspector-body" aria-live="polite"></aside>
+                    </liquid-glass>
+                </div>
+                </div>
+            </div>
+        </section>
+
+        <!-- Cross-Boundary Runtime Contracts -->
+        <section class="band" id="contracts" aria-labelledby="contracts-title">
+            <div class="band-ambient mesh-b" aria-hidden="true"></div>
+            <div class="wrap">
+                <div class="section-head">
+                    <span class="section-kicker" data-i18n="contractsKicker">Cross-Boundary Invariants</span>
+                    <h2 class="section-title" id="contracts-title" data-i18n="contractsTitle">Runtime &amp; ABI Contracts</h2>
+                    <p class="section-desc" data-i18n="contractsDesc">These are the critical seams between Kotlin, C++ JNI, .NET CoreCLR, and external renderer APKs that static single-language analyzers miss.</p>
+                </div>
+
+                <div class="contracts-grid">
+                    <liquid-glass class="contract-glass" radius="22" interactive>
+                        <article class="contract-card">
+                            <div class="contract-card-head">
+                                <span class="contract-tag amber">Kotlin ↔ C++ JNI</span>
+                                <span class="arch-tech-pill">Versioned C ABI</span>
+                            </div>
+                            <h3 data-i18n-en="NativeCoreClr &amp; Input Event ABI" data-i18n-zh="NativeCoreClr 与原生输入 C ABI">NativeCoreClr &amp; Input Event ABI</h3>
+                            <p data-i18n-en="NativeCoreClr package names, JNI entry symbols, and native FindClass lookups must always change together. Numeric input event IDs and C ABI struct layouts are strictly versioned — never reorder enum members." data-i18n-zh="NativeCoreClr 包名、JNI 入口符号与原生 FindClass 查找路径必须同步变更。数字输入事件 ID 与 C ABI 结构体布局属于严格版本化契约，严禁重排枚举成员。">NativeCoreClr package names, JNI entry symbols, and native FindClass lookups must always change together. Numeric input event IDs and C ABI struct layouts are strictly versioned — never reorder enum members.</p>
+                            <div class="contract-code">app.com.tmlpocket.core.platform.NativeCoreClr ↔ android/native/src/jni_entry.cpp</div>
+                        </article>
+                    </liquid-glass>
+
+                    <liquid-glass class="contract-glass" radius="22" interactive>
+                        <article class="contract-card">
+                            <div class="contract-card-head">
+                                <span class="contract-tag emerald">Plugin Protocol v1</span>
+                                <span class="arch-tech-pill">Double SHA-256</span>
+                            </div>
+                            <h3 data-i18n-en="Standalone Renderer APK Discovery" data-i18n-zh="独立渲染器插件 APK 发现协议">Standalone Renderer APK Discovery</h3>
+                            <p data-i18n-en="External renderer APKs export a passive marker service (never started or bound) plus assets/tml-renderer/manifest.json. Only allowlisted backend sets (gl4es, angle, mobilegl, mobileglues, dxvk) pass dual SHA-256 checks; failures fall back to System GLES 3." data-i18n-zh="外部渲染器 APK 声明被动标记 Service（不启动不绑定）与 manifest.json。仅白名单后端文件集合可通过发现与暂存双重 SHA-256 校验，失败自动回退至系统 GLES 3。">External renderer APKs export a passive marker service (never started or bound) plus assets/tml-renderer/manifest.json. Only allowlisted backend sets (gl4es, angle, mobilegl, mobileglues, dxvk) pass dual SHA-256 checks; failures fall back to System GLES 3.</p>
+                            <div class="contract-code">action: dev.tml.mobilelauncher.action.RENDERER_PLUGIN → filesDir/renderers/</div>
+                        </article>
+                    </liquid-glass>
+
+                    <liquid-glass class="contract-glass" radius="22" interactive>
+                        <article class="contract-card">
+                            <div class="contract-card-head">
+                                <span class="contract-tag">CoreCLR ↔ MonoMod</span>
+                                <span class="arch-tech-pill">MVID Guard</span>
+                            </div>
+                            <h3 data-i18n-en="APK-Owned Patches &amp; Native Pinning" data-i18n-zh="APK 专属补丁与原生库锁定">APK-Owned Patches &amp; Native Pinning</h3>
+                            <p data-i18n-en="MobileLauncher.Bootstrap loads imported tML &amp; FNA.dll while blocking Windows/Linux binaries inside release ZIPs from replacing APK Android libs. Only fixed APK-owned MobileLauncher.Patches.dll executes hooks, and multiplayer hosting verifies exact tML MVID." data-i18n-zh="MobileLauncher.Bootstrap 加载导入的 tML 与 FNA.dll，同时阻止发行包中的桌面动态库覆盖 APK 原生库。仅允许固定 APK 归属的 Patches.dll 执行挂钩，联机建房严格校验 tML 程序集 MVID。">MobileLauncher.Bootstrap loads imported tML &amp; FNA.dll while blocking Windows/Linux binaries inside release ZIPs from replacing APK Android libs. Only fixed APK-owned MobileLauncher.Patches.dll executes hooks, and multiplayer hosting verifies exact tML MVID.</p>
+                            <div class="contract-code">MobileLauncher.Bootstrap → MobileLauncher.Patches.dll + Gameplay.dll → tModLoader.dll</div>
+                        </article>
+                    </liquid-glass>
+
+                    <liquid-glass class="contract-glass" radius="22" interactive>
+                        <article class="contract-card">
+                            <div class="contract-card-head">
+                                <span class="contract-tag emerald">ModLoad &amp; Workshop</span>
+                                <span class="arch-tech-pill">Cold-Boot Perf</span>
+                            </div>
+                            <h3 data-i18n-en="ModLoadAccelerator &amp; Pooled SteamKit2" data-i18n-zh="模组冷启动加速与工坊连接池">ModLoadAccelerator &amp; Pooled SteamKit2</h3>
+                            <p data-i18n-en="ModLoadAccelerator pairs a cold-boot unload fast path, persistent SHA-1 hash cache, speculative pre-JIT, and concurrent GC with native prime-core CPU pinning. Meanwhile, MobileLauncher.Stores pools anonymous Steam connections and caches Workshop queries/thumbnails." data-i18n-zh="ModLoadAccelerator 将冷启动卸载快速路径、持久化 SHA-1 哈希缓存、推测式预 JIT、并发 GC 与原生超大核绑定结合；同时 MobileLauncher.Stores 复用匿名 Steam 连接池并缓存工坊查询与缩略图。">ModLoadAccelerator pairs a cold-boot unload fast path, persistent SHA-1 hash cache, speculative pre-JIT, and concurrent GC with native prime-core CPU pinning. Meanwhile, MobileLauncher.Stores pools anonymous Steam connections and caches Workshop queries/thumbnails.</p>
+                            <div class="contract-code">ModLoadAccelerator.cs ↔ cpu_scheduling.cpp · SteamSession.cs ↔ StoreWorkshop.kt</div>
+                        </article>
+                    </liquid-glass>
+                </div>
+            </div>
+        </section>
+
+        <!-- On-Device Filesystem Layout -->
+        <section class="band" id="storage" aria-labelledby="storage-title">
+            <div class="band-ambient mesh-forest" aria-hidden="true"></div>
+            <div class="wrap">
+                <div class="section-head">
+                    <span class="section-kicker" data-i18n="storageKicker">Private App Filesystem</span>
+                    <h2 class="section-title" id="storage-title" data-i18n="storageTitle">On-Device Storage &amp; Transactional Safety</h2>
+                    <p class="section-desc" data-i18n="storageDesc">App updates never overwrite imported game files. Every install and uninstall runs through staging and a durable transaction journal.</p>
+                </div>
+
+                <liquid-glass class="storage-glass" radius="26" variant="regular">
+                    <div class="storage-wrap">
+                        <table class="storage-table">
+                            <thead>
+                                <tr>
+                                    <th data-i18n-en="Path under filesDir" data-i18n-zh="应用私有目录路径">Path under filesDir</th>
+                                    <th data-i18n-en="Contents &amp; Responsibility" data-i18n-zh="内容与职责">Contents &amp; Responsibility</th>
+                                    <th data-i18n-en="Update Policy" data-i18n-zh="更新与保护策略">Update Policy</th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                <tr>
+                                    <td><code>launcher/</code></td>
+                                    <td data-i18n-en="Managed host, bootstrap, gameplay, and APK-owned patch assemblies." data-i18n-zh="托管宿主、引导器、触控玩法与 APK 内置补丁程序集。">Managed host, bootstrap, gameplay, and APK-owned patch assemblies.</td>
+                                    <td><span class="storage-badge" data-i18n-en="APK asset prep" data-i18n-zh="随 APK 更新">APK asset prep</span></td>
+                                </tr>
+                                <tr>
+                                    <td><code>runtime/</code></td>
+                                    <td data-i18n-en="Extracted Android ARM64 .NET CoreCLR runtime binaries." data-i18n-zh="解压后的 Android ARM64 .NET CoreCLR 运行时。">Extracted Android ARM64 .NET CoreCLR runtime binaries.</td>
+                                    <td><span class="storage-badge" data-i18n-en="APK runtime extract" data-i18n-zh="运行时自动提取">APK runtime extract</span></td>
+                                </tr>
+                                <tr>
+                                    <td><code>games/tmodloader[-UUID]/</code></td>
+                                    <td data-i18n-en="Independent tModLoader releases keyed by canonical UUID or legacy key." data-i18n-zh="按规范 UUID 或 legacy 键隔离存放的多版本 tModLoader 发行版。">Independent tModLoader releases keyed by canonical UUID or legacy key.</td>
+                                    <td><span class="storage-badge amber" data-i18n-en="Journaled atomic swap" data-i18n-zh="事务日志原子替换">Journaled atomic swap</span></td>
+                                </tr>
+                                <tr>
+                                    <td><code>games/terraria/</code></td>
+                                    <td data-i18n-en="Shared desktop Terraria Content/ assets imported from Steam, GOG, or PE." data-i18n-zh="来自 Steam、GOG 或 PE 转换的共享 Terraria 资源目录。">Shared desktop Terraria Content/ assets imported from Steam, GOG, or PE.</td>
+                                    <td><span class="storage-badge amber" data-i18n-en="Shared · never wiped" data-i18n-zh="跨版本共享 · 不随卸载删除">Shared · never wiped</span></td>
+                                </tr>
+                                <tr>
+                                    <td><code>userdata/</code></td>
+                                    <td data-i18n-en="Worlds, Players, Mods, enabled.json, MobileControls.json, and SHA-1 load cache." data-i18n-zh="世界与角色存档、模组、enabled.json、触控布局与 SHA-1 缓存。">Worlds, Players, Mods, enabled.json, MobileControls.json, and SHA-1 load cache.</td>
+                                    <td><span class="storage-badge amber" data-i18n-en="Persistent · isolated" data-i18n-zh="永久隔离保护">Persistent · isolated</span></td>
+                                </tr>
+                                <tr>
+                                    <td><code>installed-packages.json</code></td>
+                                    <td data-i18n-en="Validated version catalog, active tML selection, and shared Terraria manifest." data-i18n-zh="经校验的版本清单、当前选中版本指针与共享资源索引。">Validated version catalog, active tML selection, and shared Terraria manifest.</td>
+                                    <td><span class="storage-badge" data-i18n-en="Atomic metadata commit" data-i18n-zh="原子元数据提交">Atomic metadata commit</span></td>
+                                </tr>
+                                <tr>
+                                    <td><code>renderers/</code></td>
+                                    <td data-i18n-en="Verified external renderer plugin .so binaries (GL4ES, ANGLE, MobileGlues, DXVK) + shader cache." data-i18n-zh="经 SHA-256 校验暂存的外部渲染器动态库与着色器缓存目录。">Verified external renderer plugin .so binaries (GL4ES, ANGLE, MobileGlues, DXVK) + shader cache.</td>
+                                    <td><span class="storage-badge" data-i18n-en="SHA-256 staged" data-i18n-zh="启动前双重哈希校验">SHA-256 staged</span></td>
+                                </tr>
+                            </tbody>
+                        </table>
+                    </div>
+                </liquid-glass>
+            </div>
+        </section>
+    </main>
+
+    <footer class="site-footer">
+        <div class="wrap">
+            <liquid-glass class="footer-glass" radius="24" variant="regular">
+                <div class="footer-inner">
+                    <div class="footer-brand">
+                        <a class="wordmark" href="./en.html" data-home-link>
+                            <img src="./assets/launcher-icon.png" width="30" height="30" alt="">
+                            <span>tML Pocket Launcher</span>
+                        </a>
+                        <p data-i18n="footerNote">An independent community project licensed under GPL-3.0-only. Not affiliated with Re-Logic or the tModLoader team.</p>
+                    </div>
+                    <nav class="footer-nav" aria-label="Footer navigation">
+                        <a href="./en.html" data-home-link data-i18n="footerBack">Back to Home</a>
+                        <a href="https://github.com/Infer2/tML-Pocket-Launcher/blob/main/docs/architecture.md" target="_blank" rel="noopener noreferrer"><span data-i18n="footerDocs">Architecture Docs</span> <span aria-hidden="true">↗</span></a>
+                        <a href="https://github.com/Infer2/tML-Pocket-Launcher">GitHub <span aria-hidden="true">↗</span></a>
+                        <a href="https://github.com/Infer2/tML-Pocket-Launcher/issues"><span data-i18n="footerIssues">Report an issue</span> <span aria-hidden="true">↗</span></a>
+                        <a href="https://github.com/Infer2/tML-Pocket-Launcher/blob/main/LICENSE"><span data-i18n="footerLicense">License</span> <span aria-hidden="true">↗</span></a>
+                    </nav>
+                </div>
+                <div class="footer-legal">
+                    <p>Copyright © 2026 tML Pocket Launcher Contributors. All rights reserved. All other trademarks, screenshots, logos, and copyrights are the property of their respective owners.</p>
+                </div>
+            </liquid-glass>
+        </div>
+    </footer>
+</body>
+</html>

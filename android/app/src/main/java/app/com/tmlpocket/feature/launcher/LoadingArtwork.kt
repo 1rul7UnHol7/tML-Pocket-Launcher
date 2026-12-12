@@ -1,36 +1,163 @@
 package app.com.tmlpocket.feature.launcher
 
 import android.content.Context
+import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.ImageDecoder
+import android.graphics.Matrix
+import android.graphics.SurfaceTexture
 import android.graphics.drawable.AnimatedImageDrawable
 import android.graphics.drawable.Drawable
 import android.media.MediaMetadataRetriever
 import android.media.MediaPlayer
-import android.graphics.Matrix
-import android.graphics.SurfaceTexture
-import android.view.Surface
-import android.view.TextureView
-import java.io.FileInputStream
 import android.net.Uri
 import android.os.Build
+import android.view.Surface
+import android.view.TextureView
 import android.view.View
 import android.webkit.WebView
 import android.widget.FrameLayout
 import android.widget.ImageView
 import app.com.tmlpocket.R
 import java.io.File
+import java.io.FileInputStream
 import java.io.IOException
 
 internal object LoadingArtwork {
     class InvalidFile(val messageKey: String) : IOException(messageKey)
 
+    internal enum class ArtworkKind {
+        DEFAULT,
+        VIDEO,
+        ANIMATED_IMAGE,
+        STATIC_OR_SPRITESHEET,
+    }
+
+    internal data class ArtworkInfo(
+        val kind: ArtworkKind,
+        val imageWidth: Int = 0,
+        val imageHeight: Int = 0,
+        val spec: SpritesheetSpec = SpritesheetSpec(),
+    )
+
+    private const val MAX_IMPORT_BYTES = 32L * 1024 * 1024
+    private const val MAX_IMAGE_SIDE = 16384
+    private const val MAX_IMAGE_PIXELS = 64_000_000L
+    private const val MAX_DECODED_TEXTURE_SIDE = 4096
+    private const val MAX_DECODED_TEXTURE_PIXELS = 16_777_216L
+    private val IMAGE_MIME_TYPES = setOf("image/gif", "image/webp", "image/png", "image/jpeg")
+
     fun custom(context: Context, background: Boolean = false) =
         File(context.noBackupFilesDir, if (background) "launch-background" else "launch-animation")
+
+    private fun spritesheetSpecFile(context: Context, background: Boolean) =
+        File(
+            context.noBackupFilesDir,
+            if (background) "launch-background.spritesheet.json" else "launch-animation.spritesheet.json",
+        )
+
+    fun clear(context: Context, background: Boolean = false): Boolean {
+        spritesheetSpecFile(context, background).delete()
+        val file = custom(context, background)
+        return !file.exists() || file.delete()
+    }
+
+    fun inspect(context: Context, background: Boolean = false): ArtworkInfo {
+        val file = custom(context, background).takeIf(File::isFile) ?: return ArtworkInfo(ArtworkKind.DEFAULT)
+        if (runCatching { isVideo(file) }.getOrDefault(false)) return ArtworkInfo(ArtworkKind.VIDEO)
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeFile(file.path, bounds)
+        if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return ArtworkInfo(ArtworkKind.DEFAULT)
+        if (runCatching { AnimatedContainerDetector.isAnimated(file, bounds.outMimeType) }.getOrDefault(false)) {
+            return ArtworkInfo(ArtworkKind.ANIMATED_IMAGE, bounds.outWidth, bounds.outHeight)
+        }
+        val spec = readSpritesheetSpec(context, background) ?: SpritesheetSpec()
+        return ArtworkInfo(ArtworkKind.STATIC_OR_SPRITESHEET, bounds.outWidth, bounds.outHeight, spec)
+    }
+
+    fun saveSpritesheetSpec(context: Context, background: Boolean, spec: SpritesheetSpec): SpritesheetSpec {
+        val normalized = spec.normalized()
+        val dest = spritesheetSpecFile(context, background)
+        val temp = File.createTempFile("spritesheet-", ".tmp", dest.parentFile)
+        try {
+            temp.writeText(normalized.toJsonString(), Charsets.UTF_8)
+            android.system.Os.rename(temp.path, dest.path)
+        } finally {
+            temp.delete()
+        }
+        return normalized
+    }
+
+    fun redetectSpritesheet(context: Context, background: Boolean): SpritesheetSpec {
+        val file = custom(context, background).takeIf(File::isFile)
+            ?: return SpritesheetSpec()
+        val bitmap = decodeRasterBitmap(file, cover = background, spec = null)
+            ?: throw InvalidFile("无法读取图片")
+        val detected = try {
+            SpritesheetAnalyzer.detect(bitmap, background)
+        } finally {
+            bitmap.recycle()
+        }
+        return saveSpritesheetSpec(context, background, detected)
+    }
+
+    fun decodePreviewBitmap(context: Context, background: Boolean): Bitmap? {
+        val file = custom(context, background).takeIf(File::isFile) ?: return null
+        return decodeRasterBitmap(file, cover = background, spec = null)
+    }
+
+    private class SpritesheetBinding(
+        val bitmap: Bitmap,
+        val spec: SpritesheetSpec,
+        val animate: Boolean,
+        val cover: Boolean,
+        val drawable: SpritesheetDrawable?,
+        val listener: View.OnAttachStateChangeListener?,
+    )
+
+    fun bindSpritesheetView(image: ImageView, bitmap: Bitmap, spec: SpritesheetSpec, animate: Boolean, cover: Boolean) {
+        image.scaleType = if (cover) ImageView.ScaleType.CENTER_CROP else ImageView.ScaleType.FIT_CENTER
+        // Rebinding the same bitmap and spec (for example on every dialog recomposition)
+        // must not restart the animation or replace the drawable.
+        val existing = image.tag as? SpritesheetBinding
+        if (
+            existing != null && existing.bitmap === bitmap && existing.spec == spec &&
+            existing.animate == animate && existing.cover == cover
+        ) {
+            if (animate && spec.isSpritesheet && image.isAttachedToWindow) existing.drawable?.start()
+            return
+        }
+        releaseSpritesheetView(image)
+        if (spec.isSpritesheet || spec.crispPixels) {
+            val drawable = SpritesheetDrawable(bitmap, spec, animate)
+            image.setImageDrawable(drawable)
+            var listener: View.OnAttachStateChangeListener? = null
+            if (animate && spec.isSpritesheet) {
+                listener = object : View.OnAttachStateChangeListener {
+                    override fun onViewAttachedToWindow(v: View) = drawable.start()
+                    override fun onViewDetachedFromWindow(v: View) = drawable.stop()
+                }
+                image.addOnAttachStateChangeListener(listener)
+                if (image.isAttachedToWindow) drawable.start()
+            }
+            image.tag = SpritesheetBinding(bitmap, spec, animate, cover, drawable, listener)
+        } else {
+            image.setImageBitmap(bitmap)
+            image.tag = SpritesheetBinding(bitmap, spec, animate, cover, null, null)
+        }
+    }
+
+    fun releaseSpritesheetView(image: ImageView) {
+        val binding = image.tag as? SpritesheetBinding ?: return
+        binding.drawable?.stop()
+        binding.listener?.let { image.removeOnAttachStateChangeListener(it) }
+        image.tag = null
+    }
 
     fun import(context: Context, uri: Uri, background: Boolean = false) {
         val dest = custom(context, background)
         val temp = File.createTempFile("launch-art-", ".tmp", dest.parentFile)
+        var detectedSpec: SpritesheetSpec? = null
         try {
             val input = context.contentResolver.openInputStream(uri) ?: throw IOException()
             input.use { src -> temp.outputStream().use { out ->
@@ -40,7 +167,7 @@ internal object LoadingArtwork {
                     val length = src.read(buffer)
                     if (length < 0) break
                     size += length
-                    if (size > 32L * 1024 * 1024) throw InvalidFile("文件不能超过 32 MiB")
+                    if (size > MAX_IMPORT_BYTES) throw InvalidFile("文件不能超过 32 MiB")
                     out.write(buffer, 0, length)
                 }
             } }
@@ -55,24 +182,93 @@ internal object LoadingArtwork {
             } else {
                 val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
                 BitmapFactory.decodeFile(temp.path, bounds)
-                val supported = bounds.outMimeType in setOf("image/gif", "image/webp") ||
-                    (background && bounds.outMimeType in setOf("image/jpeg", "image/png"))
-                if (!supported || bounds.outWidth <= 0 || bounds.outHeight <= 0) {
-                    throw InvalidFile(if (background) "请选择支持的背景文件" else "请选择 GIF、WebP 或 MP4 文件")
+                val supported = bounds.outMimeType in IMAGE_MIME_TYPES
+                if (!supported ||
+                    bounds.outWidth !in 1..MAX_IMAGE_SIDE ||
+                    bounds.outHeight !in 1..MAX_IMAGE_SIDE ||
+                    bounds.outWidth.toLong() * bounds.outHeight > MAX_IMAGE_PIXELS
+                ) {
+                    throw InvalidFile(if (background) "请选择支持的背景文件" else "请选择 GIF、WebP、PNG、JPEG 或 MP4 文件")
                 }
-                if (Build.VERSION.SDK_INT >= 28) {
-                    decode(ImageDecoder.createSource(temp), 256)
-                } else {
-                    val sample = BitmapFactory.Options().apply {
-                        inSampleSize = Integer.highestOneBit((maxOf(bounds.outWidth, bounds.outHeight) / 256).coerceAtLeast(1))
+                if (AnimatedContainerDetector.isAnimated(temp, bounds.outMimeType)) {
+                    if (Build.VERSION.SDK_INT >= 28) {
+                        decode(ImageDecoder.createSource(temp), 256)
+                    } else {
+                        val sample = BitmapFactory.Options().apply {
+                            inSampleSize = Integer.highestOneBit((maxOf(bounds.outWidth, bounds.outHeight) / 256).coerceAtLeast(1))
+                        }
+                        requireNotNull(BitmapFactory.decodeFile(temp.path, sample)).recycle()
                     }
-                    requireNotNull(BitmapFactory.decodeFile(temp.path, sample)).recycle()
+                } else {
+                    val bitmap = decodeRasterBitmap(temp, cover = background, spec = null)
+                        ?: throw InvalidFile("无法读取图片")
+                    detectedSpec = try {
+                        SpritesheetAnalyzer.detect(bitmap, background)
+                    } finally {
+                        bitmap.recycle()
+                    }
                 }
             }
             android.system.Os.rename(temp.path, dest.path)
+            if (detectedSpec != null) {
+                saveSpritesheetSpec(context, background, detectedSpec)
+            } else {
+                spritesheetSpecFile(context, background).delete()
+            }
         } finally {
             temp.delete()
         }
+    }
+
+    private fun readSpritesheetSpec(context: Context, background: Boolean): SpritesheetSpec? {
+        val file = spritesheetSpecFile(context, background).takeIf(File::isFile) ?: return null
+        return runCatching {
+            SpritesheetSpec.fromJsonString(file.readText(Charsets.UTF_8))
+        }.getOrNull()
+    }
+
+    /**
+     * Power-of-two decode sampling for a raster of the given size. Texture limits always
+     * apply. Spritesheet frames stay large enough to draw (512px on the animation surface);
+     * a single static photo is capped by its surface instead (1600px full-screen cover,
+     * 1024px in the loading animation box) so it stays sharp without a full-size decode.
+     */
+    internal fun rasterSampleSize(width: Int, height: Int, spec: SpritesheetSpec?, cover: Boolean): Int {
+        var sample = 1
+        val isSheet = spec?.isSpritesheet == true
+        val imageSideCap = if (cover) 1600 else if (isSheet) Int.MAX_VALUE else 1024
+        val maxFrameSide = 512
+        val targetFrameW = if (isSheet) spec.frameWidth(width) else 0
+        val targetFrameH = if (isSheet) spec.frameHeight(height) else 0
+        while (
+            (width / sample) > MAX_DECODED_TEXTURE_SIDE ||
+            (height / sample) > MAX_DECODED_TEXTURE_SIDE ||
+            ((width / sample).toLong() * (height / sample)) > MAX_DECODED_TEXTURE_PIXELS ||
+            (width / sample) > imageSideCap ||
+            (height / sample) > imageSideCap ||
+            (targetFrameW / sample) > maxFrameSide ||
+            (targetFrameH / sample) > maxFrameSide
+        ) {
+            sample *= 2
+        }
+        return sample
+    }
+
+    private fun decodeRasterBitmap(file: File, cover: Boolean, spec: SpritesheetSpec?): Bitmap? {
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeFile(file.path, bounds)
+        val width = bounds.outWidth
+        val height = bounds.outHeight
+        if (width <= 0 || height <= 0) return null
+
+        val sample = rasterSampleSize(width, height, spec, cover)
+
+        val options = BitmapFactory.Options().apply {
+            inSampleSize = sample
+            inScaled = false
+            inPreferredConfig = Bitmap.Config.ARGB_8888
+        }
+        return BitmapFactory.decodeFile(file.path, options)
     }
 
     private fun isVideo(file: File): Boolean = FileInputStream(file).use { input ->
@@ -159,7 +355,12 @@ internal object LoadingArtwork {
         }
     }
 
-    fun view(context: Context, theme: String, motion: Boolean, background: Boolean = false): View {
+    /**
+     * @param cropFill fills the surface with custom art (center-crop) instead of letterboxing
+     * it, so a wide custom image does not leave empty bands above and below on the loading
+     * screen. Only the custom-file path honours it; theme defaults keep their own fit.
+     */
+    fun view(context: Context, theme: String, motion: Boolean, background: Boolean = false, cropFill: Boolean = false): View {
         val file = custom(context, background).takeIf(File::isFile)
         val resource = if (background) when (theme) {
             "tml" -> R.drawable.loading_scene_tml
@@ -172,7 +373,15 @@ internal object LoadingArtwork {
         }
         if (file != null) {
             try {
-                return if (isVideo(file)) video(context, file, motion, background) else image(context, file, resource, motion, background)
+                if (isVideo(file)) return video(context, file, motion, background || cropFill)
+                val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                BitmapFactory.decodeFile(file.path, bounds)
+                if (bounds.outWidth > 0 && bounds.outHeight > 0 &&
+                    !AnimatedContainerDetector.isAnimated(file, bounds.outMimeType)
+                ) {
+                    return rasterOrSpritesheet(context, file, motion, background, fill = cropFill)
+                }
+                return image(context, file, resource, motion, background, fill = cropFill)
             } catch (_: Exception) {
                 // An unreadable override falls back to the active theme.
             }
@@ -184,7 +393,20 @@ internal object LoadingArtwork {
         return image(context, null, resource, motion, false)
     }
 
-    private fun image(context: Context, file: File?, resource: Int, motion: Boolean, cover: Boolean): View {
+    private fun rasterOrSpritesheet(context: Context, file: File, motion: Boolean, cover: Boolean, fill: Boolean = false): View {
+        // Import always saves a spec for static files, and this runs on the main thread in
+        // an AndroidView factory, so a missing spec means "show one static frame" rather
+        // than a full-image analysis pass that freezes the loading screen. The spritesheet
+        // settings dialog can still auto-detect and save a spec for such files.
+        val spec = readSpritesheetSpec(context, cover) ?: SpritesheetSpec()
+        val bitmap = requireNotNull(decodeRasterBitmap(file, cover, spec))
+        return ImageView(context).apply {
+            bindSpritesheetView(this, bitmap, spec, animate = motion, cover = cover || fill)
+        }
+    }
+
+    private fun image(context: Context, file: File?, resource: Int, motion: Boolean, cover: Boolean, fill: Boolean = false): View {
+        val fillSurface = cover || fill
         if (Build.VERSION.SDK_INT < 28 && motion) {
             // The older platform drawable decoder only displays the first frame of animated WebP.
             val url = file?.let { Uri.fromFile(it).toString() } ?: "file:///android_res/raw/${context.resources.getResourceEntryName(resource)}.webp"
@@ -193,10 +415,10 @@ internal object LoadingArtwork {
                 settings.allowFileAccess = true
                 settings.blockNetworkLoads = true
                 isFocusable = false
-                loadDataWithBaseURL("file:///", "<meta name='viewport' content='width=device-width'><style>*{margin:0}img{width:100%;height:100%;object-fit:${if (cover) "cover" else "contain"}}</style><img src='$url'>", "text/html", "utf-8", null)
+                loadDataWithBaseURL("file:///", "<meta name='viewport' content='width=device-width'><style>*{margin:0}img{width:100%;height:100%;object-fit:${if (fillSurface) "cover" else "contain"}}</style><img src='$url'>", "text/html", "utf-8", null)
             }
         }
-        val image = ImageView(context).apply { scaleType = if (cover) ImageView.ScaleType.CENTER_CROP else ImageView.ScaleType.FIT_CENTER }
+        val image = ImageView(context).apply { scaleType = if (fillSurface) ImageView.ScaleType.CENTER_CROP else ImageView.ScaleType.FIT_CENTER }
         if (Build.VERSION.SDK_INT >= 28) {
             val source = if (file != null) ImageDecoder.createSource(file) else ImageDecoder.createSource(context.resources, resource)
             val drawable = decode(source, if (cover) 1600 else 512)
