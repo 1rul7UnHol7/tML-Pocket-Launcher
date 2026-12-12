@@ -17,9 +17,11 @@ object ThreadSampler {
         Thread({
             runCatching { out.writeText("") }
             val prev = HashMap<Int, Long>()
+            var armed = false
             var stall = 0
             while (true) {
                 val sb = StringBuilder("== ${System.currentTimeMillis()}\n")
+                var dxvkTotal = 0L
                 var dxvkDelta = 0L
                 var otherMax = 0L
                 File("/proc/self/task").listFiles()
@@ -33,15 +35,17 @@ object ThreadSampler {
                             val cpu = f[11].toLong() + f[12].toLong()
                             val wchan = runCatching { File(t, "wchan").readText().trim() }.getOrDefault("")
                             val delta = cpu - (prev.put(tid, cpu) ?: cpu)
-                            if (comm.startsWith("dxvk-")) dxvkDelta += delta
-                            else if (comm != "tml-thread-sampler" && delta > otherMax) otherMax = delta
+                            if (comm.startsWith("dxvk-")) { dxvkTotal += cpu; dxvkDelta += delta }
+                            else if (!comm.startsWith("tml-thread")) otherMax = maxOf(otherMax, delta)
                             sb.append("$tid $comm ${f[0]} cpu=$cpu $wchan\n")
                         }
                     }
+                if (dxvkTotal > 300L) armed = true
+                stall = if (armed && dxvkDelta <= 3L && otherMax >= 50L) stall + 1 else 0
+                sb.append("## armed=$armed dxvkDelta=$dxvkDelta otherMax=$otherMax stall=$stall\n")
                 runCatching { out.appendText(sb.toString()) }
-                stall = if (dxvkDelta == 0L && otherMax >= 90L) stall + 1 else 0
-                if (stall >= 15) {
-                    runCatching { out.appendText("== STALL DETECTED, sending SIGABRT for a tombstone\n") }
+                if (stall >= 8) {
+                    runCatching { out.appendText("== STALL DETECTED, sending SIGABRT\n") }
                     Process.sendSignal(Process.myPid(), 6)
                     stall = -1000000
                 }
