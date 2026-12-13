@@ -14,7 +14,6 @@
 #include <dlfcn.h>
 #include <sched.h>
 #include <sys/types.h>
-#include <time.h>
 #include <unistd.h>
 
 #include "logger.hpp"
@@ -25,7 +24,6 @@ namespace {
 
 struct APerformanceHintManager;
 struct APerformanceHintSession;
-struct AWorkDuration;
 
 using GetManagerFn = APerformanceHintManager* (*)();
 using CreateSessionFn = APerformanceHintSession* (*)(
@@ -35,10 +33,6 @@ using CreateSessionFn = APerformanceHintSession* (*)(
     std::int64_t);
 using UpdateTargetFn = int (*)(APerformanceHintSession*, std::int64_t);
 using ReportActualFn = int (*)(APerformanceHintSession*, std::int64_t);
-using ReportActual2Fn = int (*)(APerformanceHintSession*, AWorkDuration*);
-using WorkDurationCreateFn = AWorkDuration* (*)();
-using WorkDurationReleaseFn = void (*)(AWorkDuration*);
-using WorkDurationSetNsFn = void (*)(AWorkDuration*, std::int64_t);
 using CloseSessionFn = void (*)(APerformanceHintSession*);
 using SetThreadsFn = int (*)(APerformanceHintSession*, const pid_t*, std::size_t);
 using GetPreferredRateFn = std::int64_t (*)(APerformanceHintManager*);
@@ -58,21 +52,12 @@ struct AdpfState {
     CreateSessionFn create_session = nullptr;
     UpdateTargetFn update_target = nullptr;
     ReportActualFn report_actual = nullptr;
-    ReportActual2Fn report_actual2 = nullptr;
-    WorkDurationCreateFn wd_create = nullptr;
-    WorkDurationReleaseFn wd_release = nullptr;
-    WorkDurationSetNsFn wd_set_start = nullptr;
-    WorkDurationSetNsFn wd_set_total = nullptr;
-    WorkDurationSetNsFn wd_set_cpu = nullptr;
-    WorkDurationSetNsFn wd_set_gpu = nullptr;
     CloseSessionFn close_session = nullptr;
     SetThreadsFn set_threads = nullptr;
     GetPreferredRateFn get_preferred_rate = nullptr;
 
     APerformanceHintManager* manager = nullptr;
     APerformanceHintSession* session = nullptr;
-    AWorkDuration* work_duration = nullptr;
-    std::int64_t preferred_rate_nanos = 0;
     std::int32_t session_tid = 0;
     std::int64_t target_nanos = 0;
     std::int64_t failed_target_nanos = 0;
@@ -104,53 +89,9 @@ std::atomic<std::int32_t> g_fast_tid{0};
 std::atomic<std::int64_t> g_fast_target_nanos{0};
 std::atomic<APerformanceHintSession*> g_fast_session{nullptr};
 std::atomic<ReportActualFn> g_fast_report_actual{nullptr};
-std::atomic<ReportActual2Fn> g_fast_report_actual2{nullptr};
-std::atomic<AWorkDuration*> g_fast_work_duration{nullptr};
-std::atomic<WorkDurationSetNsFn> g_fast_wd_set_start{nullptr};
-std::atomic<WorkDurationSetNsFn> g_fast_wd_set_total{nullptr};
-std::atomic<WorkDurationSetNsFn> g_fast_wd_set_cpu{nullptr};
-std::atomic<WorkDurationSetNsFn> g_fast_wd_set_gpu{nullptr};
-std::atomic<std::int64_t> g_fast_preferred_rate_nanos{0};
 std::atomic<std::int32_t> g_ndk_in_flight{0};
 
 constexpr std::int32_t kJavaFallbackReportStride = 4;
-constexpr std::int64_t kMaxPreferredRateNanos = 100'000'000LL;
-
-std::int64_t monotonic_now_nanos() {
-    struct timespec ts;
-    if (clock_gettime(CLOCK_MONOTONIC, &ts) != 0) {
-        return 0;
-    }
-    return static_cast<std::int64_t>(ts.tv_sec) * 1'000'000'000LL + static_cast<std::int64_t>(ts.tv_nsec);
-}
-
-int report_ndk_duration(
-    APerformanceHintSession* session,
-    std::int64_t actual_nanos,
-    std::int64_t now_nanos,
-    ReportActualFn report_v1,
-    ReportActual2Fn report_v2,
-    AWorkDuration* wd,
-    WorkDurationSetNsFn set_start,
-    WorkDurationSetNsFn set_total,
-    WorkDurationSetNsFn set_cpu,
-    WorkDurationSetNsFn set_gpu) {
-    if (report_v2 != nullptr && wd != nullptr && set_start != nullptr &&
-        set_total != nullptr && set_cpu != nullptr && set_gpu != nullptr) {
-        const std::int64_t start_ns = (now_nanos > actual_nanos) ? (now_nanos - actual_nanos) : 1LL;
-        set_start(wd, start_ns);
-        set_total(wd, actual_nanos);
-        set_cpu(wd, actual_nanos);
-        set_gpu(wd, 0);
-        const int rc2 = report_v2(session, wd);
-        if (rc2 == 0) {
-            return 0;
-        }
-        // If HAL rejects v2 reporting, fall back cleanly to v1 for this and subsequent frames.
-        g_fast_report_actual2.store(nullptr, std::memory_order_release);
-    }
-    return report_v1 != nullptr ? report_v1(session, actual_nanos) : -1;
-}
 
 bool is_disabled_by_env() {
     const char* value = std::getenv("TML_PERF_ADPF");
@@ -198,15 +139,6 @@ void close_ndk_session_locked() {
 
 void publish_fast_ndk_state_locked() {
     g_fast_report_actual.store(g_state.report_actual, std::memory_order_relaxed);
-    g_fast_wd_set_start.store(g_state.wd_set_start, std::memory_order_relaxed);
-    g_fast_wd_set_total.store(g_state.wd_set_total, std::memory_order_relaxed);
-    g_fast_wd_set_cpu.store(g_state.wd_set_cpu, std::memory_order_relaxed);
-    g_fast_wd_set_gpu.store(g_state.wd_set_gpu, std::memory_order_relaxed);
-    g_fast_work_duration.store(g_state.work_duration, std::memory_order_relaxed);
-    g_fast_report_actual2.store(
-        g_state.work_duration != nullptr ? g_state.report_actual2 : nullptr,
-        std::memory_order_relaxed);
-    g_fast_preferred_rate_nanos.store(g_state.preferred_rate_nanos, std::memory_order_relaxed);
     g_fast_tid.store(g_state.session_tid, std::memory_order_relaxed);
     g_fast_target_nanos.store(g_state.target_nanos, std::memory_order_relaxed);
     g_fast_session.store(g_state.session, std::memory_order_release);
@@ -259,22 +191,6 @@ void ensure_initialized_locked() {
                 dlsym(g_state.android_lib, "APerformanceHint_setThreads"));
             g_state.get_preferred_rate = reinterpret_cast<GetPreferredRateFn>(
                 dlsym(g_state.android_lib, "APerformanceHint_getPreferredUpdateRateNanos"));
-            if (api_level >= 35) {
-                g_state.report_actual2 = reinterpret_cast<ReportActual2Fn>(
-                    dlsym(g_state.android_lib, "APerformanceHint_reportActualWorkDuration2"));
-                g_state.wd_create = reinterpret_cast<WorkDurationCreateFn>(
-                    dlsym(g_state.android_lib, "AWorkDuration_create"));
-                g_state.wd_release = reinterpret_cast<WorkDurationReleaseFn>(
-                    dlsym(g_state.android_lib, "AWorkDuration_release"));
-                g_state.wd_set_start = reinterpret_cast<WorkDurationSetNsFn>(
-                    dlsym(g_state.android_lib, "AWorkDuration_setWorkPeriodStartTimestampNanos"));
-                g_state.wd_set_total = reinterpret_cast<WorkDurationSetNsFn>(
-                    dlsym(g_state.android_lib, "AWorkDuration_setActualTotalDurationNanos"));
-                g_state.wd_set_cpu = reinterpret_cast<WorkDurationSetNsFn>(
-                    dlsym(g_state.android_lib, "AWorkDuration_setActualCpuDurationNanos"));
-                g_state.wd_set_gpu = reinterpret_cast<WorkDurationSetNsFn>(
-                    dlsym(g_state.android_lib, "AWorkDuration_setActualGpuDurationNanos"));
-            }
 
             if (g_state.get_manager != nullptr &&
                 g_state.create_session != nullptr &&
@@ -286,26 +202,13 @@ void ensure_initialized_locked() {
                     const std::int64_t preferred_rate = g_state.get_preferred_rate != nullptr
                         ? g_state.get_preferred_rate(g_state.manager)
                         : -1;
-                    g_state.preferred_rate_nanos = (preferred_rate > 0)
-                        ? (preferred_rate > kMaxPreferredRateNanos ? kMaxPreferredRateNanos : preferred_rate)
-                        : 0;
-                    if (g_state.report_actual2 != nullptr &&
-                        g_state.wd_create != nullptr &&
-                        g_state.wd_release != nullptr &&
-                        g_state.wd_set_start != nullptr &&
-                        g_state.wd_set_total != nullptr &&
-                        g_state.wd_set_cpu != nullptr &&
-                        g_state.wd_set_gpu != nullptr) {
-                        g_state.work_duration = g_state.wd_create();
-                    }
                     g_state.backend = AdpfBackend::Ndk;
                     g_fast_backend.store(static_cast<std::int32_t>(AdpfBackend::Ndk), std::memory_order_release);
                     log_info_fmt(
-                        "ADPF: NDK APerformanceHint initialized (api=%d, preferredUpdateRateNs=%lld, setThreads=%d, workDurationV2=%d)",
+                        "ADPF: NDK APerformanceHint initialized (api=%d, preferredUpdateRateNs=%lld, setThreads=%d)",
                         api_level,
                         static_cast<long long>(preferred_rate),
-                        g_state.set_threads != nullptr ? 1 : 0,
-                        g_state.work_duration != nullptr ? 1 : 0);
+                        g_state.set_threads != nullptr ? 1 : 0);
                     return;
                 }
             }
@@ -344,40 +247,11 @@ void adpf_report_frame_work(std::int64_t target_duration_nanos, std::int64_t act
             : clamped_target;
         if (g_fast_tid.load(std::memory_order_relaxed) == tid &&
             g_fast_target_nanos.load(std::memory_order_relaxed) == scaled_target) {
-            thread_local std::int64_t ndk_last_report_ns = 0;
-            thread_local std::int64_t ndk_peak_actual_ns = 0;
-            if (actual_duration_nanos > ndk_peak_actual_ns) {
-                ndk_peak_actual_ns = actual_duration_nanos;
-            }
-            const std::int64_t min_interval_ns = g_fast_preferred_rate_nanos.load(std::memory_order_relaxed);
-            const std::int64_t now_ns = monotonic_now_nanos();
-            if (min_interval_ns > 0 &&
-                ndk_last_report_ns > 0 &&
-                now_ns > ndk_last_report_ns &&
-                (now_ns - ndk_last_report_ns) < min_interval_ns &&
-                actual_duration_nanos < scaled_target) {
-                return;
-            }
-            const std::int64_t report_ns = ndk_peak_actual_ns;
-            ndk_peak_actual_ns = 0;
-            if (now_ns > 0) {
-                ndk_last_report_ns = now_ns;
-            }
             g_ndk_in_flight.fetch_add(1, std::memory_order_acq_rel);
             APerformanceHintSession* session = g_fast_session.load(std::memory_order_acquire);
             ReportActualFn report = g_fast_report_actual.load(std::memory_order_relaxed);
             if (session != nullptr && report != nullptr) {
-                (void)report_ndk_duration(
-                    session,
-                    report_ns,
-                    now_ns,
-                    report,
-                    g_fast_report_actual2.load(std::memory_order_acquire),
-                    g_fast_work_duration.load(std::memory_order_relaxed),
-                    g_fast_wd_set_start.load(std::memory_order_relaxed),
-                    g_fast_wd_set_total.load(std::memory_order_relaxed),
-                    g_fast_wd_set_cpu.load(std::memory_order_relaxed),
-                    g_fast_wd_set_gpu.load(std::memory_order_relaxed));
+                (void)report(session, actual_duration_nanos);
                 g_ndk_in_flight.fetch_sub(1, std::memory_order_release);
                 return;
             }
@@ -493,17 +367,7 @@ void adpf_report_frame_work(std::int64_t target_duration_nanos, std::int64_t act
                 }
             }
 
-            const int rc = report_ndk_duration(
-                g_state.session,
-                actual_duration_nanos,
-                monotonic_now_nanos(),
-                g_state.report_actual,
-                g_state.report_actual2,
-                g_state.work_duration,
-                g_state.wd_set_start,
-                g_state.wd_set_total,
-                g_state.wd_set_cpu,
-                g_state.wd_set_gpu);
+            const int rc = g_state.report_actual(g_state.session, actual_duration_nanos);
             if (rc != 0 && !g_state.logged_report_error) {
                 g_state.logged_report_error = true;
                 log_warn_fmt("ADPF: reportActualWorkDuration failed (rc=%d)", rc);
