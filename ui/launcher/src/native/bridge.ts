@@ -75,6 +75,7 @@ export function nativeRequest<T = unknown>(method: string, params: object = {}):
               'backups.restore',
               'backups.import',
               'backups.export',
+              'backups.exportCurrent',
               'controls.packs.export',
               'controls.packs.import',
               'versions.uninstall',

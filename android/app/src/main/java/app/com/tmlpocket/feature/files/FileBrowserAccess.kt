@@ -1,7 +1,12 @@
 package app.com.tmlpocket.feature.files
 
 import android.Manifest
+import android.app.Activity
+import android.content.ActivityNotFoundException
 import android.content.Context
+import android.content.Intent
+import android.net.Uri
+import android.provider.Settings
 import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
@@ -19,6 +24,21 @@ internal class FileBrowserAccess(private val context: Context) {
                 PackageManager.PERMISSION_GRANTED &&
                 context.checkSelfPermission(Manifest.permission.WRITE_EXTERNAL_STORAGE) ==
                     PackageManager.PERMISSION_GRANTED
+
+    fun requestPermission(activity: Activity, requestCode: Int) {
+        if (granted()) return
+        if (Build.VERSION.SDK_INT >= 30) {
+            try {
+                activity.startActivity(Intent(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION,
+                    Uri.parse("package:${activity.packageName}")))
+            } catch (_: ActivityNotFoundException) {
+                activity.startActivity(Intent(Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION))
+            }
+        } else {
+            activity.requestPermissions(arrayOf(Manifest.permission.READ_EXTERNAL_STORAGE,
+                Manifest.permission.WRITE_EXTERNAL_STORAGE), requestCode)
+        }
+    }
 
     private fun availableRoots(): List<BrowserRoot> = buildList {
         context.getExternalFilesDir(Environment.DIRECTORY_DOCUMENTS)?.let {

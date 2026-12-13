@@ -26,7 +26,7 @@ internal object SavePreviewReader {
         val image = try {
             when {
                 metadata.portrait != null -> portrait(textures, metadata.portrait)
-                metadata.worldIcon != null -> textures.load(metadata.worldIcon, 128, 128)
+                metadata.worldIcon != null -> textures.load(metadata.worldIcon, 128, 128, stripWorldFrame = true)
                 else -> null
             }
         } catch (_: Exception) { null }
@@ -79,8 +79,8 @@ internal object SavePreviewReader {
         return cropped
     }
 
-    private class Textures(val content: File?, val cache: File?) {
-        fun load(name: String, maxWidth: Int, maxHeight: Int): Bitmap? {
+    internal class Textures(val content: File?, val cache: File?) {
+        fun load(name: String, maxWidth: Int, maxHeight: Int, stripWorldFrame: Boolean = false): Bitmap? {
             val raw = safe { content?.let { boundedFile(File(it, "$name.rawimg"), MAX_RAW) } }
                 ?: safe { content?.let { ConvertedTexturePreview.rawImage(File(it, "$name.xnb")) } }
                 ?: safe { cache?.let { packed(it, name) } }
@@ -97,7 +97,9 @@ internal object SavePreviewReader {
                     val g = b.get().toInt() and 255
                     val blue = b.get().toInt() and 255
                     val a = b.get().toInt() and 255
-                    if (a == 0) 0 else (a shl 24) or ((r * 255 / a).coerceAtMost(255) shl 16) or
+                    // World icons bake the translucent grey panel and bevel into the sprite.
+                    if (a == 0 || (stripWorldFrame && a <= 102 && r == g && g == blue)) 0
+                    else (a shl 24) or ((r * 255 / a).coerceAtMost(255) shl 16) or
                         ((g * 255 / a).coerceAtMost(255) shl 8) or (blue * 255 / a).coerceAtMost(255)
                 }
                 Bitmap.createBitmap(pixels, width, rows, Bitmap.Config.ARGB_8888)
@@ -115,9 +117,9 @@ internal object SavePreviewReader {
         val bytes = boundedFile(File(directory, "textures.tsv"), 4 * 1024 * 1024)
         bytes.inputStream().bufferedReader().useLines { lines ->
             lines.forEach { line ->
-                if (line.startsWith("Images/Player_") || line.startsWith("Images/UI/Icon")) {
+                if (line.startsWith("Images/") && previewPrefixes.any { line.startsWith(it, 7) }) {
                     val parts = line.split('\t', limit = 4)
-                    require(parts.size == 4 && entries.size < 2048)
+                    require(parts.size == 4 && entries.size < 16000)
                     entries[parts[0]] = Entry(parts[1].toLong(), parts[2].toInt(), parts[3].toInt())
                 }
             }
@@ -156,5 +158,7 @@ internal object SavePreviewReader {
         }
     }
     private inline fun <T> safe(action: () -> T): T? = try { action() } catch (_: Exception) { null }
-    private const val MAX_RAW = 1_000_000
+    private val previewPrefixes = listOf("Player_", "UI/Icon", "Item_", "Wings_", "Armor_", "Armor/Armor_",
+        "Female_Body_", "Acc_", "Heart\t", "Mana\t")
+    private const val MAX_RAW = 4 * 1024 * 1024 + 12
 }

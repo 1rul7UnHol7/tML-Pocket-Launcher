@@ -23,6 +23,9 @@ internal fun JSONObject.index(key: String, names: List<String>, fallback: Int = 
     optString(key).let { it.toIntOrNull() ?: names.indexOf(it) }.takeIf { it in names.indices }
         ?: fallback
 
+internal val JSONObject.horizontalHotbar: Boolean
+    get() = index("HotbarOrientation", listOf("Vertical", "Horizontal")) == 1
+
 internal fun JSONObject.num(key: String, default: Float) =
     optDouble(key, default.toDouble()).toFloat().takeIf { it.isFinite() } ?: default
 
@@ -192,7 +195,7 @@ internal fun visibleControls(profile: JSONObject, aspect: Float = 16f / 9, uiSca
     near(8, true, -96, 80)
     near(11, false, -126, 7, 25)
     val hudScale = 1.8f * min(width / 1920f, 1f) * uiScale
-    val horizontal = profile.index("HotbarOrientation", listOf("Vertical", "Horizontal")) == 1
+    val horizontal = profile.horizontalHotbar
     val barUnit = min(hudScale, if (horizontal) min(width / 590f, height / 110f) else width / 166f)
     val top = max(4f, (6 * barUnit).toInt().toFloat())
     val slot = max(16f, (50 * barUnit).toInt().toFloat())

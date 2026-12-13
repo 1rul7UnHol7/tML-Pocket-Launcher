@@ -52,6 +52,10 @@ internal class FileBrowserRepository(private val roots: List<BrowserRoot>) {
         return target
     }
 
+    fun exportDirectory(root: String, path: String): File = resolve(root, path, true).also {
+        require(it.canWrite()) { "没有写入权限" }
+    }
+
     fun list(params: JSONObject): JSONObject {
         val root = params.getString("root")
         val path = params.optString("path")
@@ -106,6 +110,8 @@ internal class FileBrowserRepository(private val roots: List<BrowserRoot>) {
                                 listOf(path, it.name).filter(String::isNotEmpty).joinToString("/"),
                             )
                             .put("directory", it.isDirectory)
+                            .put("selectable", kind != "backup-import" || !it.isDirectory ||
+                                path.isNotEmpty() || !it.name.equals("Android", true) || roots.none { r -> r.id == root && r.shared })
                             .put("size", if (it.isFile) it.length() else 0)
                             .put("modified", it.lastModified())
                     }
@@ -115,12 +121,23 @@ internal class FileBrowserRepository(private val roots: List<BrowserRoot>) {
     }
 
     fun selection(kind: String, selected: JSONArray): List<File> {
-        require(selected.length() in 1..(if (kind == "mod") 100 else 1)) { "请选择文件；模组最多可选择 100 个" }
+        val saveImport = kind == "backup-import"
+        val limit = if (saveImport || kind == "mod") 100 else 1
+        require(selected.length() in 1..limit) { "请选择 1 至 $limit 项" }
         return (0 until selected.length())
             .map {
                 val value = selected.getJSONObject(it)
-                resolve(value.getString("root"), value.getString("path")).also { file ->
-                    require(accepts(kind, file)) { "文件格式不匹配：${file.name}" }
+                val root = value.getString("root")
+                val path = value.getString("path")
+                val directory = saveImport && value.optBoolean("directory", false)
+                if (directory) {
+                    require(path.isNotEmpty()) { "请选择存档文件夹" }
+                    require(!(roots.any { it.id == root && it.shared } && path.equals("Android", true))) {
+                        "Android 限制访问此目录，请将文件放到 Download 或 Documents"
+                    }
+                }
+                resolve(root, path, directory).also { file ->
+                    require(directory || accepts(kind, file)) { "文件格式不匹配：${file.name}" }
                 }
             }
             .also {
@@ -165,13 +182,13 @@ internal class FileBrowserRepository(private val roots: List<BrowserRoot>) {
                 "terraria",
                 "terraria-steam",
                 "texture",
-                "backup-import",
                 "vulkan-driver",
                 "backup-export",
                 "tml" -> setOf("zip")
                 "control-layout-folder" -> emptySet()
                 "control-layout" -> setOf("zip", "ralpack", "json")
                 "terraria-gog" -> setOf("sh")
+                "backup-import" -> emptySet() // Archive contents determine validity, including renamed ZIPs.
                 "mod" -> setOf("tmod")
                 "patch" -> setOf("json", "cs", "tmlpatch")
                 "pack",
@@ -181,7 +198,7 @@ internal class FileBrowserRepository(private val roots: List<BrowserRoot>) {
             }
 
         private fun accepts(kind: String, file: File) =
-            file.extension.lowercase(Locale.ROOT) in extensions(kind)
+            if (kind == "backup-import") file.isFile else file.extension.lowercase(Locale.ROOT) in extensions(kind)
     }
 }
 

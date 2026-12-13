@@ -40,8 +40,9 @@ internal val LocalLiquidTopInset = compositionLocalOf { 0.dp }
 
 internal val mainRail = listOf("home" to "首页", "games" to "游戏", "mods" to "模组", "manage" to "管理", "controls" to "控制", "settings" to "设置")
 private val downloadTabs = listOf("mods" to "模组", "workshop-resources" to "资源", "mod-projects" to "开发模组")
-private val managementTabs = listOf("manage" to "模组管理", "packs" to "模组包",
-    "players" to "角色存档", "worlds" to "世界存档")
+private val managementTabs = listOf(
+    "manage" to "模组管理", "players" to "角色管理", "worlds" to "地图管理", "packs" to "模组包",
+)
 internal fun routeIcon(route: String) = when (route) {
     "home" -> R.drawable.launcher_home
     "games","versions","instances" -> R.drawable.launcher_game
@@ -143,6 +144,15 @@ internal fun LauncherWindow(ui: LauncherUi) {
                 val browsing = section == "mods" || visiblePage == "versions"
                 val librarySection = section == "mods" || section == "manage"
                 val localMods = visiblePage == "manage" || visiblePage == "textures"
+                val showImportMenu = section == "manage"
+                val tabAlignment = when {
+                    section == "mods" -> Alignment.CenterStart
+                    portrait -> if (visiblePage == "home" && !liquid) Alignment.CenterStart else Alignment.Center
+                    liquid || visiblePage == "settings" || visiblePage == "textures" -> Alignment.Center
+                    else -> Alignment.CenterStart
+                }
+                // Keep the same leading controls when the download tabs share the title row.
+                val showBack = if (!portrait && section == "mods") ui.pages.size > 1 else mainRail.none { it.first == visiblePage }
                 val tml = LocalLauncherSkin.current == "tml"
                 val chromeColor = if (tml && colors.background.luminance() > .45f) Color(0xeeeff5fd) else colors.surface.copy(alpha = .93f)
                 val chrome = if (liquid) Modifier.padding(top = if (portrait) 10.dp else 8.dp)
@@ -154,7 +164,7 @@ internal fun LauncherWindow(ui: LauncherUi) {
                 Column(barModifier.fillMaxWidth().padding(horizontal = if (liquid) 12.dp else if (portrait) 14.dp else 20.dp).then(chrome)) {
                 Row(Modifier.fillMaxWidth().height(if (portrait && visiblePage !in setOf("settings", "controls")) 50.dp else 46.dp).padding(horizontal = if (liquid) 0.dp else 6.dp),verticalAlignment = Alignment.CenterVertically) {
                     ui.returnToGame?.let { back -> TextButton(onClick = back) { Text(ui.t("返回游戏")) } }
-                    if (visiblePage !in mainRail.map { it.first }) IconButton(onClick = ui::back, modifier = Modifier.size(36.dp)) {
+                    if (showBack) IconButton(onClick = ui::back, modifier = Modifier.size(36.dp)) {
                         Text("←",fontSize = 20.sp)
                     }
                     if (browsing) IconButton(onClick = { ui.navigate("home") }, modifier = Modifier.size(40.dp)) {
@@ -174,17 +184,17 @@ internal fun LauncherWindow(ui: LauncherUi) {
                             }
                         }
                     } else {
-                        Box((if (liquid && portrait) Modifier.width(10.dp) else Modifier.weight(1f)).padding(start = if (portrait) 0.dp else 20.dp),
-                            contentAlignment = if (liquid || visiblePage in setOf("settings","mods","textures")) Alignment.Center else Alignment.CenterStart) {
+                        Box((if (liquid && portrait && !showImportMenu) Modifier.width(10.dp) else Modifier.weight(1f)).padding(start = if (portrait) 0.dp else 20.dp),
+                            contentAlignment = tabAlignment) {
                             if (!portrait) LauncherTabs(labels,selected,select,librarySection)
                         }
                     }
-                    if (liquid && localMods) {
+                    if (liquid && showImportMenu) {
                         LibraryImportMenu(ui)
                         Spacer(Modifier.width(8.dp))
                     }
                     Row(capsule, verticalAlignment = Alignment.CenterVertically) {
-                    if (!liquid && localMods) LibraryImportMenu(ui)
+                    if (!liquid && showImportMenu) LibraryImportMenu(ui)
                     if (visiblePage == "settings" && ui.settingSection == "游戏补丁") LibraryImportButton(ui, "patch", "导入补丁")
                     if (replayTutorial != null || (visiblePage != "controls" && !browsing)) IconButton(onClick = { if (replayTutorial != null) replayTutorial() else help = true },modifier = Modifier.size(40.dp)) {
                         Icon(painterResource(R.drawable.launcher_info),ui.t("使用说明"),Modifier.size(19.dp))
@@ -210,7 +220,7 @@ internal fun LauncherWindow(ui: LauncherUi) {
                 }
                 if (portrait && labels.isNotEmpty() && visiblePage != "games") {
                     Box(Modifier.fillMaxWidth().padding(start = if (visiblePage in setOf("home","settings")) 20.dp else 0.dp),
-                        contentAlignment = if (visiblePage == "home" && !liquid) Alignment.CenterStart else Alignment.Center) {
+                        contentAlignment = tabAlignment) {
                         LauncherTabs(labels,selected,select,librarySection)
                     }
                 }

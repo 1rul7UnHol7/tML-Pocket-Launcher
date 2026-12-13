@@ -1,6 +1,6 @@
 package app.com.tmlpocket.feature.launcher.ui
 
-import android.Manifest
+import app.com.tmlpocket.feature.files.FileBrowserAccess
 import android.app.Activity
 import android.app.ActivityManager
 import android.app.ActivityOptions
@@ -76,6 +76,7 @@ internal fun applyLauncherImmersiveMode(window: android.view.Window) {
 private const val WORKSHOP_ACTION = "app.com.tmlpocket.WORKSHOP"
 
 class MainActivity : ComponentActivity() {
+    private lateinit var session: LauncherSession
     private lateinit var controller: LauncherController
     private lateinit var ui: LauncherUi
     private val requests = mutableMapOf<String, CancellableContinuation<Any>>()
@@ -115,13 +116,12 @@ class MainActivity : ComponentActivity() {
                 .setPositiveButton(android.R.string.ok, null).show()
         }
         Log.i("tMLPocketLauncher", "Launcher created; version=${BuildConfig.VERSION_NAME}; pid=${android.os.Process.myPid()}")
-        controller =
-            (lastCustomNonConfigurationInstance as? LauncherController)
-                ?: LauncherController(applicationContext)
+        session = LauncherSession.acquire(applicationContext)
+        controller = session.controller
         hadFileAccess = gameStorage.granted
         applyOrientation()
         noticeAccepted = controller.settings.hasAcceptedNotice()
-        ui = LauncherUi(this, controller.snapshot(), ::request)
+        ui = LauncherUi(this, session, ::request)
         savedInstanceState?.getStringArrayList("pages")?.filter { it in destinations }?.forEach(ui::navigate)
         if (intent.action == WORKSHOP_ACTION) enterWorkshop(intent, savedInstanceState == null)
         setContent { LauncherApp(ui, noticeAccepted, pendingCrash) }
@@ -166,8 +166,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onStart() {
         super.onStart()
-        controller.observer = ui::applySnapshot
-        ui.applySnapshot(controller.snapshot())
+        if (::ui.isInitialized) session.attach(ui)
     }
 
     override fun onResume() {
@@ -178,6 +177,9 @@ class MainActivity : ComponentActivity() {
 
     private fun resumeLauncher() {
         controller.launcherResumed()
+        if (!ui.state.optBoolean("gameRunning")) crashWorker.execute {
+            runCatching { app.com.tmlpocket.feature.installation.PlayerFiles.warm(gameStorage.userData()) }
+        }
         controller.resumeStores()
         controller.refreshRendererCatalog()
         checkGameCrash()
@@ -252,21 +254,13 @@ class MainActivity : ComponentActivity() {
 
     private fun enterImmersiveMode() = applyLauncherImmersiveMode(window)
 
-    override fun onStop() {
-        controller.observer = null
-        super.onStop()
-    }
-
-    @Deprecated("Retains workers independently of Activity")
-    override fun onRetainCustomNonConfigurationInstance(): Any = controller
-
     override fun onDestroy() {
         requests.values.toList().forEach { it.cancel() }
         requests.clear()
         wallpaperWorker.shutdown()
         crashWorker.shutdown()
         updateWorker.shutdownNow()
-        if (::controller.isInitialized && !isChangingConfigurations) controller.close()
+        if (::ui.isInitialized) session.detach(ui, isChangingConfigurations)
         super.onDestroy()
     }
 
@@ -631,21 +625,7 @@ class MainActivity : ComponentActivity() {
         if (requestCode == FILE_ACCESS) refreshFileAccess()
     }
 
-    private fun requestFileAccess() {
-        if (gameStorage.granted) return
-        if (Build.VERSION.SDK_INT >= 30) {
-            try {
-                startActivity(Intent(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION, Uri.parse("package:$packageName")))
-            } catch (_: ActivityNotFoundException) {
-                startActivity(Intent(Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION))
-            }
-        } else {
-            requestPermissions(
-                arrayOf(Manifest.permission.READ_EXTERNAL_STORAGE, Manifest.permission.WRITE_EXTERNAL_STORAGE),
-                FILE_ACCESS,
-            )
-        }
-    }
+    private fun requestFileAccess() = FileBrowserAccess(this).requestPermission(this, FILE_ACCESS)
 
     private fun refreshFileAccess() {
         val granted = gameStorage.granted

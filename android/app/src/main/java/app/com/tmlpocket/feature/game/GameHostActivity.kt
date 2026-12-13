@@ -9,7 +9,7 @@ import android.content.Intent
 import android.content.IntentFilter
 import android.content.pm.ActivityInfo
 import android.graphics.Rect
-import android.net.Uri
+import app.com.tmlpocket.feature.files.SaveFilePickerActivity
 import android.os.Build
 import android.os.Bundle
 import android.os.Handler
@@ -162,7 +162,7 @@ abstract class GameHostActivity : Activity(), InputManager.InputDeviceListener {
     @Volatile private var failed = false
     @Volatile private var userRequestedExit = false
     private var bridgeAttached = false
-    private var documentSelection: CompletableFuture<Uri?>? = null
+    private var documentSelection: CompletableFuture<Intent?>? = null
     private var activityResumed = false
     internal val gameToolsPreferences by lazy { getSharedPreferences("game-tools", Context.MODE_PRIVATE) }
 
@@ -870,35 +870,53 @@ abstract class GameHostActivity : Activity(), InputManager.InputDeviceListener {
         }
     }
 
-    internal fun selectBackupDocument(): Uri? = selectDocument("*/*", arrayOf(
-        "application/zip", "application/x-zip-compressed", "application/octet-stream"
-    ))
+    internal fun selectBackupLocation(kind: String): org.json.JSONObject? {
+        val data = selectDocument(SaveFilePickerActivity.intent(this, kind)) ?: return null
+        return SaveFilePickerActivity.result(data) ?: throw pickerError(R.string.game_backup_picker_no_uri)
+    }
+
+    private fun openDocument(mimeType: String) = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+        addCategory(Intent.CATEGORY_OPENABLE)
+        type = mimeType
+    }
+
+    private fun pickerError(message: Int, cause: Throwable? = null) =
+        IllegalStateException(LauncherSettings(this).localizedContext().getString(message), cause)
 
     // The worker owns the stream. The UI thread only opens and completes the chooser.
-    private fun selectDocument(mimeType: String, accepted: Array<String>? = null): Uri? {
+    private fun selectDocument(intent: Intent): Intent? {
         check(Looper.myLooper() != Looper.getMainLooper())
-        val selection = CompletableFuture<Uri?>()
+        val selection = CompletableFuture<Intent?>()
         runOnUiThread {
-            if (isFinishing || isDestroyed || documentSelection != null) selection.complete(null)
-            else {
-                documentSelection = selection
-                try {
-                    startActivityForResult(Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
-                        addCategory(Intent.CATEGORY_OPENABLE)
-                        type = mimeType
-                        if (accepted != null) putExtra(Intent.EXTRA_MIME_TYPES, accepted)
-                    }, SELECT_DOCUMENT)
-                } catch (e: RuntimeException) {
-                    documentSelection = null
-                    selection.completeExceptionally(e)
+            when {
+                isFinishing || isDestroyed -> selection.complete(null)
+                documentSelection != null -> selection.completeExceptionally(pickerError(R.string.game_backup_picker_busy))
+                else -> {
+                    documentSelection = selection
+                    try {
+                        startActivityForResult(intent, SELECT_DOCUMENT)
+                    } catch (error: RuntimeException) {
+                        documentSelection = null
+                        selection.completeExceptionally(pickerError(R.string.game_backup_picker_failed, error))
+                    }
                 }
             }
         }
-        return selection.get()
+        return try {
+            selection.get()
+        } catch (error: java.util.concurrent.ExecutionException) {
+            throw (error.cause ?: error)
+        }
     }
 
     internal fun pickInventoryPng(buffer: ByteArray): Int {
-        val uri = selectDocument("image/png") ?: return 0
+        val uri = try {
+            val data = selectDocument(openDocument("image/png")) ?: return 0
+            data.data ?: throw pickerError(R.string.game_backup_picker_no_uri)
+        } catch (error: IllegalStateException) {
+            Log.w(TAG, "Could not select inventory image", error)
+            return -1
+        }
         return contentResolver.openInputStream(uri)?.use { stream ->
             var size = 0
             while (size < buffer.size) {
@@ -913,8 +931,13 @@ abstract class GameHostActivity : Activity(), InputManager.InputDeviceListener {
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
         if (requestCode == SELECT_DOCUMENT) {
-            documentSelection?.complete(if (resultCode == RESULT_OK) data?.data else null)
+            val selection = documentSelection ?: return
             documentSelection = null
+            when {
+                resultCode == RESULT_CANCELED -> selection.complete(null)
+                resultCode == RESULT_OK && data != null -> selection.complete(data)
+                else -> selection.completeExceptionally(pickerError(R.string.game_backup_picker_no_uri))
+            }
             return
         }
         if (requestCode != CONTROL_PROPERTIES) return
@@ -928,6 +951,61 @@ abstract class GameHostActivity : Activity(), InputManager.InputDeviceListener {
 
     fun showTextPrompt(title: String, password: Boolean, result: (String?) -> Unit) {
         if (!isFinishing && !isDestroyed) ensureOverlay().askForText(title, password, result) else result(null)
+    }
+
+    private var saveProgress: LinearLayout? = null
+
+    internal fun showSaveProgress(updating: Boolean, backingUp: Boolean) {
+        if (isFinishing || isDestroyed) return
+        if (!updating && !backingUp) { saveProgress?.visibility = View.GONE; return }
+        val strings = LauncherSettings(this).localizedContext()
+        fun dp(n: Int) = (resources.displayMetrics.density * n).roundToInt()
+        fun indicator() = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(12), dp(8), dp(14), dp(8))
+            background = android.graphics.drawable.GradientDrawable().apply {
+                setColor(0xE61A2941.toInt()); cornerRadius = dp(12).toFloat()
+                setStroke(dp(1), 0x556ABEFF)
+            }
+            addView(ProgressBar(context, null, android.R.attr.progressBarStyleSmall).apply {
+                isIndeterminate = true
+                indeterminateTintList = android.content.res.ColorStateList.valueOf(0xFF82D3FF.toInt())
+            }, LinearLayout.LayoutParams(dp(18), dp(18)))
+            addView(TextView(context).apply {
+                textSize = 14f; setTextColor(android.graphics.Color.WHITE)
+                setPadding(dp(9), 0, 0, 0)
+                accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
+            })
+        }
+        val panel = saveProgress ?: LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER_HORIZONTAL
+            addView(indicator(), LinearLayout.LayoutParams(-2, -2))
+            addView(indicator(), LinearLayout.LayoutParams(-2, -2).apply { topMargin = dp(8) })
+            addContentView(this, FrameLayout.LayoutParams(-2, -2, Gravity.TOP or Gravity.CENTER_HORIZONTAL).apply {
+                topMargin = dp(20)
+            })
+            setOnApplyWindowInsetsListener { view, insets ->
+                val safeTop = if (Build.VERSION.SDK_INT >= 30)
+                    insets.getInsets(WindowInsets.Type.displayCutout() or WindowInsets.Type.statusBars()).top
+                else @Suppress("DEPRECATION") insets.systemWindowInsetTop
+                view.setPadding(0, safeTop, 0, 0)
+                insets
+            }
+            requestApplyInsets()
+            saveProgress = this
+        }
+        // Keep each indicator in its own slot when the other task finishes.
+        fun updateRow(index: Int, active: Boolean, label: Int) {
+            val row = panel.getChildAt(index) as LinearLayout
+            (row.getChildAt(1) as TextView).text = strings.getString(label)
+            row.visibility = if (active) View.VISIBLE else View.INVISIBLE
+        }
+        updateRow(0, updating, R.string.game_preview_updating)
+        updateRow(1, backingUp, R.string.game_backup_running)
+        panel.bringToFront()
+        panel.visibility = View.VISIBLE
     }
 
     fun showNotice(message: String, long: Boolean) = showGameNotice(message, if (long) 1 else 0, -1, 0, 0)

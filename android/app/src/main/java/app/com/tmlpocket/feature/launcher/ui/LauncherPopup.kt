@@ -173,12 +173,16 @@ internal fun LauncherPopup(onDismissRequest: () -> Unit, kind: LauncherPopupKind
     }
 }
 
-// Render imports in the immersive Activity window, not in a separate dialog window.
 @Composable
 internal fun LauncherImportScreen(onDismissRequest: () -> Unit, content: @Composable () -> Unit) {
-    LauncherPopup(onDismissRequest, LauncherPopupKind.FullScreen) {
+    // A picker opened from a sheet must share its dialog window to appear above it.
+    val inDialog = ParentPopup.current != null
+    val kind = if (inDialog) LauncherPopupKind.Files else LauncherPopupKind.FullScreen
+    LauncherPopup(onDismissRequest, kind) {
         Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.surface) {
-            Box(Modifier.fillMaxSize().displayCutoutPadding().imePadding()) { content() }
+            // The dialog host already applies the cutout and keyboard insets.
+            val insets = if (inDialog) Modifier else Modifier.displayCutoutPadding().imePadding()
+            Box(Modifier.fillMaxSize().then(insets)) { content() }
         }
     }
 }

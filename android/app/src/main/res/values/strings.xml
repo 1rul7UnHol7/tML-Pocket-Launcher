@@ -1,5 +1,6 @@
 <resources>
     <string name="background_mod_loading">Loading game mods in the background</string>
+    <string name="background_download">Downloading and installing content</string>
     <string name="app_name_antutu">tML Pocket Launcher (AnTuTu)</string>
     <string name="xiaomi_compat_download">Download and install the AnTuTu edition of tML Pocket Launcher from the GitHub release page.</string>
     <string name="runtime_coreclr_failure">CoreCLR failed to start (exit code %1$d): %2$s%3$s</string>

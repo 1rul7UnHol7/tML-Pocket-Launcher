@@ -22,6 +22,8 @@ import app.com.tmlpocket.feature.installation.GamePackageInstaller
 import app.com.tmlpocket.feature.installation.GameInstances
 import app.com.tmlpocket.feature.installation.GameStorage
 import app.com.tmlpocket.feature.installation.SaveBackupRepository
+import app.com.tmlpocket.feature.installation.SaveRepository
+import app.com.tmlpocket.feature.installation.SaveKind
 import app.com.tmlpocket.feature.installation.MobileTerrariaPackage
 import app.com.tmlpocket.feature.installation.MobileTerrariaConverter
 import app.com.tmlpocket.feature.installation.MobileControlArtPreview
@@ -806,7 +808,9 @@ internal class LauncherController(private val context: Context) {
                     "backups.list",
                     "backups.restore",
                     "backups.import",
+                    "saves.import",
                     "backups.export",
+                    "backups.exportCurrent",
                     "backups.delete",
                     "mods.delete",
                     "textures.manage",
@@ -870,9 +874,18 @@ internal class LauncherController(private val context: Context) {
                 "backups.create" -> backups.create(cancelled)
                 "backups.delete" -> { backups.delete(params.getString("id")); true }
                 "backups.restore" -> backups.restore(params.getString("id"), cancelled)
-                "backups.import" -> {
-                    val file = fileBrowser.repository().resolve(params.getString("root"), params.getString("path"))
-                    backups.importArchive(file, cancelled)
+                "saves.import", "backups.import" -> {
+                    val selected = fileBrowser.repository().selection("backup-import", params.getJSONArray("files"))
+                    val count = if (name == "saves.import") {
+                        check(instances.activeId() == params.getString("instance")) { "当前实例已更改，请重新选择存档。" }
+                        SaveRepository(context, gameStorage).importSelection(selected, cancelled)
+                    } else backups.importSelection(selected, cancelled)
+                    JSONObject().put("files", count)
+                }
+                "backups.exportCurrent" -> {
+                    val directory = fileBrowser.repository().exportDirectory(params.getString("root"), params.getString("path"))
+                    val saved = backups.exportToDirectory(directory, cancelled)
+                    JSONObject().put("name", saved.name).put("path", saved.absolutePath)
                 }
                 "backups.export" -> {
                     val destination = fileBrowser.repository().resolve(params.getString("root"), params.getString("path"), true)
@@ -1234,6 +1247,11 @@ internal class LauncherController(private val context: Context) {
         launchProgress("resources", "正在检查游戏资源…")
         AssetBootstrap.requireInstalledRuntime(context, settings.read().optString("dotnetRuntime"))
         backups.recover()
+        val saves = SaveRepository(context, gameStorage)
+        for (kind in SaveKind.values()) {
+            try { saves.migrateFavorites(gameStorage.userData(), kind) }
+            catch (e: Exception) { Log.w("tMLPocketLauncher", "Deferred favorite migration for $kind", e) }
+        }
         val available = packageStatus()
         if (available.isNull("terraria")) {
             if (installer.terrariaSource() == TerrariaSource.ANDROID) return JSONObject().put("missingTerrariaPe", true)
