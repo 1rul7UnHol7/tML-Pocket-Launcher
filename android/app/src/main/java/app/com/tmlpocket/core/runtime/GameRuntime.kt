@@ -432,6 +432,7 @@ object GameRuntime {
             "DXVK_LOG_PATH",
             "TML_VULKAN_GLES_FALLBACK",
             "TML_VULKAN_DRIVER_ID",
+            "FNA3D_VULKAN_FORCE_MAILBOX_VSYNC",
             "TML_EGL_BLOB_CACHE_DIR",
             "SDL_GPU_DRIVER",
             "SDL_VIDEO_GL_DRIVER",
@@ -564,8 +565,11 @@ object GameRuntime {
                 if (enableTurnip(context, preferences, selectedDriver, dxvk = false)) {
                     setEnvironment("TML_VULKAN_DRIVER_ID", safeDriverId)
                     // SwappyVk resolves device functions from Android's system Vulkan loader.
-                    // Disable SwappyVk only so a runtime fallback to GLES3 still preserves SwappyGL.
+                    // Disable SwappyVk only so a runtime fallback to GLES3 still preserves SwappyGL,
+                    // and prefer triple-buffered MAILBOX presentation to avoid hard-FIFO 16.8ms->33.3ms drop cliffs.
                     setEnvironment("TML_PERF_SWAPPY_VK", "0")
+                    setEnvironment("TML_VULKAN_MAILBOX", "1")
+                    setEnvironment("FNA3D_VULKAN_FORCE_MAILBOX_VSYNC", "1")
                     if (wantTurbo) TurnipDriver.setGpuTurbo(true)
                     Log.i(TAG, "Vulkan driver: $selectedDriver (shaderCache=foz, gpuTurbo=$wantTurbo, SDL presentation)")
                 } else Log.w(TAG, "Vulkan driver '$selectedDriver' unavailable; requesting system Vulkan")
