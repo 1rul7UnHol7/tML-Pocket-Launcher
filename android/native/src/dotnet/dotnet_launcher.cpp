@@ -45,8 +45,8 @@ std::string append_hostfxr_error(std::string message) {
     return message;
 }
 
-// Microsoft's Android .NET 11 runtime packs export the CoreCLR hosting API directly.
-int launch_coreclr11(const std::string& assembly, const std::vector<std::string>& args,
+// Microsoft Android runtime packs expose CoreCLR directly and omit hostfxr.
+int launch_coreclr(const std::string& assembly, const std::vector<std::string>& args,
                  const std::filesystem::path& framework) {
     namespace fs = std::filesystem;
     const auto app = fs::path(assembly).parent_path();
@@ -112,9 +112,13 @@ int launch(const std::string& assembly_path,
     }
 
     try {
-        const auto framework = std::filesystem::path(dotnet_root) / "shared/Microsoft.NETCore.App/11.0.0";
-        if (std::filesystem::is_directory(framework))
-            return launch_coreclr11(assembly_path, args, framework);
+        const auto shared = std::filesystem::path(dotnet_root) / "shared/Microsoft.NETCore.App";
+        if (std::filesystem::is_directory(shared / "11.0.0"))
+            return launch_coreclr(assembly_path, args, shared / "11.0.0");
+#ifdef TML_NET10_VERSION
+        if (std::filesystem::is_directory(shared / TML_NET10_VERSION))
+            return launch_coreclr(assembly_path, args, shared / TML_NET10_VERSION);
+#endif
 #if defined(__arm__)
         throw std::runtime_error("Android ARM requires the .NET 11 runtime pack");
 #else

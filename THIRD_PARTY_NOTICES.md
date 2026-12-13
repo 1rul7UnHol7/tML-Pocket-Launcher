@@ -12,7 +12,7 @@ Preserve upstream copyright, license and notice files when distributing this pro
 | Mesa Turnip | Mesa 26.3.1, [ARM64 KGSL build](https://github.com/nihui/mesa-turnip-android-driver/releases/tag/26.3.1), SHA-256 `51359de97f41ef18d6c137a99e26b059cd115e45ee35f09030fa9c20af3bef8f` | Experimental Adreno Vulkan driver, MIT license in assets/turnip/mesa-license.txt |
 | Adreno Tools and liblinkernsbypass | bylaws/libadrenotools 8fae8ce and its pinned dependency | Android GPU driver selection, BSD-2-Clause in assets/turnip/adrenotools-license.txt |
 | dotnethost | `android/native/dotnethost` | hostfxr adapter |
-| .NET runtime | `android/app/src/main/assets/runtime/dotnet.tar.xz`, version 10.0.4 | Android arm64 CoreCLR |
+| .NET 10 runtime | Microsoft.NETCore.App.Runtime.android-arm64 10.0.16 (NuGet) | Android CoreCLR with package license and notices, patched Android crypto library rebuilt from dotnet/runtime v10.0.16 |
 | .NET 11 runtime | Microsoft.NETCore.App.Runtime.android-arm64 and android-arm 11.0.0 (NuGet) | Android CoreCLR, includes package license and notices |
 | MonoMod and Mono.Cecil | `external/monomod` | Prebuilt Android runtime patch dependencies |
 | Apache Commons Compress | Gradle version catalog | Archive reading and validation; Apache-2.0 |

@@ -61,7 +61,7 @@ class AssetArchiveTest {
         assertEquals('L'.code.toByte(), bytes[2])
         assertEquals('F'.code.toByte(), bytes[3])
         val digest = MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") { "%02x".format(it.toInt() and 0xff) }
-        assertEquals("fb79880351b7d748f654cd5954f3cebbe7b388cba23617fe15950574917f2afa", digest)
+        assertEquals("45b960f5d77a30837960afca3151f57a71eb2462d01910c1a600cbc7c09c861a", digest)
     }
 
     @Test

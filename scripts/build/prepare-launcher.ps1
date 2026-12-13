@@ -19,7 +19,7 @@ foreach ($generatedPath in @($publishRoot, $assetRoot, (Join-Path $assetParent '
     }
 }
 
-# Android starts both assemblies through hostfxr in the current process.
+# Android starts both assemblies through CoreCLR in the current process.
 dotnet publish $hostProject -c Release -p:UseAppHost=false --self-contained false -o $publishRoot
 if ($LASTEXITCODE -ne 0) { throw "Launcher publish failed with exit code $LASTEXITCODE" }
 
@@ -79,7 +79,7 @@ foreach ($required in @('MobileLauncher.Host.dll', 'MobileLauncher.Host.deps.jso
 python -c "import io, lzma, pathlib, tarfile; root = pathlib.Path(r'$assetRoot'); files = sorted([(p.relative_to(root).as_posix(), p) for p in root.rglob('*') if p.is_file() and p.name != 'touch-drawings.json'], key=lambda x: (pathlib.Path(x[0]).suffix.lower(), pathlib.Path(x[0]).name.lower(), x[0])); buf = io.BytesIO(); tf = tarfile.open(fileobj=buf, mode='w', format=tarfile.USTAR_FORMAT); [tf.addfile(type('T', (), {})() if False else (lambda ti: (setattr(ti, 'size', len(d)), setattr(ti, 'mtime', 0), setattr(ti, 'mode', 0o644), ti)[-1])(tarfile.TarInfo(r)), io.BytesIO(d)) for r, p in files for d in [p.read_bytes()]]; tf.close(); (root / 'payload.tar.xz').write_bytes(lzma.compress(buf.getvalue(), format=lzma.FORMAT_XZ, check=lzma.CHECK_CRC64, filters=[{'id': lzma.FILTER_LZMA2, 'preset': 9 | lzma.PRESET_EXTREME, 'dict_size': 8*1024*1024}])); [p.unlink() for _, p in files]"
 if ($LASTEXITCODE -ne 0) { throw 'Launcher payload archiving failed' }
 Get-ChildItem -LiteralPath $assetRoot -Recurse -Directory | Sort-Object { $_.FullName.Length } -Descending | Where-Object { -not (Get-ChildItem -LiteralPath $_.FullName -Force) } | Remove-Item -Force
-$runtimeVersion = if ($Arm32) { '11.0.0' } else { '10.0.4' }
+$runtimeVersion = if ($Arm32) { '11.0.0' } else { [IO.File]::ReadAllText((Join-Path $repoRoot 'android/runtime/runtime-version.txt')).Trim() }
 @{ formatVersion = 3; assembly = 'MobileLauncher.Host.dll'; runtime = $runtimeVersion; supportedRuntimes = @($runtimeVersion, '11.0.0' | Select-Object -Unique); payload = 'payload.tar.xz'; files = $hashes } |
     ConvertTo-Json -Depth 4 -Compress | Set-Content -LiteralPath (Join-Path $assetRoot 'manifest.json') -Encoding utf8
 Write-Output 'Prepared launcher-only assets. tML, FNA.dll and Terraria Content are supplied by imported packages.'

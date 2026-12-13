@@ -401,8 +401,8 @@ def prepare_launcher_assets(arm32: bool = False) -> None:
         if not any(directory.iterdir()):
             directory.rmdir()
 
-    runtime_version = "11.0.0" if arm32 else "10.0.4"
-    supported_runtimes = ["11.0.0"] if arm32 else ["10.0.4", "11.0.0"]
+    runtime_version = "11.0.0" if arm32 else (REPO_ROOT / "android/runtime/runtime-version.txt").read_text().strip()
+    supported_runtimes = ["11.0.0"] if arm32 else [runtime_version, "11.0.0"]
     manifest = {
         "formatVersion": 3,
         "assembly": "MobileLauncher.Host.dll",

@@ -252,6 +252,10 @@ add_library(main SHARED
 )
 
 if(ANDROID_ABI STREQUAL "arm64-v8a")
+    set(NET10_VERSION_FILE "${CMAKE_CURRENT_SOURCE_DIR}/../runtime/runtime-version.txt")
+    set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${NET10_VERSION_FILE}")
+    file(STRINGS "${NET10_VERSION_FILE}" NET10_VERSION LIMIT_COUNT 1)
+    target_compile_definitions(main PRIVATE TML_NET10_VERSION="${NET10_VERSION}")
     FetchContent_GetProperties(adrenotools)
     target_sources(main PRIVATE src/gpu_clock_pin.c)
     target_include_directories(main PRIVATE "${adrenotools_SOURCE_DIR}/src/hook")

@@ -32,13 +32,6 @@ object AssetBootstrap {
     private const val DOWNLOAD_REQUIRED_ANY = "请先下载 .NET 10 或 .NET 11 运行时"
     private const val DOWNLOAD_REQUIRED_NET10 = "请在设置 → 游戏与运行中下载 .NET 10 运行时"
     private const val DOWNLOAD_REQUIRED_NET11 = "请在设置 → 游戏与运行中下载 .NET 11 运行时"
-    private const val NET10_ARCHIVE_SHA256 = "f55c646082af87bb5d84b1f8c984b48225ec690dd307405c51813f062a7e715c"
-    private const val NET10_ARCHIVE_SIZE = 21_752_248L
-    private const val NET10_ARCHIVE_COMMIT = "c9c26b8f7dee3f84995b8892f4a096cd325ff934"
-    private val NET10_ARCHIVE_URLS = listOf(
-        "https://raw.githubusercontent.com/FireworkSky/tML-Pocket-Launcher/$NET10_ARCHIVE_COMMIT/android/app/src/main/assets/runtime/dotnet.tar.xz",
-        "https://raw.githubusercontent.com/Infer2/tML-Pocket-Launcher/$NET10_ARCHIVE_COMMIT/android/app/src/main/assets/runtime/dotnet.tar.xz",
-    )
 
     private fun hasBundledArchive(context: Context, runtime: DotnetRuntime): Boolean =
         runCatching { context.assets.open(runtime.archive).close() }.isSuccess
@@ -78,95 +71,38 @@ object AssetBootstrap {
         resolveInstalledRuntime(context, preferredMajor) ?: error(DOWNLOAD_REQUIRED_ANY)
 
     fun downloadNet10(context: Context, cancelled: () -> Boolean, progress: (String, Int) -> Unit) {
-        val runtime = DotnetRuntime.NET10
-        require(runtime in DotnetRuntime.supported)
-        val archive = downloadNet10Archive(context, runtime, cancelled, progress)
-        try {
-            progress("正在安装 .NET 10 运行时", 100)
-            withLauncherLock(context) {
-                val text = context.assets.open("${runtime.assets}/file-sha256.json").bufferedReader().use { it.readText() }
-                val manifest = JSONObject(text)
-                val requiredFiles = manifest.keys().asSequence().toHashSet()
-                val staging = createStagingDirectory(context.filesDir, "net10.staging", "无法创建运行时暂存目录")
-                try {
-                    val extractedDigests = extractTarXz(
-                        input = archive.inputStream(),
-                        targetRoot = staging,
-                        stripPrefix = "dotnet/",
-                        cryptoLibrary = runtime.cryptoLibrary,
-                        markExecutables = true,
-                        cancelled = cancelled,
-                        includeOnly = requiredFiles,
-                    )
-                    check(runtimeManifestMatchesDigests(manifest, extractedDigests)) { "解压后的 .NET 运行时校验失败" }
-                    val stagingCrypto = File(staging, runtime.cryptoLibrary)
-                    installAndroidCrypto(context, stagingCrypto)
-                    writeVerifiedStamp(staging, manifest, currentApkStamp(context), sha256(text.toByteArray(Charsets.UTF_8)), stagingCrypto)
-                    check(File(staging, VERIFIED_STAMP_FILE).isFile)
-                    if (cancelled()) throw InterruptedIOException("已取消")
-                    replaceDirectory(staging, File(context.filesDir, runtime.assets))
-                } finally {
-                    deleteTreeBestEffort(staging)
-                }
-            }
-        } finally {
-            archive.delete()
-        }
+        downloadRuntime(context, DotnetRuntime.NET10, cancelled, progress)
     }
 
-    private fun downloadNet10Archive(
+    fun downloadNet11(context: Context, cancelled: () -> Boolean, progress: (String, Int) -> Unit) {
+        downloadRuntime(context, DotnetRuntime.NET11_ARM64, cancelled, progress)
+    }
+
+    private fun downloadRuntime(
         context: Context,
         runtime: DotnetRuntime,
         cancelled: () -> Boolean,
         progress: (String, Int) -> Unit,
-    ): File {
-        val cacheDir = File(context.cacheDir, "dotnet-runtime-10-arm64")
-        var lastError: Throwable? = null
-        for ((index, url) in NET10_ARCHIVE_URLS.withIndex()) {
-            val release = TmlRelease(
-                id = 10L + index,
-                tag = runtime.version,
-                name = "dotnet-runtime-android-arm64",
-                preview = false,
-                downloadUrl = url,
-                size = NET10_ARCHIVE_SIZE,
-                digest = "sha256:$NET10_ARCHIVE_SHA256",
-            )
-            try {
-                return TmlReleaseClient().download(release, cacheDir, cancelled) { done, total ->
-                    progress("正在下载 .NET 10 运行时", if (total > 0) (100 * done / total).toInt() else -1)
-                }
-            } catch (error: TmlReleaseClient.DownloadException) {
-                lastError = error
-                if (error.reason == TmlReleaseClient.DownloadError.HTTP &&
-                    error.httpStatus in setOf(404, 410) &&
-                    index < NET10_ARCHIVE_URLS.lastIndex
-                ) {
-                    continue
-                }
-                throw error
-            }
-        }
-        throw lastError ?: IllegalStateException("下载 .NET 10 运行时失败")
-    }
-
-    fun downloadNet11(context: Context, cancelled: () -> Boolean, progress: (String, Int) -> Unit) {
-        val runtime = DotnetRuntime.NET11_ARM64
-        require(runtime in DotnetRuntime.supported)
+    ) {
+        require(runtime in DotnetRuntime.supported && runtime.downloadable)
         val rid = "android-arm64"
-        val digest = "9fc85212e1f348bb73dd05986be09436dcf8e610db37648e25cc6e96aae69683"
+        val digest = when (runtime) {
+            DotnetRuntime.NET10 -> "fe9995d0f9ee2a3b8a82d92154bca63099955edd710110a30595daa774fb297a"
+            DotnetRuntime.NET11_ARM64 -> "9fc85212e1f348bb73dd05986be09436dcf8e610db37648e25cc6e96aae69683"
+            DotnetRuntime.NET11_ARM32 -> error("ARM32 uses the bundled runtime")
+        }
         val id = "microsoft.netcore.app.runtime.$rid"
         val url = "https://api.nuget.org/v3-flatcontainer/$id/${runtime.version}/$id.${runtime.version}.nupkg"
-        val release = TmlRelease(11, runtime.version, id, false, url, -1, "sha256:$digest")
+        val release = TmlRelease(runtime.major.toLong(), runtime.version, id, false, url, -1, "sha256:$digest")
         val archive = TmlReleaseClient().download(release, File(context.cacheDir, id), cancelled) { done, total ->
-            progress("正在下载 .NET 11 运行时", if (total > 0) (100 * done / total).toInt() else -1)
+            progress("正在下载 .NET ${runtime.major} 运行时", if (total > 0) (100 * done / total).toInt() else -1)
         }
         try {
-            progress("正在安装 .NET 11 运行时", 100)
+            progress("正在安装 .NET ${runtime.major} 运行时", 100)
             withLauncherLock(context) {
                 val text = context.assets.open("${runtime.assets}/file-sha256.json").bufferedReader().use { it.readText() }
                 val manifest = JSONObject(text)
-                val staging = createStagingDirectory(context.filesDir, "net11.staging", "无法创建运行时暂存目录")
+                val staging = createStagingDirectory(context.filesDir, "net${runtime.major}.staging", "无法创建运行时暂存目录")
                 try {
                     ZipFile(archive).use { zip ->
                         for (relative in manifest.keys()) {
@@ -174,8 +110,8 @@ object AssetBootstrap {
                             val file = File(staging, relative)
                             val entry = when {
                                 '/' !in relative -> relative // Package license and notices.
-                                relative.endsWith(".so") -> "runtimes/$rid/native/${file.name}"
-                                else -> "runtimes/$rid/lib/net11.0/${file.name}"
+                                file.extension in setOf("dll", "json") -> "runtimes/$rid/lib/net${runtime.major}.0/${file.name}"
+                                else -> "runtimes/$rid/native/${file.name}"
                             }
                             file.parentFile?.mkdirs()
                             zip.getInputStream(requireNotNull(zip.getEntry(entry)) { "Missing $entry" }).use { input ->
@@ -190,7 +126,9 @@ object AssetBootstrap {
                         }
                     }
                     check(runtimeIsReady(staging, manifest)) { "解压后的 .NET 运行时校验失败" }
-                    writeVerifiedStamp(staging, manifest, currentApkStamp(context), sha256(text.toByteArray()), File(staging, runtime.cryptoLibrary))
+                    val stagingCrypto = File(staging, runtime.cryptoLibrary)
+                    if (runtime == DotnetRuntime.NET10) installAndroidCrypto(context, stagingCrypto)
+                    writeVerifiedStamp(staging, manifest, currentApkStamp(context), sha256(text.toByteArray()), stagingCrypto)
                     check(File(staging, VERIFIED_STAMP_FILE).isFile)
                     if (cancelled()) throw InterruptedIOException("已取消")
                     replaceDirectory(staging, File(context.filesDir, runtime.assets))
@@ -516,7 +454,6 @@ object AssetBootstrap {
         cryptoLibrary: String?,
         markExecutables: Boolean,
         cancelled: () -> Boolean = { false },
-        includeOnly: Set<String>? = null,
     ): Map<String, String> {
         val rootCanonical = targetRoot.canonicalFile
         val rootPrefix = rootCanonical.path + File.separator
@@ -534,9 +471,8 @@ object AssetBootstrap {
                     "archive contains an unsafe path: ${entry.name}"
                 }
                 if (entry.isDirectory) {
-                    if (includeOnly == null) output.mkdirs()
+                    output.mkdirs()
                 } else if (!entry.isSymbolicLink && !entry.isLink) {
-                    if (includeOnly != null && name !in includeOnly) continue
                     output.parentFile?.mkdirs()
                     digest.reset()
                     FileOutputStream(output).use { stream ->

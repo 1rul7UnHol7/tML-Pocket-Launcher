@@ -24,6 +24,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import app.com.tmlpocket.core.runtime.DotnetRuntime
 import app.com.tmlpocket.feature.launcher.launcherThemeStyle
 import kotlin.math.roundToInt
 
@@ -38,15 +39,15 @@ private data class RuntimeChoice(
 private val arm64RuntimeChoices = listOf(
     RuntimeChoice(
         major = "10",
-        version = "10.0.4",
-        sizeLabel = "~21 MB",
+        version = DotnetRuntime.NET10.version,
+        sizeLabel = "~181 MiB",
         recommended = true,
-        description = "体积更小、模组兼容性更稳妥，推荐大多数设备优先选择。",
+        description = "长期支持版本，推荐大多数设备优先选择。",
     ),
     RuntimeChoice(
         major = "11",
-        version = "11.0.0",
-        sizeLabel = "~38 MB",
+        version = DotnetRuntime.NET11_ARM64.version,
+        sizeLabel = "~38 MiB",
         recommended = false,
         description = "官方 Android ARM64 新一代 CoreCLR 运行时，适合尝鲜体验。",
     ),

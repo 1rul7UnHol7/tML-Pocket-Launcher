@@ -1,4 +1,4 @@
-"""Rebuild the API 28+ crypto shim from dotnet/runtime v10.0.4 and the Android NDK."""
+"""Rebuild the API 28+ crypto shim from dotnet/runtime v10.0.16 and the Android NDK."""
 import argparse
 import hashlib
 import os
@@ -25,7 +25,7 @@ host = {"Windows": "windows", "Linux": "linux", "Darwin": "darwin"}[platform.sys
 clang = args.ndk.resolve() / f"toolchains/llvm/prebuilt/{host}-x86_64/bin" / ("clang.exe" if os.name == "nt" else "clang")
 jni = (sources / "pal_jni.c").read_text(encoding="utf-8")
 if hashlib.sha256(jni.encode()).hexdigest() != "318d0b1ae821dd4807e9b776806d6dbe8a8c004cc145a3622d2684600a083248":
-    raise ValueError("Expected pal_jni.c from dotnet/runtime v10.0.4")
+    raise ValueError("Expected pal_jni.c from dotnet/runtime v10.0.16")
 # Public SNI and handshake-session APIs exist throughout the app's supported API range.
 start = jni.index("    g_ConscryptOpenSSLEngineImplClass = GetOptionalClassGRef")
 end = jni.index("\n    }", start) + len("\n    }")
