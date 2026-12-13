@@ -296,8 +296,9 @@ abstract class GameHostActivity : Activity(), InputManager.InputDeviceListener {
                     android.content.res.Configuration.UI_MODE_NIGHT_YES
             }
             val colors = if (skin == "liquid") null else launcherColors(skin, dark)
-            val artwork = LoadingArtwork.view(this, skin,
-                preferences.optBoolean("motion", true))
+            val showAnimation = preferences.optBoolean("loadingAnimationEnabled", true)
+            val artwork = if (showAnimation) LoadingArtwork.view(this, skin,
+                preferences.optBoolean("motion", true)) else null
             val title = TextView(this).apply {
                 text = "TML Pocket Loading..."
                 setTextColor(colors?.onSurface?.toArgb() ?: 0xFFF6F7FB.toInt())
@@ -332,7 +333,7 @@ abstract class GameHostActivity : Activity(), InputManager.InputDeviceListener {
                 orientation = LinearLayout.VERTICAL
                 gravity = Gravity.CENTER
                 setBackgroundColor(if (colors != null && !dark) colors.background.copy(alpha = .78f).toArgb() else 0x38000000)
-                addView(artwork, LinearLayout.LayoutParams(artWidth, artHeight))
+                if (artwork != null) addView(artwork, LinearLayout.LayoutParams(artWidth, artHeight))
                 addView(title, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT))
                 addView(progressBar, LinearLayout.LayoutParams(barWidth, (10 * density).roundToInt()))
                 addView(percentLabel, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT))

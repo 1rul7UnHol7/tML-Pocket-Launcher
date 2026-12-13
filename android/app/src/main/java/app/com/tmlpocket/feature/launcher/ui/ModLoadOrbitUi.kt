@@ -181,6 +181,7 @@ internal data class LoadingUiConfig(
     val orbitIcons: Int = 8,              // 4..12
     val orbitScale: Float = 1f,           // 0.75..1.35
     val artworkScale: Float = 1f,         // 0.50..1.60
+    val showAnimation: Boolean = true,
     val ringGlow: Boolean = true,
     val showStages: Boolean = true,
     val showTimer: Boolean = true,
@@ -218,6 +219,7 @@ internal data class LoadingUiConfig(
             orbitIcons = prefs.optInt("loadingOrbitIcons", 8).coerceIn(4, 12),
             orbitScale = (prefs.optInt("loadingOrbitScale", 100).coerceIn(75, 135) / 100f),
             artworkScale = (prefs.optInt("loadingArtworkScale", 100).coerceIn(50, 160) / 100f),
+            showAnimation = prefs.optBoolean("loadingAnimationEnabled", true),
             ringGlow = prefs.optBoolean("loadingRingGlow", true),
             showStages = prefs.optBoolean("loadingShowStages", true),
             showTimer = prefs.optBoolean("loadingShowTimer", true),
@@ -531,20 +533,25 @@ internal fun AdaptiveOrbitStage(
         return
     }
 
+    val showOrbit = config.orbitStyle != "off" && orbitActive && orbitItems.isNotEmpty()
+    if (!config.showAnimation && !showOrbit) return
+
     val ratio = aspectRatio.coerceIn(0.55f, 2.2f)
     val scale = config.orbitScale
     val artScale = config.artworkScale
     // Built-in mascot floats large & unboxed like Stable; custom GIF/MP4 scales adaptively by aspect ratio & user size.
-    val (baseW, baseH) = if (!hasCustomArtwork) {
-        126f to 112f
-    } else when {
-        ratio > 1.25f -> (92f * ratio).coerceIn(116f, 168f) to 92f
-        ratio < 0.85f -> (106f * ratio).coerceIn(66f, 88f) to 106f
-        else -> 108f to 108f
+    val (artW, artH) = if (!config.showAnimation) {
+        64.dp to 64.dp
+    } else {
+        val (baseW, baseH) = if (!hasCustomArtwork) {
+            126f to 112f
+        } else when {
+            ratio > 1.25f -> (92f * ratio).coerceIn(116f, 168f) to 92f
+            ratio < 0.85f -> (106f * ratio).coerceIn(66f, 88f) to 106f
+            else -> 108f to 108f
+        }
+        (baseW * artScale).coerceIn(48f, 230f).dp to (baseH * artScale).coerceIn(48f, 175f).dp
     }
-    val artW = (baseW * artScale).coerceIn(48f, 230f).dp
-    val artH = (baseH * artScale).coerceIn(48f, 175f).dp
-    val showOrbit = config.orbitStyle != "off" && orbitActive && orbitItems.isNotEmpty()
     val rx = (artW / 2 + 30.dp) * scale
     val ry = (artH / 2 + 24.dp) * scale
     val stageW = if (config.orbitStyle == "off") (artW + 24.dp) else (rx + 18.dp) * 2
@@ -573,44 +580,10 @@ internal fun AdaptiveOrbitStage(
         0f
     }
 
-    val auraScale: Float = if (motion) {
-        val pulse = rememberInfiniteTransition(label = "auraPulse")
-        val v by pulse.animateFloat(
-            initialValue = 0.96f,
-            targetValue = 1.06f,
-            animationSpec = infiniteRepeatable(
-                animation = tween(durationMillis = 2400, easing = FastOutSlowInEasing),
-                repeatMode = RepeatMode.Reverse,
-            ),
-            label = "auraScale",
-        )
-        v
-    } else 1f
-
     Box(
         modifier = Modifier.size(width = stageW, height = stageH),
         contentAlignment = Alignment.Center,
     ) {
-        if (config.ringGlow) {
-            Box(
-                Modifier
-                    .fillMaxSize()
-                    .scale(auraScale)
-                    .background(
-                        Brush.radialGradient(
-                            colors = if (liquid) listOf(
-                                accentColor.copy(alpha = 0.30f),
-                                Color(0xFF60D5FF).copy(alpha = 0.12f),
-                                Color.Transparent,
-                            ) else listOf(
-                                accentColor.copy(alpha = 0.24f),
-                                Color.Transparent,
-                            )
-                        )
-                    )
-            )
-        }
-
         if (config.ringGlow && orbitAlpha > 0.01f) {
             Canvas(
                 modifier = Modifier
@@ -634,18 +607,20 @@ internal fun AdaptiveOrbitStage(
         }
 
         // Center artwork: unboxed & unclipped for transparent mascot; rounded corners for custom media.
-        val centerModifier = if (hasCustomArtwork) {
-            Modifier
-                .size(width = artW, height = artH)
-                .clip(RoundedCornerShape(14.dp))
-        } else {
-            Modifier.size(width = artW, height = artH)
+        if (config.showAnimation) {
+            val centerModifier = if (hasCustomArtwork) {
+                Modifier
+                    .size(width = artW, height = artH)
+                    .clip(RoundedCornerShape(14.dp))
+            } else {
+                Modifier.size(width = artW, height = artH)
+            }
+            Box(
+                modifier = centerModifier,
+                contentAlignment = Alignment.Center,
+                content = centerContent,
+            )
         }
-        Box(
-            modifier = centerModifier,
-            contentAlignment = Alignment.Center,
-            content = centerContent,
-        )
 
         if (orbitAlpha > 0.01f && orbitItems.isNotEmpty()) {
             val count = orbitItems.size
@@ -731,20 +706,25 @@ private fun OphanimOrbitStage(
     config: LoadingUiConfig,
     centerContent: @Composable BoxScope.() -> Unit,
 ) {
+    if (!config.showAnimation && (!orbitActive || orbitItems.isEmpty())) return
+
     val ratio = aspectRatio.coerceIn(0.55f, 2.2f)
     val artScale = config.artworkScale
-    val (baseW, baseH) = if (!hasCustomArtwork) {
-        118f to 104f
-    } else when {
-        ratio > 1.25f -> (86f * ratio).coerceIn(112f, 158f) to 86f
-        ratio < 0.85f -> (98f * ratio).coerceIn(62f, 84f) to 98f
-        else -> 102f to 102f
+    val (artW, artH) = if (!config.showAnimation) {
+        64.dp to 64.dp
+    } else {
+        val (baseW, baseH) = if (!hasCustomArtwork) {
+            118f to 104f
+        } else when {
+            ratio > 1.25f -> (86f * ratio).coerceIn(112f, 158f) to 86f
+            ratio < 0.85f -> (98f * ratio).coerceIn(62f, 84f) to 98f
+            else -> 102f to 102f
+        }
+        (baseW * artScale).coerceIn(48f, 220f).dp to (baseH * artScale).coerceIn(48f, 168f).dp
     }
-    val artW = (baseW * artScale).coerceIn(48f, 220f).dp
-    val artH = (baseH * artScale).coerceIn(48f, 168f).dp
     val baseRadiusDp = (maxOf(artW.value, artH.value) * 0.78f + 16f) * config.orbitScale
-    val stageW = (baseRadiusDp * 2.55f).coerceIn(220f, 400f).dp
-    val stageH = (baseRadiusDp * 1.65f).coerceIn(154f, 230f).dp
+    val stageW = (baseRadiusDp * 2.55f).coerceIn(180f, 400f).dp
+    val stageH = (baseRadiusDp * 1.65f).coerceIn(120f, 230f).dp
 
     val orbitAlpha by animateFloatAsState(
         targetValue = if (orbitActive && orbitItems.isNotEmpty()) 1f else 0f,
@@ -815,23 +795,6 @@ private fun OphanimOrbitStage(
         modifier = Modifier.size(width = stageW, height = stageH),
         contentAlignment = Alignment.Center,
     ) {
-        if (config.ringGlow) {
-            Box(
-                Modifier
-                    .fillMaxSize()
-                    .zIndex(0f)
-                    .background(
-                        Brush.radialGradient(
-                            colors = listOf(
-                                Color(0x28FDE047),
-                                accentColor.copy(alpha = 0.16f),
-                                Color.Transparent,
-                            )
-                        )
-                    )
-            )
-        }
-
         // BACK 3D RING ARCS (z < 0, behind mascot)
         if (config.ringGlow && orbitAlpha > 0.01f) {
             Canvas(
@@ -847,21 +810,23 @@ private fun OphanimOrbitStage(
         }
 
         // CENTER HERO ARTWORK (z == 0, unboxed mascot or adaptive rounded GIF/MP4)
-        val centerModifier = if (hasCustomArtwork) {
-            Modifier
-                .zIndex(10f)
-                .size(width = artW, height = artH)
-                .clip(RoundedCornerShape(14.dp))
-        } else {
-            Modifier
-                .zIndex(10f)
-                .size(width = artW, height = artH)
+        if (config.showAnimation) {
+            val centerModifier = if (hasCustomArtwork) {
+                Modifier
+                    .zIndex(10f)
+                    .size(width = artW, height = artH)
+                    .clip(RoundedCornerShape(14.dp))
+            } else {
+                Modifier
+                    .zIndex(10f)
+                    .size(width = artW, height = artH)
+            }
+            Box(
+                modifier = centerModifier,
+                contentAlignment = Alignment.Center,
+                content = centerContent,
+            )
         }
-        Box(
-            modifier = centerModifier,
-            contentAlignment = Alignment.Center,
-            content = centerContent,
-        )
 
         // FRONT 3D RING ARCS (z >= 0, sweeping in front of mascot)
         if (config.ringGlow && orbitAlpha > 0.01f) {

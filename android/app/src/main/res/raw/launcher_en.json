@@ -1918,6 +1918,7 @@
   "恢复主题背景": "Restore theme background",
   "请选择支持的背景文件": "Choose a PNG, JPEG, GIF, WebP or MP4 file",
   "游戏加载动画": "Game loading animation",
+  "显示游戏加载动画": "Show game loading animation",
   "加载界面自定义": "Loading screen customization",
   "加载背景音乐": "Custom loading music",
   "自定义 MP3 / MP4 / OGG / M4A / WAV 音频，在启动与重载模组时循环播放。": "Loop a custom MP3, MP4 (audio track), OGG, M4A, or WAV during launch & mod reload.",

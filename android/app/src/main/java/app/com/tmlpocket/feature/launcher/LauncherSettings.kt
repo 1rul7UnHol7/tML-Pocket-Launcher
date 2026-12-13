@@ -122,6 +122,7 @@ class LauncherSettings(private val context: Context) {
                 "loadingOrbitScale" -> require(value is Number && value.toInt() in 75..135)
                 "loadingArtworkScale" -> require(value is Number && value.toInt() in 50..160)
                 "loadingMusicVolume" -> require(value is Number && value.toInt() in 0..100)
+                "loadingAnimationEnabled",
                 "loadingRingGlow",
                 "loadingShowStages",
                 "loadingShowTimer",

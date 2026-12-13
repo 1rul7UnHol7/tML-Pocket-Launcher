@@ -26,7 +26,6 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.contentDescription
@@ -51,17 +50,12 @@ internal fun LoadingAnimation(
 ) {
     val theme = ui.preferences.launcherThemeStyle
     val motion = ui.preferences.optBoolean("motion", true)
-    val context = androidx.compose.ui.platform.LocalContext.current
     val version = if (background) ui.loadingBackgroundVersion else ui.loadingArtworkVersion
-    val hasCustom = remember(version, background) { LoadingArtwork.custom(context, background).isFile }
     val audioEnabled = background && playAudio && ui.preferences.optBoolean("loadingBackgroundVideoAudio", false)
     val audioVolume = ui.preferences.optInt("loadingMusicVolume", 75).coerceIn(0, 100) / 100f
-    val glow = if (!background && theme == "liquid" && !hasCustom) Modifier.background(
-        Brush.radialGradient(listOf(Color(0x44FF9AD5), Color(0x227C9CFF), Color.Transparent))
-    ) else Modifier
     key(theme, motion, version, background, audioEnabled) {
         AndroidView(
-            modifier = modifier.then(glow),
+            modifier = modifier,
             factory = { LoadingArtwork.view(it, theme, motion, background, playAudio = audioEnabled, volume = audioVolume) },
             onRelease = { if (it is android.webkit.WebView) it.destroy() },
         )
@@ -181,24 +175,27 @@ internal fun GameLoadingScreen(ui: LauncherUi) {
             )
         }
 
+        val showOrbitStage = config.showAnimation || (config.orbitStyle != "off" && isModLoading && orbitItems.isNotEmpty())
         Column(
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.Center,
             modifier = Modifier.padding(horizontal = 28.dp),
         ) {
-            AdaptiveOrbitStage(
-                aspectRatio = aspectRatio,
-                hasCustomArtwork = hasCustomArtwork,
-                orbitActive = isModLoading,
-                orbitItems = orbitItems,
-                motion = motion,
-                liquid = liquid,
-                accentColor = accentColor,
-                config = config,
-            ) {
-                LoadingAnimation(ui, Modifier.fillMaxSize())
+            if (showOrbitStage) {
+                AdaptiveOrbitStage(
+                    aspectRatio = aspectRatio,
+                    hasCustomArtwork = hasCustomArtwork,
+                    orbitActive = isModLoading,
+                    orbitItems = orbitItems,
+                    motion = motion,
+                    liquid = liquid,
+                    accentColor = accentColor,
+                    config = config,
+                ) {
+                    LoadingAnimation(ui, Modifier.fillMaxSize())
+                }
+                Spacer(Modifier.height(10.dp))
             }
-            Spacer(Modifier.height(10.dp))
             SegmentedModProgressBlock(
                 title = titleText,
                 counterText = counterText,

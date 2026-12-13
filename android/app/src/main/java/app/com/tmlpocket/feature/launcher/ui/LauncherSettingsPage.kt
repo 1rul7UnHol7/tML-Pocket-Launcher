@@ -251,17 +251,23 @@ private fun AnimationSettings(ui: LauncherUi, background: Boolean = false) {
             }
         }
     }
-    SettingsRow(ui, if (background) "游戏加载背景" else "游戏加载动画",
-        if (background) "PNG / JPEG / GIF / WebP / MP4" else "自定义启动动画（GIF / WebP / MP4）") {
-        LoadingAnimation(ui, if (background) Modifier.size(76.dp, 48.dp) else Modifier.size(48.dp), background)
-        TextButton(enabled = !busy, onClick = { picker.launch(if (background) arrayOf("image/png", "image/jpeg", "image/gif", "image/webp", "video/mp4")
-                else arrayOf("image/gif", "image/webp", "video/mp4")) }) {
-            Text(ui.t(if (background) "选择背景文件" else "选择动图"))
+    val animationEnabled = background || ui.preferences.optBoolean("loadingAnimationEnabled", true)
+    if (!background) {
+        SettingToggle(ui, "loadingAnimationEnabled", "显示游戏加载动画", true)
+    }
+    if (animationEnabled) {
+        SettingsRow(ui, if (background) "游戏加载背景" else "游戏加载动画",
+            if (background) "PNG / JPEG / GIF / WebP / MP4" else "自定义启动动画（GIF / WebP / MP4）") {
+            LoadingAnimation(ui, if (background) Modifier.size(76.dp, 48.dp) else Modifier.size(48.dp), background)
+            TextButton(enabled = !busy, onClick = { picker.launch(if (background) arrayOf("image/png", "image/jpeg", "image/gif", "image/webp", "video/mp4")
+                    else arrayOf("image/gif", "image/webp", "video/mp4")) }) {
+                Text(ui.t(if (background) "选择背景文件" else "选择动图"))
+            }
+            if (custom) TextButton(enabled = !busy, onClick = {
+                if (LoadingArtwork.custom(context, background).delete()) updated()
+                else ui.notify(ui.t(if (background) "无法恢复主题背景" else "无法恢复默认动画"))
+            }) { Text(ui.t(if (background) "恢复主题背景" else "恢复默认动画")) }
         }
-        if (custom) TextButton(enabled = !busy, onClick = {
-            if (LoadingArtwork.custom(context, background).delete()) updated()
-            else ui.notify(ui.t(if (background) "无法恢复主题背景" else "无法恢复默认动画"))
-        }) { Text(ui.t(if (background) "恢复主题背景" else "恢复默认动画")) }
     }
     if (customVideo) {
         SettingToggle(ui, "loadingBackgroundVideoAudio", "播放加载背景视频音频", false)
@@ -388,21 +394,23 @@ private fun LoadingCustomizationSettings(ui: LauncherUi) {
 
     SettingToggle(ui, "loadingMuteGameMusic", "加载时静音 tML 原生音乐", true)
 
-    Column(Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 6.dp)) {
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-            Text(ui.t("加载动画大小"), fontSize = 13.sp)
-            Text("$effectiveArtworkScale%", fontSize = 12.sp, color = MaterialTheme.colorScheme.primary)
+    if (p.optBoolean("loadingAnimationEnabled", true)) {
+        Column(Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 6.dp)) {
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                Text(ui.t("加载动画大小"), fontSize = 13.sp)
+                Text("$effectiveArtworkScale%", fontSize = 12.sp, color = MaterialTheme.colorScheme.primary)
+            }
+            Slider(
+                value = effectiveArtworkScale.toFloat(),
+                onValueChange = { dragArtworkScale = it.roundToInt().coerceIn(50, 160) },
+                onValueChangeFinished = {
+                    dragArtworkScale?.let { ui.save("loadingArtworkScale", it) }
+                    dragArtworkScale = null
+                },
+                valueRange = 50f..160f,
+                modifier = Modifier.fillMaxWidth(),
+            )
         }
-        Slider(
-            value = effectiveArtworkScale.toFloat(),
-            onValueChange = { dragArtworkScale = it.roundToInt().coerceIn(50, 160) },
-            onValueChangeFinished = {
-                dragArtworkScale?.let { ui.save("loadingArtworkScale", it) }
-                dragArtworkScale = null
-            },
-            valueRange = 50f..160f,
-            modifier = Modifier.fillMaxWidth(),
-        )
     }
 
     Choice(

@@ -314,6 +314,7 @@ internal class ModReloadOverlay(
                 )
             }
 
+            val showOrbitStage = config.showAnimation || (config.orbitStyle != "off" && orbitItems.isNotEmpty())
             Column(
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.Center,
@@ -321,23 +322,25 @@ internal class ModReloadOverlay(
                     .scale(exitScale)
                     .padding(horizontal = 28.dp),
             ) {
-                AdaptiveOrbitStage(
-                    aspectRatio = aspectRatio,
-                    hasCustomArtwork = hasCustomArtwork,
-                    orbitActive = true,
-                    orbitItems = orbitItems,
-                    motion = motion,
-                    liquid = liquid,
-                    accentColor = config.customBarStart ?: if (liquid) Color(0xFF60D5FF) else colors.primary,
-                    config = config,
-                ) {
-                    AndroidView(
-                        modifier = Modifier.fillMaxSize(),
-                        factory = { LoadingArtwork.view(it, skin, motion, background = false) },
-                        onRelease = { if (it is android.webkit.WebView) it.destroy() },
-                    )
+                if (showOrbitStage) {
+                    AdaptiveOrbitStage(
+                        aspectRatio = aspectRatio,
+                        hasCustomArtwork = hasCustomArtwork,
+                        orbitActive = true,
+                        orbitItems = orbitItems,
+                        motion = motion,
+                        liquid = liquid,
+                        accentColor = config.customBarStart ?: if (liquid) Color(0xFF60D5FF) else colors.primary,
+                        config = config,
+                    ) {
+                        AndroidView(
+                            modifier = Modifier.fillMaxSize(),
+                            factory = { LoadingArtwork.view(it, skin, motion, background = false) },
+                            onRelease = { if (it is android.webkit.WebView) it.destroy() },
+                        )
+                    }
+                    Spacer(Modifier.height(10.dp))
                 }
-                Spacer(Modifier.height(10.dp))
                 SegmentedModProgressBlock(
                     title = snap.displayTitle(),
                     counterText = counterText,
