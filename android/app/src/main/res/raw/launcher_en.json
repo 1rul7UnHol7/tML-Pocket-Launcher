@@ -3356,5 +3356,21 @@
   "Vulkan 渲染（Adreno + Turnip 推荐）": "Vulkan backend (recommended on Adreno + Turnip)",
   "轻量 OpenGL → GLES 转换层": "Lightweight OpenGL → GLES translator",
   "OpenGL 4.x 兼容层": "OpenGL 4.x compatibility layer",
-  "完整桌面 OpenGL 翻译层": "Full desktop OpenGL translator"
+  "完整桌面 OpenGL 翻译层": "Full desktop OpenGL translator",
+  "TMLP 图标": "TMLP App Icon",
+  "切换桌面应用图标（预览版默认金树图标）及启动器图标。": "Switch the Android home-screen app icon (Gold Tree default for Preview) and launcher icon.",
+  "预览版（金树）": "Preview (Gold Tree)",
+  "经典（绿树）": "Classic (Green Tree)",
+  "已切换应用图标，桌面图标将在稍后刷新": "App icon updated — home screen will refresh shortly",
+  "切换应用图标失败": "Could not switch app icon",
+  "自定义应用内图标": "Custom In-App Icon",
+  "支持 PNG / JPEG / WebP，应用于启动器与游戏内悬浮球按钮。": "Supports PNG / JPEG / WebP for the launcher & in-game floating button.",
+  "选择图片": "Choose Image",
+  "已更新自定义图标": "Custom icon applied",
+  "图标文件导入失败": "Could not import icon file",
+  "恢复默认图标": "Reset Icon",
+  "已恢复默认图标": "Restored default icon",
+  "无法清除自定义图标": "Could not clear custom icon",
+  "图标文件不能超过 8 MiB": "Icon file must be 8 MiB or smaller",
+  "请选择有效的 PNG、JPEG 或 WebP 图片": "Choose a valid PNG, JPEG, or WebP image"
 }
