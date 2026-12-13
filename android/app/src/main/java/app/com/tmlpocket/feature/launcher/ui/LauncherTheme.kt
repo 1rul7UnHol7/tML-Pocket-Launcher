@@ -1,5 +1,6 @@
 package app.com.tmlpocket.feature.launcher.ui
 
+import app.com.tmlpocket.feature.launcher.LauncherFont
 import app.com.tmlpocket.feature.launcher.launcherThemeStyle
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -7,7 +8,9 @@ import androidx.compose.material.ripple.RippleAlpha
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.remember
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -38,12 +41,15 @@ internal fun launcherColors(skin: String, dark: Boolean): ColorScheme {
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-internal fun LauncherTheme(preferences: JSONObject, content: @Composable () -> Unit) {
+internal fun LauncherTheme(preferences: JSONObject, fontVersion: Int = 0, content: @Composable () -> Unit) {
+    val context = LocalContext.current
     val dark = when (preferences.optString("theme")) { "dark","tml" -> true; "light" -> false; else -> isSystemInDarkTheme() }
     val skin = preferences.launcherThemeStyle
     val colors = launcherColors(skin, dark)
+    val fontKey = preferences.optString("launcherFont", "system")
+    val fontFamily = remember(fontKey, fontVersion) { LauncherFont.resolve(context, fontKey) }
     fun type(size: Int, height: Int, weight: FontWeight = FontWeight.Normal) =
-        TextStyle(fontSize = size.sp, lineHeight = height.sp, fontWeight = weight)
+        TextStyle(fontFamily = fontFamily, fontSize = size.sp, lineHeight = height.sp, fontWeight = weight)
     val shape = RoundedCornerShape(if (skin == "tml") 6.dp else 16.dp)
     // Use a transparent zero-alpha RippleConfiguration instead of null when disabling ripples in
     // Liquid Glass: toggling LocalRippleConfiguration between non-null and null triggers Compose

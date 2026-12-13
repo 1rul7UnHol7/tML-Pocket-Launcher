@@ -118,6 +118,14 @@ internal fun WallpaperSettings(ui: LauncherUi) {
             else -> ui.save("background", id)
         }
     }
+    if (background == "video") {
+        SettingsRow(ui, "播放背景视频音频") {
+            LauncherSwitch(
+                checked = ui.preferences.optBoolean("wallpaperVideoAudio", false),
+                onCheckedChange = { ui.save("wallpaperVideoAudio", it) },
+            )
+        }
+    }
     AppearanceCaption(ui, "可选像素场景、游戏截图或本地图片。背景仅用于启动器界面。")
     if (tintOpen) TintDialog(ui, glass = false) { tintOpen = false }
 }
@@ -259,10 +267,14 @@ internal fun LauncherBackground(ui: LauncherUi) {
                 val source = remember(version) { WallpaperVideo(ctx).currentFile() }
                 if (source != null)
                     key(source) {
+                        val videoAudio = p.optBoolean("wallpaperVideoAudio", false)
                         val player = remember {
-                            WallpaperSurface(ctx, source, {}, { _, _ -> ui.notify("视频播放失败") })
+                            WallpaperSurface(ctx, source, {}, { _, _ -> ui.notify("视频播放失败") }).apply {
+                                setAudioEnabled(videoAudio)
+                            }
                         }
                         AndroidView({ player }, Modifier.fillMaxSize())
+                        LaunchedEffect(player, videoAudio) { player.setAudioEnabled(videoAudio) }
                         LaunchedEffect(player, frame) { player.applyMaterial(frame) }
                         DisposableEffect(player, scene, p.optInt("liquidBlur", 18)) {
                             if (scene != null && Build.VERSION.SDK_INT < 33) {

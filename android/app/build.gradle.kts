@@ -143,6 +143,10 @@ android {
             previewBuild -> "@string/app_name_preview"
             else -> "@string/app_name"
         }
+        manifestPlaceholders["launcherIcon"] = if (previewBuild) "@mipmap/ic_launcher_preview" else "@mipmap/ic_launcher_classic"
+        manifestPlaceholders["launcherRoundIcon"] = if (previewBuild) "@mipmap/ic_launcher_preview_round" else "@mipmap/ic_launcher_classic_round"
+        manifestPlaceholders["previewAliasEnabled"] = previewBuild.toString()
+        manifestPlaceholders["classicAliasEnabled"] = (!previewBuild).toString()
         buildConfigField("boolean", "ANTUTU_COMPAT", antutuCompat.toString())
         buildConfigField("boolean", "IS_PREVIEW", previewBuild.toString())
         buildConfigField("long", "DISCORD_APP_ID", "${if (discordSdk.isFile) discordAppId else 0L}L")

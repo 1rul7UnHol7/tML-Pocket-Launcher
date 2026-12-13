@@ -456,12 +456,34 @@ object AndroidBridge {
         return 0
     }
 
+    private const val RENDERER_READY_TITLE = "__renderer_ready__"
+    private const val MOD_LOAD_TITLE = "__modload__"
+
     @JvmStatic
     fun setStartupStatus(title: String, detail: String, progressPercent: Int): Int {
         val activity = currentActivity()
         if (activity == null) {
             android.util.Log.e(STATUS_TAG, "setStartupStatus ignored: no activity")
             return -1
+        }
+        if (title == RENDERER_READY_TITLE) {
+            activity.runOnUiThread {
+                if (activity.isFinishing || activity.isDestroyed) return@runOnUiThread
+                (activity as? GameHostActivity)?.markRendererFirstFrame()
+            }
+            return 0
+        }
+        if (title == MOD_LOAD_TITLE) {
+            val snapshot = app.com.tmlpocket.feature.launcher.ui.ModLoadSnapshot.fromJson(detail, progressPercent)
+            if (snapshot == null) return 0
+            if (snapshot.active) {
+                (activity as? GameHostActivity)?.recordStartupStatus(snapshot.readableDetail())
+            }
+            activity.runOnUiThread {
+                if (activity.isFinishing || activity.isDestroyed) return@runOnUiThread
+                (activity as? GameHostActivity)?.updateModLoadState(snapshot)
+            }
+            return 0
         }
         android.util.Log.i(STATUS_TAG, "setStartupStatus title=$title progress=$progressPercent")
         (activity as? GameHostActivity)?.recordStartupStatus(detail)

@@ -574,7 +574,40 @@ index d46d467..44b994c 100644
  	{
  		TmlAstc_FreeOriginal(original);
  		return 0;
-@@ -5698,6 +5769,7 @@ static void OPENGL_INTERNAL_DestroyEffect(
+@@ -5435,10 +5506,15 @@ static void OPENGL_SetVertexBufferData(
+ 	const GLsizeiptr dataLength = elementCount * vertexStride;
+ 
+-	if (renderer->supports_ARB_map_buffer_range)
++	/* On GLES/ANGLE, glMapBufferRange with only GL_MAP_WRITE_BIT (SetDataOptions.None)
++	 * forces a full CPU-GPU sync stall. Orphan full overwrites; route partial None
++	 * updates through glBufferSubData so the driver can stage them asynchronously. */
++	if (renderer->supports_ARB_map_buffer_range &&
++		(options != FNA3D_SETDATAOPTIONS_NONE || (offsetInBytes == 0 && dataLength == glBuffer->size)))
+ 	{
+ 		GLbitfield mapFlags = GL_MAP_WRITE_BIT;
+ 
+-		if (options == FNA3D_SETDATAOPTIONS_DISCARD)
++		if (options == FNA3D_SETDATAOPTIONS_DISCARD ||
++			(options == FNA3D_SETDATAOPTIONS_NONE && offsetInBytes == 0 && dataLength == glBuffer->size))
+ 		{
+             // when discarding, we don't care about the existing buffer contents, so we can invalidate the entire buffer
+             mapFlags |= GL_MAP_INVALIDATE_BUFFER_BIT;
+@@ -5675,10 +5751,12 @@ static void OPENGL_SetIndexBufferData(
+ 	BindIndexBuffer(renderer, glBuffer->handle);
+ 
+-	if (renderer->supports_ARB_map_buffer_range)
++	if (renderer->supports_ARB_map_buffer_range &&
++		(options != FNA3D_SETDATAOPTIONS_NONE || (offsetInBytes == 0 && dataLength == glBuffer->size)))
+ 	{
+ 		GLbitfield mapFlags = GL_MAP_WRITE_BIT;
+ 
+-		if (options == FNA3D_SETDATAOPTIONS_DISCARD)
++		if (options == FNA3D_SETDATAOPTIONS_DISCARD ||
++			(options == FNA3D_SETDATAOPTIONS_NONE && offsetInBytes == 0 && dataLength == glBuffer->size))
+ 		{
+             // when discarding, we don't care about the existing buffer contents, so we can invalidate the entire buffer
+             mapFlags |= GL_MAP_INVALIDATE_BUFFER_BIT;
+@@ -5698,6 +5776,7 @@ static void OPENGL_INTERNAL_DestroyEffect(
  		renderer->currentTechnique = NULL;
  		renderer->currentPass = 0;
  		renderer->effectApplied = 1;
@@ -879,9 +912,9 @@ index 0dca232..3e2df20 100644
 -#else
 -#define TRANSFER_BUFFER_SIZE 16777216 /* 16 MiB */
 -#endif
-+#define MAX_UPLOAD_CYCLE_COUNT 2
++#define MAX_UPLOAD_CYCLE_COUNT 4
 +#define TEXTURE_TRANSFER_BUFFER_SIZE 4194304 /* 4 MiB */
-+#define BUFFER_TRANSFER_BUFFER_SIZE 2097152 /* 2 MiB */
++#define BUFFER_TRANSFER_BUFFER_SIZE 4194304 /* 4 MiB */
  
  static inline SDL_GPUSampleCount XNAToSDL_SampleCount(int32_t sampleCount)
  {

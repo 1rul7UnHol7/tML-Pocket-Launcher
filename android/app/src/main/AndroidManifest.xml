@@ -49,10 +49,10 @@
         android:allowBackup="false"
         android:requestLegacyExternalStorage="true"
         android:hardwareAccelerated="true"
-        android:icon="@mipmap/ic_launcher"
+        android:icon="${launcherIcon}"
         android:label="${launcherLabel}"
         android:networkSecurityConfig="@xml/network_security_config"
-        android:roundIcon="@mipmap/ic_launcher_round"
+        android:roundIcon="${launcherRoundIcon}"
         android:supportsRtl="true"
         android:usesCleartextTraffic="false"
         android:theme="@style/Theme.MobileLauncher">
@@ -117,12 +117,33 @@
             android:configChanges="orientation|keyboard|keyboardHidden|navigation|screenSize|screenLayout|smallestScreenSize|uiMode"
             android:exported="true"
             android:screenOrientation="sensorLandscape"
-            android:theme="@style/Theme.MobileLauncher">
+            android:theme="@style/Theme.MobileLauncher" />
+        <activity-alias
+            android:name="app.com.tmlpocket.feature.launcher.ui.MainActivityAliasPreview"
+            android:enabled="${previewAliasEnabled}"
+            android:exported="true"
+            android:icon="@mipmap/ic_launcher_preview"
+            android:roundIcon="@mipmap/ic_launcher_preview_round"
+            android:label="${launcherLabel}"
+            android:targetActivity="app.com.tmlpocket.feature.launcher.ui.MainActivity">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
-        </activity>
+        </activity-alias>
+        <activity-alias
+            android:name="app.com.tmlpocket.feature.launcher.ui.MainActivityAliasClassic"
+            android:enabled="${classicAliasEnabled}"
+            android:exported="true"
+            android:icon="@mipmap/ic_launcher_classic"
+            android:roundIcon="@mipmap/ic_launcher_classic_round"
+            android:label="${launcherLabel}"
+            android:targetActivity="app.com.tmlpocket.feature.launcher.ui.MainActivity">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
         <activity android:name="com.discord.socialsdk.AuthenticationActivity" tools:node="remove" />
         <service android:name="com.discord.socialsdk.ForegroundService" tools:node="remove" />
     </application>

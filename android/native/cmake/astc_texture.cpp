@@ -9,6 +9,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <deque>
 #include <filesystem>
 #include <memory>
 #include <mutex>
@@ -42,6 +43,73 @@ struct TmlAstcJob
     astcenc_error result = ASTCENC_SUCCESS;
 };
 
+struct TmlAstcWriteJob
+{
+    std::string path;
+    uint64_t contentHash[2] = { 0, 0 };
+    std::unique_ptr<uint8_t[]> blocks;
+    size_t blockSize = 0;
+    uint8_t *zipped = nullptr;
+    uLong compressedSize = 0;
+    size_t reservedBytes = 0;
+
+    TmlAstcWriteJob() = default;
+    TmlAstcWriteJob(const TmlAstcWriteJob &) = delete;
+    TmlAstcWriteJob &operator=(const TmlAstcWriteJob &) = delete;
+    TmlAstcWriteJob(TmlAstcWriteJob &&other) noexcept
+        : path(std::move(other.path)),
+          contentHash{ other.contentHash[0], other.contentHash[1] },
+          blocks(std::move(other.blocks)),
+          blockSize(other.blockSize),
+          zipped(other.zipped),
+          compressedSize(other.compressedSize),
+          reservedBytes(other.reservedBytes)
+    {
+        other.zipped = nullptr;
+        other.blockSize = 0;
+        other.compressedSize = 0;
+        other.reservedBytes = 0;
+    }
+    TmlAstcWriteJob &operator=(TmlAstcWriteJob &&other) noexcept
+    {
+        if (this != &other)
+        {
+            std::free(zipped);
+            path = std::move(other.path);
+            contentHash[0] = other.contentHash[0];
+            contentHash[1] = other.contentHash[1];
+            blocks = std::move(other.blocks);
+            blockSize = other.blockSize;
+            zipped = other.zipped;
+            compressedSize = other.compressedSize;
+            reservedBytes = other.reservedBytes;
+            other.zipped = nullptr;
+            other.blockSize = 0;
+            other.compressedSize = 0;
+            other.reservedBytes = 0;
+        }
+        return *this;
+    }
+    ~TmlAstcWriteJob() { std::free(zipped); }
+};
+
+struct TmlAstcWriteQueue
+{
+    std::mutex mutex;
+    std::condition_variable cv;
+    std::condition_variable drainedCv;
+    std::deque<TmlAstcWriteJob> jobs;
+    size_t queuedBytes = 0;
+    size_t activeWrites = 0;
+    bool shutdown = false;
+
+    void waitUntilDrained()
+    {
+        std::unique_lock<std::mutex> lk(mutex);
+        drainedCv.wait(lk, [&]() { return jobs.empty() && activeWrites == 0; });
+    }
+};
+
 struct TmlAstcEncoder
 {
     std::mutex mutex;
@@ -59,6 +127,8 @@ struct TmlAstcEncoder
     char directory[1024];
     size_t cacheBytes = 0;
     std::shared_ptr<TmlAstcSpool> spool;
+    std::shared_ptr<TmlAstcWriteQueue> writeQueue;
+    std::thread writeWorker;
 };
 
 struct TmlAstcOriginal
@@ -68,6 +138,7 @@ struct TmlAstcOriginal
     uLong compressedSize;
     uint8_t *zipped;
     std::shared_ptr<TmlAstcSpool> spool;
+    std::weak_ptr<TmlAstcWriteQueue> writeQueue;
     std::string cachePath;
     long offset = 0;
     long cacheOffset = 0;
@@ -77,8 +148,9 @@ struct TmlAstcOriginal
 namespace
 {
 constexpr int kBlock = 6;
-constexpr size_t kMultiThreadPixelThreshold = 65536; // >= 256x256 benefits from parallel ASTC encoding
+constexpr size_t kMultiThreadPixelThreshold = 16384; // >= 128x128 benefits from parallel ASTC encoding
 constexpr size_t kCacheBudget = 384 * 1024 * 1024;
+constexpr size_t kMaxPendingWriteBytes = 16 * 1024 * 1024;
 constexpr long kSpoolBudget = 384 * 1024 * 1024;
 constexpr std::array<char, 4> kMagic = { 'T', 'A', '6', '2' };
 constexpr size_t kHeaderSize = kMagic.size() + sizeof(uint64_t) * 2 + sizeof(uint32_t) * 2;
@@ -197,6 +269,31 @@ bool loadBlocks(const char *path, const uint64_t expectedHash[2], uint8_t *block
     return valid;
 }
 
+bool writeBlocksFile(const char *path, const uint64_t contentHash[2],
+    const uint8_t *blocks, size_t blockSize, const uint8_t *zipped, uLong compressedSize)
+{
+    // Publish complete files atomically so a killed process leaves a usable cache on the next launch.
+    char temporary[1160];
+    int len = std::snprintf(temporary, sizeof(temporary), "%s.tmp", path);
+    if (len < 0 || static_cast<size_t>(len) >= sizeof(temporary)) return false;
+    FILE *file = std::fopen(temporary, "wb");
+    if (!file) return false;
+    uint32_t checksum = crc32(0, blocks, static_cast<uInt>(blockSize));
+    uint32_t compressedSize32 = static_cast<uint32_t>(compressedSize);
+    bool ok = std::fwrite(kMagic.data(), 1, kMagic.size(), file) == kMagic.size() &&
+        std::fwrite(contentHash, sizeof(uint64_t), 2, file) == 2 &&
+        std::fwrite(&checksum, sizeof(checksum), 1, file) == 1 &&
+        std::fwrite(&compressedSize32, sizeof(compressedSize32), 1, file) == 1 &&
+        std::fwrite(blocks, 1, blockSize, file) == blockSize &&
+        std::fwrite(zipped, 1, compressedSize, file) == compressedSize;
+    if (std::fclose(file) == 0 && ok && std::rename(temporary, path) == 0)
+    {
+        return true;
+    }
+    std::remove(temporary);
+    return false;
+}
+
 bool saveBlocks(TmlAstcEncoder &encoder, const char *path, const uint64_t contentHash[2],
     const TmlAstcOriginal &original, const uint8_t *blocks, size_t blockSize)
 {
@@ -207,28 +304,66 @@ bool saveBlocks(TmlAstcEncoder &encoder, const char *path, const uint64_t conten
     const size_t otherFiles = encoder.cacheBytes - (existing < encoder.cacheBytes ? existing : encoder.cacheBytes);
     if (otherFiles >= kCacheBudget || total > kCacheBudget - otherFiles) return false;
 
-    // The game owns one device on one render thread. Publish complete files
-    // atomically so a killed process leaves a usable cache on the next launch.
-    char temporary[1160];
-    int len = std::snprintf(temporary, sizeof(temporary), "%s.tmp", path);
-    if (len < 0 || static_cast<size_t>(len) >= sizeof(temporary)) return false;
-    FILE *file = std::fopen(temporary, "wb");
-    if (!file) return false;
-    uint32_t checksum = crc32(0, blocks, static_cast<uInt>(blockSize));
-    uint32_t compressedSize32 = static_cast<uint32_t>(original.compressedSize);
-    bool ok = std::fwrite(kMagic.data(), 1, kMagic.size(), file) == kMagic.size() &&
-        std::fwrite(contentHash, sizeof(uint64_t), 2, file) == 2 &&
-        std::fwrite(&checksum, sizeof(checksum), 1, file) == 1 &&
-        std::fwrite(&compressedSize32, sizeof(compressedSize32), 1, file) == 1 &&
-        std::fwrite(blocks, 1, blockSize, file) == blockSize &&
-        std::fwrite(original.zipped, 1, original.compressedSize, file) == original.compressedSize;
-    if (std::fclose(file) == 0 && ok && std::rename(temporary, path) == 0)
+    if (writeBlocksFile(path, contentHash, blocks, blockSize, original.zipped, original.compressedSize))
     {
         encoder.cacheBytes = otherFiles + total;
         return true;
     }
-    std::remove(temporary);
     return false;
+}
+
+bool enqueueSaveBlocks(TmlAstcEncoder &encoder, const char *path, const uint64_t contentHash[2],
+    TmlAstcOriginal &original, const uint8_t *blocks, size_t blockSize)
+{
+    if (!encoder.writeQueue || !original.zipped || original.compressedSize == 0) return false;
+    const size_t total = kHeaderSize + blockSize + original.compressedSize;
+    const size_t payloadBytes = blockSize + original.compressedSize;
+    if (payloadBytes > kMaxPendingWriteBytes) return false;
+
+    std::error_code error;
+    auto previous = std::filesystem::file_size(path, error);
+    size_t existing = error ? 0 : static_cast<size_t>(previous);
+    const size_t otherFiles = encoder.cacheBytes - (existing < encoder.cacheBytes ? existing : encoder.cacheBytes);
+    if (otherFiles >= kCacheBudget || total > kCacheBudget - otherFiles) return false;
+
+    auto &queue = *encoder.writeQueue;
+    {
+        std::lock_guard<std::mutex> qlk(queue.mutex);
+        if (queue.shutdown || queue.queuedBytes + payloadBytes > kMaxPendingWriteBytes)
+        {
+            return false;
+        }
+    }
+
+    std::unique_ptr<uint8_t[]> blocksCopy(new (std::nothrow) uint8_t[blockSize]);
+    if (!blocksCopy) return false;
+    std::memcpy(blocksCopy.get(), blocks, blockSize);
+
+    TmlAstcWriteJob job;
+    job.path = path;
+    job.contentHash[0] = contentHash[0];
+    job.contentHash[1] = contentHash[1];
+    job.blocks = std::move(blocksCopy);
+    job.blockSize = blockSize;
+    job.zipped = original.zipped;
+    job.compressedSize = original.compressedSize;
+    job.reservedBytes = total > existing ? (total - existing) : 0;
+
+    {
+        std::lock_guard<std::mutex> qlk(queue.mutex);
+        if (queue.shutdown || queue.queuedBytes + payloadBytes > kMaxPendingWriteBytes)
+        {
+            // Release ownership back to original before job destructor runs.
+            job.zipped = nullptr;
+            return false;
+        }
+        queue.queuedBytes += payloadBytes;
+        queue.jobs.push_back(std::move(job));
+    }
+    original.zipped = nullptr;
+    encoder.cacheBytes = otherFiles + total;
+    queue.cv.notify_one();
+    return true;
 }
 }
 
@@ -311,7 +446,56 @@ TmlAstcEncoder *TmlAstc_CreateEncoder(const char *cacheDirectory, int originalsO
             std::error_code rmError;
             std::filesystem::remove(legacy, rmError);
         }
-        if (!error) std::strcpy(encoder->directory, cacheDirectory);
+        if (!error)
+        {
+            std::strcpy(encoder->directory, cacheDirectory);
+            encoder->writeQueue = std::make_shared<TmlAstcWriteQueue>();
+            std::shared_ptr<TmlAstcWriteQueue> queueRef = encoder->writeQueue;
+            encoder->writeWorker = std::thread([queueRef]() {
+#ifdef __ANDROID__
+                pthread_setname_np(pthread_self(), "tml-astc-io");
+                setpriority(PRIO_PROCESS, 0, 10);
+#endif
+                while (true)
+                {
+                    TmlAstcWriteJob job;
+                    {
+                        std::unique_lock<std::mutex> lk(queueRef->mutex);
+                        queueRef->cv.wait(lk, [&]() {
+                            return queueRef->shutdown || !queueRef->jobs.empty();
+                        });
+                        if (queueRef->jobs.empty())
+                        {
+                            if (queueRef->shutdown) return;
+                            continue;
+                        }
+                        job = std::move(queueRef->jobs.front());
+                        queueRef->jobs.pop_front();
+                        queueRef->activeWrites++;
+                    }
+                    const size_t payloadBytes = job.blockSize + job.compressedSize;
+                    writeBlocksFile(
+                        job.path.c_str(),
+                        job.contentHash,
+                        job.blocks.get(),
+                        job.blockSize,
+                        job.zipped,
+                        job.compressedSize);
+                    {
+                        std::lock_guard<std::mutex> lk(queueRef->mutex);
+                        if (queueRef->queuedBytes >= payloadBytes)
+                            queueRef->queuedBytes -= payloadBytes;
+                        else
+                            queueRef->queuedBytes = 0;
+                        queueRef->activeWrites--;
+                        if (queueRef->jobs.empty() && queueRef->activeWrites == 0)
+                        {
+                            queueRef->drainedCv.notify_all();
+                        }
+                    }
+                }
+            });
+        }
     }
     if (originalsOnDisk && encoder->directory[0])
     {
@@ -339,6 +523,18 @@ TmlAstcEncoder *TmlAstc_CreateEncoder(const char *cacheDirectory, int originalsO
 void TmlAstc_DestroyEncoder(TmlAstcEncoder *encoder)
 {
     if (!encoder) return;
+    if (encoder->writeQueue)
+    {
+        {
+            std::lock_guard<std::mutex> lk(encoder->writeQueue->mutex);
+            encoder->writeQueue->shutdown = true;
+        }
+        encoder->writeQueue->cv.notify_all();
+    }
+    if (encoder->writeWorker.joinable())
+    {
+        encoder->writeWorker.join();
+    }
     if (!encoder->workers.empty())
     {
         {
@@ -369,7 +565,7 @@ TmlAstcOriginal *TmlAstc_Encode(TmlAstcEncoder *encoder, int width, int height,
     *blockSize = tileCount * 16;
     if (*blockSize + sizeof(TmlAstcOriginal) >= rgbaSize) return nullptr;
 
-    auto *original = new (std::nothrow) TmlAstcOriginal{width, height, 0, nullptr, {}, {}, 0, 0, { 0, 0 }};
+    auto *original = new (std::nothrow) TmlAstcOriginal{width, height, 0, nullptr, {}, {}, {}, 0, 0, { 0, 0 }};
     if (!original) return nullptr;
 
     *blocks = static_cast<uint8_t *>(std::malloc(*blockSize));
@@ -393,21 +589,16 @@ TmlAstcOriginal *TmlAstc_Encode(TmlAstcEncoder *encoder, int width, int height,
     }
 
     uLong cachedCompressedSize = 0;
-    std::unique_ptr<uint8_t[]> cachedZipped;
-    if (cache && loadBlocks(path, contentHash, *blocks, *blockSize, &cachedCompressedSize,
-            encoder->spool ? &cachedZipped : nullptr))
+    if (cache && loadBlocks(path, contentHash, *blocks, *blockSize, &cachedCompressedSize, nullptr))
     {
-        // Fast warm-cache hit: skip zlib compress2; mirror compressed original into
-        // the unlinked spool when enabled so live textures survive cacheDir eviction.
+        // Fast warm-cache hit: read directly from the .ta6 file on rare GetData
+        // calls instead of re-reading and re-writing the compressed payload to spool.
         original->compressedSize = cachedCompressedSize;
         original->contentHash[0] = contentHash[0];
         original->contentHash[1] = contentHash[1];
         original->cachePath = path;
         original->cacheOffset = static_cast<long>(kHeaderSize + *blockSize);
-        if (cachedZipped)
-        {
-            appendToSpool(*encoder, *original, cachedZipped.get(), cachedCompressedSize);
-        }
+        original->writeQueue = encoder->writeQueue;
         return original;
     }
 
@@ -469,16 +660,28 @@ TmlAstcOriginal *TmlAstc_Encode(TmlAstcEncoder *encoder, int width, int height,
         }
 
         bool offloaded = false;
-        if (cache && saveBlocks(*encoder, path, contentHash, *original, *blocks, *blockSize))
+        if (cache)
         {
-            original->cachePath = path;
-            original->cacheOffset = static_cast<long>(kHeaderSize + *blockSize);
-            original->contentHash[0] = contentHash[0];
-            original->contentHash[1] = contentHash[1];
-            offloaded = true;
+            if (enqueueSaveBlocks(*encoder, path, contentHash, *original, *blocks, *blockSize))
+            {
+                original->cachePath = path;
+                original->cacheOffset = static_cast<long>(kHeaderSize + *blockSize);
+                original->contentHash[0] = contentHash[0];
+                original->contentHash[1] = contentHash[1];
+                original->writeQueue = encoder->writeQueue;
+                offloaded = true;
+            }
+            else if (saveBlocks(*encoder, path, contentHash, *original, *blocks, *blockSize))
+            {
+                original->cachePath = path;
+                original->cacheOffset = static_cast<long>(kHeaderSize + *blockSize);
+                original->contentHash[0] = contentHash[0];
+                original->contentHash[1] = contentHash[1];
+                offloaded = true;
+            }
         }
 
-        if (appendToSpool(*encoder, *original, original->zipped, original->compressedSize))
+        if (!offloaded && appendToSpool(*encoder, *original, original->zipped, original->compressedSize))
         {
             offloaded = true;
         }
@@ -545,6 +748,10 @@ int TmlAstc_Read(const TmlAstcOriginal *original, int x, int y, int width, int h
     }
     if (!zipped && !original->cachePath.empty())
     {
+        if (auto queue = original->writeQueue.lock())
+        {
+            queue->waitUntilDrained();
+        }
         if (!stored) stored.reset(new (std::nothrow) uint8_t[original->compressedSize]);
         FILE *file = std::fopen(original->cachePath.c_str(), "rb");
         if (!stored || !file)

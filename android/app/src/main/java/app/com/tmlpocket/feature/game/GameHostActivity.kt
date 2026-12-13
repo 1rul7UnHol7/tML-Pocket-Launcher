@@ -45,6 +45,7 @@ import app.com.tmlpocket.core.runtime.GameRuntime
 import app.com.tmlpocket.feature.launcher.ui.launcherColors
 import androidx.compose.ui.graphics.toArgb
 import app.com.tmlpocket.feature.launcher.LoadingArtwork
+import app.com.tmlpocket.feature.launcher.LoadingMusicPlayer
 import app.com.tmlpocket.feature.launcher.LauncherSettings
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.CompletableFuture
@@ -56,6 +57,7 @@ import android.view.SurfaceView
 abstract class GameHostActivity : Activity(), InputManager.InputDeviceListener {
     private external fun nativeSetHardwareInput(active: Boolean)
     private var hardwareDeviceId: Int? = null
+    private var ignoringEdgeTouch = false
 
     private fun selectHardwareDevice(id: Int?) {
         if (!bridgeAttached || id == hardwareDeviceId) return
@@ -68,18 +70,64 @@ abstract class GameHostActivity : Activity(), InputManager.InputDeviceListener {
         if (hardwareDeviceId == id) selectHardwareDevice(null)
     }
     override fun onInputDeviceChanged(id: Int) {
-        if (hardwareDeviceId == id) selectHardwareDevice(null)
+        if (hardwareDeviceId == id && InputDevice.getDevice(id) == null) selectHardwareDevice(null)
+    }
+
+    private fun isSystemEdgeGestureStart(event: MotionEvent): Boolean {
+        val edgeSlopPx = 32f * resources.displayMetrics.density
+        val width = window?.decorView?.width?.toFloat()?.takeIf { it > 0f } ?: resources.displayMetrics.widthPixels.toFloat()
+        val height = window?.decorView?.height?.toFloat()?.takeIf { it > 0f } ?: resources.displayMetrics.heightPixels.toFloat()
+        val x = event.rawX.takeIf { it > 0f || event.x == 0f } ?: event.x
+        val y = event.rawY.takeIf { it > 0f || event.y == 0f } ?: event.y
+        return y < edgeSlopPx || y > height - edgeSlopPx || x < edgeSlopPx || x > width - edgeSlopPx
     }
 
     private fun observePointer(event: MotionEvent) {
-        if (!activityResumed || !hasWindowFocus() || event.pointerCount == 0) return
+        if (!activityResumed || !hasWindowFocus() || event.pointerCount == 0) {
+            if (event.actionMasked == MotionEvent.ACTION_UP || event.actionMasked == MotionEvent.ACTION_CANCEL) {
+                ignoringEdgeTouch = false
+            }
+            return
+        }
         val tool = event.getToolType(0)
         if (tool == MotionEvent.TOOL_TYPE_FINGER && event.isFromSource(InputDevice.SOURCE_TOUCHSCREEN)) {
+            when (event.actionMasked) {
+                MotionEvent.ACTION_CANCEL -> {
+                    ignoringEdgeTouch = false
+                    return
+                }
+                MotionEvent.ACTION_DOWN -> {
+                    // Track system-edge gesture swipes (e.g. pulling down the notification shade or
+                    // edge-back swipes) across the entire gesture so ACTION_MOVE never drops KBM mode.
+                    if (hardwareDeviceId != null && isSystemEdgeGestureStart(event)) {
+                        ignoringEdgeTouch = true
+                        return
+                    }
+                    ignoringEdgeTouch = false
+                }
+                MotionEvent.ACTION_UP -> {
+                    if (ignoringEdgeTouch) {
+                        ignoringEdgeTouch = false
+                        return
+                    }
+                }
+                else -> {
+                    if (ignoringEdgeTouch) return
+                }
+            }
             selectHardwareDevice(null)
         } else if (event.isFromSource(InputDevice.SOURCE_MOUSE) && tool == MotionEvent.TOOL_TYPE_MOUSE &&
             event.device?.let { !it.isVirtual && it.supportsSource(InputDevice.SOURCE_MOUSE) } == true &&
             event.actionMasked in mouseActions) {
+            ignoringEdgeTouch = false
             selectHardwareDevice(event.deviceId)
+        }
+    }
+
+    private fun verifyHardwareDeviceStillConnected() {
+        val id = hardwareDeviceId ?: return
+        if (InputDevice.getDevice(id) == null) {
+            selectHardwareDevice(null)
         }
     }
 
@@ -131,18 +179,26 @@ abstract class GameHostActivity : Activity(), InputManager.InputDeviceListener {
         if (!isFinishing && !isDestroyed) inlineName.open(id, options, sdlSurface() ?: return)
     }
     private var overlay: GameOverlay? = null
+    private var modReloadOverlay: ModReloadOverlay? = null
+    private var bootMusicPlayer: LoadingMusicPlayer? = null
     private var toolsOverlay: GameToolsOverlay? = null
     private var startupView: View? = null
     private var startupStatusText: TextView? = null
     private var startupProgressBar: ProgressBar? = null
     private var startupPercentText: TextView? = null
-    private var startupLastPercent = 45
+    private var startupLastPercent = 26
     private var noticeBanner: GameNoticeView? = null
     private val hideNoticeBanner = Runnable { noticeBanner?.visibility = View.GONE }
     private val startupHistory = ArrayDeque<String>()
     private var failureDismissed: CountDownLatch? = null
     @Volatile private var latestDetail = ""
     @Volatile private var startupVisible = true
+    @Volatile private var rendererFirstFrame = false
+    @Volatile private var bootModLoadActive = false
+    @Volatile private var modLoadSessionActive = false
+    @Volatile private var modLoadCancelSent = false
+    @Volatile private var lastModLoadError = false
+    @Volatile private var coldBootRevealing = false
     private var crashSession: String? = null
     @Volatile private var failed = false
     @Volatile private var userRequestedExit = false
@@ -242,8 +298,9 @@ abstract class GameHostActivity : Activity(), InputManager.InputDeviceListener {
                     android.content.res.Configuration.UI_MODE_NIGHT_YES
             }
             val colors = if (skin == "liquid") null else launcherColors(skin, dark)
-            val artwork = LoadingArtwork.view(this, skin,
-                preferences.optBoolean("motion", true))
+            val showAnimation = preferences.optBoolean("loadingAnimationEnabled", true)
+            val artwork = if (showAnimation) LoadingArtwork.view(this, skin,
+                preferences.optBoolean("motion", true)) else null
             val title = TextView(this).apply {
                 text = "TML Pocket Loading..."
                 setTextColor(colors?.onSurface?.toArgb() ?: 0xFFF6F7FB.toInt())
@@ -278,7 +335,7 @@ abstract class GameHostActivity : Activity(), InputManager.InputDeviceListener {
                 orientation = LinearLayout.VERTICAL
                 gravity = Gravity.CENTER
                 setBackgroundColor(if (colors != null && !dark) colors.background.copy(alpha = .78f).toArgb() else 0x38000000)
-                addView(artwork, LinearLayout.LayoutParams(artWidth, artHeight))
+                if (artwork != null) addView(artwork, LinearLayout.LayoutParams(artWidth, artHeight))
                 addView(title, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT))
                 addView(progressBar, LinearLayout.LayoutParams(barWidth, (10 * density).roundToInt()))
                 addView(percentLabel, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT))
@@ -287,8 +344,20 @@ abstract class GameHostActivity : Activity(), InputManager.InputDeviceListener {
             startupProgressBar = progressBar
             startupPercentText = percentLabel
             startupStatusText = label
+            val bootMusicVol = preferences.optInt("loadingMusicVolume", 75).coerceIn(0, 100) / 100f
+            val bgVideoAudio = preferences.optBoolean("loadingBackgroundVideoAudio", false) &&
+                LoadingArtwork.isCustomVideo(this, background = true)
             val loadingScreen = FrameLayout(this).apply {
-                addView(LoadingArtwork.view(this@GameHostActivity, skin, preferences.optBoolean("motion", true), background = true))
+                addView(
+                    LoadingArtwork.view(
+                        this@GameHostActivity,
+                        skin,
+                        preferences.optBoolean("motion", true),
+                        background = true,
+                        playAudio = bgVideoAudio,
+                        volume = bootMusicVol,
+                    )
+                )
                 addView(container)
             }
             startupView = loadingScreen
@@ -296,9 +365,12 @@ abstract class GameHostActivity : Activity(), InputManager.InputDeviceListener {
                 loadingScreen,
                 ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT),
             )
+            if (!bgVideoAudio && bootMusicVol > 0.001f) {
+                bootMusicPlayer = LoadingMusicPlayer(this, bootMusicVol, intent.getIntExtra("musicStartMs", 0))
+            }
         }
         val strings = launcherSettings.localizedContext(preferences)
-        updateStartupStatus(strings.getString(R.string.launch_prepare), 45)
+        updateStartupStatus(strings.getString(R.string.launch_prepare), 26)
         AndroidBridge.attach(this)
         bridgeAttached = true
         AndroidBridge.setAdpfEnabled(preferences.optBoolean("adpfEnabled", true))
@@ -495,25 +567,139 @@ abstract class GameHostActivity : Activity(), InputManager.InputDeviceListener {
         startupPercentText = null
     }
 
-    fun hideStartupStatus() {
+    fun markRendererFirstFrame() {
+        if (rendererFirstFrame) return
+        rendererFirstFrame = true
         app.com.tmlpocket.feature.renderers.TurnipDriver.markFirstFrame()
         crashSession?.let { GameCrashReports.firstFrame(this, it) }
-        startupVisible = false
-        removeStartupView()
-        if (bridgeAttached) AndroidBridge.setStartupLoading(false)
-        updateGameWindowVisibility()
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) setTranslucent(false)
-        if (highRefreshRateEnabled != false && GameRuntime.isHyperOs()) {
-            window.decorView.post { requestHighRefresh() }
+    }
+
+    private fun ensureModReloadOverlay(): ModReloadOverlay =
+        modReloadOverlay ?: ModReloadOverlay(
+            this,
+            intent.getStringExtra("modsDir").orEmpty(),
+            onCancel = { cancelActiveModLoad() },
+            onFinished = {
+                coldBootRevealing = false
+                releaseModReloadOverlay()
+                updateGameWindowVisibility()
+            },
+        ).also {
+            modReloadOverlay = it
+            addContentView(it, ViewGroup.LayoutParams(-1, -1))
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                window.decorView.requestApplyInsets()
+            }
         }
-        window.decorView.post { launchProgress?.send(RESULT_FIRST_FRAME, null) }
+
+    private fun releaseModReloadOverlay() {
+        val current = modReloadOverlay ?: return
+        modReloadOverlay = null
+        current.release()
+    }
+
+    private fun cancelActiveModLoad() {
+        if (!bridgeAttached || modLoadCancelSent) return
+        modLoadCancelSent = true
+        modReloadOverlay?.markCancelling()
+        // AndroidLauncherAction.Cancel == 3
+        AndroidBridge.postLauncherAction(3)
+    }
+
+    internal fun updateModLoadState(snapshot: app.com.tmlpocket.feature.launcher.ui.ModLoadSnapshot) {
+        if (isFinishing || isDestroyed) return
+        if (snapshot.active) {
+            if (!modLoadSessionActive) {
+                modLoadSessionActive = true
+                modLoadCancelSent = snapshot.cancelling
+            } else if (snapshot.cancelling) {
+                modLoadCancelSent = true
+            }
+        } else {
+            modLoadSessionActive = false
+            modLoadCancelSent = false
+            lastModLoadError = snapshot.error
+        }
+
+        if (startupVisible) {
+            bootModLoadActive = snapshot.active
+            val detail = snapshot.readableDetail()
+            if (snapshot.active) {
+                recordStartupDetail(detail)
+                overlay?.recordDetail(detail)
+                if (snapshot.percent in 0..100) {
+                    startupLastPercent = maxOf(startupLastPercent, snapshot.percent)
+                }
+                startupProgressBar?.progress = startupLastPercent
+                startupPercentText?.text = "$startupLastPercent%"
+                startupStatusText?.text = detail
+                ensureModReloadOverlay().showBootCancel(snapshot.cancelling || modLoadCancelSent)
+            } else {
+                modReloadOverlay?.hideBootCancel()
+            }
+            launchProgress?.send(0, snapshot.toBundle())
+            return
+        }
+
+        // In-game "Reload Mods" (startup already dismissed, GameHostActivity is opaque)
+        if (snapshot.active) {
+            ensureModReloadOverlay().updateReload(snapshot)
+            updateGameWindowVisibility()
+        } else {
+            modReloadOverlay?.startReloadExit(fast = snapshot.error)
+        }
+    }
+
+    fun hideStartupStatus() {
+        markRendererFirstFrame()
+        startupVisible = false
+        bootModLoadActive = false
+        modLoadSessionActive = false
+        modLoadCancelSent = false
+        if (bridgeAttached) AndroidBridge.setStartupLoading(false)
+        val fastReveal = lastModLoadError || failed
+        val revealBundle = Bundle().apply { putBoolean("fast", fastReveal) }
+        launchProgress?.send(RESULT_FADE_MUSIC, revealBundle)
+        bootMusicPlayer?.fadeOutAndRelease(if (fastReveal) 140L else 360L)
+        bootMusicPlayer = null
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            // Paint a theme-matched reveal veil over sdlSurface, unhide the already-rendering
+            // Terraria Main Menu underneath, then smoothly fade + scale the veil away.
+            coldBootRevealing = true
+            ensureModReloadOverlay().startColdBootReveal(fast = fastReveal)
+            updateGameWindowVisibility()
+            setTranslucent(false)
+            if (highRefreshRateEnabled != false && GameRuntime.isHyperOs()) {
+                window.decorView.post { requestHighRefresh() }
+            }
+            window.decorView.post { launchProgress?.send(RESULT_FIRST_FRAME, revealBundle) }
+        } else {
+            val view = startupView
+            updateGameWindowVisibility()
+            if (view != null && !fastReveal) {
+                view.animate()
+                    .alpha(0f)
+                    .scaleX(1.04f)
+                    .scaleY(1.04f)
+                    .setDuration(360L)
+                    .withEndAction {
+                        removeStartupView()
+                        updateGameWindowVisibility()
+                    }
+                    .start()
+            } else {
+                removeStartupView()
+            }
+            window.decorView.post { launchProgress?.send(RESULT_FIRST_FRAME, revealBundle) }
+        }
     }
 
     // Move only the SDL surface offscreen while the translucent activity shows launcher progress.
     fun updateGameWindowVisibility() {
         val overlayInteractive = overlay?.interactive == true
+        val reloadBusy = modReloadOverlay?.isReloadActive == true
         val visible = !startupVisible || failed || overlayInteractive
-        toolsOverlay?.visibility = if (!startupVisible && !failed && !overlayInteractive) View.VISIBLE else View.GONE
+        toolsOverlay?.visibility = if (!startupVisible && !coldBootRevealing && !reloadBusy && !failed && !overlayInteractive) View.VISIBLE else View.GONE
         startupView?.visibility = if (startupVisible && !failed && !overlayInteractive) View.VISIBLE else View.GONE
         sdlSurface()?.let { it.translationX = if (visible) 0f else it.width.toFloat() }
     }
@@ -563,9 +749,10 @@ abstract class GameHostActivity : Activity(), InputManager.InputDeviceListener {
 
     override fun onPause() {
         viewOwners.lifecycle.handleLifecycleEvent(Lifecycle.Event.ON_PAUSE)
+        bootMusicPlayer?.pause()
+        modReloadOverlay?.pauseMusic()
         inlineName.close()
         activityResumed = false
-        selectHardwareDevice(null)
         if (!sdlLoadFailed() && sdlHasFocus() && !hasWindowFocus()) {
             clearSdlFocus()
             if (bridgeAttached) AndroidBridge.postFocus(false)
@@ -581,6 +768,9 @@ abstract class GameHostActivity : Activity(), InputManager.InputDeviceListener {
 
     override fun onResume() {
         activityResumed = true
+        bootMusicPlayer?.resume()
+        modReloadOverlay?.resumeMusic()
+        verifyHardwareDeviceStillConnected()
         sdlOnResume()
         viewOwners.lifecycle.handleLifecycleEvent(Lifecycle.Event.ON_RESUME)
         enterImmersiveMode()
@@ -594,8 +784,8 @@ abstract class GameHostActivity : Activity(), InputManager.InputDeviceListener {
 
     override fun onWindowFocusChanged(hasFocus: Boolean) {
         val keepFocusForIme = !hasFocus && shouldKeepFocusForTextInput()
-        if (!hasFocus && !keepFocusForIme) {
-            selectHardwareDevice(null)
+        if (hasFocus) {
+            verifyHardwareDeviceStillConnected()
         }
         sdlOnWindowFocusChanged(hasFocus)
         if (startupVisible) Log.i(TAG, "Startup window focus=$hasFocus alpha=${window.attributes.alpha} flags=0x${window.attributes.flags.toString(16)}")
@@ -658,7 +848,14 @@ abstract class GameHostActivity : Activity(), InputManager.InputDeviceListener {
 
     override fun dispatchTouchEvent(event: MotionEvent): Boolean {
         observePointer(event)
-        if (startupVisible && !failed && overlay?.interactive != true) return true
+        if (startupVisible && !failed && overlay?.interactive != true) {
+            if (bootModLoadActive) modReloadOverlay?.dispatchTouchEvent(event)
+            return true
+        }
+        if (modReloadOverlay?.isReloadActive == true && !failed && overlay?.interactive != true) {
+            modReloadOverlay?.dispatchTouchEvent(event)
+            return true
+        }
         inlineName.outside(event)
         return super.dispatchTouchEvent(event)
     }
@@ -695,12 +892,30 @@ abstract class GameHostActivity : Activity(), InputManager.InputDeviceListener {
     private fun handleGameBack() {
         if (inlineName.active) { inlineName.close(); return }
         if (overlay?.handleBack() == true) return
+        if (bootModLoadActive || modReloadOverlay?.isReloadActive == true) {
+            cancelActiveModLoad()
+            return
+        }
         if (!bridgeAttached || startupVisible || failed) return
         if (gameImeRequested) {
             observeGameIme(false, back = true)
             return
         }
         toolsOverlay?.toggleVisibility()
+    }
+
+    override fun onTrimMemory(level: Int) {
+        super.onTrimMemory(level)
+        if (bridgeAttached && level >= android.content.ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW) {
+            NativeCoreClr.nativeReportMemoryTrim(level)
+        }
+    }
+
+    override fun onLowMemory() {
+        super.onLowMemory()
+        if (bridgeAttached) {
+            NativeCoreClr.nativeReportMemoryTrim(android.content.ComponentCallbacks2.TRIM_MEMORY_RUNNING_CRITICAL)
+        }
     }
 
     override fun onRequestPermissionsResult(
@@ -725,7 +940,7 @@ abstract class GameHostActivity : Activity(), InputManager.InputDeviceListener {
                 diagnose,
             )
             if (!userRequestedExit) {
-                check(!startupVisible) { LauncherSettings(this).localizedContext().getString(R.string.game_exit_before_first_frame, latestDetail) }
+                check(rendererFirstFrame || !startupVisible) { LauncherSettings(this).localizedContext().getString(R.string.game_exit_before_first_frame, latestDetail) }
             }
             crashSession?.let { GameCrashReports.normalExit(this, it) }
         } catch (failure: Throwable) {
@@ -746,6 +961,9 @@ abstract class GameHostActivity : Activity(), InputManager.InputDeviceListener {
             val dismissed = CountDownLatch(1)
             val detail = failure.message ?: latestDetail
             Handler(Looper.getMainLooper()).post {
+                launchProgress?.send(RESULT_FADE_MUSIC, Bundle().apply { putBoolean("fast", true) })
+                bootMusicPlayer?.releaseNow()
+                bootMusicPlayer = null
                 if (isFinishing || isDestroyed) dismissed.countDown()
                 else {
                     failureDismissed = dismissed
@@ -770,6 +988,9 @@ abstract class GameHostActivity : Activity(), InputManager.InputDeviceListener {
         documentSelection = null
         if (!failed) crashSession?.let { GameCrashReports.normalExit(this, it) }
         removeStartupView()
+        bootMusicPlayer?.releaseNow()
+        bootMusicPlayer = null
+        releaseModReloadOverlay()
         toolsOverlay?.closeMenu()
         failureDismissed?.countDown()
         noticeBanner?.removeCallbacks(hideNoticeBanner)
@@ -951,6 +1172,7 @@ abstract class GameHostActivity : Activity(), InputManager.InputDeviceListener {
         private const val SELECT_DOCUMENT = 16043
         internal const val EDITOR_REJOIN = "app.com.tmlpocket.REJOIN_LAYOUT_EDITOR"
         const val RESULT_FIRST_FRAME = 1
+        const val RESULT_FADE_MUSIC = 2
         private const val TAG = "tMLPocketCoreClr"
         private const val IME_TAG = "tMLPocketIme"
         private const val IME_REQUEST_MANUAL = 3

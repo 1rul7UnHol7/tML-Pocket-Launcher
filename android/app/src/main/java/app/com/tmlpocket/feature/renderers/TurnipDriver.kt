@@ -22,10 +22,13 @@ object TurnipDriver {
     @Volatile private var turboRequested = false
     @Volatile private var activeMarker: File? = null
 
-    // The custom loader is currently enabled on 4 KiB page-size devices.
+    private val pageSizeBytes: Long by lazy { Os.sysconf(OsConstants._SC_PAGESIZE) }
+
+    // Allow 4 KiB devices and 16 KiB Android 15/16+ devices (imported 16 KiB-aligned Turnip .so drivers
+    // are validated by ELF PT_LOAD alignment in enable()).
     val compatible: Boolean by lazy {
         Process.is64Bit() && Build.SUPPORTED_64_BIT_ABIS.firstOrNull() == "arm64-v8a" &&
-            Os.sysconf(OsConstants._SC_PAGESIZE) == 4096L && runCatching {
+            (pageSizeBytes == 4096L || pageSizeBytes == 16384L) && runCatching {
                 val knownRenderer = EngineEffectsConfig.cachedGpuRenderer
                 if (knownRenderer.isNotEmpty()) {
                     knownRenderer.contains("Adreno", ignoreCase = true)
@@ -106,6 +109,41 @@ object TurnipDriver {
         if (wasActive) runCatching { setTurbo(false) }
     }
 
+    private fun isElfAlignedForPageSize(file: File, pageSize: Long): Boolean {
+        if (pageSize <= 4096L) return true
+        return runCatching {
+            java.io.RandomAccessFile(file, "r").use { raf ->
+                val header = ByteArray(64)
+                if (raf.read(header) < 64) return false
+                // ELF64 little-endian magic check
+                if (header[0] != 0x7f.toByte() || header[1] != 'E'.code.toByte() ||
+                    header[2] != 'L'.code.toByte() || header[3] != 'F'.code.toByte() ||
+                    header[4] != 2.toByte() || header[5] != 1.toByte()) {
+                    return false
+                }
+                val buf = java.nio.ByteBuffer.wrap(header).order(java.nio.ByteOrder.LITTLE_ENDIAN)
+                val phoff = buf.getLong(32)
+                val phentsize = buf.getShort(54).toInt() and 0xFFFF
+                val phnum = buf.getShort(56).toInt() and 0xFFFF
+                if (phoff <= 0 || phentsize < 56 || phnum <= 0 || phnum > 128) return false
+                val ph = ByteArray(phentsize)
+                val phBuf = java.nio.ByteBuffer.wrap(ph).order(java.nio.ByteOrder.LITTLE_ENDIAN)
+                var sawLoad = false
+                for (i in 0 until phnum) {
+                    raf.seek(phoff + i.toLong() * phentsize)
+                    if (raf.read(ph) < 56) return false
+                    val pType = phBuf.getInt(0)
+                    if (pType == 1) { // PT_LOAD
+                        sawLoad = true
+                        val pAlign = phBuf.getLong(48)
+                        if (pAlign < pageSize) return false
+                    }
+                }
+                sawLoad
+            }
+        }.getOrDefault(false)
+    }
+
     fun enable(context: Context, id: String): Boolean {
         if (!compatible || id == "system") return false
         val imported = if (id == "turnip") null else ImportedVulkanDrivers(context).find(id) ?: return false
@@ -127,6 +165,10 @@ object TurnipDriver {
                     }
                     if (!tmp.setReadOnly() || !tmp.renameTo(driver)) throw IOException("Cannot stage Turnip")
                 } finally { tmp.delete() }
+            }
+            if (pageSizeBytes > 4096L && !isElfAlignedForPageSize(driver, pageSizeBytes)) {
+                Log.w(TAG, "Vulkan driver '$id' is not ${pageSizeBytes / 1024} KiB ELF-aligned; falling back to system Vulkan")
+                return false
             }
             // Turnip reads Mesa options during the Vulkan probe. Preserve explicit overrides.
             val safeId = id.ifBlank { "turnip" }.replace(Regex("[^A-Za-z0-9._-]"), "_")

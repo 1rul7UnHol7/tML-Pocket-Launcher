@@ -43,6 +43,9 @@ internal class LauncherUi(
     fun operationRunning(name: String) = state.optBoolean("operationBusy") && state.optString("operation") == name
     var loadingBackgroundVersion by mutableIntStateOf(0)
     var loadingArtworkVersion by mutableIntStateOf(0)
+    var loadingAudioVersion by mutableIntStateOf(0)
+    var launcherFontVersion by mutableIntStateOf(0)
+    var launcherIconVersion by mutableIntStateOf(0)
     var wallpaperVersion by mutableIntStateOf(0)
     var updateCheck by mutableIntStateOf(0)
     val history = mutableStateListOf<SessionEntry>()
@@ -58,11 +61,11 @@ internal class LauncherUi(
             val stageName = snapshot.optString("launchStage")
             launchStage = if (stageName == "controls") 1 else if (stageName == "handoff") 2 else 0
             val stagePercent = when (stageName) {
-                "resources" -> 15
-                "ownership" -> 20
-                "controls" -> 28
-                "handoff" -> 35
-                else -> 12
+                "resources" -> 10
+                "ownership" -> 14
+                "controls" -> 18
+                "handoff" -> 22
+                else -> 8
             }
             launchProgressPercent = maxOf(launchProgressPercent, stagePercent)
             launchDetail = snapshot.optString("launchMessage").ifBlank { snapshot.optString("message") }
@@ -182,12 +185,16 @@ internal class LauncherUi(
         }
     var launchStage by mutableIntStateOf(0)
     var launchProgressPercent by mutableIntStateOf(0)
+    var modLoad by mutableStateOf<ModLoadSnapshot?>(null)
+    var launchModsDir by mutableStateOf("")
     var handoff by mutableStateOf(false)
     var launchError by mutableStateOf("")
     var lastLaunch = JSONObject()
     fun finishLaunch() {
         launching = false
         launchProgressPercent = 0
+        modLoad = null
+        launchModsDir = ""
         missingPe = false
         handoff = false
         launchError = ""
@@ -287,7 +294,7 @@ internal class LauncherUi(
                     launching = false
                 } else {
                     launchStage = 2
-                    launchProgressPercent = maxOf(launchProgressPercent, 35)
+                    launchProgressPercent = maxOf(launchProgressPercent, 22)
                     launchDetail = "正在进入游戏…"
                     handoff = true
                 }

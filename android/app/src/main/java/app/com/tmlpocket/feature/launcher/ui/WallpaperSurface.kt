@@ -3,6 +3,7 @@ package app.com.tmlpocket.feature.launcher.ui
 import android.content.Context
 import android.graphics.Matrix
 import android.graphics.SurfaceTexture
+import android.media.AudioAttributes
 import android.media.MediaPlayer
 import android.os.Build
 import android.view.Surface
@@ -20,6 +21,7 @@ internal class WallpaperSurface(
     private var output: Surface? = null
     private var prepared = false
     private var playingRequested = false
+    private var audioEnabled = false
     private var videoWidth = 0
     private var videoHeight = 0
 
@@ -134,9 +136,19 @@ internal class WallpaperSurface(
         )
     }
 
+    fun setAudioEnabled(enabled: Boolean) {
+        audioEnabled = enabled
+        if (prepared) {
+            val v = if (audioEnabled) 1f else 0f
+            runCatching { player?.setVolume(v, v) }
+        }
+    }
+
     fun start() {
         playingRequested = true
         if (prepared) {
+            val v = if (audioEnabled) 1f else 0f
+            runCatching { player?.setVolume(v, v) }
             player?.start()
         } else if (player == null) {
             surfaceTexture?.takeIf { isAvailable }?.let(::preparePlayer)
@@ -193,9 +205,14 @@ internal class WallpaperSurface(
             output = Surface(texture)
             val media = MediaPlayer()
             player = media
+            media.setAudioAttributes(
+                AudioAttributes.Builder()
+                    .setUsage(AudioAttributes.USAGE_MEDIA)
+                    .setContentType(AudioAttributes.CONTENT_TYPE_MOVIE)
+                    .build()
+            )
             media.setSurface(output)
             media.isLooping = true
-            media.setVolume(0f, 0f)
             media.setOnVideoSizeChangedListener { _, vw, vh ->
                 videoWidth = vw
                 videoHeight = vh
@@ -204,6 +221,8 @@ internal class WallpaperSurface(
             media.setOnPreparedListener {
                 if (player === it) {
                     prepared = true
+                    val v = if (audioEnabled) 1f else 0f
+                    runCatching { it.setVolume(v, v) }
                     videoWidth = it.videoWidth
                     videoHeight = it.videoHeight
                     fit()

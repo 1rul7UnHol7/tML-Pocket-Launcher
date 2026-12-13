@@ -114,6 +114,22 @@ class LauncherSettings(private val context: Context) {
                 "liquidBlur" -> require(value is Int && value in 0..32)
                 "liquidHighlight", "liquidTransparency", "liquidRefraction", "liquidDispersion" -> require(value is Int && value in 0..100)
                 "orientation" -> require(value in listOf("landscape", "portrait"))
+                "launcherFont" -> require(value in listOf("system", "sans", "serif", "mono", "cursive", "custom"))
+                "loadingBarColor", "loadingBarColorEnd" -> require(value is String && (value.isEmpty() || Regex("^#[0-9a-fA-F]{6}$").matches(value)))
+                "loadingOrbitStyle" -> require(value in listOf("classic", "ophanim2", "ophanim3", "off"))
+                "loadingOrbitSpeed" -> require(value in listOf("slow", "normal", "fast"))
+                "worldUpscaleFilter" -> require(value in listOf("smooth", "crisp"))
+                "loadingOrbitIcons" -> require(value is Number && value.toInt() in 4..12)
+                "loadingOrbitScale" -> require(value is Number && value.toInt() in 75..135)
+                "loadingArtworkScale" -> require(value is Number && value.toInt() in 50..160)
+                "loadingMusicVolume" -> require(value is Number && value.toInt() in 0..100)
+                "loadingAnimationEnabled",
+                "loadingRingGlow",
+                "loadingShowStages",
+                "loadingShowTimer",
+                "loadingMuteGameMusic",
+                "loadingBackgroundVideoAudio",
+                "wallpaperVideoAudio",
                 "motion",
                 "glassEffects",
                 "touchEnabled",
@@ -123,6 +139,9 @@ class LauncherSettings(private val context: Context) {
                 "glesDiscardTargets",
                 "textureMemorySaving",
                 "textureOriginalsOnDisk",
+                "decoupledWorldScale",
+                "dynamicResolutionScale",
+                "shaderLowPrecision",
                 "fixed1080p",
                 "customResolutionEnabled",
                 "adpfEnabled",
@@ -273,7 +292,7 @@ class LauncherSettings(private val context: Context) {
         val INSTANCE_FIELDS = RESOLUTION_FIELDS + setOf(
             "fna3dSdl", "rendererPlugin", "vulkanDriver",
             "gameFrameRateCap", "highRefreshRate", "vulkanDiagnostics",
-            "glesDiscardTargets", "textureMemorySaving", "textureOriginalsOnDisk", "managedMemoryMode", "managedHeapLimitMiB",
+            "glesDiscardTargets", "textureMemorySaving", "textureOriginalsOnDisk", "decoupledWorldScale", "dynamicResolutionScale", "worldUpscaleFilter", "shaderLowPrecision", "managedMemoryMode", "managedHeapLimitMiB",
             "gameCores", "steadyCores", "gpuHighClock", "turnipSysmem",
             "dotnetRuntime", "cpuScheduling", "performanceProfile", "adpfEnabled", "swappyEnabled", "fastModLoad", "modLoadFastPath",
             "launchArguments", "autoBackup", "controlTextureSource",

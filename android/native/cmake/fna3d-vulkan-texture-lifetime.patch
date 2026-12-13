@@ -458,3 +458,19 @@
  	SDL_UnlockMutex(renderer->presentMutex);
  	SDL_DestroyMutex(renderer->copyPassMutex);
  	SDL_DestroyMutex(renderer->presentMutex);
+diff --git a/MojoShader/mojoshader_sdlgpu.c b/MojoShader/mojoshader_sdlgpu.c
+--- a/MojoShader/mojoshader_sdlgpu.c
++++ b/MojoShader/mojoshader_sdlgpu.c
+@@ -733,6 +733,11 @@ void MOJOSHADER_sdlDeleteShader(
+                 } // while
+             } // if
+ 
++            if (ctx->bound_vshader_data == shader)
++                ctx->bound_vshader_data = NULL;
++            if (ctx->bound_pshader_data == shader)
++                ctx->bound_pshader_data = NULL;
++
+             MOJOSHADER_freeParseData(shader->parseData);
+             ctx->free_fn(shader, ctx->malloc_data);
+         } // else
+

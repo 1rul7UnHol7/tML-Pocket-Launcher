@@ -44,7 +44,7 @@ internal fun LauncherApp(ui: LauncherUi, accepted: Boolean, crash: GameCrashRepo
     var previewUnlocked by remember(gateTick) {
         mutableStateOf(!BuildConfig.IS_PREVIEW || PreviewKeyManager.isUnlocked(context))
     }
-    LauncherTheme(ui.preferences) {
+    LauncherTheme(ui.preferences, fontVersion = ui.launcherFontVersion) {
         Surface(Modifier.fillMaxSize()) {
             if (BuildConfig.IS_PREVIEW && !previewUnlocked) {
                 PreviewKeyGateScreen(ui) { previewUnlocked = true }

@@ -1,0 +1,812 @@
+--- a/src/FNA3D_Driver_OpenGL.c
++++ b/src/FNA3D_Driver_OpenGL.c
+@@ -1758,13 +1758,18 @@
+ 				GL_COLOR_BUFFER_BIT,
+ 				GL_LINEAR
+ 			);
+-			/* Invalidate the MSAA faux-backbuffer */
++			/* Invalidate the MSAA faux-backbuffer (single color + depth/stencil only) */
+ 			if (renderer->supports_ARB_invalidate_subdata)
+ 			{
++				const GLenum fauxDiscard[3] = {
++					GL_COLOR_ATTACHMENT0,
++					GL_DEPTH_ATTACHMENT,
++					GL_STENCIL_ATTACHMENT
++				};
+ 				renderer->glInvalidateFramebuffer(
+ 					GL_READ_FRAMEBUFFER,
+-					renderer->numAttachments + 2,
+-					renderer->drawBuffersArray
++					3,
++					fauxDiscard
+ 				);
+ 			}
+ 			BindReadFramebuffer(renderer, renderer->resolveFramebufferDraw);
+@@ -1781,13 +1786,18 @@
+ 			GL_COLOR_BUFFER_BIT,
+ 			renderer->backbufferScaleMode
+ 		);
+-		/* Invalidate the faux-backbuffer */
++		/* Invalidate the faux-backbuffer (single color + depth/stencil only) */
+ 		if (renderer->supports_ARB_invalidate_subdata)
+ 		{
++			const GLenum fauxDiscard[3] = {
++				GL_COLOR_ATTACHMENT0,
++				GL_DEPTH_ATTACHMENT,
++				GL_STENCIL_ATTACHMENT
++			};
+ 			renderer->glInvalidateFramebuffer(
+ 				GL_READ_FRAMEBUFFER,
+-				renderer->numAttachments + 2,
+-				renderer->drawBuffersArray
++				3,
++				fauxDiscard
+ 			);
+ 		}
+ 
+@@ -7064,10 +7074,44 @@
+ 		);
+ 	}
+ 
+-	/* Create OpenGL context */
++	/* Create OpenGL context (with NO_ERROR fast path on non-debug ES3 and 4.6->3.3 Core fallback) */
++#ifdef __ANDROID__
++	{
++		int wantNoError = 0;
++		int profileMask = 0;
++		SDL_GL_GetAttribute(SDL_GL_CONTEXT_PROFILE_MASK, &profileMask);
++		if (!debugMode &&
++			(profileMask & SDL_GL_CONTEXT_PROFILE_ES) != 0 &&
++			!SDL_GetHintBoolean("TML_RENDER_DIAGNOSTICS", 0) &&
++			SDL_GetHintBoolean("TML_GLES_NO_ERROR", 1))
++		{
++			SDL_GL_SetAttribute(SDL_GL_CONTEXT_NO_ERROR, 1);
++			wantNoError = 1;
++		}
++		renderer->context = SDL_GL_CreateContext(
++			(SDL_Window*) presentationParameters->deviceWindowHandle
++		);
++		if (renderer->context == NULL && wantNoError)
++		{
++			SDL_GL_SetAttribute(SDL_GL_CONTEXT_NO_ERROR, 0);
++			renderer->context = SDL_GL_CreateContext(
++				(SDL_Window*) presentationParameters->deviceWindowHandle
++			);
++		}
++		if (renderer->context == NULL && (profileMask & SDL_GL_CONTEXT_PROFILE_CORE) != 0)
++		{
++			SDL_GL_SetAttribute(SDL_GL_CONTEXT_MAJOR_VERSION, 3);
++			SDL_GL_SetAttribute(SDL_GL_CONTEXT_MINOR_VERSION, 3);
++			renderer->context = SDL_GL_CreateContext(
++				(SDL_Window*) presentationParameters->deviceWindowHandle
++			);
++		}
++	}
++#else
+ 	renderer->context = SDL_GL_CreateContext(
+ 		(SDL_Window*) presentationParameters->deviceWindowHandle
+ 	);
++#endif
+ 	if (renderer->context == NULL)
+ 	{
+ 		FNA3D_LogError("Failed to create OpenGL context: %s", SDL_GetError());
+--- a/src/FNA3D_Driver_SDL.c
++++ b/src/FNA3D_Driver_SDL.c
+@@ -1049,10 +1049,22 @@
+ 			depthStencilAttachmentInfo.stencil_load_op = SDL_GPU_LOADOP_DONT_CARE;
+ 		}
+ 
+-		depthStencilAttachmentInfo.store_op = SDL_GPU_STOREOP_STORE;
+-		depthStencilAttachmentInfo.stencil_store_op = hasStencil ?
+-			SDL_GPU_STOREOP_STORE :
+-			SDL_GPU_STOREOP_DONT_CARE;
++		{
++			bool discardTransientDs =
++				!renderer->renderTargetInUse &&
++				!ds->hasValidDepthContents &&
++				!ds->hasValidStencilContents &&
++				!renderer->fnaDepthStencilState.depthBufferEnable &&
++				!renderer->fnaDepthStencilState.depthBufferWriteEnable &&
++				!renderer->fnaDepthStencilState.stencilEnable &&
++				(ds->createInfo.usage & SDL_GPU_TEXTUREUSAGE_SAMPLER) == 0;
++			depthStencilAttachmentInfo.store_op = discardTransientDs ?
++				SDL_GPU_STOREOP_DONT_CARE :
++				SDL_GPU_STOREOP_STORE;
++			depthStencilAttachmentInfo.stencil_store_op = (hasStencil && !discardTransientDs) ?
++				SDL_GPU_STOREOP_STORE :
++				SDL_GPU_STOREOP_DONT_CARE;
++		}
+ 
+ 		depthStencilAttachmentInfo.cycle =
+ 			!ds->boundAsRenderTarget &&
+--- a/src/FNA3D_Driver_D3D11.c
++++ b/src/FNA3D_Driver_D3D11.c
+@@ -67,6 +67,7 @@
+ #include <dxgi.h>
+ #ifdef __ANDROID__
+ #include <dlfcn.h>
++#include <stdatomic.h>
+ #include <stdint.h>
+ 
+ /* Desktop DXVK creates swapchains with preTransform=IDENTITY; Android landscape WSI
+@@ -79,42 +80,47 @@
+ typedef int32_t (*tml_vk_acquire2_t)(void *, const void *, uint32_t *);
+ typedef int32_t (*tml_vk_present_t)(void *, const void *);
+ 
+-static tml_vk_gipa_t tml_dxvk_real_gipa = NULL;
+-static tml_vk_gdpa_t tml_dxvk_real_gdpa = NULL;
+-static tml_vk_acquire_t tml_dxvk_real_acquire = NULL;
+-static tml_vk_acquire2_t tml_dxvk_real_acquire2 = NULL;
+-static tml_vk_present_t tml_dxvk_real_present = NULL;
++static _Atomic(tml_vk_gipa_t) tml_dxvk_real_gipa = NULL;
++static _Atomic(tml_vk_gdpa_t) tml_dxvk_real_gdpa = NULL;
++static _Atomic(tml_vk_acquire_t) tml_dxvk_real_acquire = NULL;
++static _Atomic(tml_vk_acquire2_t) tml_dxvk_real_acquire2 = NULL;
++static _Atomic(tml_vk_present_t) tml_dxvk_real_present = NULL;
+ 
+ static int32_t tml_dxvk_acquire_wrap(void *dev, uint64_t sc, uint64_t timeout, uint64_t sem, uint64_t fence, uint32_t *idx) {
+-	if (!tml_dxvk_real_acquire) return -3;
+-	int32_t res = tml_dxvk_real_acquire(dev, sc, timeout, sem, fence, idx);
++	tml_vk_acquire_t fn = atomic_load_explicit(&tml_dxvk_real_acquire, memory_order_acquire);
++	if (!fn) return -3;
++	int32_t res = fn(dev, sc, timeout, sem, fence, idx);
+ 	return res == 1000001003 ? 0 : res;
+ }
+ static int32_t tml_dxvk_acquire2_wrap(void *dev, const void *info, uint32_t *idx) {
+-	if (!tml_dxvk_real_acquire2) return -3;
+-	int32_t res = tml_dxvk_real_acquire2(dev, info, idx);
++	tml_vk_acquire2_t fn = atomic_load_explicit(&tml_dxvk_real_acquire2, memory_order_acquire);
++	if (!fn) return -3;
++	int32_t res = fn(dev, info, idx);
+ 	return res == 1000001003 ? 0 : res;
+ }
+ static int32_t tml_dxvk_present_wrap(void *queue, const void *info) {
+-	if (!tml_dxvk_real_present) return -3;
+-	int32_t res = tml_dxvk_real_present(queue, info);
++	tml_vk_present_t fn = atomic_load_explicit(&tml_dxvk_real_present, memory_order_acquire);
++	if (!fn) return -3;
++	int32_t res = fn(queue, info);
+ 	return res == 1000001003 ? 0 : res;
+ }
+ static tml_vk_fn_t tml_dxvk_gdpa_wrap(void *dev, const char *name) {
+-	tml_vk_fn_t fn = tml_dxvk_real_gdpa ? tml_dxvk_real_gdpa(dev, name) : NULL;
++	tml_vk_gdpa_t real_gdpa = atomic_load_explicit(&tml_dxvk_real_gdpa, memory_order_acquire);
++	tml_vk_fn_t fn = real_gdpa ? real_gdpa(dev, name) : NULL;
+ 	if (!fn || !name) return fn;
+-	if (SDL_strcmp(name, "vkAcquireNextImageKHR") == 0) { tml_dxvk_real_acquire = (tml_vk_acquire_t)fn; return (tml_vk_fn_t)tml_dxvk_acquire_wrap; }
+-	if (SDL_strcmp(name, "vkAcquireNextImage2KHR") == 0) { tml_dxvk_real_acquire2 = (tml_vk_acquire2_t)fn; return (tml_vk_fn_t)tml_dxvk_acquire2_wrap; }
+-	if (SDL_strcmp(name, "vkQueuePresentKHR") == 0) { tml_dxvk_real_present = (tml_vk_present_t)fn; return (tml_vk_fn_t)tml_dxvk_present_wrap; }
++	if (SDL_strcmp(name, "vkAcquireNextImageKHR") == 0) { atomic_store_explicit(&tml_dxvk_real_acquire, (tml_vk_acquire_t)fn, memory_order_release); return (tml_vk_fn_t)tml_dxvk_acquire_wrap; }
++	if (SDL_strcmp(name, "vkAcquireNextImage2KHR") == 0) { atomic_store_explicit(&tml_dxvk_real_acquire2, (tml_vk_acquire2_t)fn, memory_order_release); return (tml_vk_fn_t)tml_dxvk_acquire2_wrap; }
++	if (SDL_strcmp(name, "vkQueuePresentKHR") == 0) { atomic_store_explicit(&tml_dxvk_real_present, (tml_vk_present_t)fn, memory_order_release); return (tml_vk_fn_t)tml_dxvk_present_wrap; }
+ 	return fn;
+ }
+ static tml_vk_fn_t tml_dxvk_gipa_wrap(void *inst, const char *name) {
+-	tml_vk_fn_t fn = tml_dxvk_real_gipa ? tml_dxvk_real_gipa(inst, name) : NULL;
++	tml_vk_gipa_t real_gipa = atomic_load_explicit(&tml_dxvk_real_gipa, memory_order_acquire);
++	tml_vk_fn_t fn = real_gipa ? real_gipa(inst, name) : NULL;
+ 	if (!fn || !name) return fn;
+-	if (SDL_strcmp(name, "vkGetDeviceProcAddr") == 0) { tml_dxvk_real_gdpa = (tml_vk_gdpa_t)fn; return (tml_vk_fn_t)tml_dxvk_gdpa_wrap; }
+-	if (SDL_strcmp(name, "vkAcquireNextImageKHR") == 0) { tml_dxvk_real_acquire = (tml_vk_acquire_t)fn; return (tml_vk_fn_t)tml_dxvk_acquire_wrap; }
+-	if (SDL_strcmp(name, "vkAcquireNextImage2KHR") == 0) { tml_dxvk_real_acquire2 = (tml_vk_acquire2_t)fn; return (tml_vk_fn_t)tml_dxvk_acquire2_wrap; }
+-	if (SDL_strcmp(name, "vkQueuePresentKHR") == 0) { tml_dxvk_real_present = (tml_vk_present_t)fn; return (tml_vk_fn_t)tml_dxvk_present_wrap; }
++	if (SDL_strcmp(name, "vkGetDeviceProcAddr") == 0) { atomic_store_explicit(&tml_dxvk_real_gdpa, (tml_vk_gdpa_t)fn, memory_order_release); return (tml_vk_fn_t)tml_dxvk_gdpa_wrap; }
++	if (SDL_strcmp(name, "vkAcquireNextImageKHR") == 0) { atomic_store_explicit(&tml_dxvk_real_acquire, (tml_vk_acquire_t)fn, memory_order_release); return (tml_vk_fn_t)tml_dxvk_acquire_wrap; }
++	if (SDL_strcmp(name, "vkAcquireNextImage2KHR") == 0) { atomic_store_explicit(&tml_dxvk_real_acquire2, (tml_vk_acquire2_t)fn, memory_order_release); return (tml_vk_fn_t)tml_dxvk_acquire2_wrap; }
++	if (SDL_strcmp(name, "vkQueuePresentKHR") == 0) { atomic_store_explicit(&tml_dxvk_real_present, (tml_vk_present_t)fn, memory_order_release); return (tml_vk_fn_t)tml_dxvk_present_wrap; }
+ 	return fn;
+ }
+ #endif
+@@ -1688,6 +1694,7 @@
+ 	);
+ 
+ 	/* Bind the faux-backbuffer now, in case DXGI unsets target state */
++	renderer->numRenderTargets = 0;
+ 	D3D11_SetRenderTargets(
+ 		(FNA3D_Renderer*) renderer,
+ 		NULL,
+@@ -2495,6 +2502,13 @@
+ 			views[0] = renderer->swapchainDatas[0]->swapchainRTView;
+ 		}
+ 
++		if (renderer->numRenderTargets == 1 &&
++			renderer->renderTargetViews[0] == views[0] &&
++			renderer->depthStencilView == renderer->backbuffer->depthStencilView &&
++			renderer->currentDepthFormat == renderer->backbuffer->depthFormat)
++		{
++			return;
++		}
+ 		renderer->currentDepthFormat = renderer->backbuffer->depthFormat;
+ 		renderer->depthStencilView = renderer->backbuffer->depthStencilView;
+ 
+@@ -5309,7 +5323,7 @@
+         proc = dlsym(loader, "vkGetInstanceProcAddr");
+     }
+     if (!proc) return 0;
+-    tml_dxvk_real_gipa = (tml_vk_gipa_t)proc;
++    atomic_store_explicit(&tml_dxvk_real_gipa, (tml_vk_gipa_t)proc, memory_order_release);
+     char address[2 + sizeof(void *) * 2 + 1];
+     SDL_snprintf(address, sizeof(address), "%p", loader);
+     SDL_setenv_unsafe("VULKAN_PTR", address, 1);
+--- a/MojoShader/mojoshader_d3d11.c
++++ b/MojoShader/mojoshader_d3d11.c
+@@ -363,6 +363,183 @@
+             format == DXGI_FORMAT_R8_SINT;
+ } // element_is_int
+ 
++#ifdef __ANDROID__
++#include <sys/stat.h>
++#include <errno.h>
++
++#define TML_DXBC_MAGIC 0x43425844u /* 'DXBC' */
++#define TML_DXBC_MAX_BYTES (2u * 1024u * 1024u)
++
++typedef struct TmlDxbcHeader
++{
++    uint32_t magic;
++    uint32_t bytecodeLength;
++    uint32_t payloadHash;
++    uint32_t reserved;
++} TmlDxbcHeader;
++
++typedef struct TmlCachedBlob
++{
++    const VKD3DBlobVtbl *lpVtbl;
++    volatile long refCount;
++    void *data;
++    size_t size;
++} TmlCachedBlob;
++
++static HRESULT tml_blob_qi(ID3D10Blob *This, REFIID riid, void **ppv)
++{
++    (void)riid;
++    *ppv = This;
++    This->lpVtbl->AddRef(This);
++    return 0;
++}
++static ULONG tml_blob_addref(ID3D10Blob *This)
++{
++    TmlCachedBlob *b = (TmlCachedBlob *)This;
++    return (ULONG)__sync_add_and_fetch(&b->refCount, 1);
++}
++static ULONG tml_blob_release(ID3D10Blob *This)
++{
++    TmlCachedBlob *b = (TmlCachedBlob *)This;
++    long r = __sync_sub_and_fetch(&b->refCount, 1);
++    if (r <= 0)
++    {
++        free(b->data);
++        free(b);
++        return 0;
++    }
++    return (ULONG)r;
++}
++static void *tml_blob_ptr(ID3D10Blob *This)
++{
++    return ((TmlCachedBlob *)This)->data;
++}
++static SIZE_T tml_blob_size(ID3D10Blob *This)
++{
++    return (SIZE_T)((TmlCachedBlob *)This)->size;
++}
++static const VKD3DBlobVtbl tml_cached_blob_vtbl = {
++    tml_blob_qi,
++    tml_blob_addref,
++    tml_blob_release,
++    tml_blob_ptr,
++    tml_blob_size
++};
++
++static ID3D10Blob *tml_create_cached_blob(void *ownedData, size_t size)
++{
++    TmlCachedBlob *b = (TmlCachedBlob *)malloc(sizeof(TmlCachedBlob));
++    if (!b)
++    {
++        free(ownedData);
++        return NULL;
++    }
++    b->lpVtbl = &tml_cached_blob_vtbl;
++    b->refCount = 1;
++    b->data = ownedData;
++    b->size = size;
++    return (ID3D10Blob *)b;
++}
++
++static uint64_t tml_dxbc_fnv64(uint64_t h, const void *data, size_t len)
++{
++    const uint8_t *p = (const uint8_t *)data;
++    for (size_t i = 0; i < len; i++)
++    {
++        h ^= (uint64_t)p[i];
++        h *= 1099511628211ULL;
++    }
++    return h;
++}
++
++static uint32_t tml_dxbc_fnv32(const void *data, size_t len)
++{
++    const uint8_t *p = (const uint8_t *)data;
++    uint32_t h = 2166136261u;
++    for (size_t i = 0; i < len; i++)
++    {
++        h ^= p[i];
++        h *= 16777619u;
++    }
++    return h;
++}
++
++static int tml_dxbc_cache_path(const char *profile, const char *entry, const char *src, size_t srcLen, char *outPath, size_t outSize)
++{
++    const char *root = getenv("TML_ANDROID_CACHE");
++    char dir[512];
++    if (!root || !root[0] || !src || srcLen == 0)
++        return 0;
++    int dn = snprintf(dir, sizeof(dir), "%s/dxbc-cache", root);
++    if (dn <= 0 || (size_t)dn >= sizeof(dir))
++        return 0;
++    if (mkdir(dir, 0700) != 0 && errno != EEXIST)
++        return 0;
++    uint64_t h1 = 14695981039346656037ULL;
++    uint64_t h2 = 0x9e3779b97f4a7c15ULL ^ (uint64_t)srcLen;
++    if (profile) { h1 = tml_dxbc_fnv64(h1, profile, strlen(profile) + 1); h2 = tml_dxbc_fnv64(h2, profile, strlen(profile) + 1); }
++    if (entry) { h1 = tml_dxbc_fnv64(h1, entry, strlen(entry) + 1); h2 = tml_dxbc_fnv64(h2, entry, strlen(entry) + 1); }
++    h1 = tml_dxbc_fnv64(h1, src, srcLen);
++    h2 = tml_dxbc_fnv64(h2, src, srcLen);
++    int n = snprintf(outPath, outSize, "%s/%016llx-%016llx.dxbc", dir, (unsigned long long)h1, (unsigned long long)h2);
++    return n > 0 && (size_t)n < outSize;
++}
++
++static void *tml_dxbc_load(const char *path, size_t *outLen)
++{
++    FILE *fp = fopen(path, "rb");
++    if (!fp) return NULL;
++    TmlDxbcHeader hdr;
++    if (fread(&hdr, sizeof(hdr), 1, fp) != 1 ||
++        hdr.magic != TML_DXBC_MAGIC ||
++        hdr.bytecodeLength == 0 ||
++        hdr.bytecodeLength > TML_DXBC_MAX_BYTES)
++    {
++        fclose(fp);
++        remove(path);
++        return NULL;
++    }
++    void *buf = malloc(hdr.bytecodeLength);
++    if (!buf) { fclose(fp); return NULL; }
++    if (fread(buf, 1, hdr.bytecodeLength, fp) != hdr.bytecodeLength ||
++        fgetc(fp) != EOF ||
++        tml_dxbc_fnv32(buf, hdr.bytecodeLength) != hdr.payloadHash)
++    {
++        fclose(fp);
++        free(buf);
++        remove(path);
++        return NULL;
++    }
++    fclose(fp);
++    *outLen = hdr.bytecodeLength;
++    return buf;
++}
++
++static void tml_dxbc_save(const char *path, const void *data, size_t len)
++{
++    if (!data || len == 0 || len > TML_DXBC_MAX_BYTES) return;
++    char tmpPath[660];
++    int n = snprintf(tmpPath, sizeof(tmpPath), "%s.tmp", path);
++    if (n <= 0 || (size_t)n >= sizeof(tmpPath)) return;
++    TmlDxbcHeader hdr;
++    hdr.magic = TML_DXBC_MAGIC;
++    hdr.bytecodeLength = (uint32_t)len;
++    hdr.payloadHash = tml_dxbc_fnv32(data, len);
++    hdr.reserved = 0;
++    FILE *fp = fopen(tmpPath, "wb");
++    if (!fp) return;
++    int ok = (fwrite(&hdr, sizeof(hdr), 1, fp) == 1) && (fwrite(data, 1, len, fp) == len);
++    if (fclose(fp) == 0 && ok)
++    {
++        if (rename(tmpPath, path) != 0) remove(tmpPath);
++    }
++    else
++    {
++        remove(tmpPath);
++    }
++}
++#endif
++
+ /* Shader Compilation Utilities */
+ 
+ static ID3D11VertexShader *compileVertexShader(
+@@ -373,6 +550,32 @@
+     ID3D10Blob **blob
+ ) {
+     const MOJOSHADER_parseData *pd = shader->parseData;
++    ID3D11VertexShader *ret = NULL;
++#ifdef __ANDROID__
++    char cachePath[640];
++    int hasCachePath = tml_dxbc_cache_path("vs_4_0", pd->mainfn, src, (size_t)src_len, cachePath, sizeof(cachePath));
++    if (hasCachePath)
++    {
++        size_t cachedLen = 0;
++        void *cachedData = tml_dxbc_load(cachePath, &cachedLen);
++        if (cachedData)
++        {
++            if (ID3D11Device_CreateVertexShader(ctx->device, cachedData, cachedLen, NULL, &ret) >= 0 && ret != NULL)
++            {
++                *blob = tml_create_cached_blob(cachedData, cachedLen);
++                if (*blob != NULL)
++                    return ret;
++                ID3D11VertexShader_Release(ret);
++                ret = NULL;
++            }
++            else
++            {
++                free(cachedData);
++                remove(cachePath);
++            }
++        }
++    }
++#endif
+     HRESULT result = ctx->D3DCompileFunc(src, src_len, pd->mainfn,
+                                          NULL, NULL, pd->mainfn, "vs_4_0",
+                                          D3D_SKIP_OPT, 0, blob, blob);
+@@ -386,9 +589,12 @@
+ 
+     void *bytecode = ID3D10Blob_GetBufferPointer(*blob);
+     int bytecodeLength = ID3D10Blob_GetBufferSize(*blob);
+-    ID3D11VertexShader *ret = NULL;
+     ID3D11Device_CreateVertexShader(ctx->device, bytecode, bytecodeLength,
+                                     NULL, &ret);
++#ifdef __ANDROID__
++    if (ret != NULL && hasCachePath)
++        tml_dxbc_save(cachePath, bytecode, (size_t)bytecodeLength);
++#endif
+     return ret;
+ } // compileVertexShader
+ 
+@@ -601,7 +807,30 @@
+         needs_free = 0;
+     } // else
+ 
+-    result = ctx->D3DCompileFunc(source, strlen(source),
++    size_t sourceLen = strlen(source);
++#ifdef __ANDROID__
++    char cachePath[640];
++    int hasCachePath = tml_dxbc_cache_path("ps_4_0", pshader->parseData->mainfn, source, sourceLen, cachePath, sizeof(cachePath));
++    if (hasCachePath)
++    {
++        size_t cachedLen = 0;
++        void *cachedData = tml_dxbc_load(cachePath, &cachedLen);
++        if (cachedData)
++        {
++            HRESULT createHr = ID3D11Device_CreatePixelShader(ctx->device, cachedData, cachedLen, NULL, &retval);
++            free(cachedData);
++            if (createHr >= 0 && retval != NULL)
++            {
++                if (needs_free)
++                    ctx->free_fn((void *) source, ctx->malloc_data);
++                return retval;
++            }
++            retval = NULL;
++            remove(cachePath);
++        }
++    }
++#endif
++    result = ctx->D3DCompileFunc(source, sourceLen,
+                                  pshader->parseData->mainfn, NULL, NULL,
+                                  pshader->parseData->mainfn, "ps_4_0",
+                                  D3D_SKIP_OPT, 0, &blob, &blob);
+@@ -619,6 +848,10 @@
+                                    ID3D10Blob_GetBufferPointer(blob),
+                                    ID3D10Blob_GetBufferSize(blob),
+                                    NULL, &retval);
++#ifdef __ANDROID__
++    if (retval != NULL && hasCachePath)
++        tml_dxbc_save(cachePath, ID3D10Blob_GetBufferPointer(blob), ID3D10Blob_GetBufferSize(blob));
++#endif
+ 
+     ID3D10Blob_Release(blob);
+     return retval;
+@@ -1060,6 +1293,8 @@
+             pshader->shaderMaps[pshader->numMaps].val = realPS;
+             pshader->numMaps++;
+         } // if
++
++        ctx->pixelNeedsBound = 0;
+     } // if
+ 
+     // Set shader state at the end, in case of errors above
+--- a/MojoShader/mojoshader_opengl.c
++++ b/MojoShader/mojoshader_opengl.c
+@@ -123,7 +123,8 @@
+     MOJOSHADER_glShader *vertex;
+     MOJOSHADER_glShader *fragment;
+     GLuint handle;
+-    uint32 generation;
++    uint32 vs_generation;
++    uint32 ps_generation;
+     uint32 uniform_count;
+     uint32 texbem_count;
+     UniformMap *uniforms;
+@@ -208,8 +209,9 @@
+     GLuint sampler_reg_file[16];
+     GLfloat texbem_state[MAX_TEXBEMS * 6];
+ 
+-    // This increments every time we change the register files.
+-    uint32 generation;
++    // Increment independently for vertex vs pixel register file writes.
++    uint32 vs_generation;
++    uint32 ps_generation;
+ 
+     // This keeps track of implicitly linked programs.
+     HashTable *linker_cache;
+@@ -868,7 +870,7 @@
+     ctx->program_cache_checked = 1;
+     ctx->program_cache_enabled = 0;
+ 
+-    if (!ctx->have_opengl_es3 ||
++    if ((!ctx->have_opengl_es3 && !ctx->have_opengl_2) ||
+         ctx->glGetProgramBinary == NULL ||
+         ctx->glProgramBinary == NULL ||
+         ctx->glProgramParameteri == NULL)
+@@ -993,6 +995,42 @@
+     return 1;
+ }
+ 
++#include <pthread.h>
++
++typedef struct TmlGlBinWriteJob {
++    TmlGlBinHeader header;
++    char path[600];
++    char tmpPath[640];
++    void *data;
++    size_t len;
++} TmlGlBinWriteJob;
++
++static volatile int tml_glbin_inflight_count = 0, tml_glbin_tmp_seq = 0;
++
++static void *tml_glbin_write_worker(void *arg)
++{
++    TmlGlBinWriteJob *job = (TmlGlBinWriteJob *) arg;
++    FILE *fp = fopen(job->tmpPath, "wb");
++    if (fp != NULL)
++    {
++        int writeOk = (fwrite(&job->header, sizeof (job->header), 1, fp) == 1) &&
++                      (fwrite(job->data, 1, job->len, fp) == job->len);
++        if (fclose(fp) == 0 && writeOk)
++        {
++            if (rename(job->tmpPath, job->path) != 0)
++                remove(job->tmpPath);
++        }
++        else
++        {
++            remove(job->tmpPath);
++        }
++    }
++    free(job->data);
++    free(job);
++    __sync_sub_and_fetch(&tml_glbin_inflight_count, 1);
++    return NULL;
++}
++
+ static void tml_save_program_binary(GLuint program, const char *path)
+ {
+     GLint binLen = 0;
+@@ -1035,6 +1073,45 @@
+     header.binaryLength = (uint32) actualLen;
+     header.payloadHash = tml_fnv1a_32(data, (size_t) actualLen);
+     header.driverHash = ctx->program_cache_driver_hash;
++
++    /* Offload .glbin disk write to a detached worker so the GL thread never stalls on flash I/O. */
++    if (__sync_add_and_fetch(&tml_glbin_inflight_count, 1) <= 16)
++    {
++        size_t pathLen = strlen(path);
++        size_t tmpLen = strlen(tmpPath);
++        if (pathLen < 600 && tmpLen < 640)
++        {
++            TmlGlBinWriteJob *job = (TmlGlBinWriteJob *) malloc(sizeof(TmlGlBinWriteJob));
++            void *copy = job ? malloc((size_t) actualLen) : NULL;
++            if (job && copy)
++            {
++                job->header = header;
++                memcpy(job->path, path, pathLen + 1);
++                snprintf(job->tmpPath, sizeof(job->tmpPath), "%s.%u.tmp", path, (unsigned int) __sync_add_and_fetch(&tml_glbin_tmp_seq, 1));
++                memcpy(copy, data, (size_t) actualLen);
++                job->data = copy;
++                job->len = (size_t) actualLen;
++                Free(data);
++                pthread_t th;
++                pthread_attr_t attr;
++                pthread_attr_init(&attr);
++                pthread_attr_setdetachstate(&attr, PTHREAD_CREATE_DETACHED);
++                if (pthread_create(&th, &attr, tml_glbin_write_worker, job) == 0)
++                {
++                    pthread_attr_destroy(&attr);
++                    return;
++                }
++                pthread_attr_destroy(&attr);
++                free(copy);
++                free(job);
++                __sync_sub_and_fetch(&tml_glbin_inflight_count, 1);
++                return;
++            }
++            free(copy);
++            free(job);
++        }
++    }
++    __sync_sub_and_fetch(&tml_glbin_inflight_count, 1);
+ 
+     fp = fopen(tmpPath, "wb");
+     if (fp != NULL)
+@@ -2558,7 +2635,8 @@
+     retval->handle = program;
+     retval->vertex = vshader;
+     retval->fragment = pshader;
+-    retval->generation = ctx->generation - 1;
++    retval->vs_generation = ctx->vs_generation - 1;
++    retval->ps_generation = ctx->ps_generation - 1;
+     retval->refcount = 1;
+ 
+     if (vshader != NULL)
+@@ -2822,7 +2900,7 @@
+         if (memcmp(dst, data, cpy) != 0)
+         {
+             memcpy(dst, data, cpy);
+-            ctx->generation++;
++            ctx->vs_generation++;
+         }
+     } // if
+ } // MOJOSHADER_glSetVertexShaderUniformF
+@@ -2853,7 +2931,7 @@
+         if (memcmp(dst, data, cpy) != 0)
+         {
+             memcpy(dst, data, cpy);
+-            ctx->generation++;
++            ctx->vs_generation++;
+         }
+     } // if
+ } // MOJOSHADER_glSetVertexShaderUniformI
+@@ -2882,7 +2960,7 @@
+         uint8 *endptr = wptr + minuint(maxregs - idx, bcount);
+         while (wptr != endptr)
+             *(wptr++) = *(data++) ? 1 : 0;
+-        ctx->generation++;
++        ctx->vs_generation++;
+     } // if
+ } // MOJOSHADER_glSetVertexShaderUniformB
+ 
+@@ -2913,7 +2991,7 @@
+         if (memcmp(dst, data, cpy) != 0)
+         {
+             memcpy(dst, data, cpy);
+-            ctx->generation++;
++            ctx->ps_generation++;
+         }
+     } // if
+ } // MOJOSHADER_glSetPixelShaderUniformF
+@@ -2944,7 +3022,7 @@
+         if (memcmp(dst, data, cpy) != 0)
+         {
+             memcpy(dst, data, cpy);
+-            ctx->generation++;
++            ctx->ps_generation++;
+         }
+     } // if
+ } // MOJOSHADER_glSetPixelShaderUniformI
+@@ -2973,7 +3051,7 @@
+         uint8 *endptr = wptr + minuint(maxregs - idx, bcount);
+         while (wptr != endptr)
+             *(wptr++) = *(data++) ? 1 : 0;
+-        ctx->generation++;
++        ctx->ps_generation++;
+     } // if
+ } // MOJOSHADER_glSetPixelShaderUniformB
+ 
+@@ -3006,7 +3084,8 @@
+ 
+ void MOJOSHADER_glUnmapUniformBufferMemory()
+ {
+-    ctx->generation++;
++    ctx->vs_generation++;
++    ctx->ps_generation++;
+ } // MOJOSHADER_glUnmapUniformBufferMemory
+ 
+ 
+@@ -3111,7 +3190,7 @@
+     *(dstf++) = (GLfloat) mat11;
+     *(dstf++) = (GLfloat) lscale;
+     *(dstf++) = (GLfloat) loffset;
+-    ctx->generation++;
++    ctx->ps_generation++;
+ } // MOJOSHADER_glSetLegacyBumpMapEnv
+ 
+ 
+@@ -3131,9 +3210,11 @@
+         ctx->pointsize_enabled = program->uses_pointsize;
+     } // if
+ 
+-    // push Uniforms to the program from our register files...
++    // push Uniforms to the program from our register files (independent VS/PS generation)...
++    const int vsDirty = (program->vs_generation != ctx->vs_generation);
++    const int psDirty = (program->ps_generation != ctx->ps_generation);
+     if ( ((program->uniform_count) || (program->texbem_count)) &&
+-         (program->generation != ctx->generation))
++         (vsDirty || psDirty))
+     {
+         // vertex shader uniforms come first in program->uniforms array.
+         const uint32 count = program->uniform_count;
+@@ -3181,6 +3262,14 @@
+ 
+                 shader_type = uniform_shader_type;
+             } // if
++
++            if (shader_type == MOJOSHADER_TYPE_VERTEX ? !vsDirty : !psDirty)
++            {
++                if (type == MOJOSHADER_UNIFORM_FLOAT) dstf += (size_t)(4 * size);
++                else if (type == MOJOSHADER_UNIFORM_INT) dsti += (size_t)(4 * size);
++                else if (type == MOJOSHADER_UNIFORM_BOOL) dstb += (size_t)size;
++                continue;
++            }
+ 
+             if (type == MOJOSHADER_UNIFORM_FLOAT)
+             {
+@@ -3222,7 +3311,7 @@
+         } // for
+ 
+         assert((!program->texbem_count) || (program->fragment));
+-        if ((program->texbem_count) && (program->fragment))
++        if (psDirty && (program->texbem_count) && (program->fragment))
+         {
+             const MOJOSHADER_parseData *pd = program->fragment->parseData;
+             const int samp_count = pd->sampler_count;
+@@ -3256,7 +3345,8 @@
+             assert(texbem_count == program->texbem_count);
+         } // if
+ 
+-        program->generation = ctx->generation;
++        program->vs_generation = ctx->vs_generation;
++        program->ps_generation = ctx->ps_generation;
+ 
+         if (uniforms_changed)
+             ctx->profilePushUniforms(uniforms_changed);
+--- a/MojoShader/profiles/mojoshader_profile_glsl.c
++++ b/MojoShader/profiles/mojoshader_profile_glsl.c
+@@ -552,8 +552,18 @@
+         output_line(ctx, "#define texture2DRect texture");
+         output_line(ctx, "#define texture2DRectProj textureProj");
+         output_line(ctx, "#define texture2DRectLod textureLod");
+-        // highp float for all shaders
+-        output_line(ctx, "precision highp float;");
++        // Opt-in mediump fragment precision via FNA3D_SHADER_LOW_PRECISION=1 (vertex shaders stay highp).
++        {
++            const char *lowp = getenv("FNA3D_SHADER_LOW_PRECISION");
++            if (shader_is_pixel(ctx) && lowp != NULL && lowp[0] == '1')
++            {
++                output_line(ctx, "precision mediump float;");
++            }
++            else
++            {
++                output_line(ctx, "precision highp float;");
++            }
++        }
+         output_line(ctx, "precision mediump int;");
+         pop_output(ctx);
+     } // else if
+@@ -565,8 +575,18 @@
+         ctx->profile_supports_glsles = 1;
+         push_output(ctx, &ctx->preflight);
+         output_line(ctx, "#version 100");
+-        // highp float for all shaders
+-        output_line(ctx, "precision highp float;");
++        // Opt-in mediump fragment precision via FNA3D_SHADER_LOW_PRECISION=1 (vertex shaders stay highp).
++        {
++            const char *lowp = getenv("FNA3D_SHADER_LOW_PRECISION");
++            if (shader_is_pixel(ctx) && lowp != NULL && lowp[0] == '1')
++            {
++                output_line(ctx, "precision mediump float;");
++            }
++            else
++            {
++                output_line(ctx, "precision highp float;");
++            }
++        }
+         output_line(ctx, "precision mediump int;");
+         pop_output(ctx);
+     } // else if
