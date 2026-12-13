@@ -2,22 +2,29 @@
 
 <h1>tML Pocket Launcher</h1>
 
-在 Android 上用桌面版 tModLoader 玩《泰拉瑞亚》，直接从 Steam 创意工坊安装模组。
+<img src="docs/branding/tml-pocket-launcher/current/pocket-launcher-192.png" width="80" height="80" alt="tML Pocket Launcher 启动器图标" />
 
-[![下载 Android APK](https://img.shields.io/badge/Download-APK-238636?style=for-the-badge&logo=android&logoColor=white)](https://fireworksky.github.io/tML-Pocket-Launcher/index.html#install)
-[![iOS 项目](https://img.shields.io/badge/iOS-Project-0969da?style=for-the-badge&logo=apple&logoColor=white)](https://github.com/IndiiSkies/tML-Pocket-iOS)
+**在 Android 上用桌面版 tModLoader 玩《泰拉瑞亚》，直接从 Steam 创意工坊安装模组。**
+
+[![启动器版本](https://img.shields.io/github/v/release/FireworkSky/tML-Pocket-Launcher?label=launcher&color=409566)](https://github.com/FireworkSky/tML-Pocket-Launcher/releases/latest)
+![Android 9+ · ARM64](https://img.shields.io/badge/Android-9%2B%20%7C%20ARM64-278557?logo=android&logoColor=white)
+![.NET 10 / 11](https://img.shields.io/badge/.NET-10%20%2F%2011-512BD4?logo=dotnet&logoColor=white)
+[![GPL-3.0-only](https://img.shields.io/badge/license-GPL--3.0--only-e56b24)](LICENSE)
+<br />
+[![累计下载](https://img.shields.io/github/downloads/FireworkSky/tML-Pocket-Launcher/total?color=1675d1)](https://github.com/FireworkSky/tML-Pocket-Launcher/releases)
+[![最近提交](https://img.shields.io/github/last-commit/FireworkSky/tML-Pocket-Launcher?color=62b122)](https://github.com/FireworkSky/tML-Pocket-Launcher/commits/main/)
+
+[![下载 Android APK](https://img.shields.io/badge/Download-APK-238636?logo=android&logoColor=white)](https://fireworksky.github.io/tML-Pocket-Launcher/index.html#install)
+[![iOS 项目](https://img.shields.io/badge/iOS-Project-0969da?logo=apple&logoColor=white)](https://github.com/IndiiSkies/tML-Pocket-iOS)
+[![Discord 成员人数](https://img.shields.io/badge/dynamic/json?url=https%3A%2F%2Fdiscord.com%2Fapi%2Fv10%2Finvites%2FEzChN5tDW%3Fwith_counts%3Dtrue&query=%24.approximate_member_count&label=Discord&suffix=%20members&logo=discord&logoColor=white&color=5865F2)](https://discord.gg/EzChN5tDW)
+[![QQ 群](https://img.shields.io/badge/QQ-Group-12b7f5?logo=qq&logoColor=white)](https://qm.qq.com/q/260HNI4rsU)
+[![YouTube](https://img.shields.io/badge/YouTube-%40tMLPocketLauncher-202124?logo=youtube&logoColor=white)](https://www.youtube.com/@tMLPocketLauncher)
 
 iPhone 和 iPad 版仍处于实验阶段。[查看 iOS 设备要求与安装指南](https://github.com/IndiiSkies/tML-Pocket-iOS)
 
 [安装指南](docs/getting-started.md) · [常见问题](docs/troubleshooting.md) · [项目文档](docs/README.md) · [社区](#社区与联系方式) · [English](README.md)
 
 <img src="website/assets/1.jpg" width="100%" alt="模组实机画面与触控布局" />
-
-[![GitHub Release](https://img.shields.io/github/v/release/FireworkSky/tML-Pocket-Launcher?logo=github&color=409566)](https://github.com/FireworkSky/tML-Pocket-Launcher/releases/latest)
-[![累计下载](https://img.shields.io/github/downloads/FireworkSky/tML-Pocket-Launcher/total?color=1675d1&logo=github)](https://github.com/FireworkSky/tML-Pocket-Launcher/releases)
-![Android 9+ · ARM64](https://img.shields.io/badge/Android-9%2B%20%7C%20ARM64-278557?logo=android&logoColor=white)
-[![GPL-3.0-only](https://img.shields.io/badge/license-GPL--3.0--only-3572a5)](LICENSE)
-[![Discord](https://img.shields.io/badge/Discord-Join-5865F2?logo=discord&logoColor=white)](https://discord.gg/EzChN5tDW)
 
 </div>
 
@@ -57,6 +64,10 @@ iPhone 和 iPad 版仍处于实验阶段。[查看 iOS 设备要求与安装指�
 [贡献指南](CONTRIBUTING.md) · [开发文档](docs/development.md) · [安全报告](SECURITY.md)
 
 反馈问题时请附上设备型号、系统和启动器版本、复现步骤及脱敏日志。
+
+## 致谢 tModLoader 团队
+
+感谢 tModLoader 团队和所有贡献者长期维护模组加载器、开发接口和文档。得益于你们的工作，Android 玩家也能体验《泰拉瑞亚》社区为桌面版 tModLoader 创作的模组。[tModLoader 官方仓库](https://github.com/tModLoader/tModLoader)
 
 ## 从源码构建
 
@@ -153,12 +164,12 @@ Android、C# 与 Web UI 源码分别归位；`build/`、`bin/`、`obj/` 和缓�
 
 启动器自有代码采用 GNU General Public License v3.0（`GPL-3.0-only`）。[完整许可证](LICENSE)
 
-第三方组件适用各自的授权条款。随附的 MobileJoystick 上游源码缺少独立许可证文件，相关来源见第三方声明。Terraria 资源和第三方标志归各自权利人所有。[第三方声明](THIRD_PARTY_NOTICES.md)
+Terraria 资源和第三方标志归各自权利人所有。[第三方声明](THIRD_PARTY_NOTICES.md)
 
 <details>
 <summary>致谢与第三方组件授权</summary>
 
-感谢 [tModLoader](https://github.com/tModLoader/tModLoader)、[FNA](https://github.com/FNA-XNA/FNA)、Re-Logic、[RotatingArtDev](https://github.com/RotatingArtDev)、SteamKit、SDL、FNA3D、FAudio、MonoMod、MobileJoystick 作者 **yu**，以及 React、Animate UI、Inspira UI、Lucide 等依赖的贡献者。
+感谢 [tModLoader](https://github.com/tModLoader/tModLoader)、[FNA](https://github.com/FNA-XNA/FNA)、Re-Logic、[RotatingArtDev](https://github.com/RotatingArtDev)、SteamKit、SDL、FNA3D、FAudio、MonoMod，以及 React、Animate UI、Inspira UI、Lucide 等依赖的贡献者。
 
 启动器和 README 使用用户选定的像素齿轮与树木图标。当前图标原图、各尺寸导出和 Android 裁切预览见 [`docs/branding/tml-pocket-launcher/current`](docs/branding/tml-pocket-launcher/current)；其他方案保留为历史设计。
 

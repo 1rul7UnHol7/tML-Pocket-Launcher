@@ -2,22 +2,29 @@
 
 <h1>tML Pocket Launcher</h1>
 
-Play modded Terraria on Android with desktop tModLoader. Install mods directly from the Steam Workshop.
+<img src="docs/branding/tml-pocket-launcher/current/pocket-launcher-192.png" width="80" height="80" alt="tML Pocket Launcher icon" />
 
-[![Download Android APK](https://img.shields.io/badge/Download-APK-238636?style=for-the-badge&logo=android&logoColor=white)](https://fireworksky.github.io/tML-Pocket-Launcher/en.html#install)
-[![iOS project](https://img.shields.io/badge/iOS-Project-0969da?style=for-the-badge&logo=apple&logoColor=white)](https://github.com/IndiiSkies/tML-Pocket-iOS)
+**Play modded Terraria on Android with desktop tModLoader. Install mods directly from the Steam Workshop.**
+
+[![Launcher release](https://img.shields.io/github/v/release/FireworkSky/tML-Pocket-Launcher?label=launcher&color=409566)](https://github.com/FireworkSky/tML-Pocket-Launcher/releases/latest)
+![Android 9+ · ARM64](https://img.shields.io/badge/Android-9%2B%20%7C%20ARM64-278557?logo=android&logoColor=white)
+![.NET 10 / 11](https://img.shields.io/badge/.NET-10%20%2F%2011-512BD4?logo=dotnet&logoColor=white)
+[![GPL-3.0-only](https://img.shields.io/badge/license-GPL--3.0--only-e56b24)](LICENSE)
+<br />
+[![Total downloads](https://img.shields.io/github/downloads/FireworkSky/tML-Pocket-Launcher/total?color=1675d1)](https://github.com/FireworkSky/tML-Pocket-Launcher/releases)
+[![Last commit](https://img.shields.io/github/last-commit/FireworkSky/tML-Pocket-Launcher?color=62b122)](https://github.com/FireworkSky/tML-Pocket-Launcher/commits/main/)
+
+[![Download Android APK](https://img.shields.io/badge/Download-APK-238636?logo=android&logoColor=white)](https://fireworksky.github.io/tML-Pocket-Launcher/en.html#install)
+[![iOS project](https://img.shields.io/badge/iOS-Project-0969da?logo=apple&logoColor=white)](https://github.com/IndiiSkies/tML-Pocket-iOS)
+[![Discord members](https://img.shields.io/badge/dynamic/json?url=https%3A%2F%2Fdiscord.com%2Fapi%2Fv10%2Finvites%2FEzChN5tDW%3Fwith_counts%3Dtrue&query=%24.approximate_member_count&label=Discord&suffix=%20members&logo=discord&logoColor=white&color=5865F2)](https://discord.gg/EzChN5tDW)
+[![QQ group](https://img.shields.io/badge/QQ-Group-12b7f5?logo=qq&logoColor=white)](https://qm.qq.com/q/260HNI4rsU)
+[![YouTube](https://img.shields.io/badge/YouTube-%40tMLPocketLauncher-202124?logo=youtube&logoColor=white)](https://www.youtube.com/@tMLPocketLauncher)
 
 The iPhone and iPad port is experimental. [Check device requirements and setup instructions](https://github.com/IndiiSkies/tML-Pocket-iOS).
 
 [Quick start](#quick-start) · [Troubleshooting](docs/troubleshooting.md) · [Docs](docs/README.md) · [Community](#community-and-contact) · [简体中文](README.zh-CN.md)
 
 <img src="website/assets/1.jpg" width="100%" alt="Modded gameplay with touch controls" />
-
-[![GitHub Release](https://img.shields.io/github/v/release/FireworkSky/tML-Pocket-Launcher?logo=github&color=409566)](https://github.com/FireworkSky/tML-Pocket-Launcher/releases/latest)
-[![Total downloads](https://img.shields.io/github/downloads/FireworkSky/tML-Pocket-Launcher/total?color=1675d1&logo=github)](https://github.com/FireworkSky/tML-Pocket-Launcher/releases)
-![Android 9+ · ARM64](https://img.shields.io/badge/Android-9%2B%20%7C%20ARM64-278557?logo=android&logoColor=white)
-[![GPL-3.0-only](https://img.shields.io/badge/license-GPL--3.0--only-3572a5)](LICENSE)
-[![Discord](https://img.shields.io/badge/Discord-Join-5865F2?logo=discord&logoColor=white)](https://discord.gg/EzChN5tDW)
 
 </div>
 
@@ -58,6 +65,10 @@ You need **Android 9 or later (ARM64)** and a copy of Terraria from [Steam](http
 [Contributing](CONTRIBUTING.md) · [Development](docs/development.md) · [Security](SECURITY.md)
 
 When reporting an issue, include your device, Android and launcher versions, steps to reproduce, and sanitized logs.
+
+## Thanks to the tModLoader team
+
+Thank you to the tModLoader team and everyone who contributes to the mod loader, its APIs, and its documentation. Your work makes it possible for Android players to enjoy the mods that the Terraria community creates for desktop tModLoader. [tModLoader on GitHub](https://github.com/tModLoader/tModLoader)
 
 ## Build
 
@@ -147,7 +158,7 @@ Both Debug and Release builds (from Android Studio or the command line) include 
 
 The original launcher code is licensed under the GNU General Public License v3.0 (`GPL-3.0-only`). [Full license](LICENSE)
 
-Third-party components are subject to their respective terms. The supplied MobileJoystick source has no separate license file. Terraria assets and third-party marks belong to their respective owners. [Third-party notices](THIRD_PARTY_NOTICES.md)
+Terraria assets and third-party marks belong to their respective owners. [Third-party notices](THIRD_PARTY_NOTICES.md)
 
 <details>
 <summary>Third-party components and licenses</summary>
@@ -174,15 +185,10 @@ The tables list the main libraries and assets shipped in the Android launcher. S
 
 ¹ SteamKit2's [NuGet metadata](https://www.nuget.org/packages/SteamKit2/3.5.0) declares `LGPL-2.1-only`. Its [bundled license text](android/app/src/main/assets/licenses/steamkit-license.txt) permits version 2.1 or later.
 
-### Android app and bundled assets
+### Android app
 
 | Library or asset | Copyright / attribution | License | Official link |
 | --- | --- | --- | --- |
 | Jetpack Compose & AndroidX | Google / Android Open Source Project | Apache-2.0 | [AndroidX](https://developer.android.com/jetpack/androidx) |
-| Android Games Frame Pacing (Swappy) | Google / Android Open Source Project | Apache-2.0 | [Android Game SDK](https://developer.android.com/games/sdk/frame-pacing) |
-| ZXing Core 3.5.3 | ZXing authors | Apache-2.0 | [zxing/zxing](https://github.com/zxing/zxing) |
-| Pixelarticons 2.4.2 | Gerrit Halfmann | MIT | [halfmage/pixelarticons](https://github.com/halfmage/pixelarticons) |
-| RAL-ControlPacks | RotatingArtDev, 阳光下 | MIT | [RotatingArtDev/RAL-ControlPacks](https://github.com/RotatingArtDev/RAL-ControlPacks) |
-| UIGenerator (layout backdrop) | NotLe0n | MIT | [NotLe0n/UIGenerator](https://github.com/NotLe0n/UIGenerator) |
 
 </details>
