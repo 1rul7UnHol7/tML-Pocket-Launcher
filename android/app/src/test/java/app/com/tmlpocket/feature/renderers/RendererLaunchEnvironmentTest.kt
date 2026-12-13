@@ -26,6 +26,7 @@ class RendererLaunchEnvironmentTest {
         val diag = RendererLaunchEnvironment.forRenderer(staged, cacheRoot = cacheDir, diagnostics = true)
         assertEquals("info", diag["DXVK_LOG_LEVEL"])
         assertFalse(diag.containsKey("DXVK_CONFIG"))
+        assertEquals("dxvk.tilerMode = False", RendererLaunchEnvironment.dxvkTurnipConfig())
     }
 
     @Test

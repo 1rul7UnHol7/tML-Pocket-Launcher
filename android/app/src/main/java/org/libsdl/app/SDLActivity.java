@@ -323,8 +323,20 @@ public abstract class SDLActivity extends app.com.tmlpocket.feature.game.GameHos
     }
 
     protected SDLSurface createSDLSurface(Context context) {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) return new LoadingSurface(this);
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && !isXiaomiDevice()) return new LoadingSurface(this);
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            Log.i(TAG, "Using the standard Android game surface for Xiaomi frame-rate monitor compatibility");
+        }
         return new SDLSurface(context);
+    }
+
+    private static boolean isXiaomiDevice() {
+        String manufacturer = Build.MANUFACTURER == null ? "" : Build.MANUFACTURER.trim();
+        String brand = Build.BRAND == null ? "" : Build.BRAND.trim();
+        return manufacturer.equalsIgnoreCase("Xiaomi") ||
+            brand.equalsIgnoreCase("Xiaomi") ||
+            brand.equalsIgnoreCase("Redmi") ||
+            brand.equalsIgnoreCase("POCO");
     }
 
     private boolean stopped, loadingServiceStarted;

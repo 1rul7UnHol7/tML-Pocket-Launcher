@@ -3,10 +3,13 @@ package app.com.tmlpocket.feature.renderers
 import java.io.File
 
 object RendererLaunchEnvironment {
+    private const val TURNIP_DXVK_CONFIG = "dxvk.tilerMode = False"
     // Verified against MobileGlues settings.h: enableANGLE=0 (DisableIfPossible),
     // enableNoError=0 (Auto), maxGlslCacheSize=64 (MiB; missing config.json forces 0).
     private const val DEFAULT_MOBILEGLUES_CONFIG =
         """{"enableANGLE":0,"enableNoError":0,"maxGlslCacheSize":64}"""
+
+    fun dxvkTurnipConfig(): String = TURNIP_DXVK_CONFIG
 
     fun forRenderer(
         renderer: StagedRenderer?,

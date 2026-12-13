@@ -56,7 +56,7 @@ foreach(source src/FNA3D_Driver_D3D11.c src/FNA3D.c src/FNA3D_Driver_SDL.c src/F
     list(APPEND fna_sources "${fna_overlay}/${source}")
 endforeach()
 # The OpenGL driver includes its function table both directly and via its header.
-foreach(header FNA3D_Driver_OpenGL.h FNA3D_Driver_OpenGL_glfuncs.h)
+foreach(header FNA3D_Driver_OpenGL.h FNA3D_Driver_OpenGL_glfuncs.h FNA3D_Driver_D3D11.h)
     configure_file("${LIBS_DIR}/FNA3D/src/${header}" "${fna_overlay}/src/${header}" COPYONLY)
 endforeach()
 get_target_property(mojo_sources mojoshader SOURCES)

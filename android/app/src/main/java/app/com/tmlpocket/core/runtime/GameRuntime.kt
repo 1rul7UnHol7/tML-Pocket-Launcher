@@ -527,6 +527,7 @@ object GameRuntime {
         diagnose: Boolean,
         engine: Fna3dVersion,
     ): Boolean {
+        unsetEnvironment("DXVK_CONFIG")
         val identity = preferences.optString("rendererPlugin", "native")
         if (identity == "native") {
             return true
@@ -570,8 +571,9 @@ object GameRuntime {
                 if (selectedDriver != "system") {
                     if (enableTurnip(context, preferences, selectedDriver, dxvk = true)) {
                         setEnvironment("TML_PERF_SWAPPY_VK", "0")
+                        setEnvironment("DXVK_CONFIG", RendererLaunchEnvironment.dxvkTurnipConfig())
                         if (wantTurbo) TurnipDriver.setGpuTurbo(true)
-                        Log.i(TAG, "DXVK Vulkan driver: $selectedDriver (shaderCache=foz, gpuTurbo=$wantTurbo)")
+                        Log.i(TAG, "DXVK Vulkan driver: $selectedDriver (tilerMode=false, shaderCache=foz, gpuTurbo=$wantTurbo)")
                     } else Log.w(TAG, "DXVK Vulkan driver '$selectedDriver' unavailable; requesting system Vulkan")
                 }
                 // Load in SONAME dependency order from the verified staging directory

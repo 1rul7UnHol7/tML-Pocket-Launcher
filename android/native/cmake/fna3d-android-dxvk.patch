@@ -1,5 +1,4 @@
 diff --git a/src/FNA3D_Driver_D3D11.c b/src/FNA3D_Driver_D3D11.c
-index b7ed4ed..a745900 100644
 --- a/src/FNA3D_Driver_D3D11.c
 +++ b/src/FNA3D_Driver_D3D11.c
 @@ -65,6 +65,59 @@
@@ -62,7 +61,53 @@ index b7ed4ed..a745900 100644
  
  #ifndef DXGI_PRESENT_ALLOW_TEARING
  #define DXGI_PRESENT_ALLOW_TEARING 0x00000200UL
-@@ -5235,7 +5288,37 @@ static uint8_t D3D11_PrepareWindowAttributes(uint32_t *flags)
+@@ -222,6 +275,9 @@
+ 	/* Persistent D3D11 Objects */
+ 	ID3D11Device *device;
+ 	ID3D11DeviceContext *context;
++#if defined(__ANDROID__) && defined(FNA3D_DXVK_NATIVE)
++	ID3D11DeviceContext1 *context1;
++#endif
+ 	void* d3d11_dll;
+ 	void* dxgi_dll;
+ 	void* factory; /* IDXGIFactory1 or IDXGIFactory2 */
+@@ -1160,6 +1216,12 @@
+ 	MOJOSHADER_d3d11DestroyContext(renderer->shaderContext);
+ 
+ 	/* Release the device */
++#if defined(__ANDROID__) && defined(FNA3D_DXVK_NATIVE)
++	if (renderer->context1 != NULL)
++	{
++		ID3D11DeviceContext1_Release(renderer->context1);
++	}
++#endif
+ 	ID3D11DeviceContext_Release(renderer->context);
+ 	ID3D11Device_Release(renderer->device);
+ 
+@@ -2508,6 +2570,22 @@
+ 	/* Actually set the render targets, finally. */
+ 	SDL_LockMutex(renderer->ctxLock);
+ 	D3D11_INTERNAL_DiscardTargetTextures(renderer, views, numRenderTargets);
++#if defined(__ANDROID__) && defined(FNA3D_DXVK_NATIVE)
++	/* Discard only the incoming views whose contents the caller waived.
++	 * DXVK can avoid loading these attachments on tile-based mobile GPUs.
++	 * Using views preserves other cube faces and mip levels. */
++	if (!preserveTargetContents && renderer->context1 != NULL)
++	{
++		for (i = 0; i < numRenderTargets; i += 1)
++		{
++			ID3D11DeviceContext1_DiscardView(renderer->context1, (ID3D11View*) views[i]);
++		}
++		if (renderer->depthStencilView != NULL)
++		{
++			ID3D11DeviceContext1_DiscardView(renderer->context1, (ID3D11View*) renderer->depthStencilView);
++		}
++	}
++#endif
+ 	ID3D11DeviceContext_OMSetRenderTargets(
+ 		renderer->context,
+ 		numRenderTargets,
+@@ -5235,7 +5313,37 @@
  		return 0;
  	}
  #ifdef USE_SDL3
@@ -101,3 +146,70 @@ index b7ed4ed..a745900 100644
  #else
  	SDL_setenv("DXVK_WSI_DRIVER", "SDL2", 1);
  #endif
+@@ -5767,6 +5875,36 @@
+ 
+ 	ERROR_CHECK_RETURN("Could not create D3D11Device", NULL)
+ 
++#if defined(__ANDROID__) && defined(FNA3D_DXVK_NATIVE)
++	{
++		static const IID device1Id = {0x77db970f,0x6276,0x48ba,{0xba,0x28,0x07,0x01,0x43,0xb4,0x39,0x2c}};
++		static const IID context1Id = {0xbb2c6faa,0xb5fb,0x4082,{0x8e,0x6b,0x38,0x8b,0x8c,0xfa,0x90,0xe1}};
++		IDXGIDevice1 *dxgiDevice = NULL;
++
++		/* Keep input from sitting behind DXGI's default three queued frames.
++		 * Set this on the device before creating any swapchains so it also
++		 * applies after resize and to additional windows. */
++		res = ID3D11Device_QueryInterface(renderer->device, &device1Id, (void**) &dxgiDevice);
++		if (SUCCEEDED(res))
++		{
++			res = IDXGIDevice1_SetMaximumFrameLatency(dxgiDevice, 1);
++			IDXGIDevice1_Release(dxgiDevice);
++		}
++		if (FAILED(res))
++		{
++			FNA3D_LogWarn("Android DXVK frame latency configuration failed: %08X", res);
++		}
++		else
++		{
++			FNA3D_LogInfo("Android DXVK maximum frame latency: 1");
++		}
++
++		/* Interface availability is independent of the D3D feature level. */
++		res = ID3D11DeviceContext_QueryInterface(renderer->context, &context1Id, (void**) &renderer->context1);
++		FNA3D_LogInfo("Android DXVK attachment discard: %s", SUCCEEDED(res) ? "enabled" : "unavailable");
++	}
++#endif
++
+ 	/* Print driver info */
+ 	FNA3D_LogInfo("FNA3D Driver: D3D11");
+ 	FNA3D_LogInfo("D3D11 Adapter: %S", adapterDesc.Description);
+diff --git a/src/FNA3D_Driver_D3D11.h b/src/FNA3D_Driver_D3D11.h
+--- a/src/FNA3D_Driver_D3D11.h
++++ b/src/FNA3D_Driver_D3D11.h
+@@ -33,6 +33,10 @@
+ #pragma GCC diagnostic push
+ #pragma GCC diagnostic ignored "-Wpedantic"
+ #include <d3d11.h>
++#if defined(__ANDROID__) && defined(FNA3D_DXVK_NATIVE)
++#include <d3d11_1.h>
++#include <dxgi1_6.h>
++#endif
+ #pragma GCC diagnostic pop
+ 
+ /* IID Imports from https://magnumdb.com */
+@@ -73,6 +77,8 @@
+     ID3DBlob **ppErrorMsgs
+ );
+ 
++/* Android uses the pinned DXVK headers for the D3D11.1 discard API. */
++#if !defined(__ANDROID__) || !defined(FNA3D_DXVK_NATIVE)
+ /* ID3DUserDefinedAnnotation */
+ /* From d3d11_1.h, cleaned up a bit... */
+ 
+@@ -896,4 +902,6 @@
+ #define IDXGIFactory6_EnumAdapterByGpuPreference(This,Adapter,GpuPreference,riid,ppvAdapter)	\
+ 	( (This)->lpVtbl -> EnumAdapterByGpuPreference(This,Adapter,GpuPreference,riid,ppvAdapter) ) 
+ 
++#endif /* Legacy desktop interface definitions */
++
+ #endif /* FNA3D_DRIVER_D3D11_H */
