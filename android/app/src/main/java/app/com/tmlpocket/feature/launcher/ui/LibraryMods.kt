@@ -173,7 +173,7 @@ internal fun LibraryMods(ui: LauncherUi) {
     var filter by rememberSaveable { mutableStateOf("all") }
     var sort by rememberSaveable { mutableStateOf("name") }
     var viewMode by rememberSaveable { mutableStateOf("cards") } // "cards" | "compact"
-    var required by remember { mutableStateOf<JSONObject?>(null) }
+    var required by remember(instance) { mutableStateOf<JSONObject?>(null) }
     var pendingBulkEnabled by rememberSaveable { mutableStateOf<Boolean?>(null) }
     var detailTarget by remember { mutableStateOf<ModDetailTarget?>(null) }
     val scope = rememberCoroutineScope()
@@ -632,21 +632,7 @@ internal fun LibraryMods(ui: LauncherUi) {
                                 }
                                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
                                     if (hasUpdate) {
-                                        Text(
-                                            "↑ ${match.optString("version")}",
-                                            Modifier
-                                                .clip(btnShape)
-                                                .background(colors.primary)
-                                                .clickable {
-                                                    val upd = match.updateTarget(id, title)
-                                                    queue.enqueue("workshop.download", upd, title, "tModLoader 创意工坊")
-                                                    ui.notify("${ui.t("已加入更新队列")}：$title")
-                                                }
-                                                .padding(horizontal = 8.dp, vertical = 3.dp),
-                                            fontSize = 11.sp,
-                                            fontWeight = FontWeight.SemiBold,
-                                            color = colors.onPrimary,
-                                        )
+                                        StoreWorkshopDownload(ui, match.updateTarget(id, title), title, compact = true)
                                     }
                                     if (!builtin && error.isEmpty()) {
                                         CompactModToggle(checked = enabled, enabled = ready) { enable(listOf(id), !enabled) }
@@ -700,34 +686,12 @@ internal fun LibraryMods(ui: LauncherUi) {
             dismissButton = { TextButton(onClick = { pendingBulkEnabled = null }) { Text(ui.t("取消")) } })
     }
     required?.let { missing ->
-        LauncherAlertDialog(onDismissRequest = { required = null }, title = { Text(ui.t("缺少必需模组")) },
-            text = { Column {
-                Text(ui.t("下载以下依赖后，再次启用模组。"))
-                missing.keys().forEach { name -> LibraryDependency(ui, params("name" to name, "title" to name,
-                    "requiredVersion" to missing.optString(name), "status" to "missing")) }
-            } }, confirmButton = { TextButton(onClick = { required = null }) { Text(ui.t("关闭")) } })
-    }
-}
-
-@Composable
-private fun LibraryDependency(ui: LauncherUi, dependency: JSONObject) {
-    val name = dependency.getString("name")
-    val title = stripTerrariaAndBbCode(dependency.optString("title", name)).ifBlank { name }
-    val required = dependency.libraryString("requiredVersion")
-    val status = dependency.optString("status")
-    val installed = dependency.libraryString("installedVersion")
-    val statusLabel = when (status) {
-        "missing" -> "缺失"
-        "outdated" -> "版本不足"
-        "enabled" -> "已启用"
-        else -> "未启用"
-    }
-    Text(listOf(title, ui.t(if (dependency.optBoolean("optional")) "可选" else "必需"), ui.t(statusLabel),
-        if (required.isEmpty()) "" else ui.t("至少 {version}").replace("{version}", required),
-        if (installed.isEmpty()) "" else ui.t("已安装 {version}").replace("{version}", installed)).filter(String::isNotBlank).joinToString(" · "))
-    if (status == "missing" || status == "outdated") {
-        val target = params("appId" to 1281930, "expectedMod" to name)
-        if (required.isNotEmpty()) target.put("minimumVersion", required)
-        StoreWorkshopDownload(ui, target, title)
+        DependencyDialog(
+            ui, missing.keys().asSequence().map { name ->
+                WorkshopDependency(name, minimumVersion = missing.optString(name))
+            }.toList(),
+            message = ui.t("下载以下依赖后，再次启用模组。"),
+            close = { required = null },
+        )
     }
 }

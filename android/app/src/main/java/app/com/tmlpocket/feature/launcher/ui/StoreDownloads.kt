@@ -1,6 +1,5 @@
 package app.com.tmlpocket.feature.launcher.ui
 
-import android.content.Context
 import android.content.SharedPreferences
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
@@ -75,10 +74,11 @@ private const val TASK_HISTORY_LIMIT = 200
 
 internal class StoreDownloads(
     private val prefs: SharedPreferences,
-    private val ui: LauncherUi,
+    private val session: LauncherSession,
     private val discardWorkshop: (Long) -> Unit = {},
 ) {
     val tasks = mutableStateListOf<StoreTask>()
+    val activeInstance: String get() = session.state.optString("activeInstance")
     var focused by mutableStateOf<Long?>(null)
     val cancelling = mutableStateMapOf<Long, Boolean>()
     var simultaneousDownloads by mutableIntStateOf(prefs.getInt("simultaneousDownloads", 3).coerceIn(1, 5))
@@ -91,7 +91,7 @@ internal class StoreDownloads(
     }
 
     fun liveTask(id: Long): JSONObject? =
-        ui.state.optJSONObject("activeDownloads")?.optJSONObject(id.toString())
+        session.state.optJSONObject("activeDownloads")?.optJSONObject(id.toString())
 
     val installed = mutableStateListOf<Pair<String, String>>()
     private var sequence = 0L
@@ -175,6 +175,7 @@ internal class StoreDownloads(
         val editor = prefs.edit().putString("tasks", JSONArray(tasks.map(StoreTask::save)).toString())
         if (importedLegacy) editor.putBoolean("legacyImported", true)
         editor.apply()
+        session.updateTransfers()
     }
 
     private fun replace(task: StoreTask) {
@@ -188,7 +189,7 @@ internal class StoreDownloads(
     fun matching(method: String, args: JSONObject): StoreTask? =
         tasks.find { task ->
             task.method == method &&
-                task.instance == ui.state.optString("activeInstance") &&
+                task.instance == session.state.optString("activeInstance") &&
                 (task.active || task.resumable && task.status == "paused") &&
                 when (method) {
                     "store.steam.download" -> true
@@ -215,7 +216,7 @@ internal class StoreDownloads(
         if (tasks.size >= TASK_HISTORY_LIMIT) {
             val oldest = tasks.indexOfFirst { !it.active && it.status != "paused" }
             if (oldest < 0) {
-                ui.notify(ui.t("下载任务列表已满，请先完成或取消任务。"))
+                session.ui?.notify("下载任务列表已满，请先完成或取消任务。")
                 return null
             }
             tasks.removeAt(oldest).takeIf { it.method == "workshop.download" }?.let { discardWorkshop(it.id) }
@@ -227,7 +228,7 @@ internal class StoreDownloads(
                 JSONObject(params.toString()),
                 name,
                 source,
-                ui.state.optString("activeInstance"),
+                session.state.optString("activeInstance"),
             )
         tasks.add(task)
         save()
@@ -236,7 +237,7 @@ internal class StoreDownloads(
     }
 
     fun enqueueModUpdates(updates: List<Pair<String, JSONObject>>) {
-        val instance = ui.state.optString("activeInstance")
+        val instance = session.state.optString("activeInstance")
         val batchIds = hashSetOf<Pair<Int, String>>()
         val pending = updates.mapNotNull { (title, args) ->
             val key = args.getInt("appId") to args.getString("id")
@@ -293,19 +294,19 @@ internal class StoreDownloads(
         } else if (current.status == "running" && liveTask(task.id)?.optBoolean("canCancel") == true && task.id !in cancelling) {
             cancelling[task.id] = true
             try {
-                ui.request("cancel", params("operation" to task.method, "taskId" to task.id))
+                session.transfer("cancel", params("operation" to task.method, "taskId" to task.id))
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
                 cancelling.remove(task.id)
-                ui.notify(ui.t(e.message.orEmpty()))
+                session.ui?.notify(e.message.orEmpty())
             }
         }
     }
 
     private fun nextTask(): StoreTask? {
-        if (!ui.state.optBoolean("downloadAdmissionOpen") ||
-            ui.state.optString("activeInstance").isBlank() ||
+        if (!session.state.optBoolean("downloadAdmissionOpen") ||
+            session.state.optString("activeInstance").isBlank() ||
             tasks.count { it.status == "running" } >= simultaneousDownloads
         ) return null
         return tasks.firstOrNull { it.status == "queued" }
@@ -316,7 +317,7 @@ internal class StoreDownloads(
             snapshotFlow { nextTask()?.id }.first { it != null }
             val task = nextTask() ?: continue
             if (
-                task.instance.isNotEmpty() && ui.state.optString("activeInstance") != task.instance
+                task.instance.isNotEmpty() && session.state.optString("activeInstance") != task.instance
             ) {
                 replace(task.copy(status = "failed", message = "请切回原游戏实例后重试。"))
                 continue
@@ -338,12 +339,13 @@ internal class StoreDownloads(
             }
         } else null
         try {
-            val result = ui.request(task.method, JSONObject(task.args.toString()).put("taskId", task.id)) as? JSONObject
+            val result = session.transfer(task.method, JSONObject(task.args.toString()).put("taskId", task.id)) as? JSONObject
+            val ui = session.ui
             val modId = result?.takeUnless { it.isNull("modId") }?.optString("modId").orEmpty()
             replace(task.copy(status = "completed", modId = modId, downloadedBytes = result?.optLong("downloadedBytes") ?: 0))
             if (modId.isNotBlank()) installed.add(task.instance to modId)
-            ui.notify(ui.t("{name} 已下载、校验并安装。").replace("{name}", task.name), "任务")
-            if (task.method == "download" && ui.guidedSetupStage == GuidedSetupStage.DownloadingTml && guidedDownloadId == task.id) {
+            ui?.notify(ui.t("{name} 已下载、校验并安装。").replace("{name}", task.name), "任务")
+            if (task.method == "download" && ui?.guidedSetupStage == GuidedSetupStage.DownloadingTml && guidedDownloadId == task.id) {
                 if (focused == task.id) focused = null
                 ui.onGuidedTmlReady()
             }
@@ -359,10 +361,11 @@ internal class StoreDownloads(
             }
             val current = tasks.firstOrNull { it.id == task.id } ?: task
             replace(current.copy(status = status, message = if (status == "paused") "" else error))
-            if (task.method == "download" && ui.guidedSetupStage == GuidedSetupStage.DownloadingTml && guidedDownloadId == task.id) {
+            val ui = session.ui
+            if (task.method == "download" && ui?.guidedSetupStage == GuidedSetupStage.DownloadingTml && guidedDownloadId == task.id) {
                 ui.guidedSetupStage = GuidedSetupStage.ChooseTml
             }
-            if (!cancelled) ui.notify(ui.t(error))
+            if (!cancelled) ui?.notify(ui.t(error))
         } finally {
             monitor?.cancel()
             cancelling.remove(task.id)
@@ -376,77 +379,38 @@ internal val LocalStoreDownloads =
 @Composable
 internal fun StoreDownloadHost(ui: LauncherUi, content: @Composable () -> Unit) {
     val context = LocalContext.current.applicationContext
-    val queue =
-        remember(ui) {
-            StoreDownloads(
-                context.getSharedPreferences("native-downloads", Context.MODE_PRIVATE),
-                ui,
-                discardWorkshop = { id ->
-                    val path = java.io.File(context.filesDir, "downloads/workshop-$id")
-                    if (path.exists()) {
-                        val trash = java.io.File(context.cacheDir, "workshop-discard-${java.util.UUID.randomUUID()}")
-                        if (path.renameTo(trash)) Thread { trash.deleteRecursively() }.start()
-                        else path.deleteRecursively()
-                    }
-                },
-            )
-        }
+    val queue = ui.session.queue
     LaunchedEffect(queue) {
         withFrameNanos {}
         StoreLegacyData.restore(context, ui, queue)
-        queue.runQueue()
+        ui.session.startQueue()
     }
     CompositionLocalProvider(LocalStoreDownloads provides queue) {
         content()
         val installed = queue.installed.firstOrNull()
         val dependencyMod =
             installed?.let { (instance, modId) ->
-                if (ui.state.optString("activeInstance") == instance)
+                if (queue.activeInstance == instance)
                     ui.state.optJSONArray("mods").objects().find { it.optString("id") == modId }
                 else null
             }
         val missing =
             dependencyMod?.optJSONArray("dependencies").objects().filter {
                 !it.optBoolean("optional") && it.optString("status") in setOf("missing", "outdated")
-            }
+            }.map { it.asDependency() }.filterNot { queue.pendingDependency(it)?.active == true }
         if (installed != null && missing.isEmpty()) {
             LaunchedEffect(installed) { queue.installed.remove(installed) }
         }
         val focused = queue.tasks.find { it.id == queue.focused }
         if (installed != null && missing.isNotEmpty()) {
-            LauncherAlertDialog(
-                onDismissRequest = { queue.installed.remove(installed) },
-                title = { Text(ui.t("下载必需前置模组")) },
-                text = {
-                    Column {
-                        missing.forEach { dep ->
-                            Text(
-                                listOf(
-                                        dep.optString("title", dep.optString("name")),
-                                        dep.optString("requiredVersion"),
-                                    )
-                                    .filter(String::isNotBlank)
-                                    .joinToString(" · ")
-                            )
-                        }
-                    }
-                },
-                confirmButton = {
-                    StoreAction(
-                        onClick = {
-                            missing.forEach { dep -> enqueueDependency(queue, dep) }
-                            queue.installed.remove(installed)
-                        }
-                    ) {
-                        Text(ui.t("一键下载"))
-                    }
-                },
-                dismissButton = {
-                    StoreAction(onClick = { queue.installed.remove(installed) }) {
-                        Text(ui.t("暂不下载"))
-                    }
-                },
-            )
+            key(installed) {
+                DependencyDialog(
+                    ui, missing,
+                    message = ui.t("{name} 需要以下前置模组。是否加入下载队列？")
+                        .replace("{name}", stripTerrariaAndBbCode(dependencyMod?.optString("title").orEmpty()).ifBlank { installed.second }),
+                    close = { queue.installed.remove(installed) },
+                )
+            }
         } else if (focused != null) {
             StoreDialog(ui, ui.t("下载与安装"), { queue.focused = null }) {
                 Text(ui.t("最小化后可在下载任务中查看进度。"), style = MaterialTheme.typography.bodySmall)
@@ -467,12 +431,10 @@ internal fun StoreDownloadHost(ui: LauncherUi, content: @Composable () -> Unit) 
 }
 
 private fun enqueueDependency(queue: StoreDownloads, dep: JSONObject) {
-    val name = dep.optString("name")
-    val args = params("appId" to 1281930, "expectedMod" to name)
-    dep.optString("requiredVersion").takeIf(String::isNotBlank)?.let {
-        args.put("minimumVersion", it)
-    }
-    queue.enqueue("workshop.download", args, dep.optString("title", name), "tModLoader 创意工坊")
+    val dependency = dep.asDependency()
+    val pending = queue.pendingDependency(dependency)
+    if (pending == null) queue.enqueue("workshop.download", dependency.args(), dependency.title, "tModLoader 创意工坊")
+    else queue.focused = pending.id
 }
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -725,7 +687,7 @@ private fun TaskContents(ui: LauncherUi, task: StoreTask, compact: Boolean) {
             ui.state.optJSONArray("mods").objects().find {
                 task.modId.isNotEmpty() &&
                     it.optString("id") == task.modId &&
-                    task.instance == ui.state.optString("activeInstance")
+                    task.instance == queue.activeInstance
             }
         if (mod != null) {
             var expanded by remember(task.id) { mutableStateOf(false) }

@@ -35,15 +35,16 @@ internal interface ControlUi {
 
 internal class LauncherUi(
     private val activity: ComponentActivity,
-    initial: JSONObject,
+    val session: LauncherSession,
     private val dispatch: suspend (String, JSONObject) -> Any,
 ) : ControlUi {
-    var state by mutableStateOf(initial)
+    var state by mutableStateOf(session.state)
     val terrariaResourceReady get() = state.optBoolean("terrariaResourceReady")
     fun operationRunning(name: String) = state.optBoolean("operationBusy") && state.optString("operation") == name
     var loadingBackgroundVersion by mutableIntStateOf(0)
     var loadingArtworkVersion by mutableIntStateOf(0)
     var wallpaperVersion by mutableIntStateOf(0)
+    var saveImportRevision by mutableIntStateOf(0)
     var updateCheck by mutableIntStateOf(0)
     val history = mutableStateListOf<SessionEntry>()
     private var previousMessage = ""

@@ -27,6 +27,7 @@
     <uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE" android:maxSdkVersion="29" />
     <uses-permission android:name="android.permission.RECORD_AUDIO" tools:node="remove" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MICROPHONE" tools:node="remove" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK" tools:node="remove" />
@@ -54,6 +55,8 @@
         android:usesCleartextTraffic="false"
         android:theme="@style/Theme.MobileLauncher">
         <service android:name=".core.runtime.DedicatedServerService" android:process=":server" android:exported="false" />
+        <service android:name=".feature.launcher.DownloadService" android:exported="false"
+            android:foregroundServiceType="dataSync" />
         <service android:name=".feature.game.ModLoadingService" android:process=":game"
             android:exported="false" android:stopWithTask="true" android:foregroundServiceType="specialUse">
             <property android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
@@ -73,6 +76,9 @@
             android:grantUriPermissions="true" android:permission="android.permission.MANAGE_DOCUMENTS">
             <intent-filter><action android:name="android.content.action.DOCUMENTS_PROVIDER" /></intent-filter>
         </provider>
+        <activity android:name=".feature.files.SaveFilePickerActivity" android:exported="false"
+            android:screenOrientation="behind" android:windowSoftInputMode="adjustResize"
+            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden|uiMode" />
         <activity android:name="app.com.tmlpocket.feature.stores.GogLoginActivity"
             android:exported="false" android:theme="@style/Theme.MobileLauncher"
             android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|uiMode" />

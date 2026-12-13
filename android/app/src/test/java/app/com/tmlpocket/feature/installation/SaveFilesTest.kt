@@ -49,6 +49,21 @@ class SaveFilesTest {
         assertEquals(listOf("notes.txt"), File(folder, "梅").list()!!.toList())
     }
 
+    @Test fun importsPlayersAndWorldsTogetherOrRollsBackTheWholeSelection() {
+        val docs = listOf(document("Ada.PLR", contents(player)), document("Ada.tplr"), document("73.map"),
+            document("Land.wld", contents(world)), document("Land.twld"), document("Land.wld.bak2"))
+        failed { files.importSelection(docs + document("Broken.wld")) }
+        failed { files.importSelection(docs, cancelled = { true }) }
+        assertTrue(files.list(player).isEmpty() && files.list(world).isEmpty())
+        assertEquals(2, files.importSelection(docs))
+        assertEquals("Ada.plr", files.list(player).single().fileName)
+        assertEquals("Land.wld", files.list(world).single().fileName)
+        assertTrue(File(tmp.root, "Players/Ada/73.map").isFile)
+        assertTrue(File(tmp.root, "Worlds/Land.twld").isFile)
+        files.deleteConfirmed(files.list(player) + files.list(world))
+        assertTrue(files.list(player).isEmpty() && files.list(world).isEmpty())
+    }
+
     @Test fun rejectsPartialInvalidAmbiguousAndConflictingImports() {
         val main = document("Hero.plr", contents(player))
         failed { files.importFiles(player, listOf(main, SaveDocument("Hero.tplr", null) { throw IOException("provider failed") })) }

@@ -10,7 +10,7 @@ import java.nio.ByteOrder
 internal object ConvertedTexturePreview {
     fun rawImage(file: File): ByteArray {
         val size = file.length()
-        require(file.isFile && size in 10..1_000_000)
+        require(file.isFile && size in 10..4_194_816)
         val bytes = ByteArray(size.toInt())
         DataInputStream(file.inputStream()).use {
             it.readFully(bytes)
@@ -24,7 +24,7 @@ internal object ConvertedTexturePreview {
         require(header.int == bytes.size && flags and 0x40 == 0)
         val body = if (flags and 0x80 != 0) {
             val size = header.int
-            require(size in 1..1_000_000)
+            require(size in 1..4_194_816)
             decodeLzx(bytes, 14, size)
         } else bytes.copyOfRange(10, bytes.size)
         val input = DataInputStream(ByteArrayInputStream(body))
@@ -47,7 +47,7 @@ internal object ConvertedTexturePreview {
         require(integer() == 0) // SurfaceFormat.Color
         val width = integer()
         val height = integer()
-        require(width in 1..2048 && height in 1..2048 && width.toLong() * height <= 250_000 && integer() == 1)
+        require(width in 1..2048 && height in 1..2048 && width.toLong() * height <= 1_048_576 && integer() == 1)
         val length = integer()
         require(length == width * height * 4 && input.available() == length)
         return ByteBuffer.allocate(12 + length).order(ByteOrder.LITTLE_ENDIAN)

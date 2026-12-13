@@ -26,6 +26,15 @@ internal enum class SaveKind(val folder: String, val primary: String, val compan
     fun suffix(name: String): String? = listOf(primary, companion).flatMap { ext ->
         listOf(".$ext", ".$ext.bak", ".$ext.bak2")
     }.firstOrNull { name.endsWith(it, ignoreCase = true) }
+
+    companion object {
+        fun forFile(name: String): SaveKind? = when {
+            isMap(name) -> PLAYER
+            else -> values().firstOrNull { it.suffix(name) != null }
+        }
+
+        fun isMap(name: String) = listOf(".map", ".tmap", ".map.bak", ".tmap.bak", ".map.bak2", ".tmap.bak2").any { name.endsWith(it, true) }
+    }
 }
 
 internal data class SaveEntry(val kind: SaveKind, val file: File, val size: Long, val modified: Long, internal val fileKey: String?) {
@@ -80,8 +89,7 @@ internal class SaveFiles(data: File) {
             header[11].toInt() == if (kind == SaveKind.PLAYER) 3 else 2
     }
 
-    fun importFiles(kind: SaveKind, docs: List<SaveDocument>, ready: () -> Unit = {}): Int {
-        require(docs.size in 1..1024 && docs.all { validName(it.name) }) { "所选文件名无效。" }
+    private fun planImport(kind: SaveKind, docs: List<SaveDocument>): List<Pair<SaveDocument, Path>> {
         val primary = docs.filter { kind.suffix(it.name) == ".${kind.primary}" }
         require(primary.isNotEmpty()) { "请选择主存档 .${kind.primary}，可一并选择配套文件。" }
         val stems = primary.map { it.name.substringBeforeLast('.') }
@@ -112,7 +120,24 @@ internal class SaveFiles(data: File) {
         require(paths.map { key(it.toString()) }.distinct().size == paths.size) { "所选文件名重复。" }
         val parentKeys = paths.map { key(it.parent.toString()) }.toSet()
         check(paths.none { key(it.toString()) in parentKeys }) { "存档文件与地图目录重名。" }
-        val pairs = docs.zip(paths).sortedBy { (_, p) -> p.parent == directory && p.fileName.toString().endsWith(".${kind.primary}") }
+        return docs.zip(paths)
+    }
+
+    fun importFiles(kind: SaveKind, docs: List<SaveDocument>, ready: () -> Unit = {}): Int {
+        require(docs.all { SaveKind.forFile(it.name) == kind }) { "所选存档类型不匹配。" }
+        return importSelection(docs, ready = ready)
+    }
+
+    // Plan both folders before staging anything so a bad world cannot leave a partial player import.
+    fun importSelection(docs: List<SaveDocument>, cancelled: () -> Boolean = { false }, ready: () -> Unit = {}): Int {
+        require(docs.size in 1..1024 && docs.all { validName(it.name) }) { "所选文件名无效。" }
+        val groups = docs.groupBy { requireNotNull(SaveKind.forFile(it.name)) { "无法识别存档格式：${it.name}" } }
+        val primaries = mutableMapOf<Path, SaveKind>()
+        val pairs = groups.flatMap { (kind, group) ->
+            planImport(kind, group).onEach { (_, path) ->
+                if (path.fileName.toString().endsWith(".${kind.primary}")) primaries[path] = kind
+            }
+        }.sortedBy { it.second in primaries }
         ready()
         transact(true, pairs.map { it.second }, ready) {
             var budget = 16L shl 30
@@ -125,6 +150,7 @@ internal class SaveFiles(data: File) {
                     val buffer = ByteArray(64 * 1024)
                     var copied = 0L
                     while (true) {
+                        check(!cancelled()) { "操作已取消" }
                         val n = input.read(buffer)
                         if (n == -1) break
                         require(n > 0 && n <= budget - copied) { "文件读取异常或超过可导入大小。" }
@@ -135,13 +161,14 @@ internal class SaveFiles(data: File) {
                     copied
                 } }
                 require(count > 0 && (doc.size == null || count == doc.size)) { "文件不完整：${doc.name}" }
-                if (target.parent == directory && kind.suffix(target.fileName.toString()) == ".${kind.primary}") {
+                primaries[target]?.let { kind ->
                     require(hasHeader(staged, kind, count)) { "无法识别存档格式：${doc.name}" }
                 }
                 budget -= count
             }
+            check(!cancelled()) { "操作已取消" }
         }
-        return primary.size
+        return primaries.size
     }
 
     fun deleteConfirmed(entries: List<SaveEntry>, ready: () -> Unit = {}) {
@@ -260,5 +287,5 @@ internal class SaveFiles(data: File) {
     private fun key(name: String) = Normalizer.normalize(name, Normalizer.Form.NFC).lowercase(Locale.ROOT)
     private fun validName(name: String) = name.isNotBlank() && !name.startsWith('.') && !name.endsWith('.') && !name.endsWith(' ') &&
         name.toByteArray().size <= 255 && name.none { it.code < 32 || it.code == 127 || it in "/\\:<>\"|?*" }
-    private fun isMap(name: String): Boolean = validName(name) && listOf(".map", ".tmap", ".map.bak", ".tmap.bak", ".map.bak2", ".tmap.bak2").any { name.endsWith(it, true) }
+    private fun isMap(name: String): Boolean = validName(name) && SaveKind.isMap(name)
 }

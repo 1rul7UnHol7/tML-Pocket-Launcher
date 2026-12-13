@@ -70,6 +70,13 @@ object AndroidBridge {
         return app.com.tmlpocket.core.runtime.DedicatedServerService.launch(activity, arguments)
     }
 
+    internal fun saveProgress(updating: Boolean, backingUp: Boolean) {
+        (currentActivity() as? GameHostActivity)?.showSaveProgress(updating, backingUp)
+    }
+
+    @JvmStatic fun onWorldPreview(path: String): Int =
+        app.com.tmlpocket.feature.game.GameBackupRuntime.refreshWorld(path)
+
     @JvmStatic fun onGameBackupEvent(event: Int): Int =
         app.com.tmlpocket.feature.game.GameBackupRuntime.onGameEvent(event)
 

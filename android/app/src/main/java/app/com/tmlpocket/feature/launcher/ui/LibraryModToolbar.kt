@@ -155,14 +155,10 @@ internal fun LibraryModToolbar(
             shape = pillShape,
             onSelect = setSort,
         )
-        val updText = when {
-            updateLabel == "正在检查" -> "…"
-            updateCount > 0 -> "↑ $updateCount"
-            updateLabel == "更新中" -> ui.t("更新中")
-            else -> "✓"
-        }
+        val updText = ui.t(updateLabel) + if (updateCount > 0) " · $updateCount" else ""
         ManageActionPill(
             label = updText,
+            icon = "refresh",
             contentDesc = ui.t(updateLabel),
             highlighted = updateCount > 0,
             enabled = canUpdate,
@@ -186,7 +182,8 @@ internal fun LibraryModToolbar(
             onClick = { manage(false) },
         )
         ManageActionPill(
-            label = if (viewMode == "cards") "⊞" else "☰",
+            label = "",
+            icon = if (viewMode == "cards") "compact-list" else "card-grid",
             contentDesc = ui.t(if (viewMode == "cards") "切换紧凑视图" else "切换卡片视图"),
             highlighted = false,
             enabled = true,
@@ -292,13 +289,25 @@ private fun ManageActionPill(
     highlighted: Boolean,
     enabled: Boolean,
     shape: androidx.compose.ui.graphics.Shape,
+    icon: String? = null,
     onClick: () -> Unit,
 ) {
     val colors = MaterialTheme.colorScheme
     val liquid = LocalLauncherSkin.current == "liquid"
-    Box(
+    val ink = when {
+        !enabled -> colors.onSurfaceVariant.copy(alpha = 0.65f)
+        highlighted && liquid -> colors.onPrimary
+        highlighted -> colors.primary
+        else -> colors.onSurface
+    }
+    Row(
         Modifier
             .height(34.dp)
+            .then(when {
+                icon == null -> Modifier
+                label.isEmpty() -> Modifier.width(48.dp)
+                else -> Modifier.widthIn(min = 96.dp, max = 132.dp)
+            })
             .clip(shape)
             .background(
                 when {
@@ -313,19 +322,17 @@ private fun ManageActionPill(
             .clickable(enabled = enabled, onClick = onClick)
             .semantics { contentDescription = contentDesc }
             .padding(horizontal = 10.dp),
-        contentAlignment = Alignment.Center,
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(5.dp, Alignment.CenterHorizontally),
     ) {
-        Text(
+        if (icon != null) StoreIcon(icon, Modifier.size(if (label.isEmpty()) 22.dp else 18.dp), color = ink)
+        if (label.isNotEmpty()) Text(
             label,
-            fontSize = 11.sp,
-            fontWeight = if (highlighted) FontWeight.SemiBold else FontWeight.Medium,
-            color = when {
-                !enabled -> colors.onSurfaceVariant.copy(alpha = 0.55f)
-                highlighted && liquid -> colors.onPrimary
-                highlighted -> colors.primary
-                else -> colors.onSurface
-            },
+            fontSize = if (icon == null) 11.sp else 12.sp,
+            fontWeight = if (highlighted || icon != null) FontWeight.SemiBold else FontWeight.Medium,
+            color = ink,
             maxLines = 1,
+            overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
         )
     }
 }

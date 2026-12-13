@@ -51,6 +51,135 @@ internal class SaveBackupRepository(private val userData: File, private val back
         createLocked(data, backups, cancelled)
     }
 
+    /** Export a validated snapshot, not a backup ID. The caller owns the destination stream. */
+    fun exportCurrent(output: OutputStream, cancelled: () -> Boolean = { false }) = locked { data, backups ->
+        recoverLocked(data, backups)
+        val staged = backups.resolve(".backup-${UUID.randomUUID()}.tmp")
+        try {
+            writeArchive(data, staged, cancelled)
+            Files.newInputStream(staged, READ, NOFOLLOW_LINKS).use { copy(it, output, MAX_BYTES, cancelled, CRC32()) }
+            output.flush()
+        } finally {
+            Files.deleteIfExists(staged)
+        }
+    }
+
+    /** Publish a complete ZIP in the selected existing directory on its own filesystem. */
+    fun exportToDirectory(directory: File, cancelled: () -> Boolean = { false }): File = locked { data, backups ->
+        recoverLocked(data, backups)
+        checkCancelled(cancelled)
+        val folder = directory.toPath().toAbsolutePath().normalize()
+        this.directory(folder)
+        val excluded = (TREES + TRANSACTION).map(data::resolve).filter(::exists)
+        checkBackup(generateSequence(folder) { it.parent }.none { parent -> excluded.any { Files.isSameFile(parent, it) } }) {
+            "不能将备份导出到 Players、Worlds 或恢复工作目录内。"
+        }
+        val staged = folder.resolve(".backup-${UUID.randomUUID()}.tmp")
+        try {
+            writeArchive(data, staged, cancelled)
+            checkCancelled(cancelled)
+            val target = folder.resolve("tml-saves-${UUID.randomUUID()}.zip")
+            // A link publishes the finished inode atomically and fails if the name is taken.
+            // Android shared/FAT storage often forbids links. Its same-directory move uses
+            // rename, and omitting REPLACE_EXISTING keeps the provider's no-clobber check.
+            try {
+                Files.createLink(target, staged)
+            } catch (taken: java.nio.file.FileAlreadyExistsException) {
+                throw taken
+            } catch (_: java.nio.file.FileSystemException) {
+                Files.move(staged, target)
+            } catch (_: UnsupportedOperationException) {
+                Files.move(staged, target)
+            }
+            syncDirectory(folder)
+            target.toFile()
+        } finally {
+            Files.deleteIfExists(staged)
+        }
+    }
+
+    /**
+     * Return the number of imported files. Accept ZIPs, Players/Worlds and their direct parent.
+     * Inputs may share directories. Duplicate file paths, portable aliases and type conflicts
+     * reject the entire selection. An imported file replaces an exact match in the live saves.
+     */
+    fun importSelection(files: List<File>, cancelled: () -> Boolean = { false }): Int = locked { data, backups ->
+        recoverLocked(data, backups)
+        checkBackup(files.size <= MAX_DIRECTORY_ENTRIES) { "所选文件和目录过多。" }
+        restoreTransaction(data, "", null, cancelled, merge = true) { incoming ->
+            val batch = ImportBatch()
+            var count = 0
+            for (file in files) {
+                checkCancelled(cancelled)
+                val source = file.toPath().toAbsolutePath().normalize()
+                val attrs = safeAttributes(source)
+                if (attrs.isDirectory) {
+                    val trees = if (source.fileName?.toString() in TREES) listOf(source)
+                        else TREES.map(source::resolve).filter(::exists)
+                    for (tree in trees) {
+                        count += stageDirectory(tree, incoming, batch, cancelled)
+                    }
+                } else if (file.extension.equals("zip", ignoreCase = true) || hasZipHeader(source)) {
+                    checkBackup(attrs.size() in 22..(MAX_BYTES - batch.archiveBytes)) { "所选 ZIP 总大小超过 16 GiB 或不完整。" }
+                    batch.archiveBytes += attrs.size()
+                    // ZipFile reopens its argument. Validate and inflate the same immutable copy.
+                    val staged = backups.resolve(".backup-${UUID.randomUUID()}.tmp")
+                    try {
+                        copyFile(source, attrs, staged, cancelled)
+                        count += processArchive(staged, incoming, cancelled, wrapped = true, batch = batch)
+                    } finally {
+                        Files.deleteIfExists(staged)
+                    }
+                }
+            }
+            checkBackup(count > 0) { "所选内容中没有 Players 或 Worlds 存档文件。" }
+            count
+        }.getInt("files")
+    }
+
+    private class ImportBatch {
+        val names = Names()
+        var bytes = 0L
+        var archiveBytes = 0L
+        var archiveEntries = 0
+    }
+
+    private fun hasZipHeader(path: Path): Boolean = Files.newInputStream(path, READ, NOFOLLOW_LINKS).buffered().use {
+        it.read() == 0x50 && it.read() == 0x4b && it.read() == 3 && it.read() == 4
+    }
+
+    private fun stageDirectory(tree: Path, incoming: Path, batch: ImportBatch, cancelled: () -> Boolean): Int {
+        checkBackup(!incoming.startsWith(tree) && !tree.startsWith(incoming)) { "所选目录与导入工作目录重叠。" }
+        var files = 0
+        walk(tree, tree.fileName.toString(), 1, cancelled) { source, relative, attrs ->
+            val target = incoming.resolve(batch.names.add(relative + if (attrs.isDirectory) "/" else "", allowExisting = attrs.isDirectory))
+            if (attrs.isDirectory) {
+                directory(Files.createDirectories(target))
+            } else {
+                checkBackup(attrs.size() <= MAX_BYTES - batch.bytes) { "导入存档的总大小超过 16 GiB。" }
+                copyFile(source, attrs, target, cancelled)
+                Files.setLastModifiedTime(target, attrs.lastModifiedTime())
+                batch.bytes += attrs.size()
+                files++
+            }
+        }
+        return files
+    }
+
+    /** Merge just Players/Worlds, including wrapped trees, into the current game. No filename contract. */
+    fun importCurrent(input: InputStream, cancelled: () -> Boolean = { false }): Int = locked { data, backups ->
+        recoverLocked(data, backups)
+        val staged = backups.resolve(".backup-${UUID.randomUUID()}.tmp")
+        try {
+            Files.newOutputStream(staged, CREATE_NEW, WRITE, NOFOLLOW_LINKS).use {
+                copy(input, it, MAX_BYTES, cancelled, CRC32())
+            }
+            restoreLocked(data, staged, "", null, cancelled, merge = true).getInt("files")
+        } finally {
+            Files.deleteIfExists(staged)
+        }
+    }
+
     /** Validates every entry and its CRC before atomically publishing a private copy. */
     fun importArchive(source: File, cancelled: () -> Boolean = { false }): JSONObject = locked { data, backups ->
         recoverLocked(data, backups)
@@ -119,10 +248,20 @@ internal class SaveBackupRepository(private val userData: File, private val back
     }
 
     private fun restoreLocked(
-        data: Path, archive: Path, id: String, safetyRoot: Path?, cancelled: () -> Boolean
+        data: Path, archive: Path, id: String, safetyRoot: Path?, cancelled: () -> Boolean, merge: Boolean = false
     ): JSONObject {
         checkCancelled(cancelled)
         regular(archive)
+        return restoreTransaction(data, id, safetyRoot, cancelled, merge) { incoming ->
+            processArchive(archive, incoming, cancelled, wrapped = merge)
+        }
+    }
+
+    private fun restoreTransaction(
+        data: Path, id: String, safetyRoot: Path?, cancelled: () -> Boolean, merge: Boolean,
+        stage: (Path) -> Int
+    ): JSONObject {
+        checkCancelled(cancelled)
         val transaction = data.resolve(TRANSACTION)
         Files.createDirectory(transaction)
         syncDirectory(data)
@@ -130,9 +269,10 @@ internal class SaveBackupRepository(private val userData: File, private val back
             val incoming = Files.createDirectory(transaction.resolve("incoming"))
             val previous = Files.createDirectory(transaction.resolve("previous"))
             TREES.forEach { Files.createDirectory(incoming.resolve(it)) }
-            processArchive(archive, incoming, cancelled)
+            val files = stage(incoming)
+            if (merge) retainOtherSaves(data, incoming, cancelled)
             syncTreeDirectories(incoming)
-            val safetyBackup = if (savesExist(data, cancelled) && safetyRoot != null) {
+            val safetyBackup = if (!merge && savesExist(data, cancelled) && safetyRoot != null) {
                 createLocked(data, safetyRoot, cancelled)
             } else null
             val journal = JSONObject().put("version", 1)
@@ -154,7 +294,7 @@ internal class SaveBackupRepository(private val userData: File, private val back
             // after this point cannot undo a successful restore.
             writeMarker(transaction, "committed", "1")
             cleanupTransaction(transaction)
-            return JSONObject().put("id", id).put("restored", true).put("backup", safetyBackup ?: JSONObject.NULL)
+            return JSONObject().put("id", id).put("restored", true).put("files", files).put("backup", safetyBackup ?: JSONObject.NULL)
         } catch (failure: Throwable) {
             try {
                 recoverTransaction(data)
@@ -185,43 +325,94 @@ internal class SaveBackupRepository(private val userData: File, private val back
         private val index = backups.resolve("slots.json")
         private val temporary = backups.resolve("slots.json.tmp")
 
-        fun readIndex(): JSONObject? = if (exists(index)) JSONObject(readMarker(index)) else null
+        private val legacy = data.resolve(".game-save-slots")
+        val legacyKey: String get() = data.parent.fileName.toString().takeIf { ID.matches(it) } ?: "default"
 
-        fun create(): JSONObject = createLocked(data, backups, { false }, slotArchive = true)
+        fun readIndex(): JSONObject? = if (exists(index)) JSONObject(readMarker(index, MAX_INDEX_BYTES)) else null
 
-        fun importStream(input: InputStream): JSONObject = importLocked(backups, input, { false }, slotArchive = true)
+        fun legacyIndex(): JSONObject? {
+            if (backups == legacy || !exists(legacy)) return null
+            directory(legacy)
+            val oldIndex = legacy.resolve("slots.json")
+            return if (exists(oldIndex)) JSONObject(readMarker(oldIndex, MAX_INDEX_BYTES)) else null
+        }
 
-        fun restore(id: String) {
+        private fun folder(slot: String): Path {
+            checkBackup(slot in SLOT_NAMES) { "存档槽名称无效。" }
+            val path = backups.resolve(slot)
+            if (!exists(path)) Files.createDirectory(path)
+            directory(path)
+            return path
+        }
+
+        private fun filename(id: String): String {
             checkBackup(ID.matches(id)) { "存档槽编号无效。" }
-            restoreLocked(data, backups.resolve("slot-$id.zip"), id, null) { false }
+            return "slot-$id.zip"
+        }
+
+        fun migrateEntry(slot: String, id: String, sameRoot: Boolean) {
+            val source = (if (sameRoot) backups else legacy).resolve(filename(id))
+            regular(source)
+            val dest = folder(slot)
+            val staged = dest.resolve(".backup-${UUID.randomUUID()}.tmp")
+            val target = dest.resolve(filename(id))
+            // An uncommitted migration may have left a complete, immutable generation.
+            if (exists(target)) { processArchive(target, null, { false }); return }
+            try {
+                Files.newInputStream(source, READ, NOFOLLOW_LINKS).use { input ->
+                    FileChannel.open(staged, CREATE_NEW, WRITE, NOFOLLOW_LINKS).use { out ->
+                        copy(input, Channels.newOutputStream(out), MAX_BYTES, { false }, CRC32())
+                        out.force(true)
+                    }
+                }
+                processArchive(staged, null, { false })
+                move(staged, target)
+            } finally {
+                Files.deleteIfExists(staged)
+            }
+        }
+
+        fun hasSaves(): Boolean = savesExist(data)
+        fun create(slot: String): JSONObject = createLocked(data, folder(slot), { false }, slotArchive = true)
+        fun importStream(slot: String, input: InputStream): JSONObject = importLocked(folder(slot), input, { false }, slotArchive = true)
+
+        fun restore(slot: String, id: String) {
+            restoreLocked(data, folder(slot).resolve(filename(id)), id, null, { false })
         }
 
         // The atomic index switch commits slot contents and the rotation cursor together.
         // ZIPs are immutable. Either side of an interrupted switch can safely be collected.
         fun commit(indexState: JSONObject) {
-            writeSynced(temporary, indexState.toString())
+            val content = indexState.toString()
+            checkBackup(content.toByteArray(Charsets.UTF_8).size <= MAX_INDEX_BYTES) { "存档槽索引超过大小限制。" }
+            writeSynced(temporary, content)
             Files.move(temporary, index, ATOMIC_MOVE, REPLACE_EXISTING)
         }
 
-        fun collect(referenced: Set<String>) {
-            val retained = referenced.mapTo(HashSet()) { id ->
-                checkBackup(ID.matches(id)) { "存档槽索引已损坏。" }
-                val filename = "slot-$id.zip"
-                regular(backups.resolve(filename))
-                filename
-            }
-            // Make the observed index durable before retiring any previous generation.
-            syncDirectory(backups)
+        fun discardIncompleteIndex() {
             if (exists(temporary)) {
                 regular(temporary)
                 Files.delete(temporary)
             }
-            Files.newDirectoryStream(backups, "slot-*.zip").use { files ->
-                for (file in files) {
-                    val name = file.fileName.toString()
-                    if (name !in retained && ID.matches(name.removePrefix("slot-").removeSuffix(".zip"))) {
-                        regular(file)
-                        Files.delete(file)
+        }
+
+        fun collect(referenced: Map<String, String>) {
+            val folders = SLOT_NAMES.associateWith(::folder)
+            referenced.forEach { (slot, id) -> regular(folders.getValue(slot).resolve(filename(id))) }
+            // Make the observed index durable before retiring any previous generation.
+            syncDirectory(backups)
+            discardIncompleteIndex()
+            folders.forEach { (slot, dir) ->
+                val retained = referenced[slot]?.let(::filename)
+                var scanned = 0
+                Files.newDirectoryStream(dir).use { files ->
+                    for (file in files) {
+                        checkBackup(++scanned <= MAX_DIRECTORY_ENTRIES) { "存档槽目录内容过多。" }
+                        val name = file.fileName.toString()
+                        if (name != retained && (SLOT_ARCHIVE.matches(name) || STAGING.matches(name))) {
+                            regular(file)
+                            Files.delete(file)
+                        }
                     }
                 }
             }
@@ -238,7 +429,14 @@ internal class SaveBackupRepository(private val userData: File, private val back
                 val lock = data.resolve(".save-backup.lock")
                 if (exists(lock)) regular(lock)
                 FileChannel.open(lock, CREATE, WRITE, NOFOLLOW_LINKS).use { channel ->
-                    channel.lock().use { action(data, backups) }
+                    channel.lock().use {
+                        // A single public slot index is shared even by different game instances.
+                        val sharedLock = backups.resolve(".backup-root.lock")
+                        if (exists(sharedLock)) regular(sharedLock)
+                        FileChannel.open(sharedLock, CREATE, WRITE, NOFOLLOW_LINKS).use { shared ->
+                            shared.lock().use { action(data, backups) }
+                        }
+                    }
                 }
             }
         } catch (failure: CancellationException) {
@@ -343,53 +541,57 @@ internal class SaveBackupRepository(private val userData: File, private val back
         val id = UUID.randomUUID().toString()
         val staged = backups.resolve(".backup-$id.tmp")
         val published = backups.resolve(if (slotArchive) "slot-$id.zip" else "$id.zip")
-        var files = 0
-        var bytes = 0L
-        val names = Names()
         try {
-            FileChannel.open(staged, CREATE_NEW, WRITE, NOFOLLOW_LINKS).use { channel ->
-                val bounded = ArchiveOutput(Channels.newOutputStream(channel))
-                ZipOutputStream(bounded).use { zip ->
-                    for (name in TREES) {
-                        val tree = data.resolve(name)
-                        if (!exists(tree)) continue
-                        walk(tree, name, 1, cancelled) { path, relative, attributes ->
-                            val entryName = relative + if (attributes.isDirectory) "/" else ""
-                            names.add(entryName)
-                            val entry = ZipEntry(entryName)
-                            entry.time = attributes.lastModifiedTime().toMillis()
-                            zip.putNextEntry(entry)
-                            if (!attributes.isDirectory) {
-                                checkBackup(attributes.size() <= MAX_BYTES - bytes) { "存档总大小超过 16 GiB。" }
-                                val crc = CRC32()
-                                val copied = Files.newInputStream(path, READ, NOFOLLOW_LINKS).use {
-                                    copy(it, zip, MAX_BYTES - bytes, cancelled, crc)
-                                }
-                                val after = regular(path)
-                                checkBackup(copied == attributes.size() && copied == after.size() &&
-                                    attributes.lastModifiedTime() == after.lastModifiedTime() &&
-                                    attributes.fileKey() == after.fileKey()) { "备份时存档发生变化，请关闭游戏后重试。" }
-                                bytes += copied
-                                files++
-                            }
-                            zip.closeEntry()
-                        }
-                    }
-                    checkBackup(files > 0) { "没有可备份的存档文件。" }
-                    checkCancelled(cancelled)
-                    zip.finish()
-                    zip.flush()
-                    channel.force(true)
-                }
-            }
-            // Validate our own output with the same metadata limits used by restore.
-            inspectDirectory(staged, cancelled)
-            checkCancelled(cancelled)
+            writeArchive(data, staged, cancelled)
             move(staged, published)
             return metadata(published, id)
         } finally {
             Files.deleteIfExists(staged)
         }
+    }
+
+    private fun writeArchive(data: Path, staged: Path, cancelled: () -> Boolean) {
+        var files = 0
+        var bytes = 0L
+        val names = Names()
+        FileChannel.open(staged, CREATE_NEW, WRITE, NOFOLLOW_LINKS).use { channel ->
+            val bounded = ArchiveOutput(Channels.newOutputStream(channel))
+            ZipOutputStream(bounded).use { zip ->
+                for (name in TREES) {
+                    val tree = data.resolve(name)
+                    if (!exists(tree)) continue
+                    walk(tree, name, 1, cancelled) { path, relative, attributes ->
+                        val entryName = relative + if (attributes.isDirectory) "/" else ""
+                        names.add(entryName)
+                        val entry = ZipEntry(entryName)
+                        entry.time = attributes.lastModifiedTime().toMillis()
+                        zip.putNextEntry(entry)
+                        if (!attributes.isDirectory) {
+                            checkBackup(attributes.size() <= MAX_BYTES - bytes) { "存档总大小超过 16 GiB。" }
+                            val crc = CRC32()
+                            val copied = Files.newInputStream(path, READ, NOFOLLOW_LINKS).use {
+                                copy(it, zip, MAX_BYTES - bytes, cancelled, crc)
+                            }
+                            val after = regular(path)
+                            checkBackup(copied == attributes.size() && copied == after.size() &&
+                                attributes.lastModifiedTime() == after.lastModifiedTime() &&
+                                attributes.fileKey() == after.fileKey()) { "备份时存档发生变化，请关闭游戏后重试。" }
+                            bytes += copied
+                            files++
+                        }
+                        zip.closeEntry()
+                    }
+                }
+                checkBackup(files > 0) { "没有可备份的存档文件。" }
+                checkCancelled(cancelled)
+                zip.finish()
+                zip.flush()
+                channel.force(true)
+            }
+        }
+        // Validate our own output with the same metadata limits used by restore.
+        inspectDirectory(staged, cancelled)
+        checkCancelled(cancelled)
     }
 
     private fun savesExist(data: Path, cancelled: () -> Boolean = { false }): Boolean {
@@ -425,24 +627,120 @@ internal class SaveBackupRepository(private val userData: File, private val back
         }
     }
 
-    private fun processArchive(archive: Path, destination: Path?, cancelled: () -> Boolean) {
-        val expectedEntries = inspectDirectory(archive, cancelled)
+    /** Stage a complete merged pair without writing into (or linking to) either live tree. */
+    private fun retainOtherSaves(data: Path, incoming: Path, cancelled: () -> Boolean) {
         val names = Names()
         var total = 0L
+        for (name in TREES) {
+            walk(incoming.resolve(name), name, 1, cancelled) { _, path, attrs ->
+                names.add(path + if (attrs.isDirectory) "/" else "")
+                if (attrs.isRegularFile) total += attrs.size()
+            }
+        }
+        for (name in TREES) {
+            val tree = data.resolve(name)
+            if (!exists(tree)) continue
+            walk(tree, name, 1, cancelled) { source, path, attrs ->
+                // Reject case/Unicode aliases even on filesystems that would silently fold them.
+                names.add(path + if (attrs.isDirectory) "/" else "", allowExisting = true)
+                val target = incoming.resolve(path)
+                if (exists(target)) {
+                    checkBackup(safeAttributes(target).isDirectory == attrs.isDirectory) { "导入存档与现有文件的目录类型冲突。" }
+                } else if (attrs.isDirectory) {
+                    Files.createDirectory(target)
+                } else {
+                    checkBackup(attrs.size() <= MAX_BYTES - total) { "合并后的存档超过 16 GiB。" }
+                    copyFile(source, attrs, target, cancelled)
+                    total += attrs.size()
+                    Files.setLastModifiedTime(target, attrs.lastModifiedTime())
+                }
+            }
+        }
+    }
+
+    private fun copyFile(source: Path, attrs: BasicFileAttributes, target: Path, cancelled: () -> Boolean) {
+        FileChannel.open(target, CREATE_NEW, WRITE, NOFOLLOW_LINKS).use { channel ->
+            val count = Files.newInputStream(source, READ, NOFOLLOW_LINKS).use {
+                copy(it, Channels.newOutputStream(channel), attrs.size(), cancelled, CRC32())
+            }
+            val after = regular(source)
+            checkBackup(count == attrs.size() && count == after.size() &&
+                attrs.lastModifiedTime() == after.lastModifiedTime() && attrs.fileKey() == after.fileKey()) {
+                "复制时源文件发生变化，请重试。"
+            }
+            channel.force(true)
+        }
+    }
+
+    private fun zipParts(entry: ZipEntry): List<String> {
+        val raw = entry.name.removeSuffix("/")
+        val parts = raw.split('/').dropWhile { it == "." }
+        checkBackup(!raw.startsWith('/') && '\\' !in raw && ':' !in raw &&
+            raw.none { it.code < 32 || it.code == 127 } && parts.size <= MAX_DEPTH &&
+            parts.none { it.isEmpty() || it == "." || it == ".." }) { "ZIP 包含不安全的路径。" }
+        return parts
+    }
+
+    /** Select one save root. A full game export can also contain Mods/foo/Players or macOS metadata. */
+    private fun savePrefix(zip: ZipFile, cancelled: () -> Boolean): List<String> {
+        var prefix: List<String>? = null
+        var ambiguous = false
+        val entries = zip.entries()
+        while (entries.hasMoreElements()) {
+            checkCancelled(cancelled)
+            val entry = entries.nextElement()
+            val parts = zipParts(entry)
+            if ("__MACOSX" in parts) continue
+            val start = parts.indexOfFirst { it in TREES }
+            if (start < 0 || (start == parts.lastIndex && !entry.isDirectory)) continue
+            val parent = parts.take(start)
+            val best = prefix
+            if (best == null || start < best.size) {
+                prefix = parent
+                ambiguous = false
+            } else if (start == best.size && parent != best) {
+                ambiguous = true
+            }
+        }
+        checkBackup(prefix != null && !ambiguous) { "ZIP 中没有可识别的存档目录，或存在多个同级游戏存档目录。" }
+        return checkNotNull(prefix)
+    }
+
+    private fun processArchive(
+        archive: Path, destination: Path?, cancelled: () -> Boolean, wrapped: Boolean = false, batch: ImportBatch? = null
+    ): Int {
+        val expectedEntries = inspectDirectory(archive, cancelled)
+        if (batch != null) {
+            batch.archiveEntries += expectedEntries
+            checkBackup(batch.archiveEntries <= MAX_ENTRIES) { "所选 ZIP 的条目总数超过限制。" }
+        }
+        val names = Names()
+        var seen = 0
+        var total = batch?.bytes ?: 0L
         var files = 0
         ZipFile(archive.toFile()).use { zip ->
+            val prefix = if (wrapped) savePrefix(zip, cancelled) else null
             val entries = zip.entries()
             while (entries.hasMoreElements()) {
                 checkCancelled(cancelled)
                 val entry = entries.nextElement()
-                val relative = names.add(entry.name)
+                seen++
+                val name = if (prefix != null) {
+                    val parts = zipParts(entry)
+                    // Do not inflate or reinterpret unrelated content, even if it contains another Players tree.
+                    if (parts.size <= prefix.size || parts.subList(0, prefix.size) != prefix ||
+                        parts[prefix.size] !in TREES || (parts.lastIndex == prefix.size && !entry.isDirectory)) continue
+                    parts.drop(prefix.size).joinToString("/") + if (entry.isDirectory) "/" else ""
+                } else entry.name
+                val relative = names.add(name)
+                batch?.names?.add(name, allowExisting = entry.isDirectory)
                 checkBackup(entry.method == ZipEntry.STORED || entry.method == ZipEntry.DEFLATED) { "备份使用了不支持的 ZIP 压缩方式。" }
                 checkBackup(entry.size in 0..MAX_BYTES && entry.compressedSize in 0..MAX_BYTES) { "备份中的文件大小无效。" }
                 val target = destination?.resolve(relative)
                 checkBackup(target == null || target.normalize().startsWith(destination)) { "备份包含不安全的文件路径。" }
                 if (entry.isDirectory) {
                     checkBackup(entry.size == 0L) { "备份中的目录条目包含文件数据。" }
-                    if (target != null) Files.createDirectories(target)
+                    if (target != null) directory(Files.createDirectories(target))
                 } else {
                     checkBackup(entry.size <= MAX_BYTES - total) { "备份解压后的总大小超过 16 GiB。" }
                     val crc = CRC32()
@@ -451,7 +749,7 @@ internal class SaveBackupRepository(private val userData: File, private val back
                         if (target == null) {
                             copy(input, DISCARD, limit, cancelled, crc)
                         } else {
-                            Files.createDirectories(target.parent)
+                            directory(Files.createDirectories(target.parent))
                             FileChannel.open(target, CREATE_NEW, WRITE, NOFOLLOW_LINKS).use { output ->
                                 val count = copy(input, Channels.newOutputStream(output), limit, cancelled, crc)
                                 output.force(true)
@@ -465,7 +763,9 @@ internal class SaveBackupRepository(private val userData: File, private val back
                 }
             }
         }
-        checkBackup(names.count == expectedEntries && files > 0) { "存档备份为空或目录记录不一致。" }
+        checkBackup(seen == expectedEntries && files > 0) { "ZIP 中没有 Players 或 Worlds 存档文件，或目录记录不一致。" }
+        batch?.bytes = total
+        return files
     }
 
     private fun inspectDirectory(archive: Path, cancelled: () -> Boolean): Int =
@@ -506,17 +806,17 @@ internal class SaveBackupRepository(private val userData: File, private val back
         }
     }
 
-    private fun readMarker(path: Path): String {
-        checkBackup(regular(path).size() in 1..MAX_MARKER_BYTES.toLong()) { "存档恢复记录大小无效。" }
+    private fun readMarker(path: Path, maxBytes: Int = MAX_MARKER_BYTES): String {
+        checkBackup(regular(path).size() in 1..maxBytes.toLong()) { "存档恢复记录大小无效。" }
         return Files.newInputStream(path, READ, NOFOLLOW_LINKS).use { input ->
-            val bytes = ByteArray(MAX_MARKER_BYTES + 1)
+            val bytes = ByteArray(maxBytes + 1)
             var size = 0
             while (size < bytes.size) {
                 val count = input.read(bytes, size, bytes.size - size)
                 if (count < 0) break
                 size += count
             }
-            checkBackup(size in 1..MAX_MARKER_BYTES) { "存档恢复记录大小无效。" }
+            checkBackup(size in 1..maxBytes) { "存档恢复记录大小无效。" }
             String(bytes, 0, size, Charsets.UTF_8)
         }
     }
@@ -625,10 +925,9 @@ internal class SaveBackupRepository(private val userData: File, private val back
         var count = 0
             private set
 
-        fun add(name: String): String {
+        fun add(name: String, allowExisting: Boolean = false): String {
             val nameBytes = name.toByteArray(Charsets.UTF_8).size
-            metadataBytes += 128 + nameBytes
-            checkBackup(++count <= MAX_ENTRIES && metadataBytes <= MAX_METADATA && nameBytes <= MAX_PATH_BYTES &&
+            checkBackup(nameBytes <= MAX_PATH_BYTES &&
                 name.isNotEmpty() && !name.startsWith('/') && '\\' !in name && ':' !in name &&
                 name.none { it.code < 32 || it.code == 127 || it in "<>\"|?*" }) { "存档路径不安全或数量、长度超过限制。" }
             val isDirectory = name.endsWith('/')
@@ -650,7 +949,12 @@ internal class SaveBackupRepository(private val userData: File, private val back
                 val oldType = types.putIfAbsent(key, directory)
                 checkBackup(types.size <= MAX_ENTRIES) { "存档文件和目录数量超过限制。" }
                 checkBackup(oldType == null || oldType == directory) { "存档备份中的文件与目录路径冲突。" }
-                if (index == parts.lastIndex) checkBackup(explicit.add(key)) { "存档备份中存在重复路径。" }
+                if (index == parts.lastIndex) {
+                    if (explicit.add(key)) {
+                        metadataBytes += 128 + nameBytes
+                        checkBackup(++count <= MAX_ENTRIES && metadataBytes <= MAX_METADATA) { "存档路径数量或长度超过限制。" }
+                    } else checkBackup(allowExisting) { "存档备份中存在重复路径。" }
+                }
             }
             return relative
         }
@@ -673,6 +977,9 @@ internal class SaveBackupRepository(private val userData: File, private val back
         const val MAX_DEPTH = 64
         const val MAX_MARKER_BYTES = 1024
         val ID = Regex("[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
+        const val MAX_INDEX_BYTES = 32 * 1024
+        val SLOT_NAMES = listOf("auto1", "auto2", "manual1", "manual2")
+        val SLOT_ARCHIVE = Regex("slot-${ID.pattern}\\.zip")
         val ARCHIVE = Regex("${ID.pattern}\\.zip")
         val STAGING = Regex("\\.backup-${ID.pattern}\\.tmp")
         val RESERVED_NAMES = setOf("CON", "PRN", "AUX", "NUL") + (1..9).flatMap { listOf("COM$it", "LPT$it") }

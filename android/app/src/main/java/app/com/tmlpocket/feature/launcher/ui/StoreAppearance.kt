@@ -41,6 +41,8 @@ private val storeIcons =
     mapOf(
             "folder" to "M3 5h6l2 2h10v12H3z",
             "refresh" to "M20 8a8 8 0 1 0 0 8M20 3v5h-5",
+            "card-grid" to "M3 3h7v7H3zM14 3h7v7h-7zM3 14h7v7H3zM14 14h7v7h-7z",
+            "compact-list" to "M3 5h2M9 5h12M3 12h2M9 12h12M3 19h2M9 19h12",
             "download" to "M12 3v12m-5-5 5 5 5-5M4 16v5h16v-5",
             "lock" to
                 "M7 10h10q2 0 2 2v7q0 2 -2 2H7q-2 0 -2 -2v-7q0 -2 2 -2zM8 10V7a4 4 0 0 1 8 0v3m-4 5v2",

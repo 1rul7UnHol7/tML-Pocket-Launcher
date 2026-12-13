@@ -18,7 +18,10 @@ namespace MobileJoystick;
 
 internal sealed class MobileSaveBackupSystem : MobileSystem
 {
-    private enum BackupEvent { Create = 3, Restore, CommandFailed, Available = 7, Unavailable }
+    private enum BackupEvent { Create = 3, Restore, CommandFailed, Available = 7, Unavailable, SavedAndQuit, PreviewStart, PreviewEnd, MenuRefresh, MapStart, MapEnd }
+    private System.Threading.Tasks.Task automatic;
+
+    internal static void PreviewStatus(bool active) => Notify(active ? BackupEvent.PreviewStart : BackupEvent.PreviewEnd);
     private enum Location { Unknown, Title, World, Unavailable }
 
     [DllImport("main", EntryPoint = "tml_pocket_backup_event")]
@@ -37,6 +40,9 @@ internal sealed class MobileSaveBackupSystem : MobileSystem
     private volatile bool restoreOnExit;
     private int quitWorkers;
     private int exitResult;
+    private string pendingWorld;
+    [DllImport("main", EntryPoint = "tml_pocket_world_preview")]
+    private static extern int RefreshWorld([MarshalAs(UnmanagedType.LPWStr)] string path, int length);
     private Location published;
     private long nextPoll;
 
@@ -47,7 +53,7 @@ internal sealed class MobileSaveBackupSystem : MobileSystem
     {
         internal readonly PlayerFileData Player = Main.ActivePlayerFileData;
         internal readonly WorldFileData World = Main.ActiveWorldFileData;
-        internal bool PlayerWritten, WorldWritten;
+        internal bool PlayerWritten, WorldWritten, CaptureMap, MapCaptured;
         internal bool MapWritten = !Main.mapEnabled;
         internal bool Complete => PlayerWritten && WorldWritten && MapWritten;
     }
@@ -145,16 +151,36 @@ internal sealed class MobileSaveBackupSystem : MobileSystem
     // may need the game thread to finish its save. Never wait here while it owns the gate.
     public override void PostUpdateInput()
     {
-        if (!enabled || !Program.IsMainThread || Volatile.Read(ref pendingAutosaves) != 0 || Volatile.Read(ref quitWorkers) != 0) return;
+        if (!enabled || !Program.IsMainThread || automatic is { IsCompleted: false } ||
+            Volatile.Read(ref pendingAutosaves) != 0 || Volatile.Read(ref quitWorkers) != 0) return;
         if (!writers.TryEnterWriteLock(0)) return;
         try {
+            // Save callbacks can finish one or more frames before the title screen appears.
+            // Only enqueue the completed local world, once, regardless of automatic backup settings.
+            if (CurrentLocation() == Location.Title && Interlocked.Exchange(ref pendingWorld, null) is string path) {
+                try {
+                    if (RefreshWorld(path, path.Length) < 0) MobileControlsSession.Logger.Warn("World preview unavailable");
+                } catch (Exception error) { MobileControlsSession.Logger.Warn("Could not refresh world preview", error); }
+            }
             var completed = (BackupEvent)Interlocked.Exchange(ref exitResult, 0);
             if (completed != 0) {
                 restoreOnExit = false;
                 // A custom quit callback can redirect to another screen or load a world.
                 if (completed == BackupEvent.Restore && CurrentLocation() != Location.Title) completed = BackupEvent.CommandFailed;
-                Notify(completed);
                 published = Location.Unknown;
+                if (completed == BackupEvent.SavedAndQuit) {
+                    if (CurrentLocation() == Location.Title && Send(BackupEvent.MenuRefresh) == 1) {
+                        // Keep the native save gate around the whole archive, on one worker thread.
+                        // The title screen can render and service player captures while it runs.
+                        automatic = System.Threading.Tasks.Task.Run(() => {
+                            writers.EnterWriteLock();
+                            try { Notify(BackupEvent.SavedAndQuit); }
+                            catch (Exception error) { MobileControlsSession.Logger.Warn("Automatic backup failed", error); }
+                            finally { writers.ExitWriteLock(); }
+                        });
+                        return;
+                    }
+                } else Notify(completed);
             }
             Location location = CurrentLocation();
             if (location != published) {
@@ -214,13 +240,15 @@ internal sealed class MobileSaveBackupSystem : MobileSystem
         bool restore = restoreOnExit;
         var result = BackupEvent.CommandFailed;
         try {
-            var save = restore && entered && LocalFiles ? new SaveReceipt() : null;
+            var save = entered && LocalFiles ? new SaveReceipt { CaptureMap = !restore } : null;
             receipt = save;
             next(state);
-            if (save?.Complete == true) result = BackupEvent.Restore;
+            if (!restore && save is { WorldWritten: true, PlayerWritten: true, MapCaptured: false })
+                Interlocked.Exchange(ref pendingWorld, save.World.Path);
+            if (save?.Complete == true) result = restore ? BackupEvent.Restore : BackupEvent.SavedAndQuit;
         } finally {
             receipt = null;
-            if (restore) Volatile.Write(ref exitResult, (int)result);
+            if (restore || result == BackupEvent.SavedAndQuit) Volatile.Write(ref exitResult, (int)result);
             Interlocked.Decrement(ref quitWorkers);
         }
     }
@@ -237,6 +265,18 @@ internal sealed class MobileSaveBackupSystem : MobileSystem
         writers.EnterReadLock();
         try { next(cloud, resetTime); }
         finally { writers.ExitReadLock(); }
+        // Only the successful local quit write, while the world and mod options are still live.
+        if (cloud || receipt is not { CaptureMap: true, WorldWritten: true, PlayerWritten: true } save) return;
+        save.CaptureMap = false;
+        try {
+            Notify(BackupEvent.MapStart);
+            try {
+                WorldPreviewCapture.Publish(save.World);
+                save.MapCaptured = true;
+            } finally { Notify(BackupEvent.MapEnd); }
+        } catch (Exception error) {
+            MobileControlsSession.Logger.Warn("Full map preview unavailable; game saves are unaffected", error);
+        }
     }
 
     private void SaveMap(Action next)

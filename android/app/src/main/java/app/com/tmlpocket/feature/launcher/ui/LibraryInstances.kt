@@ -69,6 +69,7 @@ internal fun LibraryBackups(ui: LauncherUi) {
     var loading by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf("") }
     var export by remember { mutableStateOf<JSONObject?>(null) }
+    var exportCurrent by rememberSaveable { mutableStateOf(false) }
     val ready = !ui.state.optBoolean("busy") && !loading
     val scope = rememberCoroutineScope()
     fun run(method: String, arguments: JSONObject = JSONObject()) {
@@ -90,6 +91,7 @@ internal fun LibraryBackups(ui: LauncherUi) {
         item {
             LibraryActions {
                 LibraryButton(ui.t("备份角色和世界"), ready) { run("backups.create") }
+                LibraryButton(ui.t("导出备份"), ready) { exportCurrent = true }
                 LibraryImportButton(ui, "backup-import", "导入备份") { revision++ }
                 LibraryButton(ui.t("刷新"), ready) { revision++ }
             }
@@ -107,6 +109,13 @@ internal fun LibraryBackups(ui: LauncherUi) {
                     LibraryConfirm(ui, "删除备份", title, ui.t("确定删除这份备份？"), ready) { run("backups.delete", id) }
                 }
             }
+        }
+    }
+    if (exportCurrent) {
+        LibraryFilePicker(ui, "backup-export", { exportCurrent = false }) { _, destination ->
+            ui.request("backups.exportCurrent", destination)
+            ui.notify(ui.t("存档备份已导出。"))
+            revision++
         }
     }
     export?.let { backup ->

@@ -308,18 +308,13 @@ class ModRepository @JvmOverloads constructor(
                     val (dependency, requiredVersion) = dependencyReference(reference)
                     val canonicalDep = canonicalByLower[dependency.lowercase()]
                     val installed = canonicalDep?.let { mods[it] }
-                    if (installed == null) {
-                        val previous = missing[dependency]
+                    if (installed == null || (requiredVersion.isNotEmpty() && !versionAtLeast(installed.version, requiredVersion))) {
+                        val name = canonicalDep ?: missing.keys.find { it.equals(dependency, true) } ?: dependency
+                        val previous = missing[name]
                         if (previous == null || versionAtLeast(requiredVersion, previous)) {
-                            missing[dependency] = requiredVersion
+                            missing[name] = requiredVersion
                         }
                         return@forEach
-                    }
-                    require(
-                        requiredVersion.isEmpty() ||
-                            versionAtLeast(installed.version, requiredVersion)
-                    ) {
-                        "依赖版本不满足：$reference，已安装 ${installed.version}"
                     }
                     enable(canonicalDep, visiting)
                 }
