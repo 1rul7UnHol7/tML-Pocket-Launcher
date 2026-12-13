@@ -4,6 +4,8 @@ import app.com.tmlpocket.feature.launcher.launcherThemeStyle
 import android.app.ActivityManager
 import android.content.ClipData
 import android.content.ClipboardManager
+import android.graphics.Bitmap
+import android.widget.ImageView
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.*
@@ -33,6 +35,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.repeatOnLifecycle
@@ -42,6 +45,9 @@ import app.com.tmlpocket.R
 import app.com.tmlpocket.core.runtime.GameRuntime
 import app.com.tmlpocket.feature.launcher.LoadingArtwork
 import app.com.tmlpocket.feature.launcher.LauncherSettings
+import app.com.tmlpocket.feature.launcher.SpritesheetAnalyzer
+import app.com.tmlpocket.feature.launcher.SpritesheetDrawable
+import app.com.tmlpocket.feature.launcher.SpritesheetSpec
 import java.util.Locale
 import kotlin.math.roundToInt
 import kotlinx.coroutines.Dispatchers
@@ -157,7 +163,9 @@ internal fun SettingsRow(ui: LauncherUi, title: String, detail: String = setting
             }
         } else {
             Row(rowModifier, horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
-                label(Modifier.weight(1f))
+                // A wide unweighted control must not squeeze the label to nothing: its text
+                // would wrap character by character and inflate the whole row height.
+                label(Modifier.weight(1f).widthIn(min = 120.dp))
                 content()
             }
         }
@@ -183,6 +191,7 @@ private fun AppearanceSettings(ui: LauncherUi) {
         Choice(ui, "主题样式", p.launcherThemeStyle, mapOf("liquid" to "液态玻璃","tml" to "泰拉风","default" to "玻璃风"), before = { if (p.launcherThemeStyle == "liquid") LiquidControls(ui) }) { ui.save("themeStyle",it) }
         Choice(ui, "启动器方向", p.optString("orientation","landscape"), mapOf("portrait" to "竖屏","landscape" to "横屏")) { ui.save("orientation",it) }
         SettingToggle(ui,"motion","界面动效",true)
+        SettingToggle(ui,"loadingAnimationEnabled","显示游戏加载动画",true)
         AnimationSettings(ui)
         AnimationSettings(ui, background = true)
     }
@@ -210,12 +219,15 @@ private fun AppearanceSettings(ui: LauncherUi) {
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun AnimationSettings(ui: LauncherUi, background: Boolean = false) {
     val context = LocalContext.current
     var busy by remember { mutableStateOf(false) }
+    var editSheet by rememberSaveable(background) { mutableStateOf(false) }
     val version = if (background) ui.loadingBackgroundVersion else ui.loadingArtworkVersion
-    val custom = remember(version, background) { LoadingArtwork.custom(context, background).isFile }
+    val info = remember(version, background) { LoadingArtwork.inspect(context, background) }
+    val custom = info.kind != LoadingArtwork.ArtworkKind.DEFAULT
     fun updated() {
         if (background) ui.loadingBackgroundVersion++ else ui.loadingArtworkVersion++
     }
@@ -236,17 +248,285 @@ private fun AnimationSettings(ui: LauncherUi, background: Boolean = false) {
             }
         }
     }
-    SettingsRow(ui, if (background) "游戏加载背景" else "游戏加载动画",
-        if (background) "PNG / JPEG / GIF / WebP / MP4" else "自定义启动动画（GIF / WebP / MP4）") {
-        LoadingAnimation(ui, if (background) Modifier.size(76.dp, 48.dp) else Modifier.size(48.dp), background)
-        TextButton(enabled = !busy, onClick = { picker.launch(if (background) arrayOf("image/png", "image/jpeg", "image/gif", "image/webp", "video/mp4")
-                else arrayOf("image/gif", "image/webp", "video/mp4")) }) {
-            Text(ui.t(if (background) "选择背景文件" else "选择动图"))
+    val detail = when {
+        info.kind == LoadingArtwork.ArtworkKind.STATIC_OR_SPRITESHEET && info.spec.isSpritesheet ->
+            "${ui.t("精灵图")} ${info.spec.columns}×${info.spec.rows} · ${info.spec.frameCount} ${ui.t("帧")} · ${info.spec.fps} FPS"
+        background -> "PNG / JPEG / GIF / WebP / MP4"
+        else -> "自定义启动动画（GIF / WebP / PNG / MP4）"
+    }
+    // Stacked layout: the preview plus up to three buttons are wider than the space beside
+    // the label, which would otherwise squeeze the title/detail column to nothing.
+    Column(
+        Modifier.fillMaxWidth().heightIn(min = 88.dp)
+            .padding(horizontal = if (LocalConfiguration.current.screenWidthDp <= 480) 18.dp else 22.dp, vertical = 10.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Column {
+            Text(ui.t(if (background) "游戏加载背景" else "游戏加载动画"), fontSize = 13.sp, lineHeight = 19.sp)
+            Text(ui.t(detail), Modifier.padding(top = 4.dp), fontSize = 11.sp, lineHeight = 16.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
-        if (custom) TextButton(enabled = !busy, onClick = {
-            if (LoadingArtwork.custom(context, background).delete()) updated()
-            else ui.notify(ui.t(if (background) "无法恢复主题背景" else "无法恢复默认动画"))
-        }) { Text(ui.t(if (background) "恢复主题背景" else "恢复默认动画")) }
+        FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+            modifier = Modifier.fillMaxWidth(),
+        ) {
+            LoadingAnimation(ui, if (background) Modifier.size(76.dp, 48.dp) else Modifier.size(48.dp), background)
+            if (info.kind == LoadingArtwork.ArtworkKind.STATIC_OR_SPRITESHEET) {
+                TextButton(enabled = !busy, onClick = { editSheet = true }) {
+                    Text(ui.t("精灵图设置"))
+                }
+            }
+            TextButton(enabled = !busy, onClick = {
+                picker.launch(arrayOf("image/gif", "image/webp", "image/png", "image/jpeg", "video/mp4"))
+            }) {
+                Text(ui.t(if (background) "选择背景文件" else "选择动图"))
+            }
+            if (custom) TextButton(enabled = !busy, onClick = {
+                if (LoadingArtwork.clear(context, background)) updated()
+                else ui.notify(ui.t(if (background) "无法恢复主题背景" else "无法恢复默认动画"))
+            }) { Text(ui.t(if (background) "恢复主题背景" else "恢复默认动画")) }
+        }
+    }
+    if (editSheet && info.kind == LoadingArtwork.ArtworkKind.STATIC_OR_SPRITESHEET) {
+        SpritesheetSettingsDialog(
+            ui = ui,
+            background = background,
+            info = info,
+            version = version,
+            onDismiss = { editSheet = false },
+            onSaved = {
+                updated()
+                editSheet = false
+            },
+        )
+    }
+}
+
+@Composable
+private fun SpritesheetSettingsDialog(
+    ui: LauncherUi,
+    background: Boolean,
+    info: LoadingArtwork.ArtworkInfo,
+    version: Int,
+    onDismiss: () -> Unit,
+    onSaved: () -> Unit,
+) {
+    val context = LocalContext.current
+    var draft by remember(info) { mutableStateOf(info.spec) }
+    var previewBitmap by remember(version, background) { mutableStateOf<Bitmap?>(null) }
+    var busy by remember { mutableStateOf(false) }
+
+    LaunchedEffect(version, background) {
+        previewBitmap = withContext(Dispatchers.IO) { LoadingArtwork.decodePreviewBitmap(context, background) }
+    }
+
+    fun updateGrid(nextCols: Int, nextRows: Int) {
+        val oldMax = draft.columns * draft.rows
+        val cols = nextCols.coerceIn(1, SpritesheetSpec.MAX_GRID)
+        val rows = nextRows.coerceIn(1, SpritesheetSpec.MAX_GRID)
+        val newMax = cols * rows
+        val nextFrames = if (draft.frameCount == oldMax || draft.frameCount > newMax) newMax else draft.frameCount
+        val candidate = draft.copy(
+            columns = cols,
+            rows = rows,
+            frameCount = nextFrames.coerceIn(1, newMax),
+            autoDetected = false,
+        )
+        val smallFrame = maxOf(candidate.frameWidth(info.imageWidth), candidate.frameHeight(info.imageHeight)) <= SpritesheetSpec.CRISP_MAX_SIDE
+        draft = if (oldMax == 1 && newMax > 1) candidate.copy(crispPixels = smallFrame) else candidate
+    }
+
+    val frameW = draft.frameWidth(info.imageWidth)
+    val frameH = draft.frameHeight(info.imageHeight)
+    val maxFrames = draft.columns * draft.rows
+
+    LauncherAlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(ui.t("精灵图设置")) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Row(
+                    Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Box(
+                        Modifier
+                            .size(if (background) 96.dp else 72.dp, 72.dp)
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f))
+                            .border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(10.dp)),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        val bmp = previewBitmap
+                        if (bmp != null) {
+                            AndroidView(
+                                modifier = Modifier.fillMaxSize().padding(4.dp),
+                                factory = { ctx ->
+                                    ImageView(ctx).apply {
+                                        LoadingArtwork.bindSpritesheetView(this, bmp, draft, animate = true, cover = background)
+                                    }
+                                },
+                                update = { view ->
+                                    LoadingArtwork.bindSpritesheetView(view, bmp, draft, animate = true, cover = background)
+                                },
+                                onRelease = { view ->
+                                    LoadingArtwork.releaseSpritesheetView(view)
+                                    view.setImageDrawable(null)
+                                },
+                            )
+                        }
+                    }
+                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Text(
+                            "${info.imageWidth}×${info.imageHeight} → ${frameW}×${frameH} px",
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.SemiBold,
+                        )
+                        Text(
+                            if (draft.isSpritesheet) {
+                                "${draft.columns}×${draft.rows} · ${draft.frameCount} ${ui.t("帧")} · ${draft.fps} FPS"
+                            } else {
+                                ui.t("单帧静态图片")
+                            },
+                            fontSize = 11.sp,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        if (draft.autoDetected && draft.isSpritesheet) {
+                            SettingsBadge(ui.t("自动识别"))
+                        }
+                    }
+                }
+                SpritesheetStepperRow(
+                    label = ui.t("列数"),
+                    valueText = draft.columns.toString(),
+                    canDec = draft.columns > 1,
+                    canInc = draft.columns < SpritesheetSpec.MAX_GRID,
+                    onDec = { updateGrid(draft.columns - 1, draft.rows) },
+                    onInc = { updateGrid(draft.columns + 1, draft.rows) },
+                )
+                SpritesheetStepperRow(
+                    label = ui.t("行数"),
+                    valueText = draft.rows.toString(),
+                    canDec = draft.rows > 1,
+                    canInc = draft.rows < SpritesheetSpec.MAX_GRID,
+                    onDec = { updateGrid(draft.columns, draft.rows - 1) },
+                    onInc = { updateGrid(draft.columns, draft.rows + 1) },
+                )
+                SpritesheetStepperRow(
+                    label = ui.t("总帧数"),
+                    valueText = "${draft.frameCount} / $maxFrames",
+                    canDec = draft.frameCount > 1,
+                    canInc = draft.frameCount < maxFrames,
+                    onDec = { draft = draft.copy(frameCount = (draft.frameCount - 1).coerceAtLeast(1), autoDetected = false) },
+                    onInc = { draft = draft.copy(frameCount = (draft.frameCount + 1).coerceAtMost(maxFrames), autoDetected = false) },
+                )
+                SpritesheetStepperRow(
+                    label = ui.t("帧率 (FPS)"),
+                    valueText = "${draft.fps} FPS",
+                    canDec = draft.fps > SpritesheetSpec.MIN_FPS,
+                    canInc = draft.fps < SpritesheetSpec.MAX_FPS,
+                    onDec = { draft = draft.copy(fps = (draft.fps - 1).coerceAtLeast(SpritesheetSpec.MIN_FPS)) },
+                    onInc = { draft = draft.copy(fps = (draft.fps + 1).coerceAtMost(SpritesheetSpec.MAX_FPS)) },
+                )
+                Row(
+                    Modifier.fillMaxWidth().padding(vertical = 2.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Column(Modifier.weight(1f).padding(end = 8.dp)) {
+                        Text(ui.t("像素清晰缩放"), fontSize = 13.sp)
+                        Text(
+                            ui.t("关闭平滑插值，保持像素画边缘锐利。"),
+                            fontSize = 11.sp,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    LauncherSwitch(
+                        checked = draft.crispPixels,
+                        onCheckedChange = { draft = draft.copy(crispPixels = it) },
+                    )
+                }
+            }
+        },
+        dismissButton = {
+            TextButton(
+                enabled = !busy && previewBitmap != null,
+                onClick = {
+                    val bmp = previewBitmap ?: return@TextButton
+                    busy = true
+                    ui.run {
+                        try {
+                            draft = withContext(Dispatchers.Default) { SpritesheetAnalyzer.detect(bmp, background) }
+                        } finally {
+                            busy = false
+                        }
+                    }
+                },
+            ) { Text(ui.t("自动识别")) }
+            TextButton(enabled = !busy, onClick = onDismiss) { Text(ui.t("取消")) }
+        },
+        confirmButton = {
+            LauncherButton(
+                enabled = !busy,
+                onClick = {
+                    busy = true
+                    ui.run {
+                        try {
+                            withContext(Dispatchers.IO) { LoadingArtwork.saveSpritesheetSpec(context, background, draft) }
+                            onSaved()
+                        } finally {
+                            busy = false
+                        }
+                    }
+                },
+            ) { Text(ui.t("保存")) }
+        },
+    )
+}
+
+@Composable
+private fun SpritesheetStepperRow(
+    label: String,
+    valueText: String,
+    canDec: Boolean,
+    canInc: Boolean,
+    onDec: () -> Unit,
+    onInc: () -> Unit,
+) {
+    Row(
+        Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(label, fontSize = 13.sp)
+        Surface(
+            shape = RoundedCornerShape(999.dp),
+            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.72f),
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Box(
+                    Modifier
+                        .clickable(enabled = canDec, onClick = onDec)
+                        .padding(horizontal = 12.dp, vertical = 6.dp)
+                        .alpha(if (canDec) 1f else 0.35f),
+                ) { Text("−", fontSize = 14.sp, fontWeight = FontWeight.Bold) }
+                Text(
+                    valueText,
+                    Modifier.widthIn(min = 56.dp).padding(horizontal = 6.dp),
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                )
+                Box(
+                    Modifier
+                        .clickable(enabled = canInc, onClick = onInc)
+                        .padding(horizontal = 12.dp, vertical = 6.dp)
+                        .alpha(if (canInc) 1f else 0.35f),
+                ) { Text("+", fontSize = 14.sp, fontWeight = FontWeight.Bold) }
+            }
+        }
     }
 }
 
@@ -892,9 +1172,7 @@ private fun RendererSettings(ui: LauncherUi) {
     SettingsPanel {
         SettingsHeading(ui.t("游戏渲染"))
         Choice(ui,"渲染模式",renderer,renderers) { ui.save("rendererPlugin",it) }
-        if (rendererPlugins.isNotEmpty()) {
-            RendererPluginsRow(ui, rendererPlugins) { managePlugins = true }
-        }
+        RendererPluginsRow(ui, rendererPlugins) { managePlugins = true }
         if (renderer == "native" || isAngle) SettingToggle(ui,"glesDiscardTargets","GLES 离屏渲染优化（实验）")
         if (renderer in setOf("native","vulkan") || isAngle) SettingToggle(ui,"textureMemorySaving","节省纹理内存（实验）")
         val dxvk = rendererOptions.any { it.optString("identity") == renderer && it.optString("backend") == "dxvk" }
@@ -1201,7 +1479,17 @@ private fun RendererPluginsRow(
     onManage: () -> Unit,
 ) {
     val colors = MaterialTheme.colorScheme
-    SettingsRow(ui, "渲染器插件", "应用内下载额外渲染器，无需单独安装 APK。") {
+    // Stacked layout: the plugin chips need the full panel width. Beside the label they
+    // squeezed it until "Renderer" wrapped mid-word with the last letter on its own line.
+    Column(
+        Modifier.fillMaxWidth().heightIn(min = 88.dp)
+            .padding(horizontal = if (LocalConfiguration.current.screenWidthDp <= 480) 18.dp else 22.dp, vertical = 10.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Column {
+            Text(ui.t("渲染器插件"), fontSize = 13.sp, lineHeight = 19.sp)
+            Text(ui.t("应用内下载额外渲染器，无需单独安装 APK。"), Modifier.padding(top = 4.dp), fontSize = 11.sp, lineHeight = 16.sp, color = colors.onSurfaceVariant)
+        }
         @OptIn(ExperimentalLayoutApi::class)
         FlowRow(
             horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -1253,7 +1541,7 @@ private fun RendererPluginsRow(
                             } else {
                                 ui.run {
                                     ui.request("renderers.download", params("id" to id))
-                                    ui.notify(ui.t("渲染器插件已就绪") + "：$name")
+                                    ui.notify(ui.t("开始下载渲染器插件") + "：$name")
                                 }
                             }
                         },
@@ -1278,6 +1566,7 @@ private fun RendererPluginsRow(
                         fontWeight = if (active || installed) FontWeight.SemiBold else FontWeight.Medium,
                         color = contentColor,
                         maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
                     )
                 }
             }
@@ -1324,7 +1613,7 @@ private fun RendererPluginsSheet(
                     onClick = {
                         ui.run {
                             ui.request("renderers.download", params("all" to true))
-                            ui.notify(ui.t("全部渲染器插件已下载完成。"))
+                            ui.notify(ui.t("开始下载全部渲染器插件。"))
                         }
                     },
                 ) { Text(ui.t("下载全部"), fontSize = 12.sp) }
@@ -1342,6 +1631,9 @@ private fun RendererPluginsSheet(
                     }
                 },
             ) { Text(ui.t(if (refreshing) "刷新中…" else "刷新列表"), fontSize = 12.sp) }
+        }
+        if (plugins.isEmpty()) {
+            Text(ui.t("暂无可用渲染器插件，点击刷新列表重试。"), fontSize = 12.sp, color = colors.onSurfaceVariant)
         }
         plugins.forEach { plugin ->
             val id = plugin.optString("id")
@@ -1377,7 +1669,7 @@ private fun RendererPluginsSheet(
                         horizontalArrangement = Arrangement.spacedBy(6.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        Text(name, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                        Text(name, Modifier.weight(1f, fill = false), fontSize = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         if (tag.isNotEmpty()) {
                             Text(tag, fontSize = 11.sp, color = colors.onSurfaceVariant)
                         }
@@ -1407,7 +1699,7 @@ private fun RendererPluginsSheet(
                             SettingAction(ui, "删除") {
                                 ui.run {
                                     ui.request("renderers.delete", params("packageName" to pkg))
-                                    ui.notify(ui.t("已删除渲染器插件") + "：$name")
+                                    ui.notify(ui.t("开始删除渲染器插件") + "：$name")
                                 }
                             }
                         }
@@ -1416,7 +1708,7 @@ private fun RendererPluginsSheet(
                         SettingAction(ui, "下载") {
                             ui.run {
                                 ui.request("renderers.download", params("id" to id))
-                                ui.notify(ui.t("渲染器插件已就绪") + "：$name")
+                                ui.notify(ui.t("开始下载渲染器插件") + "：$name")
                             }
                         }
                     }

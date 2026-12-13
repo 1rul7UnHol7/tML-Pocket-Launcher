@@ -15,7 +15,7 @@ class WorkshopContentInstaller(
         require(id.matches(Regex("[0-9]{1,20}"))) { "无效的工坊项目编号" }
         require(payload.isFile && payload.length() in 1..MAX_ARCHIVE_SIZE) { "工坊下载文件为空或超过大小限制" }
         return when (appId) {
-            TML_APP_ID -> installMod(payload, loaderVersion, expectedMod, expectedVersion, minimumVersion)
+            TML_APP_ID -> installMod(id, payload, loaderVersion, expectedMod, expectedVersion, minimumVersion)
             TERRARIA_APP_ID -> {
                 installTerraria(id, title, payload)
                 null
@@ -24,7 +24,7 @@ class WorkshopContentInstaller(
         }
     }
 
-    private fun installMod(payload: File, loaderVersion: String?, expectedMod: String?, expectedVersion: String?, minimumVersion: String?): String {
+    private fun installMod(id: String, payload: File, loaderVersion: String?, expectedMod: String?, expectedVersion: String?, minimumVersion: String?): String {
         val packageStage = File(userData, ".workshop-mod-${UUID.randomUUID()}")
         try {
             val modFile = if (isZip(payload)) {
@@ -44,7 +44,7 @@ class WorkshopContentInstaller(
             val staged = File(userData, ".${metadata.name}-${UUID.randomUUID()}.tmod")
             try {
                 Files.copy(modFile.toPath(), staged.toPath())
-                mods.importFile(staged)
+                mods.installWorkshopFile(staged, id, update = expectedVersion != null)
                 return metadata.name
             } finally {
                 staged.delete()

@@ -12,6 +12,8 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.CornerBasedShape
+import androidx.compose.foundation.shape.CornerSize
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
@@ -62,6 +64,37 @@ internal data class GlassSquircleShape(
         return Outline.Generic(buildSquirclePath(size, radius, power.coerceAtLeast(2f)))
     }
 }
+
+/**
+ * [CornerBasedShape] form of [GlassSquircleShape] for MaterialTheme shapes, which require
+ * corner-based shapes. Uniform corners only: [copy] keeps the top-start corner.
+ */
+internal class GlassSquircleCornerShape(
+    private val corner: CornerSize,
+) : CornerBasedShape(corner, corner, corner, corner) {
+    override fun createOutline(
+        size: Size,
+        topStart: Float,
+        topEnd: Float,
+        bottomEnd: Float,
+        bottomStart: Float,
+        layoutDirection: LayoutDirection,
+    ): Outline {
+        val radius = topStart.coerceAtMost(minOf(size.width, size.height) / 2f)
+        if (radius <= 0f) return Outline.Rectangle(Rect(0f, 0f, size.width, size.height))
+        return Outline.Generic(buildSquirclePath(size, radius, 4f))
+    }
+
+    override fun copy(
+        topStart: CornerSize,
+        topEnd: CornerSize,
+        bottomEnd: CornerSize,
+        bottomStart: CornerSize,
+    ): CornerBasedShape = GlassSquircleCornerShape(topStart)
+}
+
+internal fun glassSquircleCornerShape(radius: Dp): GlassSquircleCornerShape =
+    GlassSquircleCornerShape(CornerSize(radius))
 
 internal val DefaultSquircleRadius: Dp = 28.dp
 

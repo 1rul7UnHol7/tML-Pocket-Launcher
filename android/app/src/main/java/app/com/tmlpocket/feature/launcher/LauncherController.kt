@@ -67,9 +67,10 @@ internal class LauncherController(private val context: Context) {
     private val mods: ModRepository
         @Synchronized get() {
             val directory = gameStorage.userData()
+            val key = java.util.UUID.nameUUIDFromBytes(directory.absolutePath.toByteArray(Charsets.UTF_8))
             return activeModRepository?.takeIf { it.userData == directory }
-                ?: ModRepository(directory, File(context.cacheDir, "mod-index-v1/" +
-                    java.util.UUID.nameUUIDFromBytes(directory.absolutePath.toByteArray(Charsets.UTF_8)) + ".json"))
+                ?: ModRepository(directory, File(context.cacheDir, "mod-index-v1/$key.json"),
+                    File(context.noBackupFilesDir, "workshop-sources/$key"))
                     .also { activeModRepository = it }
         }
     private val mobileControls get() = MobileControlsSettings(gameStorage.userData())

@@ -5,11 +5,16 @@ import java.nio.file.Files
 import java.nio.file.attribute.BasicFileAttributes
 import java.nio.file.attribute.FileTime
 import java.nio.file.StandardCopyOption
+import java.security.MessageDigest
 import org.json.JSONArray
 import org.json.JSONObject
 import org.json.JSONTokener
 
-class ModRepository @JvmOverloads constructor(val userData: File, private val indexFile: File? = null) {
+class ModRepository @JvmOverloads constructor(
+    val userData: File,
+    private val indexFile: File? = null,
+    private val workshopSources: File? = null,
+) {
     class MissingDependencies(val versions: Map<String, String>) :
         IllegalStateException("缺少依赖模组：" + versions.keys.joinToString("、"))
 
@@ -18,7 +23,7 @@ class ModRepository @JvmOverloads constructor(val userData: File, private val in
     private val packsFile = File(userData, "launcher-mod-packs.json")
 
     private data class CachedMod(
-        val size: Long, val modified: FileTime, val key: Any?, val metadata: TmodMetadata,
+        val size: Long, val modified: FileTime, val key: Any?, val metadata: TmodMetadata, val digest: Lazy<String>,
     )
     private val cache = mutableMapOf<File, CachedMod>()
 
@@ -87,7 +92,7 @@ class ModRepository @JvmOverloads constructor(val userData: File, private val in
                     val restored = restoredMetadata(saved?.optJSONObject(file.name), attrs)
                     (restored ?: TmodReader.read(file)).also {
                         if (restored == null) indexDirty = true
-                        cache[file] = CachedMod(attrs.size(), attrs.lastModifiedTime(), attrs.fileKey(), it)
+                        cache[file] = CachedMod(attrs.size(), attrs.lastModifiedTime(), attrs.fileKey(), it, lazy { digest(file) })
                     }
                 }
             }
@@ -140,7 +145,7 @@ class ModRepository @JvmOverloads constructor(val userData: File, private val in
         return result
     }
 
-    fun list(): JSONArray {
+    @Synchronized fun list(): JSONArray {
         val enabled = try {
             enabled()
         } catch (_: org.json.JSONException) {
@@ -151,6 +156,7 @@ class ModRepository @JvmOverloads constructor(val userData: File, private val in
         val result = JSONArray()
         val scanned = scan()
         val installedByLower = scanned.mapNotNull { (_, read) -> read.getOrNull() }.associateBy { it.name.lowercase() }
+        val counts = scanned.mapNotNull { it.second.getOrNull()?.name?.lowercase() }.groupingBy { it }.eachCount()
         scanned.forEach { (file, read) ->
             read.fold(
                 onSuccess = { meta ->
@@ -158,6 +164,8 @@ class ModRepository @JvmOverloads constructor(val userData: File, private val in
                         meta
                             .json(meta.name.lowercase() in enabledLower)
                             .put("changed", file.lastModified())
+                            .put("workshopId", if (counts[meta.name.lowercase()] == 1)
+                                workshopSource(file) { cache.getValue(file).digest.value } else null)
                             .put("dependencies", dependencyStatus(meta, installedByLower, enabledLower))
                     )
                 },
@@ -211,14 +219,45 @@ class ModRepository @JvmOverloads constructor(val userData: File, private val in
         return dependencies
     }
 
-    @Synchronized fun importFile(file: File) {
+    // The source records live in app private storage, outside game folders and backups.
+    private fun sourceRecord(file: File) = workshopSources?.let { File(it, file.name) }
+
+    private fun workshopSource(file: File, digestOfFile: () -> String): String? = runCatching {
+        if (Files.isSymbolicLink(file.toPath())) return null
+        val record = sourceRecord(file) ?: return null
+        if (!record.isFile) return null
+        val saved = JSONObject(record.readText())
+        if (saved.getString("sha256") != digestOfFile()) return null
+        saved.getString("id")
+    }.getOrNull()
+
+    private fun digest(file: File): String {
+        val sha256 = MessageDigest.getInstance("SHA-256")
+        file.inputStream().use { input ->
+            val buffer = ByteArray(64 * 1024)
+            while (true) {
+                val count = input.read(buffer)
+                if (count < 0) break
+                sha256.update(buffer, 0, count)
+            }
+        }
+        return sha256.digest().joinToString("") { "%02x".format(it) }
+    }
+
+    @Synchronized fun importFile(file: File) = installFile(file, null, false)
+
+    @Synchronized internal fun installWorkshopFile(file: File, sourceId: String, update: Boolean) =
+        installFile(file, sourceId, update)
+
+    private fun installFile(file: File, sourceId: String?, update: Boolean) {
         val meta = TmodReader.read(file, verifyHash = true)
         require(meta.name != LegacyTouchMod.ID) { "MobileJoystick 已作为启动器游戏补丁提供" }
         check(root.isDirectory || root.mkdirs()) { "无法创建模组目录" }
         val canonical = File(root, "${meta.name}.tmod")
         val existing = root.listFiles().orEmpty().filter { candidate ->
             candidate.isFile && candidate.extension == "tmod" && !Files.isSymbolicLink(candidate.toPath()) &&
-                runCatching { TmodReader.read(candidate).name }.getOrNull() == meta.name
+                runCatching { TmodReader.read(candidate).name }.getOrNull()
+                    ?.equals(meta.name, ignoreCase = sourceId != null) == true
         }
         require(existing.size <= 1) { "发现多份同名模组 ${meta.name}，请保留一份后重新导入" }
         val destination = existing.singleOrNull() ?: canonical
@@ -226,8 +265,21 @@ class ModRepository @JvmOverloads constructor(val userData: File, private val in
         if (existing.isEmpty() && destination.isFile) {
             require(runCatching { TmodReader.read(destination) }.isFailure) { "目标文件名已被其他模组占用：${destination.name}" }
         }
+        val record = sourceRecord(destination)
+        if (sourceId != null) {
+            checkNotNull(record)
+            require(!update || existing.isNotEmpty()) { "找不到要更新的已安装模组，请重新检查更新" }
+            require(!destination.exists() || workshopSource(destination) { digest(destination) } == sourceId) {
+                "已安装模组的工坊来源不同或未知。请先移除旧模组，再从选定的工坊项目安装。"
+            }
+        }
+
+        val source = sourceId?.let { JSONObject().put("id", it).put("sha256", digest(file)) }
+        // Clear the old binding first so an interruption cannot authorize the wrong source.
+        if (record != null) Files.deleteIfExists(record.toPath())
         Files.move(file.toPath(), destination.toPath(), StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
         cache.remove(destination)
+        if (source != null) write(checkNotNull(record), source.toString())
     }
 
     fun createImportTemp(): File {
@@ -307,6 +359,7 @@ class ModRepository @JvmOverloads constructor(val userData: File, private val in
                         (result.isFailure && file.nameWithoutExtension == id)
                 )
                 {
+                    sourceRecord(file)?.let { Files.deleteIfExists(it.toPath()) }
                     check(file.delete()) { "无法删除模组" }
                 }
             }

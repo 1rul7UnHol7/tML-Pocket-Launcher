@@ -1,9 +1,16 @@
 using System;
+using System.Collections.Generic;
+using System.Linq;
+using System.Reflection;
 using Microsoft.Xna.Framework;
+using Microsoft.Xna.Framework.Graphics;
 using Mono.Cecil;
 using Mono.Cecil.Cil;
 using MonoMod.Cil;
+using MonoMod.RuntimeDetour;
+using ReLogic.Graphics;
 using Terraria;
+using Terraria.GameContent;
 using Terraria.GameInput;
 
 namespace MobileJoystick;
@@ -14,6 +21,7 @@ public class MobileTitleSystem : MobileSystem
 
 	private bool titleFrame;
 	private bool titleEditable;
+	private readonly List<ILHook> titleChromeHooks = new();
 	internal static uint CompletedDraws { get; private set; }
 	public override void PostUpdateInput() => MobileTitleEditor.Update();
 
@@ -22,6 +30,7 @@ public class MobileTitleSystem : MobileSystem
 		if (Main.dedServ) return;
 		IL_Main.DrawMenu += PatchTitle;
 		On_Main.DrawMenu += DrawMenu;
+		InstallTitleChromeHooks();
 	}
 
 	public override void Unload()
@@ -30,6 +39,109 @@ public class MobileTitleSystem : MobileSystem
 		MobileTitleEditor.Unload();
 		IL_Main.DrawMenu -= PatchTitle;
 		On_Main.DrawMenu -= DrawMenu;
+		for (int i = titleChromeHooks.Count - 1; i >= 0; i--) titleChromeHooks[i].Dispose();
+		titleChromeHooks.Clear();
+	}
+
+	private void InstallTitleChromeHooks()
+	{
+		const BindingFlags flags = BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static | BindingFlags.Instance;
+		var methods = typeof(Main).GetMethods(flags).Where(method => method.ReturnType == typeof(void)).ToArray();
+		var socialMethods = methods.Where(method => method.Name.StartsWith("Draw", StringComparison.OrdinalIgnoreCase)
+			&& method.Name.Contains("SocialMedia", StringComparison.OrdinalIgnoreCase)).ToArray();
+		if (socialMethods.Length == 0)
+			MobileControlsSession.Logger.Warn("Title social link draw methods were not found for this tModLoader version.");
+		foreach (var method in socialMethods) InstallTitleChromeHook(method, SkipTitleChrome);
+
+		var newsMethods = methods.Where(method => method.Name.Equals("HandleNews", StringComparison.OrdinalIgnoreCase)
+			|| method.Name.StartsWith("DrawLatestNews", StringComparison.OrdinalIgnoreCase)).ToArray();
+		foreach (var method in newsMethods) InstallTitleChromeHook(method, SkipTitleChrome);
+
+		var versionMethods = methods.Where(method => method.Name.Equals("DrawVersionNumber", StringComparison.OrdinalIgnoreCase)).ToArray();
+		if (versionMethods.Length == 0)
+			MobileControlsSession.Logger.Warn("Title version draw method was not found for this tModLoader version.");
+		foreach (var method in versionMethods) InstallTitleChromeHook(method, DrawLauncherVersionBlock);
+	}
+
+	private void InstallTitleChromeHook(MethodInfo method, ILContext.Manipulator patch)
+	{
+		try { titleChromeHooks.Add(new ILHook(method, patch)); }
+		catch (Exception error)
+		{
+			MobileControlsSession.Logger.Warn($"Title screen adjustment skipped for {method.Name}: {error.GetType().Name}");
+		}
+	}
+
+	private static void SkipTitleChrome(ILContext il)
+	{
+		var cursor = new ILCursor(il);
+		cursor.Emit(OpCodes.Ret);
+	}
+
+	private static void DrawLauncherVersionBlock(ILContext il)
+	{
+		var cursor = new ILCursor(il);
+		cursor.EmitDelegate<Action>(DrawLauncherVersions);
+		cursor.Emit(OpCodes.Ret);
+	}
+
+	private static void DrawLauncherVersions()
+	{
+		if (!Main.gameMenu || Main.spriteBatch == null) return;
+
+		string launcherVersion = Environment.GetEnvironmentVariable("TML_LAUNCHER_VERSION") ?? "";
+		int separator = launcherVersion.IndexOf(':');
+		if (separator >= 0) launcherVersion = launcherVersion[..separator];
+		launcherVersion = launcherVersion.Trim().TrimStart('v', 'V');
+		string launcherName = launcherVersion.Length == 0
+			? "tML Pocket Launcher"
+			: $"tML Pocket Launcher v{launcherVersion}";
+
+		Type loader = typeof(Main).Assembly.GetType("Terraria.ModLoader.ModLoader", false);
+		string loaderVersion = loader == null ? "" : ReadStaticText(loader, "versionedName");
+		if (string.IsNullOrWhiteSpace(loaderVersion)) loaderVersion = "tModLoader";
+		string terrariaVersion = ReadStaticText(typeof(Main), "versionNumber");
+
+		string text = launcherName + Environment.NewLine + loaderVersion;
+		if (!string.IsNullOrWhiteSpace(terrariaVersion))
+			text += Environment.NewLine + Environment.NewLine + "Terraria " + terrariaVersion;
+
+		var font = FontAssets.MouseText.Value;
+		Vector2 size = font.MeasureString(text);
+		var position = new Vector2(10f, Math.Max(0f, Main.screenHeight - size.Y - 2f));
+		Main.spriteBatch.DrawString(font, text, position, Color.White * 0.65f, 0f, Vector2.Zero, 1f, SpriteEffects.None, 0f);
+
+		const string supportText = "ifdian.net/a/FireworkSky";
+		Vector2 supportSize = font.MeasureString(supportText);
+		var supportPosition = new Vector2(10f, Math.Max(0f, position.Y - supportSize.Y - 5f));
+		var supportBounds = new Rectangle((int)supportPosition.X, (int)supportPosition.Y,
+			(int)Math.Ceiling(supportSize.X), (int)Math.Ceiling(supportSize.Y));
+		bool supportHovered = supportBounds.Contains(Main.mouseX, Main.mouseY);
+		Main.spriteBatch.DrawString(font, supportText, supportPosition,
+			supportHovered ? Color.LightSkyBlue * 0.9f : Color.White * 0.65f,
+			0f, Vector2.Zero, 1f, SpriteEffects.None, 0f);
+		if (supportHovered && Main.mouseLeft && Main.mouseLeftRelease)
+		{
+			Main.mouseLeftRelease = false;
+			Utils.OpenToURL("https://ifdian.net/a/FireworkSky");
+		}
+	}
+
+	private static string ReadStaticText(Type type, string name)
+	{
+		const BindingFlags flags = BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static;
+		try
+		{
+			object value = type.GetField(name, flags)?.GetValue(null);
+			if (value != null) return value.ToString();
+			var property = type.GetProperty(name, flags);
+			if (property?.GetMethod?.IsStatic == true) return property.GetValue(null)?.ToString() ?? "";
+		}
+		catch (Exception error)
+		{
+			MobileControlsSession.Logger.Debug($"Could not read {type.FullName}.{name}: {error.GetType().Name}");
+		}
+		return "";
 	}
 
 	private void PatchTitle(ILContext il)

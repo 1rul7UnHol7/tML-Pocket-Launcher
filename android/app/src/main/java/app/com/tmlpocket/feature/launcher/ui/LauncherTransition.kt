@@ -43,20 +43,32 @@ import org.json.JSONObject
 import kotlin.math.roundToInt
 
 @Composable
-internal fun LoadingAnimation(ui: LauncherUi, modifier: Modifier = Modifier, background: Boolean = false) {
+internal fun LoadingAnimation(
+    ui: LauncherUi,
+    modifier: Modifier = Modifier,
+    background: Boolean = false,
+    cropFill: Boolean = false,
+    animate: Boolean = true,
+) {
     val theme = ui.preferences.launcherThemeStyle
-    val motion = ui.preferences.optBoolean("motion", true)
+    val motion = ui.preferences.optBoolean("motion", true) && animate
     val context = androidx.compose.ui.platform.LocalContext.current
     val version = if (background) ui.loadingBackgroundVersion else ui.loadingArtworkVersion
     val hasCustom = remember(version, background) { LoadingArtwork.custom(context, background).isFile }
     val glow = if (!background && theme == "liquid" && !hasCustom) Modifier.background(
         Brush.radialGradient(listOf(Color(0x44FF9AD5), Color(0x227C9CFF), Color.Transparent))
     ) else Modifier
-    key(theme, motion, version, background) {
+    key(theme, motion, version, background, cropFill) {
         AndroidView(
             modifier = modifier.then(glow),
-            factory = { LoadingArtwork.view(it, theme, motion, background) },
-            onRelease = { if (it is android.webkit.WebView) it.destroy() },
+            factory = { LoadingArtwork.view(it, theme, motion, background, cropFill = cropFill) },
+            onRelease = { view ->
+                if (view is android.webkit.WebView) view.destroy()
+                (view as? android.widget.ImageView)?.let { image ->
+                    LoadingArtwork.releaseSpritesheetView(image)
+                    (image.drawable as? android.graphics.drawable.AnimatedImageDrawable)?.stop()
+                }
+            },
         )
     }
 }
@@ -100,6 +112,7 @@ internal fun GameLoadingScreen(ui: LauncherUi) {
         label = "launchProgress",
     )
     val skin = ui.preferences.launcherThemeStyle
+    val loadingAnimationEnabled = ui.preferences.optBoolean("loadingAnimationEnabled", true)
     val liquid = skin == "liquid"
     val colors = MaterialTheme.colorScheme
     val trackShape = RoundedCornerShape(if (skin == "tml") 2.dp else 999.dp)
@@ -111,7 +124,7 @@ internal fun GameLoadingScreen(ui: LauncherUi) {
             .semantics { contentDescription = description },
         contentAlignment = Alignment.Center,
     ) {
-        LoadingAnimation(ui, Modifier.fillMaxSize(), background = true)
+        LoadingAnimation(ui, Modifier.fillMaxSize(), background = true, animate = loadingAnimationEnabled)
         Spacer(Modifier.fillMaxSize().background(if (liquid) Color.Black.copy(alpha = .22f)
             else colors.background.copy(alpha = if (colors.background.luminance() > .5f) .78f else .28f)))
         Column(
@@ -119,16 +132,10 @@ internal fun GameLoadingScreen(ui: LauncherUi) {
             verticalArrangement = Arrangement.Center,
             modifier = Modifier.padding(horizontal = 32.dp),
         ) {
-            LoadingAnimation(ui, Modifier.size(width = 186.dp, height = 164.dp))
-            Spacer(Modifier.height(10.dp))
-            Text(
-                text = "TML Pocket Loading...",
-                color = if (liquid) Color(0xFFF6F7FB) else colors.onSurface,
-                fontSize = 22.sp,
-                fontWeight = FontWeight.SemiBold,
-                letterSpacing = 0.4.sp,
-            )
-            Spacer(Modifier.height(14.dp))
+            if (loadingAnimationEnabled) {
+                LoadingAnimation(ui, Modifier.size(width = 186.dp, height = 164.dp), cropFill = true)
+                Spacer(Modifier.height(20.dp))
+            }
             Column(Modifier.width(320.dp)) {
                 Box(
                     Modifier
@@ -163,7 +170,7 @@ internal fun GameLoadingScreen(ui: LauncherUi) {
                         text = description.ifBlank { "Preparing game..." },
                         color = if (liquid) Color(0xFFA6B2D1) else colors.onSurfaceVariant,
                         fontSize = 12.sp,
-                        maxLines = 1,
+                        maxLines = 2,
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.weight(1f).padding(end = 12.dp),
                     )

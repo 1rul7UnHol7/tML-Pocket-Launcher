@@ -139,7 +139,7 @@ internal fun LibraryMods(ui: LauncherUi) {
     val candidates = remember(manageable, loader) {
         manageable.filter { it.libraryString("version").isNotBlank() }.map {
             params("id" to it.getString("id"), "version" to it.optString("version"),
-                "loader" to loader.ifEmpty { it.libraryString("loaderVersion") }, "changed" to it.optLong("changed"), "size" to it.optLong("size"))
+                "workshopId" to it.optString("workshopId"), "loader" to loader.ifEmpty { it.libraryString("loaderVersion") }, "changed" to it.optLong("changed"), "size" to it.optLong("size"))
         }
     }
     val candidateKey = remember(candidates) { JSONArray(candidates).toString() }
