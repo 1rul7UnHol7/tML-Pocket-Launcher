@@ -511,12 +511,11 @@ object GameRuntime {
         context: Context,
         preferences: org.json.JSONObject,
         selectedDriver: String,
-        dxvk: Boolean,
     ): Boolean {
         configureTurnipEnvironment(context, selectedDriver)
         val options = System.getenv("TU_DEBUG").orEmpty().split(',').filterTo(linkedSetOf()) { it.isNotBlank() }
-        // Preserve the Adreno DXVK tiled-frame workaround alongside the sysmem option.
-        if (dxvk) options.add("noubwc")
+        // Disable Turnip UBWC across Vulkan/ANGLE/DXVK to prevent Adreno tiled-frame black striping with SurfaceFlinger/overlays.
+        options.add("noubwc")
         if (preferences.optBoolean("turnipSysmem")) options.add("sysmem")
         if (options.isNotEmpty()) setEnvironment("TU_DEBUG", options.joinToString(","))
         val enabled = TurnipDriver.enable(context, selectedDriver)
@@ -546,7 +545,7 @@ object GameRuntime {
             performanceProfile == "high" || performanceProfile == "max"
         if (identity == RendererSelection.VULKAN) {
             if (selectedDriver != "system") {
-                if (enableTurnip(context, preferences, selectedDriver, dxvk = false)) {
+                if (enableTurnip(context, preferences, selectedDriver)) {
                     setEnvironment("TML_VULKAN_DRIVER_ID", safeDriverId)
                     // SwappyVk resolves device functions from Android's system Vulkan loader.
                     // Disable SwappyVk only so a runtime fallback to GLES3 still preserves SwappyGL.
@@ -576,7 +575,7 @@ object GameRuntime {
             if (staged.backend == RendererBackend.ANGLE) {
                 var effectiveDriver = "system"
                 if (selectedDriver != "system") {
-                    if (enableTurnip(context, preferences, selectedDriver, dxvk = false)) {
+                    if (enableTurnip(context, preferences, selectedDriver)) {
                         effectiveDriver = safeDriverId
                         if (wantTurbo) TurnipDriver.setGpuTurbo(true)
                         Log.i(TAG, "ANGLE Vulkan driver: $selectedDriver (VULKAN_PTR exported, gpuTurbo=$wantTurbo)")
@@ -590,7 +589,7 @@ object GameRuntime {
             } else if (staged.backend == RendererBackend.DXVK) {
                 var effectiveDriver = "system"
                 if (selectedDriver != "system") {
-                    if (enableTurnip(context, preferences, selectedDriver, dxvk = true)) {
+                    if (enableTurnip(context, preferences, selectedDriver)) {
                         effectiveDriver = safeDriverId
                         setEnvironment("TML_PERF_SWAPPY_VK", "0")
                         if (wantTurbo) TurnipDriver.setGpuTurbo(true)
