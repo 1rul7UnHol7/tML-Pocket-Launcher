@@ -415,6 +415,7 @@ object GameRuntime {
             "MESA_DISK_CACHE_SINGLE_FILE",
             "MESA_DISK_CACHE_DATABASE",
             "TU_DEBUG",
+            "FD_DEV_FEATURES",
         )) {
             unsetEnvironment(name)
         }
@@ -507,17 +508,32 @@ object GameRuntime {
         }
     }
 
+    private fun needsAdreno740UbwcFlagHint(): Boolean {
+        if (Build.VERSION.SDK_INT < 35) return false
+        val soc = Build.SOC_MODEL.orEmpty().trim().uppercase()
+        return soc.startsWith("SM8550") || soc.startsWith("QCS8550") || soc == "KALAMA"
+    }
+
     private fun enableTurnip(
         context: Context,
         preferences: org.json.JSONObject,
         selectedDriver: String,
+        dxvk: Boolean,
     ): Boolean {
         configureTurnipEnvironment(context, selectedDriver)
         val options = System.getenv("TU_DEBUG").orEmpty().split(',').filterTo(linkedSetOf()) { it.isNotBlank() }
-        // Disable Turnip UBWC across Vulkan/ANGLE/DXVK to prevent Adreno tiled-frame black striping with SurfaceFlinger/overlays.
-        options.add("noubwc")
+        // Keep noubwc for DXVK's tiled-frame workaround; Vulkan/ANGLE keep full UBWC speed.
+        if (dxvk) options.add("noubwc")
         if (preferences.optBoolean("turnipSysmem")) options.add("sysmem")
         if (options.isNotEmpty()) setEnvironment("TU_DEBUG", options.joinToString(","))
+        if (!dxvk && needsAdreno740UbwcFlagHint()) {
+            // Android 15+ SM8550/Adreno 740 firmware sets TP_UBWC_FLAG_HINT=1 in SurfaceFlinger; match it without disabling UBWC.
+            val devFeatures = System.getenv("FD_DEV_FEATURES").orEmpty().split(':').filterTo(linkedSetOf()) { it.isNotBlank() }
+            if (devFeatures.none { it.startsWith("enable_tp_ubwc_flag_hint=") }) {
+                devFeatures.add("enable_tp_ubwc_flag_hint=1")
+            }
+            setEnvironment("FD_DEV_FEATURES", devFeatures.joinToString(":"))
+        }
         val enabled = TurnipDriver.enable(context, selectedDriver)
         if (!enabled) clearTurnipEnvironment()
         return enabled
@@ -545,7 +561,7 @@ object GameRuntime {
             performanceProfile == "high" || performanceProfile == "max"
         if (identity == RendererSelection.VULKAN) {
             if (selectedDriver != "system") {
-                if (enableTurnip(context, preferences, selectedDriver)) {
+                if (enableTurnip(context, preferences, selectedDriver, dxvk = false)) {
                     setEnvironment("TML_VULKAN_DRIVER_ID", safeDriverId)
                     // SwappyVk resolves device functions from Android's system Vulkan loader.
                     // Disable SwappyVk only so a runtime fallback to GLES3 still preserves SwappyGL.
@@ -575,7 +591,7 @@ object GameRuntime {
             if (staged.backend == RendererBackend.ANGLE) {
                 var effectiveDriver = "system"
                 if (selectedDriver != "system") {
-                    if (enableTurnip(context, preferences, selectedDriver)) {
+                    if (enableTurnip(context, preferences, selectedDriver, dxvk = false)) {
                         effectiveDriver = safeDriverId
                         if (wantTurbo) TurnipDriver.setGpuTurbo(true)
                         Log.i(TAG, "ANGLE Vulkan driver: $selectedDriver (VULKAN_PTR exported, gpuTurbo=$wantTurbo)")
@@ -589,7 +605,7 @@ object GameRuntime {
             } else if (staged.backend == RendererBackend.DXVK) {
                 var effectiveDriver = "system"
                 if (selectedDriver != "system") {
-                    if (enableTurnip(context, preferences, selectedDriver)) {
+                    if (enableTurnip(context, preferences, selectedDriver, dxvk = true)) {
                         effectiveDriver = safeDriverId
                         setEnvironment("TML_PERF_SWAPPY_VK", "0")
                         if (wantTurbo) TurnipDriver.setGpuTurbo(true)
