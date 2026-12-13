@@ -83,7 +83,7 @@ class TmlReleaseClient(
         cause: Throwable? = null
     ) : IOException(message, cause)
 
-    private fun connection(address: String): HttpURLConnection {
+    internal fun connection(address: String): HttpURLConnection {
         val url = URL(address)
         if (url.protocol != "https") throw IOException("发行下载必须使用 HTTPS")
         return connect(url).apply {

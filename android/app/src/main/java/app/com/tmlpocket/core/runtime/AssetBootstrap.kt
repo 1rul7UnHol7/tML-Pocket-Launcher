@@ -15,8 +15,9 @@ import java.io.FileOutputStream
 import java.nio.file.Files
 import java.nio.file.StandardCopyOption
 import java.security.MessageDigest
-import java.util.zip.ZipFile
+import java.util.zip.ZipInputStream
 import java.io.InterruptedIOException
+import app.com.tmlpocket.feature.releases.ResumableReleaseDownload
 import app.com.tmlpocket.feature.releases.TmlRelease
 import app.com.tmlpocket.feature.releases.TmlReleaseClient
 import org.apache.commons.compress.archivers.tar.TarArchiveInputStream
@@ -86,16 +87,34 @@ object AssetBootstrap {
     ) {
         require(runtime in DotnetRuntime.supported && runtime.downloadable)
         val rid = "android-arm64"
-        val digest = when (runtime) {
-            DotnetRuntime.NET10 -> "fe9995d0f9ee2a3b8a82d92154bca63099955edd710110a30595daa774fb297a"
-            DotnetRuntime.NET11_ARM64 -> "9fc85212e1f348bb73dd05986be09436dcf8e610db37648e25cc6e96aae69683"
-            DotnetRuntime.NET11_ARM32 -> error("ARM32 uses the bundled runtime")
-        }
         val id = "microsoft.netcore.app.runtime.$rid"
         val url = "https://api.nuget.org/v3-flatcontainer/$id/${runtime.version}/$id.${runtime.version}.nupkg"
-        val release = TmlRelease(runtime.major.toLong(), runtime.version, id, false, url, -1, "sha256:$digest")
-        val archive = TmlReleaseClient().download(release, File(context.cacheDir, id), cancelled) { done, total ->
+        val cache = File(context.cacheDir, id)
+        val client = TmlReleaseClient()
+        val report = { done: Long, total: Long ->
             progress("正在下载 .NET ${runtime.major} 运行时", if (total > 0) (100 * done / total).toInt() else -1)
+        }
+        val archive = when (runtime) {
+            DotnetRuntime.NET10 -> {
+                // Complete local ZIP records in the 10.0.16 NuGet package, excluding static libraries.
+                // SHA-256 covers the concatenation in this order, before any decompression.
+                val ranges = listOf(
+                    1_057_096L until 5_039_806L,
+                    157_485_606L until 159_223_007L,
+                    160_062_337L until 186_846_171L,
+                    189_895_739L until 189_909_938L,
+                )
+                val digest = "79bdf3a6fa09a90499340568b52b935952594c360216c32432b1c28e94a1fd8d"
+                val release = TmlRelease(10, runtime.version, id, false, url, -1, "sha256:$digest")
+                ResumableReleaseDownload(release, "10-$digest", cache, client::connection, cancelled, report)
+                    .downloadRanges(ranges, sourceSize = 189_958_723L)
+            }
+            DotnetRuntime.NET11_ARM64 -> {
+                val digest = "9fc85212e1f348bb73dd05986be09436dcf8e610db37648e25cc6e96aae69683"
+                val release = TmlRelease(11, runtime.version, id, false, url, -1, "sha256:$digest")
+                client.download(release, cache, cancelled, report)
+            }
+            DotnetRuntime.NET11_ARM32 -> error("ARM32 uses the bundled runtime")
         }
         try {
             progress("正在安装 .NET ${runtime.major} 运行时", 100)
@@ -104,21 +123,25 @@ object AssetBootstrap {
                 val manifest = JSONObject(text)
                 val staging = createStagingDirectory(context.filesDir, "net${runtime.major}.staging", "无法创建运行时暂存目录")
                 try {
-                    ZipFile(archive).use { zip ->
-                        for (relative in manifest.keys()) {
+                    val required = manifest.keys().asSequence().associateBy { relative ->
+                        val name = relative.substringAfterLast('/')
+                        when {
+                            '/' !in relative -> relative // Package license and notices.
+                            name.endsWith(".dll") || name.endsWith(".json") -> "runtimes/$rid/lib/net${runtime.major}.0/$name"
+                            else -> "runtimes/$rid/native/$name"
+                        }
+                    }
+                    // Ranged downloads contain local ZIP records without a central directory.
+                    ZipInputStream(archive.inputStream().buffered()).use { zip ->
+                        while (true) {
                             if (cancelled()) throw InterruptedIOException("已取消")
+                            val entry = zip.nextEntry ?: break
+                            val relative = required[entry.name] ?: continue
                             val file = File(staging, relative)
-                            val entry = when {
-                                '/' !in relative -> relative // Package license and notices.
-                                file.extension in setOf("dll", "json") -> "runtimes/$rid/lib/net${runtime.major}.0/${file.name}"
-                                else -> "runtimes/$rid/native/${file.name}"
-                            }
                             file.parentFile?.mkdirs()
-                            zip.getInputStream(requireNotNull(zip.getEntry(entry)) { "Missing $entry" }).use { input ->
-                                file.outputStream().use { out ->
-                                    if (relative == runtime.cryptoLibrary) Os.fchmod(out.fd, cryptoLibraryMode)
-                                    input.copyTo(out)
-                                }
+                            file.outputStream().use { out ->
+                                if (relative == runtime.cryptoLibrary) Os.fchmod(out.fd, cryptoLibraryMode)
+                                zip.copyTo(out)
                             }
                             if (relative.endsWith(".so") && relative != runtime.cryptoLibrary) {
                                 check(file.setExecutable(true, true))

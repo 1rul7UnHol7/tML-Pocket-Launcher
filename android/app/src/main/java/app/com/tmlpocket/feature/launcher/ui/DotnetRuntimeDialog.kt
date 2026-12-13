@@ -40,7 +40,7 @@ private val arm64RuntimeChoices = listOf(
     RuntimeChoice(
         major = "10",
         version = DotnetRuntime.NET10.version,
-        sizeLabel = "~181 MiB",
+        sizeLabel = "~31 MiB",
         recommended = true,
         description = "长期支持版本，推荐大多数设备优先选择。",
     ),
