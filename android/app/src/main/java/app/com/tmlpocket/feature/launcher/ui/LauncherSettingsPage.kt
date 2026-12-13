@@ -144,7 +144,7 @@ private val settingDescriptions = mapOf(
     "界面语言" to "选择启动器的显示语言。",
     "主题样式" to "选择启动器使用的主题视觉样式。",
     "启动器方向" to "默认横屏，切换后保留当前页面。",
-    "TMLP 图标" to "切换桌面应用图标（预览版默认金树图标）及启动器图标。",
+    "TMLP 图标" to "切换桌面应用图标（预览版彩色 / 经典单色）及启动器图标。",
     "单指点按映射为鼠标左键" to "直接触控时，单指轻点会在触点位置单击左键。下次启动游戏时生效。",
     "MobileJoystick" to "随启动器加载的游戏补丁，提供双摇杆、触屏背包、菜单与地图。",
 )
@@ -585,8 +585,8 @@ private fun LauncherAppIconSettings(ui: LauncherUi) {
     }
 
     val presetChoices = linkedMapOf(
-        LauncherAppIcon.PREVIEW to "预览版（金树）",
-        LauncherAppIcon.CLASSIC to "经典（绿树）",
+        LauncherAppIcon.PREVIEW to "预览版（彩色）",
+        LauncherAppIcon.CLASSIC to "经典（单色）",
     )
     Choice(
         ui = ui,
