@@ -37,7 +37,7 @@ public sealed class ImportedGameCompatibility : IDisposable
 
             // Resource-only installs have no desktop Steam client. tML's normal Content
             // manager still loads its own overrides and the imported vanilla resources.
-            if (OperatingSystem.IsAndroid() && Environment.Version.Major == 11 &&
+            if (OperatingSystem.IsAndroid() &&
                 game.GetType("Terraria.ModLoader.Engine.InstallVerifier")?.TypeInitializer is { } initializeVerifier)
             {
                 _hooks.Add(new ILHook(initializeVerifier, il =>

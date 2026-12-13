@@ -106,7 +106,8 @@ public sealed class TmlLoaderEntrypoint
         }
 
         ConfigureMonoModArchitecture(RuntimeInformation.ProcessArchitecture);
-        if (OperatingSystem.IsAndroid() && Environment.Version.Major == 11)
+        // Android CoreCLR packs report Android, which MonoLaunch does not recognize.
+        if (OperatingSystem.IsAndroid())
         {
             var directory = assembly.GetType("Terraria.MonoLaunch")?.GetProperty(
                 "NativePlatformDir", BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static)?.GetMethod;
