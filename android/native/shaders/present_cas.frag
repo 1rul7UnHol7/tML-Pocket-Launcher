@@ -23,5 +23,6 @@ void main() {
     // Single-pass AMD FidelityFX CAS weight (sharpness ~= 0.65 for 2D pixel art + UI text).
     vec3 w = amp * (-0.165);
     vec3 outRgb = clamp((e + (b + d + f + h) * w) / (1.0 + 4.0 * w), 0.0, 1.0);
-    color = vec4(outRgb, center.a);
+    // Force opaque alpha so non-OPAQUE Android swapchains never bleed black through sky/screen shaders.
+    color = vec4(outRgb, 1.0);
 }

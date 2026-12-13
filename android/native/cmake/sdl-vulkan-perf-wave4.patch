@@ -1,5 +1,5 @@
 diff --git a/src/gpu/vulkan/SDL_gpu_vulkan.c b/src/gpu/vulkan/SDL_gpu_vulkan.c
-index 69a0acc..ded7793 100644
+index 69a0acc..1158e0b 100644
 --- a/src/gpu/vulkan/SDL_gpu_vulkan.c
 +++ b/src/gpu/vulkan/SDL_gpu_vulkan.c
 @@ -143,16 +143,24 @@ typedef struct VulkanExtensions
@@ -285,23 +285,34 @@ index 69a0acc..ded7793 100644
      layout->ID = SDL_AtomicIncRef(&renderer->layoutResourceID);
  
      DescriptorSetLayoutHashTableKey *allocedKey = SDL_malloc(sizeof(DescriptorSetLayoutHashTableKey));
-@@ -5050,8 +5175,13 @@ static Uint32 VULKAN_INTERNAL_CreateSwapchain(
+@@ -5050,8 +5175,16 @@ static Uint32 VULKAN_INTERNAL_CreateSwapchain(
      windowData->surfaceTransform = caps->currentTransform;
      bool swapAxes = caps->currentTransform == VK_SURFACE_TRANSFORM_ROTATE_90_BIT_KHR ||
                      caps->currentTransform == VK_SURFACE_TRANSFORM_ROTATE_270_BIT_KHR;
 -    if (renderer->prerotateDevice && (caps->supportedTransforms & caps->currentTransform) &&
 -        (swapAxes || caps->currentTransform == VK_SURFACE_TRANSFORM_ROTATE_180_BIT_KHR)) {
++    bool opaqueSwapchainUnsupported =
++        (caps->supportedCompositeAlpha & VK_COMPOSITE_ALPHA_OPAQUE_BIT_KHR) == 0;
 +    bool needPresentPipeline =
 +        renderer->prerotateDevice &&
 +        (caps->supportedTransforms & caps->currentTransform) &&
 +        (swapAxes ||
 +         caps->currentTransform == VK_SURFACE_TRANSFORM_ROTATE_180_BIT_KHR ||
-+         (renderer->presentCasEnabled && caps->currentTransform == VK_SURFACE_TRANSFORM_IDENTITY_BIT_KHR));
++         ((renderer->presentCasEnabled || opaqueSwapchainUnsupported) &&
++          caps->currentTransform == VK_SURFACE_TRANSFORM_IDENTITY_BIT_KHR));
 +    if (needPresentPipeline) {
          SDL_GPUTextureFormat format = SwapchainCompositionToSDLFormat(windowData->swapchainComposition, windowData->usingFallbackFormat);
          if (VULKAN_INTERNAL_PreparePresentPipeline(renderer, format)) {
              swapchainCreateInfo.preTransform = caps->currentTransform;
-@@ -5182,15 +5312,18 @@ static Uint32 VULKAN_INTERNAL_CreateSwapchain(
+@@ -5109,6 +5242,7 @@ static Uint32 VULKAN_INTERNAL_CreateSwapchain(
+         (caps->supportedTransforms & VK_SURFACE_TRANSFORM_IDENTITY_BIT_KHR)) {
+         SDL_LogWarn(SDL_LOG_CATEGORY_GPU, "Pre-rotated swapchain unavailable (%d), retrying identity", (int)vulkanResult);
+         swapchainCreateInfo.preTransform = VK_SURFACE_TRANSFORM_IDENTITY_BIT_KHR;
++        windowData->surfaceTransform = VK_SURFACE_TRANSFORM_IDENTITY_BIT_KHR;
+         swapchainCreateInfo.imageExtent.width = windowData->width;
+         swapchainCreateInfo.imageExtent.height = windowData->height;
+         vulkanResult = renderer->vkCreateSwapchainKHR(renderer->logicalDevice, &swapchainCreateInfo, NULL, &windowData->swapchain);
+@@ -5182,15 +5316,19 @@ static Uint32 VULKAN_INTERNAL_CreateSwapchain(
          windowData->textureContainers[i].canBeCycled = false;
          windowData->textureContainers[i].header.info.width = swapchainCreateInfo.imageExtent.width;
          windowData->textureContainers[i].header.info.height = swapchainCreateInfo.imageExtent.height;
@@ -313,6 +324,7 @@ index 69a0acc..ded7793 100644
 -        if (swapchainCreateInfo.preTransform != VK_SURFACE_TRANSFORM_IDENTITY_BIT_KHR) {
 +        if (renderer->presentPipelines[swapFormat] != NULL &&
 +            (swapchainCreateInfo.preTransform != VK_SURFACE_TRANSFORM_IDENTITY_BIT_KHR ||
++             opaqueSwapchainUnsupported ||
 +             (renderer->presentCasEnabled && renderer->presentCasPipelines[swapFormat] != NULL))) {
              windowData->textureContainers[i].prerotatedWindow = windowData;
          }
@@ -324,7 +336,7 @@ index 69a0acc..ded7793 100644
          windowData->textureContainers[i].header.info.type = SDL_GPU_TEXTURETYPE_2D;
          windowData->textureContainers[i].header.info.num_levels = 1;
          windowData->textureContainers[i].header.info.sample_count = SDL_GPU_SAMPLECOUNT_1;
-@@ -5469,26 +5602,44 @@ static bool VULKAN_INTERNAL_SavePipelineCacheNow(VulkanRenderer *renderer)
+@@ -5469,26 +5607,44 @@ static bool VULKAN_INTERNAL_SavePipelineCacheNow(VulkanRenderer *renderer)
          return true;
      }
  
@@ -386,7 +398,7 @@ index 69a0acc..ded7793 100644
  
      if (result == VK_INCOMPLETE) {
          size_t retrySize = 0;
-@@ -5669,12 +5820,22 @@ static void VULKAN_INTERNAL_MaybeSchedulePipelineCacheSave(VulkanRenderer *rende
+@@ -5669,12 +5825,22 @@ static void VULKAN_INTERNAL_MaybeSchedulePipelineCacheSave(VulkanRenderer *rende
  
      now = SDL_GetTicks();
      dirty = SDL_GetAtomicInt(&renderer->pipelineCacheDirtyCount);
@@ -415,7 +427,7 @@ index 69a0acc..ded7793 100644
  
      if (quietReady || periodicReady) {
          SDL_SetAtomicInt(&renderer->pipelineCacheSaveActive, 1);
-@@ -6034,6 +6195,10 @@ static VkDescriptorSet VULKAN_INTERNAL_FetchDescriptorSet(
+@@ -6034,6 +6200,10 @@ static VkDescriptorSet VULKAN_INTERNAL_FetchDescriptorSet(
      VulkanCommandBuffer *vulkanCommandBuffer,
      DescriptorSetLayout *descriptorSetLayout)
  {
@@ -426,7 +438,7 @@ index 69a0acc..ded7793 100644
      // Grow the pool to meet the descriptor set layout ID
      if (descriptorSetLayout->ID >= vulkanCommandBuffer->descriptorSetCache->poolCount) {
          vulkanCommandBuffer->descriptorSetCache->pools = SDL_realloc(
-@@ -6093,20 +6258,38 @@ static void VULKAN_INTERNAL_BindGraphicsDescriptorSets(
+@@ -6093,20 +6263,38 @@ static void VULKAN_INTERNAL_BindGraphicsDescriptorSets(
          commandBuffer->needVertexBufferBind = false;
      }
  
@@ -475,7 +487,7 @@ index 69a0acc..ded7793 100644
  
          commandBuffer->vertexResourceDescriptorSet = VULKAN_INTERNAL_FetchDescriptorSet(
              renderer,
-@@ -6182,40 +6365,56 @@ static void VULKAN_INTERNAL_BindGraphicsDescriptorSets(
+@@ -6182,40 +6370,56 @@ static void VULKAN_INTERNAL_BindGraphicsDescriptorSets(
              bufferInfoCount += 1;
          }
  
@@ -559,7 +571,7 @@ index 69a0acc..ded7793 100644
          commandBuffer->needNewVertexUniformDescriptorSet = false;
      }
  
-@@ -6223,12 +6422,13 @@ static void VULKAN_INTERNAL_BindGraphicsDescriptorSets(
+@@ -6223,12 +6427,13 @@ static void VULKAN_INTERNAL_BindGraphicsDescriptorSets(
      VkImageView cachedViews[VULKAN_FRAGMENT_SAMPLER_CACHE_MAX_SLOTS] = { VK_NULL_HANDLE, VK_NULL_HANDLE, VK_NULL_HANDLE, VK_NULL_HANDLE };
      VkSampler cachedSamplers[VULKAN_FRAGMENT_SAMPLER_CACHE_MAX_SLOTS] = { VK_NULL_HANDLE, VK_NULL_HANDLE, VK_NULL_HANDLE, VK_NULL_HANDLE };
      Uint32 cachedSamplerCount = 0;
@@ -575,7 +587,7 @@ index 69a0acc..ded7793 100644
          cachedSamplerCount = resourceLayout->fragmentSamplerCount;
          Uint64 h = (Uint64)(uintptr_t)layout ^ ((Uint64)cachedSamplerCount * 0x9e3779b97f4a7c15ULL);
          for (Uint32 s = 0; s < cachedSamplerCount; s += 1) {
-@@ -6260,7 +6460,9 @@ static void VULKAN_INTERNAL_BindGraphicsDescriptorSets(
+@@ -6260,7 +6465,9 @@ static void VULKAN_INTERNAL_BindGraphicsDescriptorSets(
                      }
                      if (match) {
                          commandBuffer->fragmentResourceDescriptorSet = entry->set;
@@ -585,7 +597,7 @@ index 69a0acc..ded7793 100644
                          break;
                      }
                  }
-@@ -6269,14 +6471,14 @@ static void VULKAN_INTERNAL_BindGraphicsDescriptorSets(
+@@ -6269,14 +6476,14 @@ static void VULKAN_INTERNAL_BindGraphicsDescriptorSets(
              }
          }
  
@@ -604,7 +616,7 @@ index 69a0acc..ded7793 100644
  
          commandBuffer->fragmentResourceDescriptorSet = VULKAN_INTERNAL_FetchDescriptorSet(
              renderer,
-@@ -6363,40 +6565,56 @@ static void VULKAN_INTERNAL_BindGraphicsDescriptorSets(
+@@ -6363,40 +6570,56 @@ static void VULKAN_INTERNAL_BindGraphicsDescriptorSets(
              cacheSlot->set = commandBuffer->fragmentResourceDescriptorSet;
              cacheSlot->gen = commandBuffer->fragmentSamplerCacheGen;
          }
@@ -688,7 +700,7 @@ index 69a0acc..ded7793 100644
          commandBuffer->needNewFragmentUniformDescriptorSet = false;
      }
  
-@@ -6404,42 +6622,79 @@ static void VULKAN_INTERNAL_BindGraphicsDescriptorSets(
+@@ -6404,42 +6627,79 @@ static void VULKAN_INTERNAL_BindGraphicsDescriptorSets(
          renderer->vkUpdateDescriptorSets(renderer->logicalDevice, writeCount, writeDescriptorSets, 0, NULL);
      }
  
@@ -790,7 +802,7 @@ index 69a0acc..ded7793 100644
  }
  
  static void VULKAN_DrawIndexedPrimitives(
-@@ -7891,6 +8146,10 @@ static SDL_GPUShader *VULKAN_CreateShader(
+@@ -7891,6 +8151,10 @@ static SDL_GPUShader *VULKAN_CreateShader(
      vulkanShader->numStorageTextures = createinfo->num_storage_textures;
      vulkanShader->numStorageBuffers = createinfo->num_storage_buffers;
      vulkanShader->numUniformBuffers = createinfo->num_uniform_buffers;
@@ -801,7 +813,7 @@ index 69a0acc..ded7793 100644
  
      SDL_SetAtomicInt(&vulkanShader->referenceCount, 0);
  
-@@ -8478,15 +8737,27 @@ static void VULKAN_INTERNAL_SetCurrentViewport(
+@@ -8478,15 +8742,27 @@ static void VULKAN_INTERNAL_SetCurrentViewport(
  {
      VulkanCommandBuffer *vulkanCommandBuffer = commandBuffer;
      VulkanRenderer *renderer = vulkanCommandBuffer->renderer;
@@ -833,7 +845,7 @@ index 69a0acc..ded7793 100644
  
      renderer->vkCmdSetViewport(
          vulkanCommandBuffer->commandBuffer,
-@@ -8512,10 +8783,19 @@ static void VULKAN_INTERNAL_SetCurrentScissor(
+@@ -8512,10 +8788,19 @@ static void VULKAN_INTERNAL_SetCurrentScissor(
  {
      VulkanRenderer *renderer = vulkanCommandBuffer->renderer;
  
@@ -853,7 +865,7 @@ index 69a0acc..ded7793 100644
  
      renderer->vkCmdSetScissor(
          vulkanCommandBuffer->commandBuffer,
-@@ -8541,10 +8821,19 @@ static void VULKAN_INTERNAL_SetCurrentBlendConstants(
+@@ -8541,10 +8826,19 @@ static void VULKAN_INTERNAL_SetCurrentBlendConstants(
  {
      VulkanRenderer *renderer = vulkanCommandBuffer->renderer;
  
@@ -873,7 +885,7 @@ index 69a0acc..ded7793 100644
  
      renderer->vkCmdSetBlendConstants(
          vulkanCommandBuffer->commandBuffer,
-@@ -8568,7 +8857,13 @@ static void VULKAN_INTERNAL_SetCurrentStencilReference(
+@@ -8568,7 +8862,13 @@ static void VULKAN_INTERNAL_SetCurrentStencilReference(
  {
      VulkanRenderer *renderer = vulkanCommandBuffer->renderer;
  
@@ -887,7 +899,7 @@ index 69a0acc..ded7793 100644
  
      renderer->vkCmdSetStencilReference(
          vulkanCommandBuffer->commandBuffer,
-@@ -8755,7 +9050,7 @@ static VulkanUniformBuffer *VULKAN_INTERNAL_AcquireUniformBufferFromPool(
+@@ -8755,7 +9055,7 @@ static VulkanUniformBuffer *VULKAN_INTERNAL_AcquireUniformBufferFromPool(
      } else {
          uniformBuffer = VULKAN_INTERNAL_CreateUniformBuffer(
              renderer,
@@ -896,7 +908,7 @@ index 69a0acc..ded7793 100644
      }
  
      SDL_UnlockMutex(renderer->acquireUniformBufferLock);
-@@ -9126,14 +9421,6 @@ static void VULKAN_BindGraphicsPipeline(
+@@ -9126,14 +9426,6 @@ static void VULKAN_BindGraphicsPipeline(
                  vulkanCommandBuffer);
          }
      }
@@ -911,7 +923,7 @@ index 69a0acc..ded7793 100644
  }
  
  static void VULKAN_BindVertexBuffers(
-@@ -9167,14 +9454,28 @@ static void VULKAN_BindIndexBuffer(
+@@ -9167,14 +9459,28 @@ static void VULKAN_BindIndexBuffer(
      VulkanCommandBuffer *vulkanCommandBuffer = (VulkanCommandBuffer *)commandBuffer;
      VulkanRenderer *renderer = vulkanCommandBuffer->renderer;
      VulkanBuffer *vulkanBuffer = ((VulkanBufferContainer *)binding->buffer)->activeBuffer;
@@ -942,15 +954,22 @@ index 69a0acc..ded7793 100644
  }
  
  static void VULKAN_PushVertexUniformData(
-@@ -9252,6 +9553,7 @@ static void VULKAN_EndRenderPass(
+@@ -9252,6 +9558,14 @@ static void VULKAN_EndRenderPass(
      vulkanCommandBuffer->vertexUniformDescriptorSet = VK_NULL_HANDLE;
      vulkanCommandBuffer->fragmentResourceDescriptorSet = VK_NULL_HANDLE;
      vulkanCommandBuffer->fragmentUniformDescriptorSet = VK_NULL_HANDLE;
 +    SDL_zeroa(vulkanCommandBuffer->preparedGraphicsSetLayouts);
++    SDL_zeroa(vulkanCommandBuffer->boundGraphicsSetLayouts);
++    SDL_zeroa(vulkanCommandBuffer->boundGraphicsSets);
++    vulkanCommandBuffer->viewportValid = false;
++    vulkanCommandBuffer->scissorValid = false;
++    vulkanCommandBuffer->blendConstantsValid = false;
++    vulkanCommandBuffer->stencilRefValid = false;
++    vulkanCommandBuffer->indexBufferBound = false;
  
      // Reset bind state
      SDL_zeroa(vulkanCommandBuffer->colorAttachmentSubresources);
-@@ -9918,6 +10220,89 @@ static void VULKAN_UploadToTexture(
+@@ -9918,6 +10232,89 @@ static void VULKAN_UploadToTexture(
      VULKAN_INTERNAL_TrackTexture(vulkanCommandBuffer, vulkanTextureSubresource->parent);
  }
  
@@ -1040,7 +1059,7 @@ index 69a0acc..ded7793 100644
  static void VULKAN_UploadToBuffer(
      SDL_GPUCommandBuffer *commandBuffer,
      const SDL_GPUTransferBufferLocation *source,
-@@ -9933,9 +10318,12 @@ static void VULKAN_UploadToBuffer(
+@@ -9933,9 +10330,12 @@ static void VULKAN_UploadToBuffer(
      // Note that the transfer buffer does not need a barrier, as it is synced by the client
  #ifdef SDL_PLATFORM_ANDROID
      if (renderer->umaBuffersEnabled &&
@@ -1055,7 +1074,7 @@ index 69a0acc..ded7793 100644
          if (cycle && SDL_GetAtomicInt(&bufferContainer->activeBuffer->referenceCount) > 0) {
              VULKAN_INTERNAL_CycleActiveBuffer(renderer, bufferContainer);
          }
-@@ -9953,6 +10341,7 @@ static void VULKAN_UploadToBuffer(
+@@ -9953,6 +10353,7 @@ static void VULKAN_UploadToBuffer(
                      transferBufferContainer->activeBuffer->usedRegion->allocation->mapPointer + transferBufferContainer->activeBuffer->usedRegion->resourceOffset + source->offset,
                      (size_t)destination->size);
                  dstBuf->transitioned = 1;
@@ -1063,7 +1082,7 @@ index 69a0acc..ded7793 100644
                  return;
              }
          }
-@@ -9965,6 +10354,7 @@ static void VULKAN_UploadToBuffer(
+@@ -9965,6 +10366,7 @@ static void VULKAN_UploadToBuffer(
          bufferContainer,
          cycle,
          VULKAN_BUFFER_USAGE_MODE_COPY_DESTINATION);
@@ -1071,7 +1090,7 @@ index 69a0acc..ded7793 100644
  
      bufferCopy.srcOffset = source->offset;
      bufferCopy.dstOffset = destination->offset;
-@@ -10717,12 +11107,18 @@ static SDL_GPUCommandBuffer *VULKAN_AcquireCommandBuffer(
+@@ -10717,12 +11119,18 @@ static SDL_GPUCommandBuffer *VULKAN_AcquireCommandBuffer(
      DescriptorSetCache *descriptorSetCache =
          VULKAN_INTERNAL_AcquireDescriptorSetCache(renderer);
  
@@ -1090,7 +1109,7 @@ index 69a0acc..ded7793 100644
      commandBuffer->descriptorSetCache = descriptorSetCache;
      // Pool slots can be reused from here on. No cached set survives a recording.
      commandBuffer->fragmentSamplerCacheGen += 1;
-@@ -10771,6 +11167,25 @@ static SDL_GPUCommandBuffer *VULKAN_AcquireCommandBuffer(
+@@ -10771,6 +11179,25 @@ static SDL_GPUCommandBuffer *VULKAN_AcquireCommandBuffer(
      commandBuffer->fragmentResourceDescriptorSet = VK_NULL_HANDLE;
      commandBuffer->fragmentUniformDescriptorSet = VK_NULL_HANDLE;
  
@@ -1116,7 +1135,7 @@ index 69a0acc..ded7793 100644
      commandBuffer->computeReadOnlyDescriptorSet = VK_NULL_HANDLE;
      commandBuffer->computeReadWriteDescriptorSet = VK_NULL_HANDLE;
      commandBuffer->computeUniformDescriptorSet = VK_NULL_HANDLE;
-@@ -13287,6 +13702,32 @@ static SDL_GPUDevice *VULKAN_CreateDevice(bool debugMode, bool preferLowPower, S
+@@ -13287,6 +13714,32 @@ static SDL_GPUDevice *VULKAN_CreateDevice(bool debugMode, bool preferLowPower, S
      renderer->batchInitBarriersEnabled = SDL_GetHintBoolean("TML_VULKAN_BATCH_INIT_BARRIERS", true);
      renderer->singleSubmitEnabled = SDL_GetHintBoolean("TML_VULKAN_SINGLE_SUBMIT", true);
      renderer->umaBuffersEnabled = SDL_GetHintBoolean("TML_VULKAN_UMA_BUFFERS", true);
@@ -1149,7 +1168,7 @@ index 69a0acc..ded7793 100644
  
      /*
       * Create initial swapchain array
-@@ -13336,15 +13777,20 @@ static SDL_GPUDevice *VULKAN_CreateDevice(bool debugMode, bool preferLowPower, S
+@@ -13336,15 +13789,20 @@ static SDL_GPUDevice *VULKAN_CreateDevice(bool debugMode, bool preferLowPower, S
  
      // Create uniform buffer pool
  
