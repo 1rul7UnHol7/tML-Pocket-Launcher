@@ -3373,5 +3373,20 @@
   "已恢复默认图标": "Restored default icon",
   "无法清除自定义图标": "Could not clear custom icon",
   "图标文件不能超过 8 MiB": "Icon file must be 8 MiB or smaller",
-  "请选择有效的 PNG、JPEG 或 WebP 图片": "Choose a valid PNG, JPEG, or WebP image"
+  "请选择有效的 PNG、JPEG 或 WebP 图片": "Choose a valid PNG, JPEG, or WebP image",
+  "一键应用本机推荐配置": "Apply Recommended",
+  "本机 GPU（{gpu}）推荐使用：SDL GPU Vulkan（系统驱动）或 ANGLE": "Detected GPU ({gpu}) — Recommended: SDL GPU Vulkan (System Driver) or ANGLE",
+  "本机 GPU（{gpu}）推荐使用：ANGLE / SDL GPU Vulkan（可配合 Turnip）": "Detected GPU ({gpu}) — Recommended: ANGLE / SDL GPU Vulkan (works with Turnip)",
+  "本机 GPU（{gpu}）推荐使用：系统原生 OpenGL ES 3（或 SDL GPU Vulkan）": "Detected GPU ({gpu}) — Recommended: Native OpenGL ES 3 (or SDL GPU Vulkan)",
+  "本机 GPU（{gpu}）推荐使用：系统原生 OpenGL ES 3": "Detected GPU ({gpu}) — Recommended: Native OpenGL ES 3",
+  "低精度着色器 mediump（实验，省 GPU）": "Low-Precision Shaders (mediump, Experimental)",
+  "将片元着色器降为 mediump 以减轻 Mali 等中低端 GPU 负载（顶点着色器保持 highp）。若部分模组特效异常可关闭，下次启动生效。": "Uses mediump float in fragment shaders to cut GPU load on Mali and mid-range phones (vertex shaders stay highp). Turn off if any mod effect looks off. Applies on next launch.",
+  "保持 UI 清晰（仅缩放游戏世界）": "Keep UI Crisp (Scale World Only)",
+  "降低内部渲染分辨率时，仅缩放游戏世界画面，UI、文字、小地图与触控按钮保持 100% 原生清晰度。下次启动游戏时生效。": "Applies the resolution slider only to the game world while keeping UI, text, minimap, and touch controls at 100% native sharpness. Applies on next launch.",
+  "世界缩放滤镜": "World Upscale Filter",
+  "选择放大缩放后世界画面的滤镜：平滑更柔和，锐利像素保留像素边缘。": "Choose how the scaled world is upscaled: Smooth (bilinear) for softer pixels, or Crisp (nearest) for sharp pixel edges.",
+  "平滑（柔和）": "Smooth (Bilinear)",
+  "锐利像素（点采样）": "Crisp Pixels (Nearest)",
+  "动态分辨率缩放 DRS（实验，仅缩放世界）": "Dynamic Resolution Scaling / DRS (Experimental)",
+  "战斗掉帧时自动按 5% 步进在当前上限与 65% 间微调世界分辨率，流畅后自动恢复，不影响 UI 清晰度。下次启动生效。": "Automatically adjusts world resolution in 5% steps between your cap and 65% during heavy fights, then scales back up when smooth — UI stays 100% crisp. Applies on next launch."
 }

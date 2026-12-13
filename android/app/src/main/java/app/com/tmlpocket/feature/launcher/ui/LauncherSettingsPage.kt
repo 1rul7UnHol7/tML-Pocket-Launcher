@@ -117,6 +117,10 @@ private val settingDescriptions = mapOf(
     "启动参数" to "每行一个参数，在下一次启动生效。",
     "FNA3D" to "按实例保存，重启游戏后生效。",
     "GLES 离屏渲染优化（实验）" to "允许 GPU 跳过读取即将重绘的临时画面。下次启动游戏时生效。",
+    "低精度着色器 mediump（实验，省 GPU）" to "将片元着色器降为 mediump 以减轻 Mali 等中低端 GPU 负载（顶点着色器保持 highp）。若部分模组特效异常可关闭，下次启动生效。",
+    "保持 UI 清晰（仅缩放游戏世界）" to "降低内部渲染分辨率时，仅缩放游戏世界画面，UI、文字、小地图与触控按钮保持 100% 原生清晰度。下次启动游戏时生效。",
+    "世界缩放滤镜" to "选择放大缩放后世界画面的滤镜：平滑更柔和，锐利像素保留像素边缘。",
+    "动态分辨率缩放 DRS（实验，仅缩放世界）" to "战斗掉帧时自动按 5% 步进在当前上限与 65% 间微调世界分辨率，流畅后自动恢复，不影响 UI 清晰度。下次启动生效。",
     "获取 AdrenoTools 驱动" to "从开源社区发布页下载适用于 Adreno GPU 的 Turnip 驱动 ZIP 包。",
     "节省纹理内存（实验）" to "支持 ASTC 的设备可压缩游戏和模组纹理。首次启动可能较慢，贴图细节可能略有变化。重启游戏后生效。",
     "Vulkan 性能日志" to "每 120 帧记录上传量、跳过的空提交和等待耗时。下次启动游戏时生效。",
@@ -1423,23 +1427,23 @@ private fun RendererSettings(ui: LauncherUi) {
     SettingsPanel {
         SettingsHeading(ui.t("游戏渲染"))
         val gpuName = ui.state.optJSONObject("deviceInfo")?.optString("gpu").orEmpty()
-        val gpuAdvice = remember(gpuName) {
+        val gpuAdviceKey = remember(gpuName) {
             val g = gpuName.lowercase()
             when {
                 "adreno" in g && (Regex("""adreno\D*8\d\d""").containsMatchIn(g)) ->
-                    "本机 GPU（$gpuName）推荐使用：SDL GPU Vulkan（系统驱动）或 ANGLE"
+                    "本机 GPU（{gpu}）推荐使用：SDL GPU Vulkan（系统驱动）或 ANGLE"
                 "adreno" in g ->
-                    "本机 GPU（$gpuName）推荐使用：ANGLE / SDL GPU Vulkan（可配合 Turnip）"
+                    "本机 GPU（{gpu}）推荐使用：ANGLE / SDL GPU Vulkan（可配合 Turnip）"
                 "mali" in g || "immortalis" in g ->
-                    "本机 GPU（$gpuName）推荐使用：系统原生 OpenGL ES 3（或 SDL GPU Vulkan）"
+                    "本机 GPU（{gpu}）推荐使用：系统原生 OpenGL ES 3（或 SDL GPU Vulkan）"
                 "powervr" in g || "xclipse" in g || "maleoon" in g ->
-                    "本机 GPU（$gpuName）推荐使用：系统原生 OpenGL ES 3"
+                    "本机 GPU（{gpu}）推荐使用：系统原生 OpenGL ES 3"
                 else -> ""
             }
         }
-        if (gpuAdvice.isNotEmpty()) {
+        if (gpuAdviceKey.isNotEmpty()) {
             Text(
-                ui.t(gpuAdvice),
+                ui.t(gpuAdviceKey).replace("{gpu}", gpuName),
                 Modifier.padding(horizontal = 18.dp, vertical = 2.dp),
                 fontSize = 11.sp,
                 lineHeight = 15.sp,

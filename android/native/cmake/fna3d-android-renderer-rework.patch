@@ -92,7 +92,7 @@
  		FNA3D_LogError("Failed to create OpenGL context: %s", SDL_GetError());
 --- a/src/FNA3D_Driver_SDL.c
 +++ b/src/FNA3D_Driver_SDL.c
-@@ -1049,10 +1049,19 @@
+@@ -1049,10 +1049,22 @@
  			depthStencilAttachmentInfo.stencil_load_op = SDL_GPU_LOADOP_DONT_CARE;
  		}
  
@@ -102,6 +102,9 @@
 -			SDL_GPU_STOREOP_DONT_CARE;
 +		{
 +			bool discardTransientDs =
++				!renderer->renderTargetInUse &&
++				!ds->hasValidDepthContents &&
++				!ds->hasValidStencilContents &&
 +				!renderer->fnaDepthStencilState.depthBufferEnable &&
 +				!renderer->fnaDepthStencilState.depthBufferWriteEnable &&
 +				!renderer->fnaDepthStencilState.stencilEnable &&
@@ -194,7 +197,15 @@
  	return fn;
  }
  #endif
-@@ -2495,6 +2501,13 @@
+@@ -1688,6 +1694,7 @@
+ 	);
+ 
+ 	/* Bind the faux-backbuffer now, in case DXGI unsets target state */
++	renderer->numRenderTargets = 0;
+ 	D3D11_SetRenderTargets(
+ 		(FNA3D_Renderer*) renderer,
+ 		NULL,
+@@ -2495,6 +2502,13 @@
  			views[0] = renderer->swapchainDatas[0]->swapchainRTView;
  		}
  
@@ -208,7 +219,7 @@
  		renderer->currentDepthFormat = renderer->backbuffer->depthFormat;
  		renderer->depthStencilView = renderer->backbuffer->depthStencilView;
  
-@@ -5309,7 +5322,7 @@
+@@ -5309,7 +5323,7 @@
          proc = dlsym(loader, "vkGetInstanceProcAddr");
      }
      if (!proc) return 0;
