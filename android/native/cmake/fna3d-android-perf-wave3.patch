@@ -1,36 +1,19 @@
 diff --git a/src/FNA3D_Driver_OpenGL.c b/src/FNA3D_Driver_OpenGL.c
-index 20b6090..69c02ed 100644
+index 20b6090..68c10ff 100644
 --- a/src/FNA3D_Driver_OpenGL.c
 +++ b/src/FNA3D_Driver_OpenGL.c
-@@ -50,10 +50,46 @@ static inline SDL_threadID SDL_GetCurrentThreadID()
- #endif /* SDL_VIDEO_DRIVER_UIKIT */
- 
+@@ -52,8 +52,28 @@ static inline SDL_threadID SDL_GetCurrentThreadID()
  #include "astc_texture.h"
-+#ifdef __ANDROID__
-+#include <dlfcn.h>
-+#endif
  
  #define TML_GL_COMPRESSED_RGBA_ASTC_6x6 0x93B4
-+#define TML_GL_MAP_PERSISTENT_BIT 0x0040
-+#define TML_GL_MAP_COHERENT_BIT 0x0080
-+#define TML_GL_SYNC_GPU_COMMANDS_COMPLETE 0x9117
-+#define TML_GL_SYNC_FLUSH_COMMANDS_BIT 0x00000001
 +#define TML_GL_FRAGMENT_SHADER 0x8B30
 +#define TML_GL_VERTEX_SHADER 0x8B31
 +#define TML_GL_COMPILE_STATUS 0x8B81
 +#define TML_GL_LINK_STATUS 0x8B82
 +#define TML_GL_CURRENT_PROGRAM 0x8B8D
 +#define TML_GL_ACTIVE_TEXTURE 0x84E0
-+#define TML_GL_RING_SLICES 3
-+#define TML_GL_RING_SLICE_BYTES (4 * 1024 * 1024)
-+#define TML_GL_RING_TOTAL_BYTES (TML_GL_RING_SLICES * TML_GL_RING_SLICE_BYTES)
  
  typedef GLenum (GLAPIENTRY *TmlGetGlError)(void);
-+typedef void* TmlGLsync;
-+typedef void (GLAPIENTRY *TmlGlBufferStorageFn)(GLenum target, GLsizeiptr size, const void *data, GLbitfield flags);
-+typedef TmlGLsync (GLAPIENTRY *TmlGlFenceSyncFn)(GLenum condition, GLbitfield flags);
-+typedef GLenum (GLAPIENTRY *TmlGlClientWaitSyncFn)(TmlGLsync sync, GLbitfield flags, uint64_t timeout);
-+typedef void (GLAPIENTRY *TmlGlDeleteSyncFn)(TmlGLsync sync);
 +typedef GLuint (GLAPIENTRY *TmlGlCreateShaderFn)(GLenum type);
 +typedef void (GLAPIENTRY *TmlGlShaderSourceFn)(GLuint shader, GLsizei count, const GLchar *const *string, const GLint *length);
 +typedef void (GLAPIENTRY *TmlGlCompileShaderFn)(GLuint shader);
@@ -45,27 +28,15 @@ index 20b6090..69c02ed 100644
 +typedef GLint (GLAPIENTRY *TmlGlGetUniformLocationFn)(GLuint program, const GLchar *name);
 +typedef void (GLAPIENTRY *TmlGlUniform1iFn)(GLint location, GLint v0);
 +typedef void (GLAPIENTRY *TmlGlUniform4fFn)(GLint location, GLfloat v0, GLfloat v1, GLfloat v2, GLfloat v3);
-+typedef int32_t (*TmlANativeWindowSetBuffersGeometryFn)(void *window, int32_t width, int32_t height, int32_t format);
  
  /* Internal Structures */
  
-@@ -137,6 +173,9 @@ struct OpenGLBuffer /* Cast from FNA3D_Buffer* */
- 	intptr_t size;
- 	GLenum dynamic;
- 	OpenGLBuffer *next; /* linked list */
-+	uint32_t ringFrameGen;
-+	GLsizeiptr ringOffset;
-+	GLsizeiptr ringCapacity;
- };
- 
- struct OpenGLRenderbuffer /* Cast from FNA3D_Renderbuffer* */
-@@ -205,10 +244,33 @@ typedef struct OpenGLRenderer /* Cast from FNA3D_Renderer* */
+@@ -205,6 +225,16 @@ typedef struct OpenGLRenderer /* Cast from FNA3D_Renderer* */
  	OpenGLBackbuffer *backbuffer;
  	FNA3D_DepthFormat windowDepthFormat;
  	GLenum backbufferScaleMode;
 +	uint8_t backbufferCasEnabled;
 +	uint8_t backbufferCasFailed;
-+	uint8_t hwDisplayScaleActive;
 +	GLuint casProgram;
 +	GLint casUniformTex;
 +	GLint casUniformSrcRect;
@@ -77,23 +48,7 @@ index 20b6090..69c02ed 100644
  	GLuint realBackbufferFBO;
  	GLuint realBackbufferRBO;
  	uint8_t srgbEnabled;
- 
-+	/* Wave 3: Triple-buffered persistently mapped coherent ring buffer */
-+	uint8_t ringEnabled;
-+	GLuint ringBuffer;
-+	uint8_t *ringMappedPtr;
-+	GLsizeiptr ringCursor;
-+	uint32_t ringSlot;
-+	uint32_t ringFrameGen;
-+	TmlGLsync ringFences[TML_GL_RING_SLICES];
-+	TmlGlFenceSyncFn tmlGlFenceSync;
-+	TmlGlClientWaitSyncFn tmlGlClientWaitSync;
-+	TmlGlDeleteSyncFn tmlGlDeleteSync;
-+
- 	/* VAO for Core Profile */
- 	GLuint vao;
- 
-@@ -1346,6 +1408,31 @@ static void OPENGL_DestroyDevice(FNA3D_Device *device)
+@@ -1346,6 +1376,12 @@ static void OPENGL_DestroyDevice(FNA3D_Device *device)
  	renderer->glDeleteFramebuffers(1, &renderer->targetFramebuffer);
  	renderer->targetFramebuffer = 0;
  
@@ -102,189 +57,14 @@ index 20b6090..69c02ed 100644
 +		renderer->tmlGlDeleteProgram(renderer->casProgram);
 +		renderer->casProgram = 0;
 +	}
-+	if (renderer->ringEnabled)
-+	{
-+		int32_t s;
-+		for (s = 0; s < TML_GL_RING_SLICES; s += 1)
-+		{
-+			if (renderer->ringFences[s] != NULL && renderer->tmlGlDeleteSync != NULL)
-+			{
-+				renderer->tmlGlDeleteSync(renderer->ringFences[s]);
-+				renderer->ringFences[s] = NULL;
-+			}
-+		}
-+		if (renderer->ringBuffer != 0)
-+		{
-+			renderer->glDeleteBuffers(1, &renderer->ringBuffer);
-+			renderer->ringBuffer = 0;
-+		}
-+		renderer->ringMappedPtr = NULL;
-+		renderer->ringEnabled = 0;
-+	}
 +
  	if (renderer->backbuffer->type == BACKBUFFER_TYPE_OPENGL)
  	{
  		OPENGL_INTERNAL_DisposeBackbuffer(renderer);
-@@ -1657,6 +1744,365 @@ static void OPENGL_PublishPerfDiagnostics(OpenGLRenderer *renderer)
+@@ -1657,6 +1693,209 @@ static void OPENGL_PublishPerfDiagnostics(OpenGLRenderer *renderer)
  	renderer->perfPublishTimestamp = now;
  }
  
-+static void TmlOpenGL_InitPersistentRing(OpenGLRenderer *renderer)
-+{
-+	TmlGlBufferStorageFn bufferStorage = NULL;
-+	TmlGlFenceSyncFn fenceSync = NULL;
-+	TmlGlClientWaitSyncFn clientWaitSync = NULL;
-+	TmlGlDeleteSyncFn deleteSync = NULL;
-+	uint8_t supported = 0;
-+
-+	if (!SDL_GetHintBoolean("TML_GL_PERSISTENT_RING", 1))
-+	{
-+		return;
-+	}
-+	if (!renderer->supports_ARB_map_buffer_range)
-+	{
-+		return;
-+	}
-+
-+	if (SDL_GL_ExtensionSupported("GL_EXT_buffer_storage"))
-+	{
-+		bufferStorage = (TmlGlBufferStorageFn) SDL_GL_GetProcAddress("glBufferStorageEXT");
-+		supported = bufferStorage != NULL;
-+	}
-+	if (!supported && SDL_GL_ExtensionSupported("GL_ARB_buffer_storage"))
-+	{
-+		bufferStorage = (TmlGlBufferStorageFn) SDL_GL_GetProcAddress("glBufferStorage");
-+		supported = bufferStorage != NULL;
-+	}
-+	if (!supported)
-+	{
-+		return;
-+	}
-+
-+	fenceSync = (TmlGlFenceSyncFn) SDL_GL_GetProcAddress("glFenceSync");
-+	clientWaitSync = (TmlGlClientWaitSyncFn) SDL_GL_GetProcAddress("glClientWaitSync");
-+	deleteSync = (TmlGlDeleteSyncFn) SDL_GL_GetProcAddress("glDeleteSync");
-+	if (fenceSync == NULL || clientWaitSync == NULL || deleteSync == NULL)
-+	{
-+		return;
-+	}
-+
-+	GLuint handle = 0;
-+	renderer->glGenBuffers(1, &handle);
-+	if (handle == 0)
-+	{
-+		return;
-+	}
-+
-+	BindVertexBuffer(renderer, handle);
-+	const GLbitfield flags = GL_MAP_WRITE_BIT | TML_GL_MAP_PERSISTENT_BIT | TML_GL_MAP_COHERENT_BIT;
-+	bufferStorage(GL_ARRAY_BUFFER, TML_GL_RING_TOTAL_BYTES, NULL, flags);
-+	void *mapped = renderer->glMapBufferRange(GL_ARRAY_BUFFER, 0, TML_GL_RING_TOTAL_BYTES, flags);
-+	if (mapped == NULL)
-+	{
-+		BindVertexBuffer(renderer, 0);
-+		renderer->glDeleteBuffers(1, &handle);
-+		return;
-+	}
-+
-+	renderer->ringEnabled = 1;
-+	renderer->ringBuffer = handle;
-+	renderer->ringMappedPtr = (uint8_t*) mapped;
-+	renderer->ringSlot = 0;
-+	renderer->ringCursor = 0;
-+	renderer->ringFrameGen = 1;
-+	renderer->tmlGlFenceSync = fenceSync;
-+	renderer->tmlGlClientWaitSync = clientWaitSync;
-+	renderer->tmlGlDeleteSync = deleteSync;
-+	FNA3D_LogInfo("OpenGL persistent coherent streaming ring enabled (%d MiB x %d slices)",
-+		(int)(TML_GL_RING_SLICE_BYTES / (1024 * 1024)), TML_GL_RING_SLICES);
-+}
-+
-+static void TmlOpenGL_AdvancePersistentRing(OpenGLRenderer *renderer)
-+{
-+	if (!renderer->ringEnabled)
-+	{
-+		return;
-+	}
-+
-+	if (renderer->ringFences[renderer->ringSlot] != NULL)
-+	{
-+		renderer->tmlGlDeleteSync(renderer->ringFences[renderer->ringSlot]);
-+	}
-+	renderer->ringFences[renderer->ringSlot] =
-+		renderer->tmlGlFenceSync(TML_GL_SYNC_GPU_COMMANDS_COMPLETE, 0);
-+
-+	renderer->ringSlot = (renderer->ringSlot + 1) % TML_GL_RING_SLICES;
-+	if (renderer->ringFences[renderer->ringSlot] != NULL)
-+	{
-+		renderer->tmlGlClientWaitSync(
-+			renderer->ringFences[renderer->ringSlot],
-+			TML_GL_SYNC_FLUSH_COMMANDS_BIT,
-+			1000000000ULL
-+		);
-+		renderer->tmlGlDeleteSync(renderer->ringFences[renderer->ringSlot]);
-+		renderer->ringFences[renderer->ringSlot] = NULL;
-+	}
-+
-+	renderer->ringCursor = (GLsizeiptr) renderer->ringSlot * TML_GL_RING_SLICE_BYTES;
-+	renderer->ringFrameGen += 1;
-+	if (renderer->ringFrameGen == 0)
-+	{
-+		renderer->ringFrameGen = 1;
-+	}
-+}
-+
-+static uint8_t TmlOpenGL_TryUploadToRing(
-+	OpenGLRenderer *renderer,
-+	OpenGLBuffer *glBuffer,
-+	int32_t offsetInBytes,
-+	const void *data,
-+	GLsizeiptr dataLength,
-+	FNA3D_SetDataOptions options
-+) {
-+	if (!renderer->ringEnabled || glBuffer->dynamic != GL_STREAM_DRAW || dataLength <= 0)
-+	{
-+		return 0;
-+	}
-+	if (offsetInBytes < 0 || (GLsizeiptr) offsetInBytes + dataLength > (GLsizeiptr) glBuffer->size)
-+	{
-+		glBuffer->ringFrameGen = 0;
-+		return 0;
-+	}
-+
-+	if (options == FNA3D_SETDATAOPTIONS_NOOVERWRITE &&
-+		glBuffer->ringFrameGen == renderer->ringFrameGen &&
-+		(GLsizeiptr) offsetInBytes + dataLength <= glBuffer->ringCapacity)
-+	{
-+		SDL_memcpy(
-+			renderer->ringMappedPtr + glBuffer->ringOffset + offsetInBytes,
-+			data,
-+			(size_t) dataLength
-+		);
-+		return 1;
-+	}
-+
-+	if (options == FNA3D_SETDATAOPTIONS_DISCARD ||
-+		(options == FNA3D_SETDATAOPTIONS_NONE && offsetInBytes == 0 && dataLength == glBuffer->size))
-+	{
-+		const GLsizeiptr reserve = (glBuffer->size + 63) & ~((GLsizeiptr) 63);
-+		const GLsizeiptr sliceEnd = ((GLsizeiptr) renderer->ringSlot + 1) * TML_GL_RING_SLICE_BYTES;
-+		if (reserve > 0 && reserve <= (TML_GL_RING_SLICE_BYTES / 2) && renderer->ringCursor + reserve <= sliceEnd)
-+		{
-+			const GLsizeiptr allocOffset = renderer->ringCursor;
-+			renderer->ringCursor += reserve;
-+			SDL_memcpy(renderer->ringMappedPtr + allocOffset + offsetInBytes, data, (size_t) dataLength);
-+			glBuffer->ringFrameGen = renderer->ringFrameGen;
-+			glBuffer->ringOffset = allocOffset;
-+			glBuffer->ringCapacity = glBuffer->size;
-+			return 1;
-+		}
-+	}
-+
-+	glBuffer->ringFrameGen = 0;
-+	return 0;
-+}
-+
 +static uint8_t TmlOpenGL_EnsureCasProgram(OpenGLRenderer *renderer)
 +{
 +	if (renderer->casProgram != 0)
@@ -491,7 +271,7 @@ index 20b6090..69c02ed 100644
  static void OPENGL_SwapBuffers(
  	FNA3D_Renderer *driverData,
  	FNA3D_Rect *sourceRectangle,
-@@ -1780,12 +2226,15 @@ static void OPENGL_SwapBuffers(
+@@ -1780,12 +2019,15 @@ static void OPENGL_SwapBuffers(
  		}
  		BindDrawFramebuffer(renderer, renderer->realBackbufferFBO);
  
@@ -513,80 +293,7 @@ index 20b6090..69c02ed 100644
  		/* Invalidate the faux-backbuffer (single color + depth/stencil only) */
  		if (renderer->supports_ARB_invalidate_subdata)
  		{
-@@ -1857,6 +2306,8 @@ static void OPENGL_SwapBuffers(
- 		}
- 	}
- 
-+	TmlOpenGL_AdvancePersistentRing(renderer);
-+
- 	if (renderer->perfDiagnosticsEnabled)
- 	{
- 		renderer->perfFrameCount += 1;
-@@ -2038,7 +2489,12 @@ static void OPENGL_DrawIndexedPrimitives(
- 	OpenGLRenderer *renderer = (OpenGLRenderer*) driverData;
- 	OpenGLBuffer *buffer = (OpenGLBuffer*) indices;
- 
--	BindIndexBuffer(renderer, buffer->handle);
-+	uint8_t useRingIndex = (renderer->ringEnabled && buffer->ringFrameGen == renderer->ringFrameGen);
-+	GLuint indexHandle = useRingIndex ? renderer->ringBuffer : buffer->handle;
-+	size_t indexOffset = (size_t) (startIndex * IndexSize(indexElementSize)) +
-+		(useRingIndex ? (size_t) buffer->ringOffset : 0u);
-+
-+	BindIndexBuffer(renderer, indexHandle);
- 
- 	tps = (	renderer->togglePointSprite &&
- 		primitiveType == FNA3D_PRIMITIVETYPE_POINTLIST_EXT	);
-@@ -2058,7 +2514,7 @@ static void OPENGL_DrawIndexedPrimitives(
- 			XNAToGL_Primitive[primitiveType],
- 			PrimitiveVerts(primitiveType, primitiveCount),
- 			XNAToGL_IndexType[indexElementSize],
--			(void*) (size_t) (startIndex * IndexSize(indexElementSize)),
-+			(void*) indexOffset,
- 			baseVertex
- 		);
- 	}
-@@ -2068,7 +2524,7 @@ static void OPENGL_DrawIndexedPrimitives(
- 			XNAToGL_Primitive[primitiveType],
- 			PrimitiveVerts(primitiveType, primitiveCount),
- 			XNAToGL_IndexType[indexElementSize],
--			(void*) (size_t) (startIndex * IndexSize(indexElementSize))
-+			(void*) indexOffset
- 		);
- 	}
- 
-@@ -2107,7 +2563,12 @@ static void OPENGL_DrawInstancedPrimitives(
- 
- 	SDL_assert(renderer->supports_ARB_draw_instanced);
- 
--	BindIndexBuffer(renderer, buffer->handle);
-+	uint8_t useRingIndex = (renderer->ringEnabled && buffer->ringFrameGen == renderer->ringFrameGen);
-+	GLuint indexHandle = useRingIndex ? renderer->ringBuffer : buffer->handle;
-+	size_t indexOffset = (size_t) (startIndex * IndexSize(indexElementSize)) +
-+		(useRingIndex ? (size_t) buffer->ringOffset : 0u);
-+
-+	BindIndexBuffer(renderer, indexHandle);
- 
- 	tps = (	renderer->togglePointSprite &&
- 		primitiveType == FNA3D_PRIMITIVETYPE_POINTLIST_EXT	);
-@@ -2124,7 +2585,7 @@ static void OPENGL_DrawInstancedPrimitives(
- 			XNAToGL_Primitive[primitiveType],
- 			PrimitiveVerts(primitiveType, primitiveCount),
- 			XNAToGL_IndexType[indexElementSize],
--			(void*) (size_t) (startIndex * IndexSize(indexElementSize)),
-+			(void*) indexOffset,
- 			instanceCount,
- 			baseVertex
- 		);
-@@ -2135,7 +2596,7 @@ static void OPENGL_DrawInstancedPrimitives(
- 			XNAToGL_Primitive[primitiveType],
- 			PrimitiveVerts(primitiveType, primitiveCount),
- 			XNAToGL_IndexType[indexElementSize],
--			(void*) (size_t) (startIndex * IndexSize(indexElementSize)),
-+			(void*) indexOffset,
- 			instanceCount
- 		);
- 	}
-@@ -3092,6 +3553,94 @@ static void OPENGL_ApplyVertexBufferBindings(
+@@ -3092,6 +3334,92 @@ static void OPENGL_ApplyVertexBufferBindings(
  		baseVertex != renderer->ldBaseVertex ||
  		renderer->effectApplied	)
  	{
@@ -614,12 +321,10 @@ index 20b6090..69c02ed 100644
 +			if (allUniqueZero)
 +			{
 +				buffer = (OpenGLBuffer*) bindings[0].vertexBuffer;
-+				uint8_t useRing = (renderer->ringEnabled && buffer->ringFrameGen == renderer->ringFrameGen);
-+				GLuint vboHandle = useRing ? renderer->ringBuffer : buffer->handle;
-+				BindVertexBuffer(renderer, vboHandle);
-+				basePtr = (uint8_t*) (
-+					(size_t) (vertexDeclaration->vertexStride * (bindings[0].vertexOffset + baseVertex)) +
-+					(useRing ? (size_t) buffer->ringOffset : 0u)
++				BindVertexBuffer(renderer, buffer->handle);
++				basePtr = (uint8_t*) (size_t) (
++					vertexDeclaration->vertexStride *
++					(bindings[0].vertexOffset + baseVertex)
 +				);
 +				for (j = 0; j < vertexDeclaration->elementCount; j += 1)
 +				{
@@ -643,7 +348,7 @@ index 20b6090..69c02ed 100644
 +					attr = &renderer->attributes[attribLoc];
 +					ptr = basePtr + element->offset;
 +					normalized = XNAToGL_VertexAttribNormalized(element);
-+					if (	attr->currentBuffer != vboHandle ||
++					if (	attr->currentBuffer != buffer->handle ||
 +						attr->currentPointer != ptr ||
 +						attr->currentFormat != element->vertexElementFormat ||
 +						attr->currentNormalized != normalized ||
@@ -657,7 +362,7 @@ index 20b6090..69c02ed 100644
 +							vertexDeclaration->vertexStride,
 +							ptr
 +						);
-+						attr->currentBuffer = vboHandle;
++						attr->currentBuffer = buffer->handle;
 +						attr->currentPointer = ptr;
 +						attr->currentFormat = element->vertexElementFormat;
 +						attr->currentNormalized = normalized;
@@ -681,43 +386,7 @@ index 20b6090..69c02ed 100644
  		/* There's this weird case where you can have overlapping
  		 * vertex usage/index combinations. It seems like the first
  		 * attrib gets priority, so whenever a duplicate attribute
-@@ -3103,11 +3652,13 @@ static void OPENGL_ApplyVertexBufferBindings(
- 		for (i = 0; i < numBindings; i += 1)
- 		{
- 			buffer = (OpenGLBuffer*) bindings[i].vertexBuffer;
--			BindVertexBuffer(renderer, buffer->handle);
-+			uint8_t useRing = (renderer->ringEnabled && buffer->ringFrameGen == renderer->ringFrameGen);
-+			GLuint vboHandle = useRing ? renderer->ringBuffer : buffer->handle;
-+			BindVertexBuffer(renderer, vboHandle);
- 			vertexDeclaration = &bindings[i].vertexDeclaration;
--			basePtr = (uint8_t*) (size_t) (
--				vertexDeclaration->vertexStride *
--				(bindings[i].vertexOffset + baseVertex)
-+			basePtr = (uint8_t*) (
-+				(size_t) (vertexDeclaration->vertexStride * (bindings[i].vertexOffset + baseVertex)) +
-+				(useRing ? (size_t) buffer->ringOffset : 0u)
- 			);
- 			for (j = 0; j < vertexDeclaration->elementCount; j += 1)
- 			{
-@@ -3153,7 +3704,7 @@ static void OPENGL_ApplyVertexBufferBindings(
- 				attr = &renderer->attributes[attribLoc];
- 				ptr = basePtr + element->offset;
- 				normalized = XNAToGL_VertexAttribNormalized(element);
--				if (	attr->currentBuffer != buffer->handle ||
-+				if (	attr->currentBuffer != vboHandle ||
- 					attr->currentPointer != ptr ||
- 					attr->currentFormat != element->vertexElementFormat ||
- 					attr->currentNormalized != normalized ||
-@@ -3167,7 +3718,7 @@ static void OPENGL_ApplyVertexBufferBindings(
- 						vertexDeclaration->vertexStride,
- 						ptr
- 					);
--					attr->currentBuffer = buffer->handle;
-+					attr->currentBuffer = vboHandle;
- 					attr->currentPointer = ptr;
- 					attr->currentFormat = element->vertexElementFormat;
- 					attr->currentNormalized = normalized;
-@@ -3187,6 +3738,7 @@ static void OPENGL_ApplyVertexBufferBindings(
+@@ -3187,6 +3515,7 @@ static void OPENGL_ApplyVertexBufferBindings(
  				}
  			}
  		}
@@ -725,49 +394,7 @@ index 20b6090..69c02ed 100644
  		OPENGL_INTERNAL_FlushGLVertexAttributes(renderer);
  
  		renderer->ldBaseVertex = baseVertex;
-@@ -3602,6 +4154,41 @@ static void OPENGL_INTERNAL_CreateBackbuffer(
- 				drawY != parameters->backBufferHeight	);
- 	useFauxBackbuffer = (	useFauxBackbuffer ||
- 				(parameters->multiSampleCount > 0)	);
-+#ifdef __ANDROID__
-+	if (renderer->useES3 &&
-+		parameters->deviceWindowHandle != NULL &&
-+		SDL_GetHintBoolean("TML_HW_DISPLAY_SCALE", 1))
-+	{
-+		void *nativeWin = SDL_GetPointerProperty(
-+			SDL_GetWindowProperties((SDL_Window*) parameters->deviceWindowHandle),
-+			SDL_PROP_WINDOW_ANDROID_WINDOW_POINTER,
-+			NULL
-+		);
-+		TmlANativeWindowSetBuffersGeometryFn setGeo = (TmlANativeWindowSetBuffersGeometryFn)
-+			dlsym(RTLD_DEFAULT, "ANativeWindow_setBuffersGeometry");
-+		if (nativeWin != NULL && setGeo != NULL)
-+		{
-+			if (useFauxBackbuffer &&
-+				parameters->multiSampleCount == 0 &&
-+				!renderer->backbufferCasEnabled &&
-+				renderer->backbufferScaleMode == GL_LINEAR &&
-+				parameters->backBufferWidth > 0 &&
-+				parameters->backBufferHeight > 0)
-+			{
-+				if (setGeo(nativeWin, parameters->backBufferWidth, parameters->backBufferHeight, 0) == 0)
-+				{
-+					renderer->hwDisplayScaleActive = 1;
-+					useFauxBackbuffer = 0;
-+				}
-+			}
-+			else if (renderer->hwDisplayScaleActive)
-+			{
-+				setGeo(nativeWin, 0, 0, 0);
-+				renderer->hwDisplayScaleActive = 0;
-+			}
-+		}
-+	}
-+#endif
- 
- 	if (useFauxBackbuffer)
- 	{
-@@ -3642,40 +4229,66 @@ static void OPENGL_INTERNAL_CreateBackbuffer(
+@@ -3642,40 +3971,66 @@ static void OPENGL_INTERNAL_CreateBackbuffer(
  				renderer->backbuffer->opengl.handle
  			);
  
@@ -860,7 +487,7 @@ index 20b6090..69c02ed 100644
  
  			if (renderer->backbuffer->depthFormat == FNA3D_DEPTHFORMAT_NONE)
  			{
-@@ -3796,35 +4409,69 @@ static void OPENGL_INTERNAL_CreateBackbuffer(
+@@ -3796,35 +4151,69 @@ static void OPENGL_INTERNAL_CreateBackbuffer(
  			}
  
  			/* Update our color attachment to the new resolution. */
@@ -951,7 +578,7 @@ index 20b6090..69c02ed 100644
  
  			/* Generate/Delete depth/stencil attachment, if needed */
  			if (parameters->depthStencilFormat == FNA3D_DEPTHFORMAT_NONE)
-@@ -3939,7 +4586,10 @@ static void OPENGL_INTERNAL_DisposeBackbuffer(OpenGLRenderer *renderer)
+@@ -3939,7 +4328,10 @@ static void OPENGL_INTERNAL_DisposeBackbuffer(OpenGLRenderer *renderer)
  
  	BindFramebuffer(renderer, renderer->realBackbufferFBO);
  	renderer->glDeleteFramebuffers(1, &GLBACKBUFFER.handle);
@@ -963,131 +590,7 @@ index 20b6090..69c02ed 100644
  	if (GLBACKBUFFER.depthStencilAttachment != 0)
  	{
  		renderer->glDeleteRenderbuffers(1, &GLBACKBUFFER.depthStencilAttachment);
-@@ -5398,6 +6048,9 @@ static FNA3D_Buffer* OPENGL_GenVertexBuffer(
- 	result->size = (intptr_t) sizeInBytes;
- 	result->dynamic = (dynamic ? GL_STREAM_DRAW : GL_STATIC_DRAW);
- 	result->next = NULL;
-+	result->ringFrameGen = 0;
-+	result->ringOffset = 0;
-+	result->ringCapacity = 0;
- 
- 	BindVertexBuffer(renderer, handle);
- 	renderer->glBufferData(
-@@ -5482,12 +6135,28 @@ static void OPENGL_SetVertexBufferData(
- 		return;
- 	}
- 
-+	const GLsizeiptr dataLength = elementCount * vertexStride;
-+
-+	if (TmlOpenGL_TryUploadToRing(renderer, glBuffer, offsetInBytes, data, dataLength, options))
-+	{
-+		if (renderer->perfDiagnosticsEnabled)
-+		{
-+			renderer->perfMapWrites += 1;
-+			renderer->perfMapBytes += dataLength;
-+			renderer->perfTotalMapWrites += 1;
-+			renderer->perfTotalMapBytes += dataLength;
-+			renderer->perfVertexUploadCalls += 1;
-+			renderer->perfVertexUploadBytes += dataLength;
-+			renderer->perfTotalVertexUploadCalls += 1;
-+			renderer->perfTotalVertexUploadBytes += dataLength;
-+		}
-+		return;
-+	}
-+
- 	BindVertexBuffer(renderer, glBuffer->handle);
- 
- 	/* FIXME: Staging buffer for elementSizeInBytes < vertexStride! */
- 
--	const GLsizeiptr dataLength = elementCount * vertexStride;
--
- 	/* On GLES/ANGLE, glMapBufferRange with only GL_MAP_WRITE_BIT (SetDataOptions.None)
- 	 * forces a full CPU-GPU sync stall. Orphan full overwrites; route partial None
- 	 * updates through glBufferSubData so the driver can stage them asynchronously. */
-@@ -5607,14 +6276,25 @@ static void OPENGL_GetVertexBufferData(
- 		cpy = dataBytes;
- 	}
- 
--	BindVertexBuffer(renderer, glBuffer->handle);
-+	if (renderer->ringEnabled && glBuffer->ringFrameGen == renderer->ringFrameGen)
-+	{
-+		SDL_memcpy(
-+			cpy,
-+			renderer->ringMappedPtr + glBuffer->ringOffset + offsetInBytes,
-+			(size_t) (elementCount * vertexStride)
-+		);
-+	}
-+	else
-+	{
-+		BindVertexBuffer(renderer, glBuffer->handle);
- 
--	renderer->glGetBufferSubData(
--		GL_ARRAY_BUFFER,
--		(GLintptr) offsetInBytes,
--		(GLsizeiptr) (elementCount * vertexStride),
--		cpy
--	);
-+		renderer->glGetBufferSubData(
-+			GL_ARRAY_BUFFER,
-+			(GLintptr) offsetInBytes,
-+			(GLsizeiptr) (elementCount * vertexStride),
-+			cpy
-+		);
-+	}
- 
- 	if (useStagingBuffer)
- 	{
-@@ -5660,6 +6340,9 @@ static FNA3D_Buffer* OPENGL_GenIndexBuffer(
- 	result->size = (intptr_t) sizeInBytes;
- 	result->dynamic = (dynamic ? GL_STREAM_DRAW : GL_STATIC_DRAW);
- 	result->next = NULL;
-+	result->ringFrameGen = 0;
-+	result->ringOffset = 0;
-+	result->ringCapacity = 0;
- 
- 	BindIndexBuffer(renderer, handle);
- 	renderer->glBufferData(
-@@ -5729,6 +6412,22 @@ static void OPENGL_SetIndexBufferData(
- 		return;
- 	}
- 
-+	if (TmlOpenGL_TryUploadToRing(renderer, glBuffer, offsetInBytes, data, (GLsizeiptr) dataLength, options))
-+	{
-+		if (renderer->perfDiagnosticsEnabled)
-+		{
-+			renderer->perfMapWrites += 1;
-+			renderer->perfMapBytes += dataLength;
-+			renderer->perfTotalMapWrites += 1;
-+			renderer->perfTotalMapBytes += dataLength;
-+			renderer->perfIndexUploadCalls += 1;
-+			renderer->perfIndexUploadBytes += dataLength;
-+			renderer->perfTotalIndexUploadCalls += 1;
-+			renderer->perfTotalIndexUploadBytes += dataLength;
-+		}
-+		return;
-+	}
-+
- 	BindIndexBuffer(renderer, glBuffer->handle);
- 
- 	if (renderer->supports_ARB_map_buffer_range &&
-@@ -5829,6 +6528,16 @@ static void OPENGL_GetIndexBufferData(
- 		return;
- 	}
- 
-+	if (renderer->ringEnabled && glBuffer->ringFrameGen == renderer->ringFrameGen)
-+	{
-+		SDL_memcpy(
-+			data,
-+			renderer->ringMappedPtr + glBuffer->ringOffset + offsetInBytes,
-+			(size_t) dataLength
-+		);
-+		return;
-+	}
-+
- 	BindIndexBuffer(renderer, glBuffer->handle);
- 
- 	renderer->glGetBufferSubData(
-@@ -6994,7 +7703,11 @@ static uint8_t OPENGL_PrepareWindowAttributes(uint32_t *flags)
+@@ -6994,7 +7386,11 @@ static uint8_t OPENGL_PrepareWindowAttributes(uint32_t *flags)
  		SDL_GL_SetAttribute(SDL_GL_RETAINED_BACKING, 0);
  		SDL_GL_SetAttribute(SDL_GL_ACCELERATED_VISUAL, 1);
  		SDL_GL_SetAttribute(SDL_GL_CONTEXT_MAJOR_VERSION, 3);
@@ -1099,7 +602,7 @@ index 20b6090..69c02ed 100644
  		SDL_GL_SetAttribute(
  			SDL_GL_CONTEXT_PROFILE_MASK,
  			SDL_GL_CONTEXT_PROFILE_ES
-@@ -7098,6 +7811,25 @@ FNA3D_Device* OPENGL_CreateDevice(
+@@ -7098,6 +7494,25 @@ FNA3D_Device* OPENGL_CreateDevice(
  				(SDL_Window*) presentationParameters->deviceWindowHandle
  			);
  		}
@@ -1125,7 +628,7 @@ index 20b6090..69c02ed 100644
  		if (renderer->context == NULL && (profileMask & SDL_GL_CONTEXT_PROFILE_CORE) != 0)
  		{
  			SDL_GL_SetAttribute(SDL_GL_CONTEXT_MAJOR_VERSION, 3);
-@@ -7435,10 +8167,15 @@ FNA3D_Device* OPENGL_CreateDevice(
+@@ -7435,10 +7850,14 @@ FNA3D_Device* OPENGL_CreateDevice(
  	MOJOSHADER_glMakeContextCurrent(renderer->shaderContext);
  	FNA3D_LogInfo("MojoShader Profile: %s", renderer->shaderProfile);
  
@@ -1138,7 +641,6 @@ index 20b6090..69c02ed 100644
 +		renderer->useES3 &&
 +		SDL_GetHintBoolean("FNA3D_BACKBUFFER_CAS", 0)
 +	) ? 1 : 0;
-+	TmlOpenGL_InitPersistentRing(renderer);
  
  	/* Load the extension list, initialize extension-dependent components */
  	renderer->supports_s3tc = 0;

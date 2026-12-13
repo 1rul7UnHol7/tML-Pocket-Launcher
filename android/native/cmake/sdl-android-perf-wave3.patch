@@ -1,5 +1,5 @@
 diff --git a/src/gpu/vulkan/SDL_gpu_vulkan.c b/src/gpu/vulkan/SDL_gpu_vulkan.c
-index 53bb453..8714626 100644
+index 53bb453..69a0acc 100644
 --- a/src/gpu/vulkan/SDL_gpu_vulkan.c
 +++ b/src/gpu/vulkan/SDL_gpu_vulkan.c
 @@ -1299,8 +1299,20 @@ struct VulkanRenderer
@@ -239,6 +239,13 @@ index 53bb453..8714626 100644
 +    VkCommandBuffer batchVk[17];
 +    Uint32 batchCount = 0;
 +
++    for (Uint32 i = 0; i < renderer->pendingSubmitCount; i += 1) {
++        batchObjs[batchCount] = renderer->pendingSubmitCommandBuffers[i];
++        batchVk[batchCount] = batchObjs[batchCount]->commandBuffer;
++        batchCount += 1;
++    }
++    renderer->pendingSubmitCount = 0;
++
 +    if (renderer->pendingInitBarrierCmdBuf != NULL &&
 +        SDL_GetCurrentThreadID() == renderer->createDeviceThreadId) {
 +        VulkanCommandBuffer *initCmd = renderer->pendingInitBarrierCmdBuf;
@@ -251,13 +258,6 @@ index 53bb453..8714626 100644
 +        batchVk[batchCount] = initCmd->commandBuffer;
 +        batchCount += 1;
 +    }
-+
-+    for (Uint32 i = 0; i < renderer->pendingSubmitCount; i += 1) {
-+        batchObjs[batchCount] = renderer->pendingSubmitCommandBuffers[i];
-+        batchVk[batchCount] = batchObjs[batchCount]->commandBuffer;
-+        batchCount += 1;
-+    }
-+    renderer->pendingSubmitCount = 0;
 +
 +    if (batchCount == 0) {
 +        return true;
@@ -302,10 +302,23 @@ index 53bb453..8714626 100644
      result = renderer->vkDeviceWaitIdle(renderer->logicalDevice);
  
      if (result != VK_SUCCESS) {
-@@ -11709,6 +11894,45 @@ static bool VULKAN_Submit(
+@@ -11709,6 +11894,54 @@ static bool VULKAN_Submit(
          return false;
      }
  
++    VulkanCommandBuffer *initCmd = NULL;
++    if (renderer->pendingInitBarrierCmdBuf != NULL &&
++        SDL_GetCurrentThreadID() == renderer->createDeviceThreadId) {
++        initCmd = renderer->pendingInitBarrierCmdBuf;
++        renderer->pendingInitBarrierCmdBuf = NULL;
++        renderer->pendingInitBarrierCount = 0;
++        if (!VULKAN_INTERNAL_EndCommandBuffer(renderer, initCmd)) {
++            SDL_UnlockMutex(renderer->submitLock);
++            return false;
++        }
++    }
++
++    const Uint32 neededSlots = (initCmd != NULL ? 2u : 1u);
 +    if (renderer->singleSubmitEnabled &&
 +        vulkanCommandBuffer->autoReleaseFence &&
 +        vulkanCommandBuffer->presentDataCount == 0 &&
@@ -313,7 +326,10 @@ index 53bb453..8714626 100644
 +        vulkanCommandBuffer->waitSemaphoreCount == 0 &&
 +        vulkanCommandBuffer->signalSemaphoreCount == 0 &&
 +        !vulkanCommandBuffer->isDefrag &&
-+        renderer->pendingSubmitCount < 15) {
++        renderer->pendingSubmitCount + neededSlots <= 15) {
++        if (initCmd != NULL) {
++            renderer->pendingSubmitCommandBuffers[renderer->pendingSubmitCount++] = initCmd;
++        }
 +        renderer->pendingSubmitCommandBuffers[renderer->pendingSubmitCount++] = vulkanCommandBuffer;
 +        SDL_UnlockMutex(renderer->submitLock);
 +        return true;
@@ -323,32 +339,25 @@ index 53bb453..8714626 100644
 +    VkCommandBuffer submitCmdBufs[18];
 +    Uint32 prefixCount = 0;
 +
-+    if (renderer->pendingInitBarrierCmdBuf != NULL &&
-+        SDL_GetCurrentThreadID() == renderer->createDeviceThreadId) {
-+        VulkanCommandBuffer *initCmd = renderer->pendingInitBarrierCmdBuf;
-+        renderer->pendingInitBarrierCmdBuf = NULL;
-+        renderer->pendingInitBarrierCount = 0;
-+        if (!VULKAN_INTERNAL_EndCommandBuffer(renderer, initCmd)) {
-+            SDL_UnlockMutex(renderer->submitLock);
-+            return false;
-+        }
-+        batchedPrefix[prefixCount] = initCmd;
-+        submitCmdBufs[prefixCount] = initCmd->commandBuffer;
-+        prefixCount += 1;
-+    }
-+
 +    for (Uint32 i = 0; i < renderer->pendingSubmitCount; i += 1) {
 +        batchedPrefix[prefixCount] = renderer->pendingSubmitCommandBuffers[i];
 +        submitCmdBufs[prefixCount] = batchedPrefix[prefixCount]->commandBuffer;
 +        prefixCount += 1;
 +    }
 +    renderer->pendingSubmitCount = 0;
++
++    if (initCmd != NULL) {
++        batchedPrefix[prefixCount] = initCmd;
++        submitCmdBufs[prefixCount] = initCmd->commandBuffer;
++        prefixCount += 1;
++    }
++
 +    submitCmdBufs[prefixCount] = vulkanCommandBuffer->commandBuffer;
 +
      vulkanCommandBuffer->inFlightFence = VULKAN_INTERNAL_AcquireFenceFromPool(renderer);
      if (vulkanCommandBuffer->inFlightFence == NULL) {
          SDL_UnlockMutex(renderer->submitLock);
-@@ -11720,8 +11944,8 @@ static bool VULKAN_Submit(
+@@ -11720,8 +11953,8 @@ static bool VULKAN_Submit(
  
      submitInfo.sType = VK_STRUCTURE_TYPE_SUBMIT_INFO;
      submitInfo.pNext = NULL;
@@ -359,7 +368,7 @@ index 53bb453..8714626 100644
  
      submitInfo.pWaitDstStageMask = waitStages;
      submitInfo.pWaitSemaphores = vulkanCommandBuffer->waitSemaphores;
-@@ -11740,6 +11964,12 @@ static bool VULKAN_Submit(
+@@ -11740,6 +11973,12 @@ static bool VULKAN_Submit(
          CHECK_VULKAN_ERROR_AND_RETURN(vulkanResult, vkQueueSubmit, false);
      }
  
@@ -372,7 +381,7 @@ index 53bb453..8714626 100644
      // Present, if applicable
      for (Uint32 j = 0; j < vulkanCommandBuffer->presentDataCount; j += 1) {
          presentData = &vulkanCommandBuffer->presentDatas[j];
-@@ -13042,7 +13272,12 @@ static SDL_GPUDevice *VULKAN_CreateDevice(bool debugMode, bool preferLowPower, S
+@@ -13042,7 +13281,12 @@ static SDL_GPUDevice *VULKAN_CreateDevice(bool debugMode, bool preferLowPower, S
      if (SDL_GetBooleanProperty(props, "tml.gpu.device.create.android.prerotate_blit", false)) {
          renderer->prerotateDevice = result;
      }
