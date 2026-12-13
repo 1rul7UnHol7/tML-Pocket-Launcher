@@ -1,0 +1,410 @@
+diff --git a/MojoShader/mojoshader_sdlgpu.c b/MojoShader/mojoshader_sdlgpu.c
+index 019bab2..34e8589 100644
+--- a/MojoShader/mojoshader_sdlgpu.c
++++ b/MojoShader/mojoshader_sdlgpu.c
+@@ -407,8 +407,8 @@ MOJOSHADER_sdlShaderData *MOJOSHADER_sdlCompileShader(
+     const MOJOSHADER_samplerMap *smap,
+     const unsigned int smapcount
+ ) {
+-    MOJOSHADER_sdlShaderData *shader = NULL;;
+-    int maxSamplerIndex = 0;
++    MOJOSHADER_sdlShaderData *shader = NULL;
++    int maxSamplerIndex = -1;
+     int i;
+ 
+     const MOJOSHADER_parseData *pd = MOJOSHADER_parse(
+@@ -447,7 +447,7 @@ MOJOSHADER_sdlShaderData *MOJOSHADER_sdlCompileShader(
+         }
+     }
+ 
+-    shader->samplerSlots = (uint32_t) maxSamplerIndex + 1;
++    shader->samplerSlots = (maxSamplerIndex >= 0) ? ((uint32_t) maxSamplerIndex + 1) : 0;
+ 
+     shader->uniformBufferSize = 0;
+     for (i = 0; i < pd->uniform_count; i++)
+@@ -555,7 +555,8 @@ static MOJOSHADER_sdlProgram *compile_program(
+         createInfo.format = shader_format;
+         createInfo.stage = SDL_GPU_SHADERSTAGE_VERTEX;
+         createInfo.num_samplers = vshader->samplerSlots;
+-        createInfo.num_uniform_buffers = 1;
++        createInfo.num_uniform_buffers =
++            (shader_format == SDL_GPU_SHADERFORMAT_SPIRV && vshader->uniformBufferSize == 0) ? 0 : 1;
+ 
+         program->vertexShader = SDL_CreateGPUShader(
+             ctx->device,
+@@ -601,6 +602,23 @@ static MOJOSHADER_sdlProgram *compile_program(
+         createInfo.format = shader_format;
+         createInfo.stage = SDL_GPU_SHADERSTAGE_FRAGMENT;
+         createInfo.num_samplers = pshader->samplerSlots;
++        if (shader_format == SDL_GPU_SHADERFORMAT_SPIRV)
++        {
++            int pHasTexbem = 0;
++            for (int i = 0; i < pshader->parseData->sampler_count; i += 1)
++            {
++                if (pshader->parseData->samplers[i].texbem)
++                {
++                    pHasTexbem = 1;
++                    break;
++                }
++            }
++            createInfo.num_uniform_buffers = (pshader->uniformBufferSize > 0 || pHasTexbem) ? 1 : 0;
++        }
++        else
++        {
++            createInfo.num_uniform_buffers = 1;
++        }
+ 
+         program->pixelShader = SDL_CreateGPUShader(
+             ctx->device,
+diff --git a/src/FNA3D_Driver_SDL.c b/src/FNA3D_Driver_SDL.c
+index 68596a7..cf576e8 100644
+--- a/src/FNA3D_Driver_SDL.c
++++ b/src/FNA3D_Driver_SDL.c
+@@ -545,11 +545,36 @@ static inline void GraphicsPipelineHashTable_Insert(
+ 	arr->count += 1;
+ }
+ 
++#define LINKED_SHADER_CACHE_SIZE 64
++
++typedef struct LinkedShaderCacheEntry
++{
++	MOJOSHADER_sdlShaderData *vertShaderData;
++	MOJOSHADER_sdlShaderData *fragShaderData;
++	int32_t vertexBufferBindingsIndex;
++	uint32_t epoch;
++	SDL_GPUShader *vertShader;
++	SDL_GPUShader *fragShader;
++} LinkedShaderCacheEntry;
++
++typedef int (SDLCALL *TmlDirectBufferUploadFn)(
++	SDL_GPUDevice *device,
++	SDL_GPUCommandBuffer *renderCmdBuf,
++	SDL_GPUBuffer *buffer,
++	Uint32 offset,
++	const void *data,
++	Uint32 size,
++	bool cycle,
++	bool noOverwrite
++);
++
+ typedef struct SDLGPU_Renderer
+ {
+ 	SDL_GPUDevice *device;
+ 	SDL_GPUCommandBuffer *renderCommandBuffer;
+ 	SDL_GPUCommandBuffer *uploadCommandBuffer;
++	TmlDirectBufferUploadFn directBufferUploadFn;
++	Uint32 directUmaUploads, copyPassBufferUploads;
+ 
+ 	SDL_GPURenderPass *renderPass;
+ 	uint8_t needNewRenderPass;
+@@ -641,6 +666,14 @@ typedef struct SDLGPU_Renderer
+ 	FNA3D_BlendState fnaBlendState;
+ 	FNA3D_RasterizerState fnaRasterizerState;
+ 	FNA3D_DepthStencilState fnaDepthStencilState;
++	PackedState packedBlendState;
++	PackedState packedRasterizerState;
++	PackedState packedDepthStencilState;
++	uint8_t packedBlendStateDirty;
++	uint8_t packedRasterizerStateDirty;
++	uint8_t packedDepthStencilStateDirty;
++	LinkedShaderCacheEntry linkedShaderCache[LINKED_SHADER_CACHE_SIZE];
++	uint32_t linkedShaderCacheEpoch;
+ 	FNA3D_PrimitiveType fnaPrimitiveType;
+ 	float blendConstants[4];
+ 	SDL_FColor currentBlendConstants;
+@@ -1316,11 +1349,13 @@ static void SDLGPU_INTERNAL_RecordFrame(SDLGPU_Renderer *renderer)
+ 	{
+ 		SDL_qsort(renderer->frameIntervals, renderer->intervalCount, sizeof(Uint64), SDLGPU_INTERNAL_CompareInterval);
+ 		Uint32 p99Index = (99 * renderer->intervalCount + 99) / 100 - 1;
+-		FNA3D_LogInfo("Vulkan frames=120 skippedFrameUploads=%u uploadMiB=%.2f acquireWaitMs=%.2f uploadLockWaitMs=%.2f frameP99Ms=%.2f",
+-			renderer->emptyFrameUploads, renderer->uploadBytes / 1048576.0,
++		FNA3D_LogInfo("Vulkan frames=120 skippedFrameUploads=%u umaBuf=%u copyBuf=%u uploadMiB=%.2f acquireWaitMs=%.2f uploadLockWaitMs=%.2f frameP99Ms=%.2f",
++			renderer->emptyFrameUploads, renderer->directUmaUploads, renderer->copyPassBufferUploads,
++			renderer->uploadBytes / 1048576.0,
+ 			renderer->acquireWaitNs / 1e6, renderer->uploadLockWaitNs / 1e6,
+ 			renderer->frameIntervals[p99Index] / 1e6);
+ 		renderer->sampleFrames = renderer->emptyFrameUploads = renderer->intervalCount = 0;
++		renderer->directUmaUploads = renderer->copyPassBufferUploads = 0;
+ 		renderer->uploadBytes = renderer->acquireWaitNs = renderer->uploadLockWaitNs = 0;
+ 	}
+ }
+@@ -1887,39 +1922,82 @@ static SDL_GPUGraphicsPipeline* SDLGPU_INTERNAL_FetchGraphicsPipeline(
+ 	SDL_GPUVertexBufferDescription vertexBindings[MAX_BOUND_VERTEX_BUFFERS];
+ 	SDL_GPUVertexAttribute vertexAttributes[MAX_BOUND_VERTEX_BUFFERS * MAX_VERTEX_ATTRIBUTES];
+ 	int32_t i;
++	bool generatedVertexInput = false;
+ 
+-	/* We have to do this to link the vertex attribute modified shader program */
+-	SDLGPU_INTERNAL_GenerateVertexInputInfo(
+-		renderer,
+-		vertexBindings,
+-		vertexAttributes,
+-		&createInfo.vertex_input_state.num_vertex_attributes
+-	);
++	MOJOSHADER_sdlGetBoundShaderData(renderer->mojoshaderContext, &vertShader, &fragShader);
+ 
+-	/* Shaders */
+-	MOJOSHADER_sdlGetShaders(
+-		renderer->mojoshaderContext,
+-		&createInfo.vertex_shader,
+-		&createInfo.fragment_shader
+-	);
++	/* Fast path: reuse linked (vertShader, fragShader) without rebuilding vertex attributes or calling MOJOSHADER_sdlLinkProgram. */
++	{
++		uint64_t lHash = ((uint64_t)(uintptr_t)vertShader >> 4) * 0x9e3779b97f4a7c15ULL;
++		lHash ^= ((uint64_t)(uintptr_t)fragShader >> 4) * 0xbf58476d1ce4e5b9ULL;
++		lHash ^= (uint64_t)(uint32_t)renderer->currentVertexBufferBindingsIndex * 0x94d049bb133111ebULL;
++		lHash ^= lHash >> 32;
++		LinkedShaderCacheEntry *lEntry = &renderer->linkedShaderCache[lHash & (LINKED_SHADER_CACHE_SIZE - 1)];
++
++		if (
++			lEntry->epoch == renderer->linkedShaderCacheEpoch &&
++			lEntry->vertShaderData == vertShader &&
++			lEntry->fragShaderData == fragShader &&
++			lEntry->vertexBufferBindingsIndex == renderer->currentVertexBufferBindingsIndex &&
++			lEntry->vertShader != NULL &&
++			lEntry->fragShader != NULL
++		) {
++			createInfo.vertex_shader = lEntry->vertShader;
++			createInfo.fragment_shader = lEntry->fragShader;
++		}
++		else
++		{
++			/* Link the vertex attribute modified shader program on miss */
++			SDLGPU_INTERNAL_GenerateVertexInputInfo(
++				renderer,
++				vertexBindings,
++				vertexAttributes,
++				&createInfo.vertex_input_state.num_vertex_attributes
++			);
++			MOJOSHADER_sdlGetShaders(
++				renderer->mojoshaderContext,
++				&createInfo.vertex_shader,
++				&createInfo.fragment_shader
++			);
++			generatedVertexInput = true;
++			if (createInfo.vertex_shader != NULL && createInfo.fragment_shader != NULL)
++			{
++				lEntry->vertShaderData = vertShader;
++				lEntry->fragShaderData = fragShader;
++				lEntry->vertexBufferBindingsIndex = renderer->currentVertexBufferBindingsIndex;
++				lEntry->epoch = renderer->linkedShaderCacheEpoch;
++				lEntry->vertShader = createInfo.vertex_shader;
++				lEntry->fragShader = createInfo.fragment_shader;
++			}
++		}
++	}
+ 
+ 	/* Blend constants and stencil reference are dynamic state; sampleMask is hashed separately. */
+-	blendStateForHash = renderer->fnaBlendState;
+-	SDL_zero(blendStateForHash.blendFactor);
+-	blendStateForHash.multiSampleMask = 0;
+-	hash.blendState = GetPackedBlendState(blendStateForHash);
+-
+-	depthStencilStateForHash = renderer->fnaDepthStencilState;
+-	depthStencilStateForHash.referenceStencil = 0;
+-	hash.depthStencilState = GetPackedDepthStencilState(
+-		depthStencilStateForHash
+-	);
++	if (renderer->packedBlendStateDirty)
++	{
++		blendStateForHash = renderer->fnaBlendState;
++		SDL_zero(blendStateForHash.blendFactor);
++		blendStateForHash.multiSampleMask = 0;
++		renderer->packedBlendState = GetPackedBlendState(blendStateForHash);
++		renderer->packedBlendStateDirty = 0;
++	}
++	hash.blendState = renderer->packedBlendState;
++
++	if (renderer->packedDepthStencilStateDirty)
++	{
++		depthStencilStateForHash = renderer->fnaDepthStencilState;
++		depthStencilStateForHash.referenceStencil = 0;
++		renderer->packedDepthStencilState = GetPackedDepthStencilState(
++			depthStencilStateForHash
++		);
++		renderer->packedDepthStencilStateDirty = 0;
++	}
++	hash.depthStencilState = renderer->packedDepthStencilState;
+ 
+ 	hash.vertexBufferBindingsIndex = renderer->currentVertexBufferBindingsIndex;
+ 	hash.primitiveType = renderer->fnaPrimitiveType;
+ 	hash.sampleCount = renderer->nextRenderPassMultisampleCount;
+ 	hash.sampleMask = renderer->multisampleMask;
+-	MOJOSHADER_sdlGetBoundShaderData(renderer->mojoshaderContext, &vertShader, &fragShader);
+ 	hash.vertShader = createInfo.vertex_shader;
+ 	hash.fragShader = createInfo.fragment_shader;
+ 	hash.vertShaderData = vertShader;
+@@ -1945,13 +2023,18 @@ static SDL_GPUGraphicsPipeline* SDLGPU_INTERNAL_FetchGraphicsPipeline(
+ 	}
+ 
+ 	/* Scissor is dynamic via SDL_SetGPUScissor and MSAA comes from nextRenderPassMultisampleCount. */
+-	rasterizerStateForHash = renderer->fnaRasterizerState;
+-	rasterizerStateForHash.scissorTestEnable = 0;
+-	rasterizerStateForHash.multiSampleAntiAlias = 0;
+-	hash.rasterizerState = GetPackedRasterizerState(
+-		rasterizerStateForHash,
+-		rasterizerStateForHash.depthBias
+-	);
++	if (renderer->packedRasterizerStateDirty)
++	{
++		rasterizerStateForHash = renderer->fnaRasterizerState;
++		rasterizerStateForHash.scissorTestEnable = 0;
++		rasterizerStateForHash.multiSampleAntiAlias = 0;
++		renderer->packedRasterizerState = GetPackedRasterizerState(
++			rasterizerStateForHash,
++			rasterizerStateForHash.depthBias
++		);
++		renderer->packedRasterizerStateDirty = 0;
++	}
++	hash.rasterizerState = renderer->packedRasterizerState;
+ 
+ 	pipeline = GraphicsPipelineHashTable_Fetch(
+ 		&renderer->graphicsPipelineHashTable,
+@@ -1963,6 +2046,16 @@ static SDL_GPUGraphicsPipeline* SDLGPU_INTERNAL_FetchGraphicsPipeline(
+ 		return pipeline;
+ 	}
+ 
++	if (!generatedVertexInput)
++	{
++		SDLGPU_INTERNAL_GenerateVertexInputInfo(
++			renderer,
++			vertexBindings,
++			vertexAttributes,
++			&createInfo.vertex_input_state.num_vertex_attributes
++		);
++	}
++
+ 	createInfo.primitive_type = XNAToSDL_PrimitiveType[renderer->fnaPrimitiveType];
+ 
+ 	/* Vertex Input State */
+@@ -3013,6 +3106,7 @@ static void SDLGPU_SetBlendState(
+ 		renderer->fnaBlendState.colorWriteEnable3 != blendState->colorWriteEnable3
+ 	) {
+ 		SDL_memcpy(&renderer->fnaBlendState, blendState, sizeof(FNA3D_BlendState));
++		renderer->packedBlendStateDirty = 1;
+ 		renderer->needNewGraphicsPipeline = 1;
+ 	}
+ }
+@@ -3041,6 +3135,7 @@ static void SDLGPU_SetDepthStencilState(
+ 		renderer->fnaDepthStencilState.ccwStencilFunction != depthStencilState->ccwStencilFunction	)
+ 	{
+ 		renderer->needNewGraphicsPipeline = 1;
++		renderer->packedDepthStencilStateDirty = 1;
+ 
+ 		SDL_memcpy(
+ 			&renderer->fnaDepthStencilState,
+@@ -3113,6 +3208,7 @@ static void SDLGPU_ApplyRasterizerState(
+ 		renderer->fnaRasterizerState.multiSampleAntiAlias = rasterizerState->multiSampleAntiAlias;
+ 		renderer->fnaRasterizerState.depthBias = realDepthBias;
+ 		renderer->fnaRasterizerState.slopeScaleDepthBias = rasterizerState->slopeScaleDepthBias;
++		renderer->packedRasterizerStateDirty = 1;
+ 		renderer->needNewGraphicsPipeline = 1;
+ 	}
+ }
+@@ -4766,7 +4862,8 @@ static void SDLGPU_INTERNAL_SetBufferData(
+ 	uint32_t dstOffset,
+ 	void *data,
+ 	uint32_t dataLength,
+-	bool cycle
++	bool cycle,
++	bool noOverwrite
+ ) {
+ 	if (dataLength == 0)
+ 	{
+@@ -4775,6 +4872,37 @@ static void SDLGPU_INTERNAL_SetBufferData(
+ 
+ 	SDLGPU_INTERNAL_LockForUpload(renderer, dataLength);
+ 
++	if (renderer->directBufferUploadFn != NULL)
++	{
++		int directResult = renderer->directBufferUploadFn(
++			renderer->device,
++			renderer->renderCommandBuffer,
++			buffer,
++			dstOffset,
++			data,
++			dataLength,
++			cycle,
++			noOverwrite
++		);
++		if (directResult > 0)
++		{
++			if (directResult == 2)
++			{
++				SDL_SetAtomicInt(&renderer->pendingBufferCycleRebind, 1);
++			}
++			if (renderer->diagnostics)
++			{
++				renderer->directUmaUploads += 1;
++			}
++			SDL_UnlockMutex(renderer->copyPassMutex);
++			return;
++		}
++	}
++	if (renderer->diagnostics)
++	{
++		renderer->copyPassBufferUploads += 1;
++	}
++
+ 	SDL_GPUTransferBufferCreateInfo transferBufferCreateInfo;
+ 	SDL_GPUTransferBufferLocation transferLocation;
+ 	SDL_GPUBufferRegion bufferRegion;
+@@ -4948,7 +5076,8 @@ static void SDLGPU_SetVertexBufferData(
+ 		(uint32_t) offsetInBytes,
+ 		data,
+ 		dataLen,
+-		cycle
++		cycle,
++		options == FNA3D_SETDATAOPTIONS_NOOVERWRITE
+ 	);
+ }
+ 
+@@ -5005,7 +5134,8 @@ static void SDLGPU_SetIndexBufferData(
+ 		(uint32_t) offsetInBytes,
+ 		data,
+ 		(uint32_t) dataLength,
+-		cycle
++		cycle,
++		options == FNA3D_SETDATAOPTIONS_NOOVERWRITE
+ 	);
+ }
+ 
+@@ -5493,6 +5623,12 @@ static void SDLGPU_INTERNAL_FreeEffectHandle(
+ 				);
+ 			}
+ 		}
++		renderer->linkedShaderCacheEpoch += 1;
++		if (renderer->linkedShaderCacheEpoch == 0)
++		{
++			SDL_zeroa(renderer->linkedShaderCache);
++			renderer->linkedShaderCacheEpoch = 1;
++		}
+ 		MOJOSHADER_deleteEffect(effectData);
+ 	}
+ 	SDL_free(gpuEffect);
+@@ -6230,6 +6366,24 @@ static FNA3D_Device* SDLGPU_CreateDevice(
+ 	renderer->presentMutex = SDL_CreateMutex();
+ 	renderer->diagnostics = SDL_GetHintBoolean("TML_VULKAN_DIAGNOSTICS", false);
+ 	FNA3D_LogInfo("SDL_GPU selected driver: %s", SDL_GetGPUDeviceDriver(device));
++#ifdef SDL_PLATFORM_ANDROID
++	if (SDL_strcmp(SDL_GetGPUDeviceDriver(device), "vulkan") == 0)
++	{
++		SDL_PropertiesID globalProps = SDL_GetGlobalProperties();
++		if (globalProps != 0)
++		{
++			renderer->directBufferUploadFn = (TmlDirectBufferUploadFn) SDL_GetPointerProperty(
++				globalProps,
++				"tml.gpu.vulkan.direct_buffer_upload_fn",
++				NULL
++			);
++		}
++	}
++#endif
++	renderer->packedBlendStateDirty = 1;
++	renderer->packedRasterizerStateDirty = 1;
++	renderer->packedDepthStencilStateDirty = 1;
++	renderer->linkedShaderCacheEpoch = 1;
+ 
+ 	result->driverData = (FNA3D_Renderer*) renderer;
+ 
