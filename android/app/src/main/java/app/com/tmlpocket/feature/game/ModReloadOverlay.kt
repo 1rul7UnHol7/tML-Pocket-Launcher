@@ -3,14 +3,8 @@ package app.com.tmlpocket.feature.game
 import android.view.ViewGroup
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
-import androidx.compose.animation.core.LinearEasing
-import androidx.compose.animation.core.RepeatMode
-import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
-import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -21,7 +15,6 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -38,14 +31,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.scale
-import androidx.compose.ui.geometry.CornerRadius
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.PathEffect
-import androidx.compose.ui.graphics.drawscope.Stroke
-import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.platform.AbstractComposeView
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -474,55 +461,5 @@ private fun BootCancelPill(
                 fontWeight = FontWeight.Medium,
             )
         }
-    }
-}
-
-@Composable
-private fun TmlGearTreeEmblem(motion: Boolean) {
-    val angle: Float = if (motion) {
-        val infinite = rememberInfiniteTransition(label = "gearLoop")
-        val deg by infinite.animateFloat(
-            initialValue = 0f,
-            targetValue = 360f,
-            animationSpec = infiniteRepeatable(
-                animation = tween(durationMillis = 16000, easing = LinearEasing),
-                repeatMode = RepeatMode.Restart,
-            ),
-            label = "gearDeg",
-        )
-        deg
-    } else 0f
-
-    Canvas(Modifier.size(76.dp)) {
-        val cx = size.width / 2f
-        val cy = size.height / 2f
-        val r = size.minDimension * 0.34f
-        rotate(angle, pivot = Offset(cx, cy)) {
-            drawCircle(
-                color = Color(0xFFC8B9A4),
-                radius = r,
-                center = Offset(cx, cy),
-                style = Stroke(
-                    width = size.minDimension * 0.11f,
-                    pathEffect = PathEffect.dashPathEffect(floatArrayOf(12f, 9f), 0f),
-                ),
-            )
-        }
-        drawCircle(color = Color(0xFF1B2646), radius = r * 0.78f, center = Offset(cx, cy))
-        drawCircle(
-            color = Color(0xFF786A58),
-            radius = r * 0.78f,
-            center = Offset(cx, cy),
-            style = Stroke(width = 2.dp.toPx()),
-        )
-        // Tree trunk
-        drawRoundRect(
-            color = Color(0xFF9A6432),
-            topLeft = Offset(cx - r * 0.13f, cy - r * 0.04f),
-            size = Size(r * 0.26f, r * 0.62f),
-            cornerRadius = CornerRadius(3f, 3f),
-        )
-        // Tree canopy
-        drawCircle(color = Color(0xFF27BD58), radius = r * 0.42f, center = Offset(cx, cy - r * 0.26f))
     }
 }

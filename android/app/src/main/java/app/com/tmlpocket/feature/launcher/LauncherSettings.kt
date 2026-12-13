@@ -126,6 +126,8 @@ class LauncherSettings(private val context: Context) {
                 "loadingShowStages",
                 "loadingShowTimer",
                 "loadingMuteGameMusic",
+                "loadingBackgroundVideoAudio",
+                "wallpaperVideoAudio",
                 "motion",
                 "glassEffects",
                 "touchEnabled",

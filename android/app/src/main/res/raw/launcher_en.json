@@ -1933,6 +1933,8 @@
   "无法解码该音频文件": "Could not decode this audio file",
   "加载音乐音量": "Loading music volume",
   "加载时静音 tML 原生音乐": "Mute tModLoader music while loading",
+  "播放背景视频音频": "Play background video audio",
+  "播放加载背景视频音频": "Play loading background video audio",
   "加载动画大小": "Loading animation size",
   "模组图标环绕样式": "Mod icon orbit style",
   "经典环绕": "Classic Orbit",

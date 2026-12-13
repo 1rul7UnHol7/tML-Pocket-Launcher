@@ -225,6 +225,7 @@ private fun AnimationSettings(ui: LauncherUi, background: Boolean = false) {
     var busy by remember { mutableStateOf(false) }
     val version = if (background) ui.loadingBackgroundVersion else ui.loadingArtworkVersion
     val custom = remember(version, background) { LoadingArtwork.custom(context, background).isFile }
+    val customVideo = remember(version, background) { background && LoadingArtwork.isCustomVideo(context, background = true) }
     fun updated() {
         if (background) ui.loadingBackgroundVersion++ else ui.loadingArtworkVersion++
     }
@@ -257,6 +258,9 @@ private fun AnimationSettings(ui: LauncherUi, background: Boolean = false) {
             else ui.notify(ui.t(if (background) "无法恢复主题背景" else "无法恢复默认动画"))
         }) { Text(ui.t(if (background) "恢复主题背景" else "恢复默认动画")) }
     }
+    if (customVideo) {
+        SettingToggle(ui, "loadingBackgroundVideoAudio", "播放加载背景视频音频", false)
+    }
 }
 
 @Composable
@@ -266,6 +270,9 @@ private fun LoadingCustomizationSettings(ui: LauncherUi) {
     var audioBusy by remember { mutableStateOf(false) }
     var previewPlayer by remember { mutableStateOf<LoadingMusicPlayer?>(null) }
     val hasCustomAudio = remember(ui.loadingAudioVersion) { LoadingAudio.custom(context).isFile }
+    val hasBgVideoAudio = remember(ui.loadingBackgroundVersion, p) {
+        p.optBoolean("loadingBackgroundVideoAudio", false) && LoadingArtwork.isCustomVideo(context, background = true)
+    }
 
     DisposableEffect(Unit) {
         onDispose {
@@ -351,7 +358,7 @@ private fun LoadingCustomizationSettings(ui: LauncherUi) {
         }
     }
 
-    if (hasCustomAudio) {
+    if (hasCustomAudio || hasBgVideoAudio) {
         Column(Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 6.dp)) {
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                 Text(ui.t("加载音乐音量"), fontSize = 13.sp)

@@ -73,6 +73,7 @@ internal object LoadingAudio {
 internal class LoadingMusicPlayer(
     context: Context,
     initialVolume: Float,
+    private val startPositionMs: Int = 0,
 ) {
     private val handler = Handler(Looper.getMainLooper())
     private var player: MediaPlayer? = null
@@ -81,6 +82,12 @@ internal class LoadingMusicPlayer(
     private var paused = false
     private var fading = false
     private var released = false
+
+    val isFading: Boolean
+        get() = fading
+
+    fun currentPositionMs(): Int =
+        if (prepared && !released) runCatching { player?.currentPosition ?: 0 }.getOrDefault(0) else 0
 
     init {
         val file = LoadingAudio.custom(context).takeIf(File::isFile)
@@ -95,12 +102,17 @@ internal class LoadingMusicPlayer(
                 )
                 FileInputStream(file).use { mp.setDataSource(it.fd) }
                 mp.isLooping = true
-                mp.setVolume(currentVolume, currentVolume)
                 mp.setOnPreparedListener {
                     prepared = true
-                    if (!released && !fading && !paused) {
-                        runCatching { it.start() }
-                            .onFailure { err -> android.util.Log.w("tMLPocketAudio", "Loading music start failed", err) }
+                    if (!released && !fading) {
+                        runCatching { it.setVolume(currentVolume, currentVolume) }
+                        if (startPositionMs > 0) {
+                            runCatching { it.seekTo(startPositionMs) }
+                        }
+                        if (!paused) {
+                            runCatching { it.start() }
+                                .onFailure { err -> android.util.Log.w("tMLPocketAudio", "Loading music start failed", err) }
+                        }
                     }
                 }
                 mp.setOnErrorListener { _, what, extra ->
@@ -136,7 +148,10 @@ internal class LoadingMusicPlayer(
         if (released || fading) return
         paused = false
         if (prepared) {
-            runCatching { if (player?.isPlaying == false) player?.start() }
+            runCatching {
+                player?.setVolume(currentVolume, currentVolume)
+                if (player?.isPlaying == false) player?.start()
+            }
         }
     }
 

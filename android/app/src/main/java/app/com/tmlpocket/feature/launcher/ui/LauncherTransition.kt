@@ -43,19 +43,26 @@ import org.json.JSONObject
 import kotlin.math.roundToInt
 
 @Composable
-internal fun LoadingAnimation(ui: LauncherUi, modifier: Modifier = Modifier, background: Boolean = false) {
+internal fun LoadingAnimation(
+    ui: LauncherUi,
+    modifier: Modifier = Modifier,
+    background: Boolean = false,
+    playAudio: Boolean = false,
+) {
     val theme = ui.preferences.launcherThemeStyle
     val motion = ui.preferences.optBoolean("motion", true)
     val context = androidx.compose.ui.platform.LocalContext.current
     val version = if (background) ui.loadingBackgroundVersion else ui.loadingArtworkVersion
     val hasCustom = remember(version, background) { LoadingArtwork.custom(context, background).isFile }
+    val audioEnabled = background && playAudio && ui.preferences.optBoolean("loadingBackgroundVideoAudio", false)
+    val audioVolume = ui.preferences.optInt("loadingMusicVolume", 75).coerceIn(0, 100) / 100f
     val glow = if (!background && theme == "liquid" && !hasCustom) Modifier.background(
         Brush.radialGradient(listOf(Color(0x44FF9AD5), Color(0x227C9CFF), Color.Transparent))
     ) else Modifier
-    key(theme, motion, version, background) {
+    key(theme, motion, version, background, audioEnabled) {
         AndroidView(
             modifier = modifier.then(glow),
-            factory = { LoadingArtwork.view(it, theme, motion, background) },
+            factory = { LoadingArtwork.view(it, theme, motion, background, playAudio = audioEnabled, volume = audioVolume) },
             onRelease = { if (it is android.webkit.WebView) it.destroy() },
         )
     }
@@ -155,7 +162,7 @@ internal fun GameLoadingScreen(ui: LauncherUi) {
             .semantics { contentDescription = description },
         contentAlignment = Alignment.Center,
     ) {
-        LoadingAnimation(ui, Modifier.fillMaxSize(), background = true)
+        LoadingAnimation(ui, Modifier.fillMaxSize(), background = true, playAudio = true)
         Spacer(Modifier.fillMaxSize().background(if (liquid) Color.Black.copy(alpha = .28f)
             else colors.background.copy(alpha = if (colors.background.luminance() > .5f) .78f else .34f)))
 

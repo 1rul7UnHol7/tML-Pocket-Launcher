@@ -306,8 +306,20 @@ abstract class GameHostActivity : Activity(), InputManager.InputDeviceListener {
             startupProgressBar = progressBar
             startupPercentText = percentLabel
             startupStatusText = label
+            val bootMusicVol = preferences.optInt("loadingMusicVolume", 75).coerceIn(0, 100) / 100f
+            val bgVideoAudio = preferences.optBoolean("loadingBackgroundVideoAudio", false) &&
+                LoadingArtwork.isCustomVideo(this, background = true)
             val loadingScreen = FrameLayout(this).apply {
-                addView(LoadingArtwork.view(this@GameHostActivity, skin, preferences.optBoolean("motion", true), background = true))
+                addView(
+                    LoadingArtwork.view(
+                        this@GameHostActivity,
+                        skin,
+                        preferences.optBoolean("motion", true),
+                        background = true,
+                        playAudio = bgVideoAudio,
+                        volume = bootMusicVol,
+                    )
+                )
                 addView(container)
             }
             startupView = loadingScreen
@@ -315,13 +327,12 @@ abstract class GameHostActivity : Activity(), InputManager.InputDeviceListener {
                 loadingScreen,
                 ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT),
             )
+            if (!bgVideoAudio && bootMusicVol > 0.001f) {
+                bootMusicPlayer = LoadingMusicPlayer(this, bootMusicVol, intent.getIntExtra("musicStartMs", 0))
+            }
         }
         val strings = launcherSettings.localizedContext(preferences)
         updateStartupStatus(strings.getString(R.string.launch_prepare), 26)
-        val bootMusicVol = preferences.optInt("loadingMusicVolume", 75).coerceIn(0, 100) / 100f
-        if (bootMusicVol > 0.001f) {
-            bootMusicPlayer = LoadingMusicPlayer(this, bootMusicVol)
-        }
         AndroidBridge.attach(this)
         bridgeAttached = true
         AndroidBridge.setAdpfEnabled(preferences.optBoolean("adpfEnabled", true))
@@ -594,6 +605,8 @@ abstract class GameHostActivity : Activity(), InputManager.InputDeviceListener {
         bootModLoadActive = false
         if (bridgeAttached) AndroidBridge.setStartupLoading(false)
         val fastReveal = lastModLoadError || failed
+        val revealBundle = Bundle().apply { putBoolean("fast", fastReveal) }
+        launchProgress?.send(RESULT_FADE_MUSIC, revealBundle)
         bootMusicPlayer?.fadeOutAndRelease(if (fastReveal) 140L else 360L)
         bootMusicPlayer = null
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
@@ -606,7 +619,7 @@ abstract class GameHostActivity : Activity(), InputManager.InputDeviceListener {
             if (highRefreshRateEnabled != false && GameRuntime.isHyperOs()) {
                 window.decorView.post { requestHighRefresh() }
             }
-            window.decorView.post { launchProgress?.send(RESULT_FIRST_FRAME, null) }
+            window.decorView.post { launchProgress?.send(RESULT_FIRST_FRAME, revealBundle) }
         } else {
             val view = startupView
             updateGameWindowVisibility()
@@ -624,7 +637,7 @@ abstract class GameHostActivity : Activity(), InputManager.InputDeviceListener {
             } else {
                 removeStartupView()
             }
-            window.decorView.post { launchProgress?.send(RESULT_FIRST_FRAME, null) }
+            window.decorView.post { launchProgress?.send(RESULT_FIRST_FRAME, revealBundle) }
         }
     }
 
@@ -880,6 +893,9 @@ abstract class GameHostActivity : Activity(), InputManager.InputDeviceListener {
             val dismissed = CountDownLatch(1)
             val detail = failure.message ?: latestDetail
             Handler(Looper.getMainLooper()).post {
+                launchProgress?.send(RESULT_FADE_MUSIC, Bundle().apply { putBoolean("fast", true) })
+                bootMusicPlayer?.releaseNow()
+                bootMusicPlayer = null
                 if (isFinishing || isDestroyed) dismissed.countDown()
                 else {
                     failureDismissed = dismissed
@@ -1088,6 +1104,7 @@ abstract class GameHostActivity : Activity(), InputManager.InputDeviceListener {
         private const val SELECT_DOCUMENT = 16043
         internal const val EDITOR_REJOIN = "app.com.tmlpocket.REJOIN_LAYOUT_EDITOR"
         const val RESULT_FIRST_FRAME = 1
+        const val RESULT_FADE_MUSIC = 2
         private const val TAG = "tMLPocketCoreClr"
         private const val IME_TAG = "tMLPocketIme"
         private const val IME_REQUEST_MANUAL = 3
