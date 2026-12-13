@@ -28,7 +28,16 @@ set(DOTNETHOST_HEADERS
     include/dotnethost/bindings.hpp
 )
 
-add_library(dotnethost SHARED ${DOTNETHOST_SOURCES} ${DOTNETHOST_HEADERS})
+add_library(dotnethost STATIC ${DOTNETHOST_SOURCES} ${DOTNETHOST_HEADERS})
+set_target_properties(dotnethost PROPERTIES
+    POSITION_INDEPENDENT_CODE ON
+    CXX_VISIBILITY_PRESET hidden
+    VISIBILITY_INLINES_HIDDEN ON
+)
+target_compile_options(dotnethost PRIVATE
+    "$<$<CONFIG:Debug>:-O2>"
+    "$<$<NOT:$<CONFIG:Debug>>:-Os;-flto=thin;-ffunction-sections;-fdata-sections>"
+)
 
 target_include_directories(dotnethost
     PUBLIC

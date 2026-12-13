@@ -13,11 +13,13 @@ import org.json.JSONObject
 import java.io.File
 import java.util.Locale
 
+internal fun resolveLauncherThemeStyle(style: String?): String = when (style) {
+    "default", "tml", "liquid" -> style
+    else -> "liquid"
+}
+
 internal val JSONObject.launcherThemeStyle: String
-    get() = when (val style = optString("themeStyle")) {
-        "default", "liquid" -> style
-        else -> "tml"
-    }
+    get() = resolveLauncherThemeStyle(optString("themeStyle"))
 
 class LauncherSettings(private val context: Context) {
     private val storage = context.getSharedPreferences("launcher-settings", Context.MODE_PRIVATE)

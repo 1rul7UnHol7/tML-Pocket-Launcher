@@ -180,10 +180,8 @@ internal class LauncherController(private val context: Context) {
         runCatching {
             android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_BACKGROUND)
             val prefs = currentPreferences()
-            val runtime = DotnetRuntime.forLaunch(prefs.optString("dotnetRuntime")) {
-                AssetBootstrap.net11Installed(context)
-            }
-            if (runtime != DotnetRuntime.NET11_ARM64 || AssetBootstrap.net11Installed(context)) {
+            val runtime = AssetBootstrap.resolveInstalledRuntime(context, prefs.optString("dotnetRuntime"))
+            if (runtime != null) {
                 AssetBootstrap.prepareLauncher(context, runtime)
             }
             if (closed) return
@@ -191,7 +189,7 @@ internal class LauncherController(private val context: Context) {
             if (selectedRenderer.contains(':')) {
                 runCatching { rendererRepository.stage(selectedRenderer) }
             }
-            Log.i("tMLPocketLauncher", "Background launcher prep ready (runtime=${runtime.major})")
+            Log.i("tMLPocketLauncher", "Background launcher prep ready (runtime=${runtime?.major ?: "none"})")
         }.onFailure { error ->
             Log.w("tMLPocketLauncher", "Background launcher prep skipped: ${error.message}")
         }
@@ -281,8 +279,11 @@ internal class LauncherController(private val context: Context) {
         val result = JSONObject()
         for (key in data.keys()) result.put(key, data.get(key))
         val preferences = currentPreferences()
-        val effectiveRuntime = DotnetRuntime.forLaunch(preferences.optString("dotnetRuntime")) { data.optBoolean("net11Installed") }
-        val runtime = data.optJSONObject("runtimeAvailability")?.optBoolean(effectiveRuntime.major) == true
+        val availability = data.optJSONObject("runtimeAvailability")
+        val effectiveRuntime = DotnetRuntime.forLaunch(preferences.optString("dotnetRuntime")) {
+            availability?.optBoolean(it.major) == true
+        }
+        val runtime = availability?.optBoolean(effectiveRuntime.major) == true
         val nowNanos = System.nanoTime()
         val memInfo = cachedMemInfo?.takeIf { busy && nowNanos - cachedMemInfoNanos < 2_000_000_000L }
             ?: readMemoryInfo().also {
@@ -811,6 +812,7 @@ internal class LauncherController(private val context: Context) {
                     "patches.configure",
                     "patches.toggle",
                     "patches.delete",
+                    "runtime.download10",
                     "runtime.download11",
                     "controls.save",
                     "controls.packs.save",
@@ -828,9 +830,22 @@ internal class LauncherController(private val context: Context) {
         }
         execute(name, { request(name, params, {}) }, reply) { cancelled ->
             when (name) {
+                "runtime.download10" -> {
+                    checkDownloadNetwork()
+                    val hadAnyRuntime = AssetBootstrap.anyRuntimeAvailable(context)
+                    AssetBootstrap.downloadNet10(context, cancelled, ::progress)
+                    if (!hadAnyRuntime || params.optBoolean("selectAfterInstall")) {
+                        saveSelectedDotnetRuntime("10")
+                    }
+                    true
+                }
                 "runtime.download11" -> {
                     checkDownloadNetwork()
+                    val hadAnyRuntime = AssetBootstrap.anyRuntimeAvailable(context)
                     AssetBootstrap.downloadNet11(context, cancelled, ::progress)
+                    if (!hadAnyRuntime || params.optBoolean("selectAfterInstall")) {
+                        saveSelectedDotnetRuntime("11")
+                    }
                     true
                 }
                 "modDevelopment.download" -> {
@@ -1216,6 +1231,7 @@ internal class LauncherController(private val context: Context) {
         val instance = instances.activeId()
         require(!params.has("instance") || params.getString("instance") == instance) { "当前游戏实例已更改，请重新打开布局编辑器" }
         launchProgress("resources", "正在检查游戏资源…")
+        AssetBootstrap.requireInstalledRuntime(context, settings.read().optString("dotnetRuntime"))
         backups.recover()
         val available = packageStatus()
         if (available.isNull("terraria")) {
@@ -1579,6 +1595,15 @@ internal class LauncherController(private val context: Context) {
         return fetch(client, release)
     }
 
+    private fun saveSelectedDotnetRuntime(major: String) {
+        preferencesVersion.incrementAndGet()
+        try {
+            settings.save(JSONObject().put("dotnetRuntime", major)).also { cachedPreferences = it }
+        } finally {
+            preferencesVersion.incrementAndGet()
+        }
+    }
+
     private fun packageStatus() =
         installer.launcherStatus(instances.versionId(), MobileTerrariaPackage.installedPackages(context))
 
@@ -1595,18 +1620,27 @@ internal class LauncherController(private val context: Context) {
         val packages = packageStatus()
         val prefsVersion = preferencesVersion.get()
         val preferences = settings.read()
+        val optionalNet10 = DotnetRuntime.NET10 in DotnetRuntime.supported
         val optionalNet11 = DotnetRuntime.NET11_ARM64 in DotnetRuntime.supported
+        val net10Installed = optionalNet10 && AssetBootstrap.net10Installed(context)
         val net11Installed = optionalNet11 && AssetBootstrap.net11Installed(context)
         val launcherInstalled = runCatching { context.assets.open("launcher/manifest.json").close() }.isSuccess
         val runtimeAvailability = JSONObject()
         for (runtime in DotnetRuntime.supported) {
-            val installed = if (runtime == DotnetRuntime.NET11_ARM64) net11Installed
-                else runCatching { context.assets.open(runtime.archive).close() }.isSuccess
+            val installed = when (runtime) {
+                DotnetRuntime.NET10 -> net10Installed
+                DotnetRuntime.NET11_ARM64 -> net11Installed
+                else -> AssetBootstrap.isRuntimeAvailable(context, runtime)
+            }
             runtimeAvailability.put(runtime.major, launcherInstalled && installed)
         }
+        val anyRuntimeInstalled = DotnetRuntime.supported.any { runtimeAvailability.optBoolean(it.major) }
         val state = packages
+            .put("net10DownloadSupported", optionalNet10)
+            .put("net10Installed", net10Installed)
             .put("net11DownloadSupported", optionalNet11)
             .put("net11Installed", net11Installed)
+            .put("anyRuntimeInstalled", anyRuntimeInstalled)
             .put("modDevelopmentInstalled", modDevelopment.installed)
             .put("customVulkanSupported", TurnipDriver.compatible)
             .put("customVulkanDrivers", JSONArray(ImportedVulkanDrivers(context).list().map { driver ->

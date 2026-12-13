@@ -3,9 +3,18 @@
     native <methods>;
 }
 
-# SDL Java/JNI bindings and callbacks inherited by both game hosts
+# Tighten release DEX size while preserving package locality for better DEFLATE compression and crash-log readability (Log.i/w/e retained).
+-allowaccessmodification
+-assumenosideeffects class android.util.Log {
+    public static int v(...);
+    public static int d(...);
+}
+
+# SDL Java/JNI bindings and native-to-Java callback on GameHostActivity
 -keep class org.libsdl.app.** { *; }
--keepclassmembers class app.com.tmlpocket.feature.game.GameHostActivity { *; }
+-keepclassmembers class app.com.tmlpocket.feature.game.GameHostActivity {
+    public int messageboxShowMessageBox(int, java.lang.String, java.lang.String, int[], int[], java.lang.String[], int[]);
+}
 
 # .NET 10 / 11 Android TLS proxy trust manager (resolved via JNI by CoreCLR crypto library)
 -keep class net.dot.android.crypto.** { *; }

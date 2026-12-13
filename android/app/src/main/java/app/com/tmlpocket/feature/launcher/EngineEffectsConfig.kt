@@ -188,6 +188,24 @@ object EngineEffectsConfig {
             .put("LowEndCullMargins", true)
             .put("ThermalAutoStepDown", true)
             .put("ThermalStepDownMode", "on")
+            .put("CompactMemory", true)
+            .put("PoolAssetBuffers", true)
+            .put("LazyMusic", true)
+            .put("TrimHookMemory", true)
+            .put("LazyTextures", true)
+            .put("BackgroundXnbPreload", true)
+            .put("InterfaceListPerTick", true)
+            .put("PreframeSections", true)
+            .put("ModPackFixes", true)
+            .put("SpreadWorldUpdate", true)
+            .put("BlurLightInBackground", true)
+            .put("ReplayEntityDraws", true)
+            .put("SplitTicks", true)
+            .put("BlockClientTileSpawns", true)
+            .put("TileStreaming", true)
+            .put("SmoothOtherPlayers", true)
+            .put("WeakPcMode", false)
+            .put("HideOtherPlayersAttacks", false)
 
         "high" -> JSONObject()
             .put("GcSustainedLowLatency", true)
@@ -206,6 +224,24 @@ object EngineEffectsConfig {
             .put("LowEndCullMargins", false)
             .put("ThermalAutoStepDown", true)
             .put("ThermalStepDownMode", "light")
+            .put("CompactMemory", true)
+            .put("PoolAssetBuffers", true)
+            .put("LazyMusic", true)
+            .put("TrimHookMemory", true)
+            .put("LazyTextures", true)
+            .put("BackgroundXnbPreload", true)
+            .put("InterfaceListPerTick", true)
+            .put("PreframeSections", true)
+            .put("ModPackFixes", true)
+            .put("SpreadWorldUpdate", true)
+            .put("BlurLightInBackground", true)
+            .put("ReplayEntityDraws", true)
+            .put("SplitTicks", true)
+            .put("BlockClientTileSpawns", true)
+            .put("TileStreaming", true)
+            .put("SmoothOtherPlayers", true)
+            .put("WeakPcMode", false)
+            .put("HideOtherPlayersAttacks", false)
 
         "flagship" -> JSONObject()
             .put("GcSustainedLowLatency", true)
@@ -224,6 +260,24 @@ object EngineEffectsConfig {
             .put("LowEndCullMargins", false)
             .put("ThermalAutoStepDown", false)
             .put("ThermalStepDownMode", "off")
+            .put("CompactMemory", true)
+            .put("PoolAssetBuffers", true)
+            .put("LazyMusic", true)
+            .put("TrimHookMemory", true)
+            .put("LazyTextures", true)
+            .put("BackgroundXnbPreload", true)
+            .put("InterfaceListPerTick", true)
+            .put("PreframeSections", true)
+            .put("ModPackFixes", true)
+            .put("SpreadWorldUpdate", true)
+            .put("BlurLightInBackground", true)
+            .put("ReplayEntityDraws", true)
+            .put("SplitTicks", true)
+            .put("BlockClientTileSpawns", true)
+            .put("TileStreaming", true)
+            .put("SmoothOtherPlayers", true)
+            .put("WeakPcMode", false)
+            .put("HideOtherPlayersAttacks", false)
 
         else -> JSONObject() // "mid" (recommended)
             .put("GcSustainedLowLatency", true)
@@ -242,6 +296,24 @@ object EngineEffectsConfig {
             .put("LowEndCullMargins", false)
             .put("ThermalAutoStepDown", true)
             .put("ThermalStepDownMode", "on")
+            .put("CompactMemory", true)
+            .put("PoolAssetBuffers", true)
+            .put("LazyMusic", true)
+            .put("TrimHookMemory", true)
+            .put("LazyTextures", true)
+            .put("BackgroundXnbPreload", true)
+            .put("InterfaceListPerTick", true)
+            .put("PreframeSections", true)
+            .put("ModPackFixes", true)
+            .put("SpreadWorldUpdate", true)
+            .put("BlurLightInBackground", true)
+            .put("ReplayEntityDraws", true)
+            .put("SplitTicks", true)
+            .put("BlockClientTileSpawns", true)
+            .put("TileStreaming", true)
+            .put("SmoothOtherPlayers", true)
+            .put("WeakPcMode", false)
+            .put("HideOtherPlayersAttacks", false)
     }
 
     fun normalizeThermalMode(raw: Any?, fallback: String = "on"): String = when (raw) {
@@ -263,6 +335,27 @@ object EngineEffectsConfig {
         return "custom"
     }
 
+    internal val EXTENDED_BOOL_DEFAULTS = listOf(
+        "CompactMemory" to true,
+        "PoolAssetBuffers" to true,
+        "LazyMusic" to true,
+        "TrimHookMemory" to true,
+        "LazyTextures" to true,
+        "BackgroundXnbPreload" to true,
+        "InterfaceListPerTick" to true,
+        "PreframeSections" to true,
+        "ModPackFixes" to true,
+        "SpreadWorldUpdate" to true,
+        "BlurLightInBackground" to true,
+        "ReplayEntityDraws" to true,
+        "SplitTicks" to true,
+        "BlockClientTileSpawns" to true,
+        "TileStreaming" to true,
+        "SmoothOtherPlayers" to true,
+        "WeakPcMode" to false,
+        "HideOtherPlayersAttacks" to false,
+    )
+
     private fun matchesPreset(actual: JSONObject, expected: JSONObject): Boolean =
         actual.optInt("MaxActiveDustBudget") == expected.optInt("MaxActiveDustBudget") &&
             actual.optInt("LightingUpdateBudget") == expected.optInt("LightingUpdateBudget") &&
@@ -277,7 +370,11 @@ object EngineEffectsConfig {
             actual.optBoolean("HotLoopPooling") == expected.optBoolean("HotLoopPooling") &&
             actual.optBoolean("SimdLightBlur") == expected.optBoolean("SimdLightBlur") &&
             actual.optBoolean("AssetLookupCache") == expected.optBoolean("AssetLookupCache") &&
-            actual.optBoolean("BigLittleParallelTuning") == expected.optBoolean("BigLittleParallelTuning")
+            actual.optBoolean("BigLittleParallelTuning") == expected.optBoolean("BigLittleParallelTuning") &&
+            EXTENDED_BOOL_DEFAULTS.all { (key, defaultVal) ->
+                val expectedVal = expected.optBoolean(key, defaultVal)
+                actual.optBoolean(key, expectedVal) == expectedVal
+            }
 
     fun read(userDataDir: File, recommendedTier: String): JSONObject {
         val fallback = preset(recommendedTier)
@@ -338,7 +435,7 @@ object EngineEffectsConfig {
             else -> fallbackThermal
         }
 
-        return JSONObject()
+        val normalized = JSONObject()
             .put("GcSustainedLowLatency", boolVal("GcSustainedLowLatency"))
             .put("OffscreenDustCulling", boolVal("OffscreenDustCulling"))
             .put("OffscreenGoreCulling", boolVal("OffscreenGoreCulling"))
@@ -355,6 +452,12 @@ object EngineEffectsConfig {
             .put("LowEndCullMargins", boolVal("LowEndCullMargins"))
             .put("ThermalAutoStepDown", thermalMode != "off")
             .put("ThermalStepDownMode", thermalMode)
+        for ((key, defaultVal) in EXTENDED_BOOL_DEFAULTS) {
+            val value = if (source.has(key) && source.opt(key) is Boolean) source.optBoolean(key)
+            else fallback.optBoolean(key, defaultVal)
+            normalized.put(key, value)
+        }
+        return normalized
     }
 
     private fun writeAtomically(userDataDir: File, config: JSONObject) {
@@ -376,6 +479,9 @@ object EngineEffectsConfig {
             .put("LowEndCullMargins", config.optBoolean("LowEndCullMargins", false))
             .put("ThermalAutoStepDown", config.optString("ThermalStepDownMode", "on") != "off")
             .put("ThermalStepDownMode", normalizeThermalMode(config.opt("ThermalStepDownMode"), "on"))
+        for ((key, defaultVal) in EXTENDED_BOOL_DEFAULTS) {
+            diskJson.put(key, config.optBoolean(key, defaultVal))
+        }
         val target = File(userDataDir, FILE_NAME)
         val tmp = File(userDataDir, "$FILE_NAME.tmp")
         tmp.writeText(diskJson.toString(2) + "\n")

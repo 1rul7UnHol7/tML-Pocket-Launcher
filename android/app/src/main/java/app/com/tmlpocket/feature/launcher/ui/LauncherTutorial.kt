@@ -100,7 +100,7 @@ internal fun LauncherTutorialHost(ui: LauncherUi, content: @Composable () -> Uni
         }
         mutableIntStateOf(initial)
     }
-    val ready = ui.returnToGame == null && ui.state.has("appVersion")
+    val ready = ui.returnToGame == null && ui.state.has("appVersion") && !ui.showRuntimeSetupDialog
     fun move(to: Int) {
         index = to
         progress.edit().putString(TOUR_PROGRESS, steps.getOrNull(to)?.name ?: COMPLETED).apply()

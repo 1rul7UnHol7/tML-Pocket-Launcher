@@ -9,9 +9,9 @@ import android.system.Os
 import android.system.OsConstants
 import android.system.StructPollfd
 import app.com.tmlpocket.core.platform.NativeCoreClr
-import app.com.tmlpocket.core.runtime.DotnetRuntime
 import app.com.tmlpocket.core.runtime.AssetBootstrap
 import app.com.tmlpocket.core.runtime.GameRuntime
+import app.com.tmlpocket.feature.launcher.LauncherSettings
 import java.io.File
 import java.io.IOException
 import java.util.UUID
@@ -28,6 +28,8 @@ internal object StoreRuntime {
     private fun ensureStarted(context: Context): LocalSocketAddress {
         address?.let { return it }
         check(!started) { failure ?: "商店运行时尚未就绪，请重新打开启动器" }
+        val preferredMajor = runCatching { LauncherSettings(context).read().optString("dotnetRuntime") }.getOrDefault("")
+        val storeRuntime = AssetBootstrap.requireInstalledRuntime(context, preferredMajor)
         val endpoint = File(context.filesDir, "stores.sock")
         val ready = File(endpoint.absolutePath + ".ready")
         java.nio.file.Files.deleteIfExists(ready.toPath())
@@ -35,7 +37,6 @@ internal object StoreRuntime {
         Thread(
                 {
                     try {
-                        val storeRuntime = DotnetRuntime.supported.first()
                         val (runtime, launcher) = AssetBootstrap.prepareLauncher(context, storeRuntime)
                         System.loadLibrary("main")
                         GameRuntime.loadAndroidCryptoProvider(runtime.absolutePath, storeRuntime)

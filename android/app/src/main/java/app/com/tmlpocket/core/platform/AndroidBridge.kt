@@ -82,9 +82,6 @@ object AndroidBridge {
         return 0
     }
 
-    internal fun recentFrameRate(): Int =
-        if (SystemClock.elapsedRealtime() - sampledAt <= 2500) frameRate else 0
-
     @JvmStatic external fun isInventoryOpen(): Boolean
 
     private fun readProcessRssKiB(): Int {
@@ -643,11 +640,6 @@ object AndroidBridge {
         return if (queued) 0 else -1
     }
 
-    @JvmStatic fun postImeCommit(text: String) = post(kind = EVENT_IME_COMMIT, text = text)
-
-    @JvmStatic
-    fun postImeComposition(text: String) = post(kind = EVENT_IME_COMPOSITION, text = text)
-
     @JvmStatic
     fun postImeVisibility(visible: Boolean, userDismissal: Boolean, coveredFraction: Float) =
         post(kind = EVENT_IME_VISIBILITY, action = if (userDismissal) 1 else 0, focused = visible, y = coveredFraction)
@@ -696,14 +688,7 @@ object AndroidBridge {
 
     @JvmStatic fun postFocus(focused: Boolean) = post(kind = EVENT_FOCUS, focused = focused)
 
-    @JvmStatic fun postBack() = post(EVENT_BACK)
-
     fun postKeyboardRequest() = post(EVENT_KEYBOARD_REQUEST)
-
-    @JvmStatic
-    fun postText(text: String) {
-        if (text.isNotEmpty()) post(EVENT_TEXT, text = text)
-    }
 
     @JvmStatic
     fun postKey(event: KeyEvent) =
@@ -717,9 +702,6 @@ object AndroidBridge {
     @JvmStatic
     fun postPermission(requestCode: Int, granted: Boolean) =
         post(kind = EVENT_PERMISSION, requestCode = requestCode, granted = granted)
-
-    @JvmStatic
-    fun postLauncherAction(action: Int) = post(kind = EVENT_LAUNCHER_ACTION, action = action)
 
     private fun postTextResult(requestCode: Int, text: String?) =
         post(kind = EVENT_TEXT, text = text, requestCode = requestCode)

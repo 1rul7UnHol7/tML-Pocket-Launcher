@@ -38,8 +38,82 @@ add_subdirectory("${mobile_vorbis_SOURCE_DIR}" "${VGM_BINARY_DIR}/dependencies/v
 set(USE_VORBIS ON)
 set(VORBISFILE_INCLUDE_DIRS "${mobile_vorbis_SOURCE_DIR}/include"
     "${mobile_ogg_SOURCE_DIR}/include" "${VGM_BINARY_DIR}/dependencies/ogg/include")
-include("${VGM_SOURCE_DIR}/cmake/vgmstream.cmake")
-add_subdirectory("${VGM_SOURCE_DIR}/src" "${VGM_BINARY_DIR}/src" EXCLUDE_FROM_ALL)
+
+# Build an FSB5-only libvgmstream directly from upstream sources + local FSB5 dispatch shims.
+# Keeps all 10 non-external FSB5 codecs & all 161 FSB Vorbis codebooks while excluding ~559
+# unrelated console game formats and Wwise codebooks.
+set(VGM_SRC "${VGM_SOURCE_DIR}/src")
+add_library(libvgmstream STATIC
+    "${VGM_SRC}/vgmstream.c"
+    "${VGM_SRC}/streamfile.c"
+    "${VGM_SRC}/util.c"
+    "${VGM_SRC}/meta/fsb5.c"
+    "${VGM_SRC}/layout/flat.c"
+    "${VGM_SRC}/layout/interleave.c"
+    "${VGM_SRC}/coding/coding_utils.c"
+    "${VGM_SRC}/coding/pcm_decoder.c"
+    "${VGM_SRC}/coding/ngc_dsp_decoder.c"
+    "${VGM_SRC}/coding/ima_decoder.c"
+    "${VGM_SRC}/coding/psx_decoder.c"
+    "${VGM_SRC}/coding/psv_decoder.c"
+    "${VGM_SRC}/coding/fadpcm_decoder.c"
+    "${VGM_SRC}/coding/vorbis_custom_utils.c"
+    "${VGM_SRC}/coding/vorbis_custom_utils_fsb.c"
+    "${VGM_SRC}/base/api_decode_base.c"
+    "${VGM_SRC}/base/api_decode_open.c"
+    "${VGM_SRC}/base/api_decode_play.c"
+    "${VGM_SRC}/base/api_libsf.c"
+    "${VGM_SRC}/base/api_libsf_cache.c"
+    "${VGM_SRC}/base/mixer.c"
+    "${VGM_SRC}/base/mixer_ops_common.c"
+    "${VGM_SRC}/base/mixer_ops_fade.c"
+    "${VGM_SRC}/base/mixing.c"
+    "${VGM_SRC}/base/mixing_commands.c"
+    "${VGM_SRC}/base/mixing_macros.c"
+    "${VGM_SRC}/base/play_config.c"
+    "${VGM_SRC}/base/play_state.c"
+    "${VGM_SRC}/base/plugins.c"
+    "${VGM_SRC}/base/resampler.c"
+    "${VGM_SRC}/base/sbuf.c"
+    "${VGM_SRC}/base/seek.c"
+    "${VGM_SRC}/base/seek_table.c"
+    "${VGM_SRC}/base/streamfile_api.c"
+    "${VGM_SRC}/base/streamfile_buffer.c"
+    "${VGM_SRC}/base/streamfile_clamp.c"
+    "${VGM_SRC}/base/streamfile_fakename.c"
+    "${VGM_SRC}/base/streamfile_io.c"
+    "${VGM_SRC}/base/streamfile_stdio.c"
+    "${VGM_SRC}/base/streamfile_wrap.c"
+    "${VGM_SRC}/util/chunks.c"
+    "${VGM_SRC}/util/companion_files.c"
+    "${VGM_SRC}/util/hashes.c"
+    "${VGM_SRC}/util/log.c"
+    "${VGM_SRC}/util/meta_utils.c"
+    "${VGM_SRC}/util/paths.c"
+    "${VGM_SRC}/util/reader_put.c"
+    "${VGM_SRC}/util/reader_text.c"
+    "${VGM_SRC}/util/sf_utils.c"
+    "${VGM_SRC}/util/string_utils.c"
+    "${VGM_SRC}/util/vorbis_codebooks.c"
+    vgm_fsb5/vgmstream_init.c
+    vgm_fsb5/codec_info.c
+    vgm_fsb5/decode.c
+    vgm_fsb5/render.c
+    vgm_fsb5/vorbis_custom_decoder.c
+    vgm_fsb5/formats_info.c
+)
+set_target_properties(libvgmstream PROPERTIES PREFIX "" POSITION_INDEPENDENT_CODE ON C_VISIBILITY_PRESET hidden)
+target_compile_definitions(libvgmstream PRIVATE VGM_USE_VORBIS)
+target_include_directories(libvgmstream PRIVATE
+    "${VGM_SRC}"
+    "${VGM_SRC}/base"
+    "${VGM_SRC}/coding"
+    "${VGM_SRC}/layout"
+    "${VGM_SRC}/meta"
+    "${VGM_SRC}/util"
+    "${VGM_SOURCE_DIR}/ext_includes"
+    ${VORBISFILE_INCLUDE_DIRS}
+)
 
 FetchContent_Declare(mobile_lz4
     URL https://codeload.github.com/lz4/lz4/tar.gz/refs/tags/v1.10.0
@@ -55,8 +129,9 @@ add_library(terraria_converter SHARED
     "${mobile_lz4_SOURCE_DIR}/lib/lz4.c"
 )
 target_compile_features(terraria_converter PRIVATE cxx_std_20)
+set_source_files_properties("${mobile_lz4_SOURCE_DIR}/lib/lz4.c" PROPERTIES COMPILE_DEFINITIONS "LZ4LIB_VISIBILITY=")
 # Debug APKs also transcode the full soundtrack on the device; Release strips unused codecs/sections.
-foreach(target IN ITEMS terraria_converter libvgmstream vorbisfile vorbis ogg)
+foreach(target IN ITEMS terraria_converter libvgmstream vorbis ogg)
     target_compile_options(${target} PRIVATE
         "$<$<CONFIG:Debug>:-O2>"
         "$<$<NOT:$<CONFIG:Debug>>:-Os;-ffunction-sections;-fdata-sections;-flto=thin>"
@@ -64,8 +139,8 @@ foreach(target IN ITEMS terraria_converter libvgmstream vorbisfile vorbis ogg)
 endforeach()
 set_target_properties(terraria_converter PROPERTIES C_VISIBILITY_PRESET hidden CXX_VISIBILITY_PRESET hidden)
 target_include_directories(terraria_converter PRIVATE "${mobile_vgmstream_SOURCE_DIR}/src" "${mobile_lz4_SOURCE_DIR}/lib")
-target_link_libraries(terraria_converter PRIVATE libvgmstream vorbisfile vorbis ogg m z $<$<BOOL:${ANDROID}>:dl>)
+target_link_libraries(terraria_converter PRIVATE libvgmstream vorbis ogg m z $<$<BOOL:${ANDROID}>:dl>)
 target_link_options(terraria_converter PRIVATE
     "-Wl,--exclude-libs,ALL"
-    "$<$<NOT:$<CONFIG:Debug>>:-flto=thin;-Wl,--gc-sections>"
+    "$<$<NOT:$<CONFIG:Debug>>:-flto=thin;-Wl,--gc-sections;-Wl,--icf=safe>"
 )

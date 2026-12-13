@@ -18,3 +18,7 @@ target_include_directories(theorafile PRIVATE
     "${theorafile_SOURCE_DIR}/lib/theora"
 )
 target_link_libraries(theorafile PRIVATE m)
+target_link_options(theorafile PRIVATE
+    "-Wl,--version-script=${CMAKE_CURRENT_LIST_DIR}/theorafile.map"
+    "-Wl,--exclude-libs,ALL"
+)

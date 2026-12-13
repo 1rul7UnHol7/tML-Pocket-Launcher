@@ -48,13 +48,17 @@ internal fun LauncherApp(ui: LauncherUi, accepted: Boolean, crash: GameCrashRepo
                 StoreDownloadHost(ui) {
                     if (ui.launching && ui.launchError.isEmpty()) {
                         GameLoadingScreen(ui)
+                    } else if (ui.runtimeDownloadScreenVisible) {
+                        DotnetRuntimeDownloadScreen(ui)
                     } else {
                         workspace.SaveableStateProvider("launcher") { LauncherTutorialHost(ui) { LauncherWindow(ui) } }
                         if (ui.launchError.isNotEmpty()) {
                             LaunchErrorDialog(ui)
                         } else {
+                            if (ui.showRuntimeSetupDialog) DotnetRuntimeSetupDialog(ui)
                             LauncherUpdateDialog(ui)
                             if (crash != null) key(crash.session) { CrashReportDialog(ui, crash) }
+                            ui.perfFixesConflict?.let { PerfFixesConflictDialog(ui, it) }
                             ui.lowRamWarning?.let { LowRamDialog(ui, it) }
                         }
                     }

@@ -284,14 +284,16 @@ abstract class GameHostActivity : Activity(), InputManager.InputDeviceListener {
                 orientation = LinearLayout.VERTICAL
                 gravity = Gravity.CENTER
                 setBackgroundColor(if (colors != null && !dark) colors.background.copy(alpha = .78f).toArgb() else 0x38000000)
-                if (loadingAnimationEnabled) {
-                    addView(
-                        LoadingArtwork.view(this@GameHostActivity, skin, preferences.optBoolean("motion", true), cropFill = true),
-                        LinearLayout.LayoutParams(artWidth, artHeight),
-                    )
-                }
+                addView(
+                    if (loadingAnimationEnabled) {
+                        LoadingArtwork.view(this@GameHostActivity, skin, preferences.optBoolean("motion", true), cropFill = true)
+                    } else {
+                        View(this@GameHostActivity)
+                    },
+                    LinearLayout.LayoutParams(artWidth, artHeight),
+                )
                 addView(progressBar, LinearLayout.LayoutParams(barWidth, (10 * density).roundToInt()).apply {
-                    topMargin = if (loadingAnimationEnabled) (20 * density).roundToInt() else 0
+                    topMargin = (20 * density).roundToInt()
                 })
                 addView(percentLabel, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT))
                 addView(label, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
@@ -303,7 +305,7 @@ abstract class GameHostActivity : Activity(), InputManager.InputDeviceListener {
                 addView(LoadingArtwork.view(
                     this@GameHostActivity,
                     skin,
-                    preferences.optBoolean("motion", true) && loadingAnimationEnabled,
+                    preferences.optBoolean("motion", true),
                     background = true,
                 ))
                 addView(container)

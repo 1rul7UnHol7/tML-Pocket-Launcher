@@ -81,12 +81,68 @@ internal class LauncherUi(
         while (pages.size > 1) pages.removeAt(pages.lastIndex)
     }
 
+    val anyRuntimeInstalled get() = !state.has("runtimeAvailability") ||
+        state.optBoolean("anyRuntimeInstalled", state.optBoolean("runtime"))
+    val canDownloadDotnetRuntime get() = state.optBoolean("net10DownloadSupported") || state.optBoolean("net11DownloadSupported")
+    val isDownloadingDotnetRuntime get() = state.optBoolean("busy") &&
+        state.optString("operation") in setOf("runtime.download10", "runtime.download11")
+    var runtimeDownloadingMajor by mutableStateOf<String?>(null)
+    var runtimeDownloadError by mutableStateOf<String?>(null)
+    val runtimeDownloadScreenVisible get() = runtimeDownloadingMajor != null || isDownloadingDotnetRuntime
+    var runtimeSetupPromptDismissed by mutableStateOf(false)
+    var runtimeSetupPromptForced by mutableStateOf(false)
+    val showRuntimeSetupDialog get() = state.has("appVersion") && state.has("runtimeAvailability") &&
+        canDownloadDotnetRuntime &&
+        !runtimeDownloadScreenVisible &&
+        ((!anyRuntimeInstalled && !runtimeSetupPromptDismissed) || runtimeSetupPromptForced)
+
+    fun openRuntimeSetup() {
+        runtimeSetupPromptDismissed = false
+        runtimeSetupPromptForced = true
+    }
+
+    fun dismissRuntimeSetup() {
+        runtimeSetupPromptDismissed = true
+        runtimeSetupPromptForced = false
+    }
+
+    fun completeRuntimeSetup() {
+        runtimeDownloadError = null
+        runtimeSetupPromptDismissed = false
+        runtimeSetupPromptForced = false
+    }
+
+    fun startDotnetRuntimeDownload(major: String) {
+        if (state.optBoolean("busy") || runtimeDownloadingMajor != null) return
+        runtimeDownloadError = null
+        runtimeDownloadingMajor = major
+        val operation = if (major == "11") "runtime.download11" else "runtime.download10"
+        run {
+            try {
+                request(operation, params("selectAfterInstall" to true))
+                completeRuntimeSetup()
+                notify(t("已安装 .NET {version} 运行时").replace("{version}", major))
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (failure: Exception) {
+                val message = failure.localizedMessage ?: failure.javaClass.simpleName
+                runtimeDownloadError = message
+                if (!anyRuntimeInstalled) openRuntimeSetup()
+                else notify(message)
+            } finally {
+                runtimeDownloadingMajor = null
+            }
+        }
+    }
+
     val needsRuntimeSetup get() = state.has("runtimeAvailability") && !state.optBoolean("runtime") &&
         state.libraryString("tml").isNotEmpty() && state.libraryString("terraria").isNotEmpty() &&
         !state.optBoolean("peContentMismatch")
     val runtimeStatus get() = when {
         !state.has("runtimeAvailability") -> "正在检查运行时…"
+        isDownloadingDotnetRuntime -> state.optString("message").ifBlank { "正在下载 .NET 运行时…" }
         state.optBoolean("runtime") -> ".NET " + state.optString("effectiveRuntime")
+        canDownloadDotnetRuntime -> "尚未下载 .NET 运行时"
         else -> "运行时资产缺失"
     }
 
@@ -94,6 +150,10 @@ internal class LauncherUi(
         val tml = state.libraryString("tml")
         val mismatch = state.optBoolean("peContentMismatch")
         when {
+            needsRuntimeSetup && canDownloadDotnetRuntime -> {
+                guidedSetupStage = GuidedSetupStage.Idle
+                openRuntimeSetup()
+            }
             tml.isEmpty() || mismatch -> chooseGuidedTml()
             state.libraryString("terraria").isEmpty() -> advanceGuidedSetupToAssets()
             needsRuntimeSetup -> {
@@ -239,6 +299,32 @@ internal class LauncherUi(
     suspend fun request(method: String, params: JSONObject = JSONObject()): Any = dispatch(method, params)
     var lowRamWarning by mutableStateOf<LowRamWarning?>(null)
     private var lowRamDismissed = false
+    var perfFixesConflict by mutableStateOf<PerfFixesConflictWarning?>(null)
+    private var perfFixesConflictDismissed = false
+    fun proceedAfterPerfFixesConflict(disableMod: Boolean) {
+        val warning = perfFixesConflict ?: return
+        perfFixesConflict = null
+        perfFixesConflictDismissed = true
+        run {
+            if (disableMod) {
+                try {
+                    request("mods.enable", params("ids" to JSONArray(warning.modIds), "enabled" to false))
+                    notify(t("已禁用「{mods}」模组，正在启动…").replace("{mods}", warning.modNames.joinToString("、")))
+                } catch (cancelled: CancellationException) { throw cancelled }
+                catch (_: Exception) { notify("禁用模组失败，将继续启动") }
+            }
+            action("launch", warning.args)
+        }
+    }
+    fun disablePerfFixesMod(modIds: List<String>, modNames: List<String>) {
+        if (modIds.isEmpty()) return
+        perfFixesConflict = null
+        perfFixesConflictDismissed = false
+        run {
+            request("mods.enable", params("ids" to JSONArray(modIds), "enabled" to false))
+            notify(t("已禁用「{mods}」模组").replace("{mods}", modNames.joinToString("、")))
+        }
+    }
     fun proceedAfterWarning(optimize: Boolean) {
         val warning = lowRamWarning ?: return
         lowRamWarning = null
@@ -263,12 +349,24 @@ internal class LauncherUi(
         request("settings.save", params("preferences" to patch))
     }
     fun action(method: String, params: JSONObject = JSONObject()) = run {
+        if (method == "mods.enable" || method == "patches.toggle") {
+            perfFixesConflictDismissed = false
+        }
         if (method == "launch") {
             if (launching || state.optBoolean("launchBlocked", state.optBoolean("busy"))) return@run
+            if (state.has("runtimeAvailability") && !state.optBoolean("runtime") && canDownloadDotnetRuntime) {
+                openRuntimeSetup()
+                return@run
+            }
+            if (!perfFixesConflictDismissed && !params.has("editor")) {
+                perfFixesConflict = evaluatePerfFixesConflict(state, params)
+                if (perfFixesConflict != null) return@run
+            }
             if (!lowRamDismissed && !params.has("editor")) {
                 lowRamWarning = evaluateLowRam(activity, state, params)
                 if (lowRamWarning != null) return@run
             }
+            perfFixesConflictDismissed = false
             lastLaunch = JSONObject(params.toString())
             launchHistory.clear()
             launchError = ""

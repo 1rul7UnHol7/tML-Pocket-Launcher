@@ -23,7 +23,7 @@ import androidx.compose.ui.unit.dp
 import kotlin.math.roundToInt
 import kotlin.math.sqrt
 
-internal val LocalLauncherSkin = compositionLocalOf { "tml" }
+internal val LocalLauncherSkin = compositionLocalOf { "liquid" }
 internal val LocalLauncherMotion = compositionLocalOf { true }
 @Composable
 internal fun launcherMotionEnabled(): Boolean = LocalLauncherMotion.current &&
