@@ -69,9 +69,6 @@ object RendererLaunchEnvironment {
                 }
                 RendererBackend.ANGLE -> {
                     put("FNA3D_OPENGL_LIBRARY", File(renderer.libraryDirectory, "libGLESv2_angle.so").absolutePath)
-                    // FNA3D requires disabling glMapBufferRange on Vulkan-translated ANGLE to prevent
-                    // unsynchronized dynamic buffer hazards / Adreno KGSL GPU faults.
-                    put("FNA3D_OPENGL_USE_MAP_BUFFER_RANGE", "0")
                     if (cacheRoot != null) {
                         val blobDir = File(File(cacheRoot, "angle-blob-cache"), "system")
                         if (blobDir.isDirectory || blobDir.mkdirs()) {
