@@ -532,6 +532,10 @@ object GameRuntime {
         val identity = preferences.optString("rendererPlugin", "native")
         setEnvironment("TML_VULKAN_DRIVER_ID", "system")
         if (identity == "native") {
+            val nativeBlobDir = File(File(context.cacheDir, "egl-blob-cache"), "native")
+            if (nativeBlobDir.isDirectory || nativeBlobDir.mkdirs()) {
+                setEnvironment("TML_EGL_BLOB_CACHE_DIR", nativeBlobDir.absolutePath)
+            }
             return true
         }
         val selectedDriver = preferences.optString("vulkanDriver", "system")
@@ -612,6 +616,10 @@ object GameRuntime {
             setEnvironment("FNA3D_OPENGL_FORCE_ES3", "1")
             setEnvironment("FNA3D_MOJOSHADER_PROFILE", "glsles3")
             setEnvironment("TML_PERF_SWAPPY_VK", "1")
+            val nativeBlobDir = File(File(context.cacheDir, "egl-blob-cache"), "native")
+            if (nativeBlobDir.isDirectory || nativeBlobDir.mkdirs()) {
+                setEnvironment("TML_EGL_BLOB_CACHE_DIR", nativeBlobDir.absolutePath)
+            }
             AndroidBridge.setStartupStatus(
                 "使用系统渲染器",
                 "所选渲染器不可用，已回退到 OpenGL ES 3：${failure.message ?: "未知错误"}",

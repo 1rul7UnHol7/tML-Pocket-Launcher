@@ -560,7 +560,7 @@
 +    size_t len;
 +} TmlGlBinWriteJob;
 +
-+static volatile int tml_glbin_inflight_count = 0;
++static volatile int tml_glbin_inflight_count = 0, tml_glbin_tmp_seq = 0;
 +
 +static void *tml_glbin_write_worker(void *arg)
 +{
@@ -607,7 +607,7 @@
 +            {
 +                job->header = header;
 +                memcpy(job->path, path, pathLen + 1);
-+                memcpy(job->tmpPath, tmpPath, tmpLen + 1);
++                snprintf(job->tmpPath, sizeof(job->tmpPath), "%s.%u.tmp", path, (unsigned int) __sync_add_and_fetch(&tml_glbin_tmp_seq, 1));
 +                memcpy(copy, data, (size_t) actualLen);
 +                job->data = copy;
 +                job->len = (size_t) actualLen;
