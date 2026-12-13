@@ -8,6 +8,7 @@ import app.com.tmlpocket.feature.mods.ModRepository.Companion.strings
 import app.com.tmlpocket.feature.installation.GameStorage
 import app.com.tmlpocket.feature.patches.PatchRepository
 import app.com.tmlpocket.feature.renderers.RendererSelection
+import app.com.tmlpocket.feature.renderers.Fna3dVersion
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
@@ -68,6 +69,8 @@ class LauncherSettings(private val context: Context) {
                     result.put("gameFrameRateCap", PatchRepository(context).legacyFrameRateCap())
                 }
                 result.put("fna3dSdl", "sdl3")
+                val engine = Fna3dVersion.find(result.optString("fna3dVersion")) ?: Fna3dVersion.CURRENT
+                result.put("fna3dVersion", engine.id)
                 result.put("dotnetRuntime", DotnetRuntime.select(result.optString("dotnetRuntime")).major)
                 if (!result.has("performanceProfile")) {
                     result.put("performanceProfile", legacyPerformanceProfile(result))
@@ -136,6 +139,7 @@ class LauncherSettings(private val context: Context) {
                 "glass" -> require(value is Number && value.toInt() in 25..50)
                 "touchOpacity" -> require(value is Number && value.toInt() in 20..100)
                 "fna3dSdl" -> require(value == "sdl3" || value == "sdl2")
+                "fna3dVersion" -> require(value is String && Fna3dVersion.find(value) != null)
                 "vulkanDriver" -> require(value == "system" || value == "turnip" || (value is String && ImportedVulkanDrivers(context).find(value) != null)) { "所选驱动未安装" }
                 "rendererPlugin" -> require(value is String && RendererSelection.isValidIdentity(value))
                 "renderResolutionPercent" -> require(value is Number && value.toInt() in MIN_RENDER_RESOLUTION_PERCENT..MAX_RENDER_RESOLUTION_PERCENT)
@@ -273,7 +277,7 @@ class LauncherSettings(private val context: Context) {
             "renderResolutionPercent", "fixed1080p", "customResolutionEnabled", "customResolutionWidth", "customResolutionHeight",
         )
         val INSTANCE_FIELDS = RESOLUTION_FIELDS + setOf(
-            "fna3dSdl", "rendererPlugin", "vulkanDriver",
+            "fna3dSdl", "fna3dVersion", "rendererPlugin", "vulkanDriver",
             "gameFrameRateCap", "highRefreshRate", "vulkanDiagnostics",
             "glesDiscardTargets", "textureMemorySaving", "textureOriginalsOnDisk", "managedMemoryMode", "managedHeapLimitMiB",
             "gameCores", "steadyCores", "gpuHighClock", "turnipSysmem",

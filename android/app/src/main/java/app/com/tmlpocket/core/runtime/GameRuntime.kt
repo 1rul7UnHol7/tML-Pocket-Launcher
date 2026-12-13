@@ -18,6 +18,7 @@ import app.com.tmlpocket.feature.launcher.LauncherSettings
 import app.com.tmlpocket.feature.mods.ModDevelopmentPack
 import app.com.tmlpocket.feature.patches.PatchRepository
 import app.com.tmlpocket.feature.renderers.CombinedRendererPluginPackageSource
+import app.com.tmlpocket.feature.renderers.Fna3dVersion
 import app.com.tmlpocket.feature.renderers.RendererBackend
 import app.com.tmlpocket.feature.renderers.RendererLaunchEnvironment
 import app.com.tmlpocket.feature.renderers.RendererPluginAssetStager
@@ -33,9 +34,17 @@ object GameRuntime {
     private val cryptoLoadLock = Any()
     private var cryptoLibraryLoaded = false
 
-    fun launch(context: Context, arguments: Array<String>, diagnose: Boolean = false) {
+    internal fun launch(
+        context: Context,
+        arguments: Array<String>,
+        diagnose: Boolean = false,
+        renderer: String? = null,
+        engine: Fna3dVersion = Fna3dVersion.CURRENT,
+    ) {
         val launcherSettings = LauncherSettings(context)
         val preferences = launcherSettings.read()
+        // Keep the renderer paired with the library SDL already loaded for this launch.
+        if (renderer != null) preferences.put("rendererPlugin", renderer)
         val strings = launcherSettings.localizedContext(preferences)
         AndroidBridge.setStartupStatus(
             strings.getString(R.string.launch_ready),
@@ -211,7 +220,7 @@ object GameRuntime {
         setEnvironment("FNA3D_MOJOSHADER_PROFILE", "glsles3")
         // A renderer can fall back to GLES after selection. The driver checks ES3 support.
         setEnvironment("TML_RENDER_DIAGNOSTICS", if (diagnose) "1" else "0")
-        val supportsAstc = applyRendererSelection(context, preferences, performanceProfile, diagnose)
+        val supportsAstc = applyRendererSelection(context, preferences, performanceProfile, diagnose, engine)
         val glesDiscardTargets = supportsAstc && preferences.optBoolean("glesDiscardTargets", true)
         setEnvironment("TML_GLES_DISCARD_TARGETS", if (glesDiscardTargets) "1" else "0")
         setEnvironment("TML_GLES_DISCARD_DEPTH", if (supportsAstc) "1" else "0")
@@ -516,6 +525,7 @@ object GameRuntime {
         preferences: org.json.JSONObject,
         performanceProfile: String,
         diagnose: Boolean,
+        engine: Fna3dVersion,
     ): Boolean {
         val identity = preferences.optString("rendererPlugin", "native")
         if (identity == "native") {
@@ -540,7 +550,7 @@ object GameRuntime {
             setEnvironment("TML_VULKAN_GLES_FALLBACK", "1")
             setEnvironment("TML_VULKAN_DIAGNOSTICS", if (diagnose || preferences.optBoolean("vulkanDiagnostics")) "1" else "0")
             Log.i(TAG, "Requesting SDL_GPU Vulkan with driver capability checks and GLES fallback")
-            return true
+            return engine.supportsVulkanAstc
         }
         try {
             val repository = RendererPluginRepository(
@@ -550,6 +560,9 @@ object GameRuntime {
                 RendererPluginRepository.processAbis(),
             )
             val staged = repository.stage(identity)
+            check(staged.backend != RendererBackend.DXVK || engine == Fna3dVersion.CURRENT) {
+                "DXVK requires the current FNA3D version"
+            }
             RendererLaunchEnvironment.forRenderer(staged, cacheRoot = context.cacheDir, diagnostics = diagnose).forEach { (name, value) ->
                 setEnvironment(name, value)
             }

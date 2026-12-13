@@ -66,7 +66,7 @@ internal object GameCrashReports {
         check(diagnosticsState(context).edit().putBoolean("armed", enabled).commit())
     }
 
-    fun begin(context: Context, version: String, renderer: String): String {
+    fun begin(context: Context, version: String, renderer: String, fna3dVersion: String): String {
         stopCapture()
         val session = UUID.randomUUID().toString()
         val folder = directory(context, session).apply { mkdirs() }
@@ -115,6 +115,7 @@ internal object GameCrashReports {
                     .put("performanceProfile", prefs.optString("performanceProfile", "balanced"))
                     .put("gameFrameRateCap", prefs.optInt("gameFrameRateCap", 60))
                     .put("fna3dSdl", "sdl3")
+                    .put("fna3dVersion", fna3dVersion)
                     .put("vulkanDriver", prefs.optString("vulkanDriver", "system"))
                     .put("adpfEnabled", prefs.optBoolean("adpfEnabled", true))
                     .put("swappyEnabled", prefs.optBoolean("swappyEnabled", true))

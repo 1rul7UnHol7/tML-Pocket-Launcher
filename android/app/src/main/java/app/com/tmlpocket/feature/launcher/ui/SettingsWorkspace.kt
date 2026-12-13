@@ -42,6 +42,7 @@ private val hits = listOf(
     SettingHit("性能与运行","Discord 游戏状态","游玩时在 Discord 显示当前生态、Boss 与联机状态","discord rpc rich presence"),
     SettingHit("性能与运行","启动参数","高级命令行启动参数","launch args arguments"),
     SettingHit("游戏渲染","渲染模式","OpenGL ES 3、SDL GPU Vulkan 或 MobileGlues 渲染插件","renderer fna3d sdl3 vulkan opengl gles mobileglues plugin"),
+    SettingHit("游戏渲染","FNA3D 渲染引擎版本","按实例保存，重启游戏后生效。版本号对应启动器版本。","fna3d engine version 0.1.16 0.1.17"),
     SettingHit("游戏渲染","节省纹理内存（实验）","ASTC 纹理压缩以减少显存和内存占用","astc texture compression memory"),
     SettingHit("游戏渲染","内部渲染分辨率","独立调节渲染分辨率（25%–100% 档位滑块、2400×1080、1600×720、自定义）","resolution 1600x720 720p 1080p scale custom 25% 40% 55% 70% 85% 100% slider"),
     SettingHit("游戏渲染","解锁高刷新率","请求屏幕支持的最高刷新率","refresh rate 90hz 120hz 120fps"),

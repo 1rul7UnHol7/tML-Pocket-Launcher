@@ -180,13 +180,15 @@ set(SDL3_LIBRARIES SDL3-shared)
 include(cmake/Sdl2CompatOptions.cmake)
 include(cmake/FaudioOptions.cmake)
 include(cmake/Fna3dOptions.cmake)
+include(cmake/Fna3dLegacy.cmake)
+set(fna3d_targets FNA3D FNA3D_017 FNA3D_016)
 if(ANDROID_ABI STREQUAL "armeabi-v7a")
     include(cmake/Theorafile.cmake)
 endif()
 
 # Keep debug symbols while benchmarking the graphics stack at release optimization,
 # and use -O3 + ThinLTO for non-Debug release/RelWithDebInfo builds.
-foreach(graphics_target SDL3-shared SDL2 FNA3D mojoshader FAudio-shared astcenc-neon-static astcenc-none-static tml_astc_texture theorafile)
+foreach(graphics_target SDL3-shared SDL2 ${fna3d_targets} mojoshader FAudio-shared astcenc-neon-static astcenc-none-static tml_astc_texture theorafile)
     if(TARGET ${graphics_target})
         target_compile_options(${graphics_target} PRIVATE
             "$<$<CONFIG:Debug>:-O2>"
@@ -194,7 +196,7 @@ foreach(graphics_target SDL3-shared SDL2 FNA3D mojoshader FAudio-shared astcenc-
         )
     endif()
 endforeach()
-foreach(shared_perf_target SDL3-shared SDL2 FNA3D FAudio-shared theorafile)
+foreach(shared_perf_target SDL3-shared SDL2 ${fna3d_targets} FAudio-shared theorafile)
     if(TARGET ${shared_perf_target})
         target_link_options(${shared_perf_target} PRIVATE "$<$<NOT:$<CONFIG:Debug>>:-flto=thin;-Wl,--gc-sections>")
     endif()
@@ -252,10 +254,14 @@ target_link_libraries(main PRIVATE
 
 # The stores process also loads main, before any game-library preloads. Keep the
 # game's libraries as build dependencies, not DT_NEEDED entries on libmain.
-add_dependencies(main FAudio-shared FNA3D SDL2)
+add_dependencies(main FAudio-shared ${fna3d_targets} SDL2)
 
-set_target_properties(FNA3D PROPERTIES OUTPUT_NAME "FNA3D_sdl3" NO_SONAME TRUE)
-target_link_options(FNA3D PRIVATE "-Wl,-soname,libFNA3D.so")
+# Preload exactly one variant. FNA always imports the same SONAME.
+set_target_properties(FNA3D PROPERTIES OUTPUT_NAME "FNA3D_sdl3")
+foreach(engine IN LISTS fna3d_targets)
+    set_target_properties(${engine} PROPERTIES NO_SONAME TRUE)
+    target_link_options(${engine} PRIVATE "-Wl,-soname,libFNA3D.so")
+endforeach()
 set_target_properties(FAudio-shared PROPERTIES OUTPUT_NAME "FAudio_sdl3" NO_SONAME TRUE)
 target_link_options(FAudio-shared PRIVATE "-Wl,-soname,libFAudio.so")
 

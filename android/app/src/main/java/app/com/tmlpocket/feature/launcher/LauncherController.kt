@@ -45,6 +45,7 @@ import app.com.tmlpocket.feature.renderers.RendererPluginDownloader
 import app.com.tmlpocket.feature.renderers.RendererPluginOption
 import app.com.tmlpocket.feature.renderers.RendererPluginRepository
 import app.com.tmlpocket.feature.renderers.RendererSelection
+import app.com.tmlpocket.feature.renderers.Fna3dVersion
 import app.com.tmlpocket.feature.stores.SteamGameDetailsClient
 import app.com.tmlpocket.feature.stores.StoreRepository
 import java.io.File
@@ -1260,8 +1261,11 @@ internal class LauncherController(private val context: Context) {
         check(!cancelled()) { "启动已取消" }
         launchProgress("controls", "正在准备触控布局与启动参数…")
         controlPacks.prepareBundled(mobileControls)
+        val preferences = settings.read()
+        val renderer = preferences.optString("rendererPlugin", "native")
+        val engine = Fna3dVersion.forLaunch(preferences.optString("fna3dVersion"), renderer, rendererOptions)
         val args =
-            settings.read().optJSONArray("launchArguments")?.strings().orEmpty() +
+            preferences.optJSONArray("launchArguments")?.strings().orEmpty() +
                 patches.arguments(installed.version) { mods.list() }
         PatchRepository.validateArguments(args)
         check(!cancelled()) { "启动已取消" }
@@ -1273,6 +1277,7 @@ internal class LauncherController(private val context: Context) {
         }
         launchProgress("handoff", "正在进入游戏…")
         return JSONObject().put("arguments", JSONArray(args)).put("version", installed.version)
+            .put("rendererPlugin", renderer).put("fna3dVersion", engine.id)
             .put("instance", instance).put("packId", pack.ifEmpty { active })
     }
 

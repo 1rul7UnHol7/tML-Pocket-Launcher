@@ -1,0 +1,926 @@
+diff --git a/astc_texture.cpp b/astc_texture.cpp
+index 85a007b..d6a4483 100644
+--- a/astc_texture.cpp
++++ b/astc_texture.cpp
+@@ -10,12 +10,9 @@
+ #include <filesystem>
+ #include <memory>
+-#include <mutex>
+ #include <new>
+-#include <string>
+ #include <unistd.h>
+ 
+ struct TmlAstcSpool
+ {
+-    std::mutex mutex;
+     FILE *file;
+     long end = 0;
+@@ -27,5 +24,4 @@ struct TmlAstcSpool
+ struct TmlAstcEncoder
+ {
+-    std::mutex mutex;
+     astcenc_context *context;
+     char directory[1024];
+@@ -41,5 +37,4 @@ struct TmlAstcOriginal
+     uint8_t *zipped;
+     std::shared_ptr<TmlAstcSpool> spool;
+-    std::string cachePath;
+     long offset = 0;
+ };
+@@ -50,47 +45,23 @@ constexpr int kBlock = 6;
+ constexpr size_t kCacheBudget = 384 * 1024 * 1024;
+ constexpr long kSpoolBudget = 384 * 1024 * 1024;
+-constexpr std::array<char, 4> kMagic = { 'T', 'A', '6', '2' };
+-constexpr size_t kHeaderSize = kMagic.size() + sizeof(uint64_t) * 2 + sizeof(uint32_t) * 2;
++constexpr std::array<char, 4> kMagic = { 'T', 'A', '6', '1' };
+ 
+-inline uint64_t mix64(uint64_t x)
++bool matchesOriginal(FILE *file, const TmlAstcOriginal &original)
+ {
+-    x ^= x >> 30;
+-    x *= 0xbf58476d1ce4e5b9ULL;
+-    x ^= x >> 27;
+-    x *= 0x94d049bb133111ebULL;
+-    return x ^ (x >> 31);
+-}
+-
+-void computeContentHash(const uint8_t *data, size_t size, int width, int height, uint64_t out[2])
+-{
+-    uint64_t h1 = 0x9e3779b97f4a7c15ULL ^ (static_cast<uint64_t>(width) << 32) ^ static_cast<uint64_t>(height);
+-    uint64_t h2 = 0xc2b2ae3d27d4eb4fULL ^ static_cast<uint64_t>(size);
+-    size_t i = 0;
+-    for (; i + 16 <= size; i += 16)
+-    {
+-        uint64_t a, b;
+-        std::memcpy(&a, data + i, 8);
+-        std::memcpy(&b, data + i + 8, 8);
+-        h1 = mix64(h1 ^ a) + (b * 0x9e3779b185ebca87ULL);
+-        h2 = mix64(h2 ^ b) + (a * 0xc2b2ae3d27d4eb4fULL);
+-    }
+-    for (; i + 8 <= size; i += 8)
+-    {
+-        uint64_t a;
+-        std::memcpy(&a, data + i, 8);
+-        h1 = mix64(h1 ^ a);
+-        h2 = mix64(h2 + a);
+-    }
+-    if (i < size)
++    // CRC32 is a filename lookup only. Exact comparison prevents collisions
++    // from selecting another texture's ASTC blocks.
++    std::array<uint8_t, 8192> chunk;
++    for (size_t offset = 0; offset < original.compressedSize;)
+     {
+-        uint64_t tail = 0;
+-        std::memcpy(&tail, data + i, size - i);
+-        h1 = mix64(h1 ^ tail);
+-        h2 = mix64(h2 ^ (tail * 0x94d049bb133111ebULL));
++        size_t count = original.compressedSize - offset;
++        if (count > chunk.size()) count = chunk.size();
++        if (std::fread(chunk.data(), 1, count, file) != count ||
++            std::memcmp(chunk.data(), original.zipped + offset, count) != 0) return false;
++        offset += count;
+     }
+-    out[0] = mix64(h1 ^ static_cast<uint64_t>(size));
+-    out[1] = mix64(h2 ^ (h1 >> 17));
++    return true;
+ }
+ 
++bool loadBlocks(const char *path, const TmlAstcOriginal &original, uint8_t *blocks, size_t size)
+ {
+     FILE *file = std::fopen(path, "rb");
+@@ -98,40 +69,23 @@ void computeContentHash(const uint8_t *data, size_t size, int width, int height,
+ 
+     std::array<char, 4> magic;
+-    uint64_t storedHash[2];
+-    uint32_t checksum = 0;
+-    uint32_t storedCompressedSize = 0;
++    uint32_t checksum;
+     bool valid = std::fread(magic.data(), 1, magic.size(), file) == magic.size() && magic == kMagic &&
+-        std::fread(storedHash, sizeof(uint64_t), 2, file) == 2 &&
+-        storedHash[0] == expectedHash[0] && storedHash[1] == expectedHash[1] &&
+         std::fread(&checksum, sizeof(checksum), 1, file) == 1 &&
+-        std::fread(&storedCompressedSize, sizeof(storedCompressedSize), 1, file) == 1 &&
+-        storedCompressedSize > 0 &&
+-        std::fread(blocks, 1, blockSize, file) == blockSize && !std::ferror(file) &&
+-        checksum == crc32(0, blocks, static_cast<uInt>(blockSize));
+-    if (valid)
+-    {
+-        {
+-            valid = false;
+-        }
+-        else
+-        {
+-            long totalLen = std::ftell(file);
+-            long expectedLen = static_cast<long>(kHeaderSize + blockSize + storedCompressedSize);
+-            valid = totalLen == expectedLen;
+-        }
+-    }
++        matchesOriginal(file, original) &&
++        std::fread(blocks, 1, size, file) == size && std::fgetc(file) == EOF && !std::ferror(file) &&
++        checksum == crc32_z(0, blocks, size);
+     std::fclose(file);
+     return valid;
+ }
+ 
+-bool saveBlocks(TmlAstcEncoder &encoder, const char *path, const uint64_t contentHash[2],
+-    const TmlAstcOriginal &original, const uint8_t *blocks, size_t blockSize)
++void saveBlocks(TmlAstcEncoder &encoder, const char *path, const TmlAstcOriginal &original,
++    const uint8_t *blocks, size_t size)
+ {
+-    size_t total = kHeaderSize + blockSize + original.compressedSize;
++    size_t total = kMagic.size() + sizeof(uint32_t) + original.compressedSize + size;
+     std::error_code error;
+     auto previous = std::filesystem::file_size(path, error);
+     size_t existing = error ? 0 : static_cast<size_t>(previous);
+     const size_t otherFiles = encoder.cacheBytes - (existing < encoder.cacheBytes ? existing : encoder.cacheBytes);
+-    if (otherFiles >= kCacheBudget || total > kCacheBudget - otherFiles) return false;
++    if (otherFiles >= kCacheBudget || total > kCacheBudget - otherFiles) return;
+ 
+     // The game owns one device on one render thread. Publish complete files
+@@ -139,22 +93,16 @@ bool saveBlocks(TmlAstcEncoder &encoder, const char *path, const uint64_t conten
+     char temporary[1152];
+     int len = std::snprintf(temporary, sizeof(temporary), "%s.tmp", path);
+-    if (len < 0 || static_cast<size_t>(len) >= sizeof(temporary)) return false;
++    if (len < 0 || static_cast<size_t>(len) >= sizeof(temporary)) return;
+     FILE *file = std::fopen(temporary, "wb");
+-    if (!file) return false;
+-    uint32_t checksum = crc32(0, blocks, static_cast<uInt>(blockSize));
+-    uint32_t compressedSize32 = static_cast<uint32_t>(original.compressedSize);
++    if (!file) return;
++    uint32_t checksum = crc32_z(0, blocks, size);
+     bool ok = std::fwrite(kMagic.data(), 1, kMagic.size(), file) == kMagic.size() &&
+-        std::fwrite(contentHash, sizeof(uint64_t), 2, file) == 2 &&
+         std::fwrite(&checksum, sizeof(checksum), 1, file) == 1 &&
+-        std::fwrite(&compressedSize32, sizeof(compressedSize32), 1, file) == 1 &&
+-        std::fwrite(blocks, 1, blockSize, file) == blockSize &&
+-        std::fwrite(original.zipped, 1, original.compressedSize, file) == original.compressedSize;
++        std::fwrite(original.zipped, 1, original.compressedSize, file) == original.compressedSize &&
++        std::fwrite(blocks, 1, size, file) == size;
+     if (std::fclose(file) == 0 && ok && std::rename(temporary, path) == 0)
+-    {
+         encoder.cacheBytes = otherFiles + total;
+-        return true;
+-    }
+-    std::remove(temporary);
+-    return false;
++    else
++        std::remove(temporary);
+ }
+ }
+@@ -220,5 +168,5 @@ TmlAstcOriginal *TmlAstc_Encode(TmlAstcEncoder *encoder, int width, int height,
+     *blocks = nullptr;
+     *blockSize = 0;
+-    if (width <= 0 || height <= 0 || !rgba || static_cast<uint64_t>(width) * height != rgbaSize / 4 ||
++    if (width <= 0 || height <= 0 || !rgba || static_cast<size_t>(width) * height != rgbaSize / 4 ||
+         rgbaSize % 4 != 0 || rgbaSize > UINT32_MAX) return nullptr;
+     size_t tileCount = ((static_cast<size_t>(width) + kBlock - 1) / kBlock) *
+@@ -227,8 +175,14 @@ TmlAstcOriginal *TmlAstc_Encode(TmlAstcEncoder *encoder, int width, int height,
+     if (*blockSize + sizeof(TmlAstcOriginal) >= rgbaSize) return nullptr;
+ 
++    auto *original = new (std::nothrow) TmlAstcOriginal{width, height, 0, nullptr, {}};
+     if (!original) return nullptr;
+ 
+-    *blocks = static_cast<uint8_t *>(std::malloc(*blockSize));
+-    if (!*blocks)
++    // Limit the lossless backup to bytes that can actually save RAM alongside
++    // the GPU copy. This rule applies equally to small and large textures.
++    original->compressedSize = rgbaSize - *blockSize - sizeof(TmlAstcOriginal);
++    original->zipped = static_cast<uint8_t *>(std::malloc(original->compressedSize));
++    if (!original->zipped ||
++        compress2(original->zipped, &original->compressedSize, static_cast<const uint8_t *>(rgba), rgbaSize,
++            Z_BEST_SPEED) != Z_OK)
+     {
+         TmlAstc_FreeOriginal(original);
+@@ -236,40 +190,28 @@ TmlAstcOriginal *TmlAstc_Encode(TmlAstcEncoder *encoder, int width, int height,
+     }
+ 
+-    uint64_t contentHash[2] = { 0, 0 };
+-    bool cache = encoder->directory[0] != '\0';
+-    if (cache)
++    auto *shrunk = static_cast<uint8_t *>(std::realloc(original->zipped, original->compressedSize));
++    if (shrunk) original->zipped = shrunk;
++    else
+     {
+-        computeContentHash(static_cast<const uint8_t *>(rgba), rgbaSize, width, height, contentHash);
+-        cache = len > 0 && static_cast<size_t>(len) < sizeof(path);
+-    }
+-
+-    uLong cachedCompressedSize = 0;
+-    {
+-        original->compressedSize = cachedCompressedSize;
+-        original->cachePath = path;
+-        return original;
++        TmlAstc_FreeOriginal(original);
++        return nullptr;
+     }
+-
+-    // Use compressBound when backing up to disk cache or spool so incompressible
+-    // textures still save ~4.5x VRAM; enforce the RAM budget only if kept in RAM.
+-    const uLong ramBudget = static_cast<uLong>(rgbaSize - *blockSize - sizeof(TmlAstcOriginal));
+-    const bool canOffload = cache || encoder->spool != nullptr;
+-    const uLong maxCompressed = canOffload ? compressBound(static_cast<uLong>(rgbaSize)) : ramBudget;
+-    original->compressedSize = maxCompressed;
+-    original->zipped = static_cast<uint8_t *>(std::malloc(original->compressedSize));
+-    if (!original->zipped ||
+-        compress2(original->zipped, &original->compressedSize, static_cast<const uint8_t *>(rgba), rgbaSize,
+-            Z_BEST_SPEED) != Z_OK)
++    *blocks = static_cast<uint8_t *>(std::malloc(*blockSize));
++    if (!*blocks)
+     {
+-        TmlAstc_FreeBlocks(*blocks);
+-        *blocks = nullptr;
+         TmlAstc_FreeOriginal(original);
+         return nullptr;
+     }
+ 
++    char path[1100];
++    bool cache = encoder->directory[0] != '\0';
++    if (cache)
+     {
++        auto crc = static_cast<unsigned long>(crc32_z(0, static_cast<const uint8_t *>(rgba), rgbaSize));
++        int len = std::snprintf(path, sizeof(path), "%s/%dx%d-%08lx.ta6", encoder->directory, width, height, crc);
++        cache = len > 0 && static_cast<size_t>(len) < sizeof(path);
+     }
++    if (!cache || !loadBlocks(path, *original, *blocks, *blockSize))
+     {
+-        std::lock_guard<std::mutex> lock(encoder->mutex);
+         void *planes[] = { const_cast<void *>(rgba) };
+         astcenc_image image = { static_cast<unsigned>(width), static_cast<unsigned>(height), 1, ASTCENC_TYPE_U8, planes };
+@@ -284,22 +226,21 @@ TmlAstcOriginal *TmlAstc_Encode(TmlAstcEncoder *encoder, int width, int height,
+             return nullptr;
+         }
+-
+-        if (cache && saveBlocks(*encoder, path, contentHash, *original, *blocks, *blockSize))
+-        {
+-            original->cachePath = path;
++        if (cache) saveBlocks(*encoder, path, *original, *blocks, *blockSize);
++    }
++    if (encoder->spool && original->compressedSize <= static_cast<uLong>(kSpoolBudget - encoder->spool->end))
++    {
++        auto &spool = *encoder->spool;
++        std::clearerr(spool.file);
++        if (std::fseek(spool.file, spool.end, SEEK_SET) == 0 &&
++            std::fwrite(original->zipped, 1, original->compressedSize, spool.file) == original->compressedSize &&
++            std::fflush(spool.file) == 0)
+         {
++            original->spool = encoder->spool;
++            original->offset = spool.end;
++            spool.end += original->compressedSize;
+             std::free(original->zipped);
+             original->zipped = nullptr;
+-            return original;
+         }
+     }
+-
+-    if (original->compressedSize > ramBudget)
+-    {
+-        TmlAstc_FreeBlocks(*blocks);
+-        *blocks = nullptr;
+-        TmlAstc_FreeOriginal(original);
+-        return nullptr;
+-    }
+     return original;
+ }
+@@ -326,20 +267,14 @@ int TmlAstc_Read(const TmlAstcOriginal *original, int x, int y, int width, int h
+     std::unique_ptr<uint8_t[]> stored;
+     uint8_t *zipped = original->zipped;
+-    if (!zipped && original->spool)
++    if (original->spool)
+     {
+         stored.reset(new (std::nothrow) uint8_t[original->compressedSize]);
+-    }
+-    {
+-        FILE *file = std::fopen(original->cachePath.c_str(), "rb");
+-        if (!stored || !file)
+-        {
+-            if (file) std::fclose(file);
++        FILE *file = original->spool->file;
++        std::clearerr(file);
++        if (!stored || std::fseek(file, original->offset, SEEK_SET) != 0 ||
++            std::fread(stored.get(), 1, original->compressedSize, file) != original->compressedSize)
+             return 0;
+-        }
+-        std::fclose(file);
+-        if (!readOk) return 0;
+         zipped = stored.get();
+     }
+-    if (!zipped) return 0;
+ 
+     uLongf count = static_cast<size_t>(original->width) * original->height * 4;
+diff --git a/include/FNA3D_SysRenderer.h b/include/FNA3D_SysRenderer.h
+index ebc005d..33566ef 100644
+--- a/include/FNA3D_SysRenderer.h
++++ b/include/FNA3D_SysRenderer.h
+@@ -28,9 +28,4 @@
+ #define FNA3D_SYSRENDERER_H
+ 
+-/* Include Vulkan types if Vulkan driver is enabled */
+-#if FNA3D_DRIVER_VULKAN
+-#include <vulkan/vulkan.h>
+-#endif /* FNA3D_DRIVER_VULKAN */
+-
+ #ifdef __cplusplus
+ extern "C" {
+diff --git a/src/FNA3D.c b/src/FNA3D.c
+index d025a31..5f338fa 100644
+--- a/src/FNA3D.c
++++ b/src/FNA3D.c
+@@ -41,7 +41,4 @@
+ 
+ static const FNA3D_Driver *drivers[] = {
+-#if FNA3D_DRIVER_VULKAN
+-	&VulkanDriver,
+-#endif
+ #if FNA3D_DRIVER_SDL
+ 	&SDLGPUDriver,
+@@ -217,23 +214,17 @@ uint32_t FNA3D_PrepareWindowAttributes(void)
+ 	allowGlesFallback = gpuhint && SDL_strcmp(gpuhint, "vulkan") == 0 &&
+ 		SDL_GetHintBoolean("TML_VULKAN_GLES_FALLBACK", false);
+-	FNA3D_LogInfo("FNA3D_PrepareWindowAttributes: hint=%s, iterating drivers...", hint ? hint : "(null)");
+ 	for (i = 0; drivers[i] != NULL; i += 1)
+ 	{
+-		FNA3D_LogInfo("FNA3D_PrepareWindowAttributes: Checking driver[%d]=%s", i, drivers[i]->Name);
+ 		if (hint != NULL)
+ 		{
+ 			if (SDL_strcasecmp(hint, drivers[i]->Name) != 0)
+ 			{
+-				FNA3D_LogInfo("FNA3D_PrepareWindowAttributes: Driver %s skipped (hint mismatch)", drivers[i]->Name);
+ 				continue;
+ 			}
+ 		}
+-		FNA3D_LogInfo("FNA3D_PrepareWindowAttributes: Calling PrepareWindowAttributes for %s", drivers[i]->Name);
+ 		if (drivers[i]->PrepareWindowAttributes(&result))
+ 		{
+-			FNA3D_LogInfo("FNA3D_PrepareWindowAttributes: Driver %s succeeded!", drivers[i]->Name);
+ 			break;
+ 		}
+-		FNA3D_LogInfo("FNA3D_PrepareWindowAttributes: Driver %s failed", drivers[i]->Name);
+ 	}
+ 	if (drivers[i] == NULL)
+@@ -247,5 +238,4 @@ uint32_t FNA3D_PrepareWindowAttributes(void)
+ 	{
+ 		selectedDriver = i;
+-		FNA3D_LogInfo("FNA3D_PrepareWindowAttributes: Selected driver: %s", drivers[selectedDriver]->Name);
+ 	}
+ 	return result;
+diff --git a/src/FNA3D_Driver.h b/src/FNA3D_Driver.h
+index 685e2f8..2c41c4e 100644
+--- a/src/FNA3D_Driver.h
++++ b/src/FNA3D_Driver.h
+@@ -829,5 +829,4 @@ FNA3D_SHAREDINTERNAL FNA3D_Driver D3D11Driver;
+ FNA3D_SHAREDINTERNAL FNA3D_Driver OpenGLDriver;
+ FNA3D_SHAREDINTERNAL FNA3D_Driver SDLGPUDriver;
+-FNA3D_SHAREDINTERNAL FNA3D_Driver VulkanDriver;
+ 
+ #endif /* FNA3D_DRIVER_H */
+diff --git a/src/FNA3D_Driver_OpenGL.c b/src/FNA3D_Driver_OpenGL.c
+index ccf10dd..456137d 100644
+--- a/src/FNA3D_Driver_OpenGL.c
++++ b/src/FNA3D_Driver_OpenGL.c
+@@ -1961,12 +1961,11 @@ static void OPENGL_DrawIndexedPrimitives(
+ 	}
+ 
+-	/* TileBatch can pass a per-run vertex count with batch-wide indices.
+-	 * Draw from the index buffer without promising a narrower GL range. */
+-	(void) minVertexIndex;
+-	(void) numVertices;
++	/* Draw! */
+ 	if (renderer->supports_ARB_draw_elements_base_vertex)
+ 	{
+-		renderer->glDrawElementsBaseVertex(
++		renderer->glDrawRangeElementsBaseVertex(
+ 			XNAToGL_Primitive[primitiveType],
++			minVertexIndex,
++			minVertexIndex + numVertices - 1,
+ 			PrimitiveVerts(primitiveType, primitiveCount),
+ 			XNAToGL_IndexType[indexElementSize],
+@@ -1977,6 +1976,8 @@ static void OPENGL_DrawIndexedPrimitives(
+ 	else
+ 	{
+-		renderer->glDrawElements(
++		renderer->glDrawRangeElements(
+ 			XNAToGL_Primitive[primitiveType],
++			minVertexIndex,
++			minVertexIndex + numVertices - 1,
+ 			PrimitiveVerts(primitiveType, primitiveCount),
+ 			XNAToGL_IndexType[indexElementSize],
+@@ -5141,4 +5142,44 @@ static void OPENGL_AddDisposeVertexBuffer(
+ }
+ 
++static uint8_t OPENGL_INTERNAL_TryMapBufferUpload(
++	OpenGLRenderer *renderer,
++	GLenum target,
++	int32_t offsetInBytes,
++	uint64_t uploadBytes,
++	const void *data,
++	FNA3D_SetDataOptions options
++) {
++	GLbitfield flags;
++	void *mapped;
++
++	if (!renderer->supports_ARB_map_buffer_range || uploadBytes == 0)
++	{
++		return 0;
++	}
++	if (options == FNA3D_SETDATAOPTIONS_NOOVERWRITE)
++	{
++		flags = GL_MAP_WRITE_BIT | GL_MAP_UNSYNCHRONIZED_BIT;
++	}
++	else if (renderer->useES3 && options == FNA3D_SETDATAOPTIONS_DISCARD)
++	{
++		/* Discard makes the previous buffer contents undefined. Let GLES choose
++		 * fresh storage while preserving the same offset and bytes to upload.
++		 */
++		flags = GL_MAP_WRITE_BIT | GL_MAP_INVALIDATE_BUFFER_BIT;
++	}
++	else
++	{
++		return 0;
++	}
++
++	mapped = renderer->glMapBufferRange(target, (GLintptr) offsetInBytes, (GLsizeiptr) uploadBytes, flags);
++	if (mapped == NULL)
++	{
++		return 0;
++	}
++	SDL_memcpy(mapped, data, uploadBytes);
++	return renderer->glUnmapBuffer(target);
++}
++
+ static void OPENGL_SetVertexBufferData(
+ 	FNA3D_Renderer *driverData,
+@@ -5153,4 +5194,5 @@ static void OPENGL_SetVertexBufferData(
+ 	OpenGLRenderer *renderer = (OpenGLRenderer*) driverData;
+ 	OpenGLBuffer *glBuffer = (OpenGLBuffer*) buffer;
++	uint64_t uploadBytes = (uint64_t) elementCount * (uint64_t) vertexStride;
+ 	FNA3D_Command cmd;
+ 
+@@ -5173,49 +5215,20 @@ static void OPENGL_SetVertexBufferData(
+ 	/* FIXME: Staging buffer for elementSizeInBytes < vertexStride! */
+ 
+-	const GLsizeiptr dataLength = elementCount * vertexStride;
+-
+-	if (renderer->supports_ARB_map_buffer_range)
++	if (OPENGL_INTERNAL_TryMapBufferUpload(renderer, GL_ARRAY_BUFFER, offsetInBytes, uploadBytes, data, options))
+ 	{
+-		GLbitfield mapFlags = GL_MAP_WRITE_BIT;
+-
+-		if (options == FNA3D_SETDATAOPTIONS_DISCARD)
+-		{
+-            // when discarding, we don't care about the existing buffer contents, so we can invalidate the entire buffer
+-            mapFlags |= GL_MAP_INVALIDATE_BUFFER_BIT;
+-		}
+-		else if (options == FNA3D_SETDATAOPTIONS_NOOVERWRITE)
++		if (renderer->perfDiagnosticsEnabled)
+ 		{
+-            // NEVER ADD THIS SHIT AGAIN, IT CAUSES HORRIBLE PERFORMANCE ON ANDROID DEVICES
+-            // mapFlags |= GL_MAP_INVALIDATE_RANGE_BIT;
+-			mapFlags |= GL_MAP_UNSYNCHRONIZED_BIT;
+-		}
+-
+-		void *ptr = renderer->glMapBufferRange(
+-                GL_ARRAY_BUFFER,
+-                (GLintptr) offsetInBytes,
+-                dataLength,
+-                mapFlags
+-		);
+-		if (ptr != NULL)
+-		{
+-			SDL_memcpy(ptr, data, dataLength);
+-			renderer->glUnmapBuffer(GL_ARRAY_BUFFER);
+-            if (renderer->perfDiagnosticsEnabled)
+-            {
+-                renderer->perfMapWrites += 1;
+-                renderer->perfMapBytes += dataLength;
+-                renderer->perfTotalMapWrites += 1;
+-                renderer->perfTotalMapBytes += dataLength;
+-                renderer->perfVertexUploadCalls += 1;
+-                renderer->perfVertexUploadBytes += dataLength;
+-                renderer->perfTotalVertexUploadCalls += 1;
+-                renderer->perfTotalVertexUploadBytes += dataLength;
+-            }
+-			return;
++			renderer->perfMapWrites += 1;
++			renderer->perfMapBytes += uploadBytes;
++			renderer->perfTotalMapWrites += 1;
++			renderer->perfTotalMapBytes += uploadBytes;
++			renderer->perfVertexUploadCalls += 1;
++			renderer->perfVertexUploadBytes += uploadBytes;
++			renderer->perfTotalVertexUploadCalls += 1;
++			renderer->perfTotalVertexUploadBytes += uploadBytes;
+ 		}
+-		/* 如果映射失败，回退到传统方法 */
++		return;
+ 	}
+ 
+-	/* 传统方法（不支持 map_buffer_range 或映射失败时的回退） */
+ 	if (options == FNA3D_SETDATAOPTIONS_DISCARD)
+ 	{
+@@ -5229,19 +5242,19 @@ static void OPENGL_SetVertexBufferData(
+ 
+ 	renderer->glBufferSubData(
+-            GL_ARRAY_BUFFER,
+-            (GLintptr) offsetInBytes,
+-            dataLength,
+-            data
++		GL_ARRAY_BUFFER,
++		(GLintptr) offsetInBytes,
++		(GLsizeiptr) uploadBytes,
++		data
+ 	);
+ 	if (renderer->perfDiagnosticsEnabled)
+ 	{
+ 		renderer->perfSubDataWrites += 1;
+-		renderer->perfSubDataBytes += dataLength;
++		renderer->perfSubDataBytes += uploadBytes;
+ 		renderer->perfTotalSubDataWrites += 1;
+-		renderer->perfTotalSubDataBytes += dataLength;
++		renderer->perfTotalSubDataBytes += uploadBytes;
+ 		renderer->perfVertexUploadCalls += 1;
+-		renderer->perfVertexUploadBytes += dataLength;
++		renderer->perfVertexUploadBytes += uploadBytes;
+ 		renderer->perfTotalVertexUploadCalls += 1;
+-		renderer->perfTotalVertexUploadBytes += dataLength;
++		renderer->perfTotalVertexUploadBytes += uploadBytes;
+ 	}
+ }
+@@ -5397,4 +5410,5 @@ static void OPENGL_SetIndexBufferData(
+ 	OpenGLRenderer *renderer = (OpenGLRenderer*) driverData;
+ 	OpenGLBuffer *glBuffer = (OpenGLBuffer*) buffer;
++	uint64_t uploadBytes = (uint64_t) dataLength;
+ 	FNA3D_Command cmd;
+ 
+@@ -5413,47 +5427,20 @@ static void OPENGL_SetIndexBufferData(
+ 	BindIndexBuffer(renderer, glBuffer->handle);
+ 
+-	if (renderer->supports_ARB_map_buffer_range)
++	if (OPENGL_INTERNAL_TryMapBufferUpload(renderer, GL_ELEMENT_ARRAY_BUFFER, offsetInBytes, uploadBytes, data, options))
+ 	{
+-		GLbitfield mapFlags = GL_MAP_WRITE_BIT;
+-
+-		if (options == FNA3D_SETDATAOPTIONS_DISCARD)
+-		{
+-            // when discarding, we don't care about the existing buffer contents, so we can invalidate the entire buffer
+-            mapFlags |= GL_MAP_INVALIDATE_BUFFER_BIT;
+-		}
+-		else if (options == FNA3D_SETDATAOPTIONS_NOOVERWRITE)
++		if (renderer->perfDiagnosticsEnabled)
+ 		{
+-            // NEVER ADD THIS SHIT AGAIN, IT CAUSES HORRIBLE PERFORMANCE ON ANDROID DEVICES
+-            // mapFlags |= GL_MAP_INVALIDATE_RANGE_BIT;
+-			mapFlags |= GL_MAP_UNSYNCHRONIZED_BIT;
+-		}
+-
+-		void *ptr = renderer->glMapBufferRange(
+-			GL_ELEMENT_ARRAY_BUFFER,
+-			(GLintptr) offsetInBytes,
+-            dataLength,
+-			mapFlags
+-		);
+-		if (ptr != NULL)
+-		{
+-			SDL_memcpy(ptr, data, dataLength);
+-			renderer->glUnmapBuffer(GL_ELEMENT_ARRAY_BUFFER);
+-            if (renderer->perfDiagnosticsEnabled)
+-            {
+-                renderer->perfMapWrites += 1;
+-                renderer->perfMapBytes += dataLength;
+-                renderer->perfTotalMapWrites += 1;
+-                renderer->perfTotalMapBytes += dataLength;
+-                renderer->perfIndexUploadCalls += 1;
+-                renderer->perfIndexUploadBytes += dataLength;
+-                renderer->perfTotalIndexUploadCalls += 1;
+-                renderer->perfTotalIndexUploadBytes += dataLength;
+-            }
+-			return;
++			renderer->perfMapWrites += 1;
++			renderer->perfMapBytes += uploadBytes;
++			renderer->perfTotalMapWrites += 1;
++			renderer->perfTotalMapBytes += uploadBytes;
++			renderer->perfIndexUploadCalls += 1;
++			renderer->perfIndexUploadBytes += uploadBytes;
++			renderer->perfTotalIndexUploadCalls += 1;
++			renderer->perfTotalIndexUploadBytes += uploadBytes;
+ 		}
+-		/* 映射失败时回退到传统方法 */
++		return;
+ 	}
+ 
+-	/* 传统方法 */
+ 	if (options == FNA3D_SETDATAOPTIONS_DISCARD)
+ 	{
+@@ -5469,5 +5456,5 @@ static void OPENGL_SetIndexBufferData(
+ 		GL_ELEMENT_ARRAY_BUFFER,
+ 		(GLintptr) offsetInBytes,
+-		(GLsizeiptr) dataLength,
++		(GLsizeiptr) uploadBytes,
+ 		data
+ 	);
+@@ -5475,11 +5462,11 @@ static void OPENGL_SetIndexBufferData(
+ 	{
+ 		renderer->perfSubDataWrites += 1;
+-		renderer->perfSubDataBytes += dataLength;
++		renderer->perfSubDataBytes += uploadBytes;
+ 		renderer->perfTotalSubDataWrites += 1;
+-		renderer->perfTotalSubDataBytes += dataLength;
++		renderer->perfTotalSubDataBytes += uploadBytes;
+ 		renderer->perfIndexUploadCalls += 1;
+-		renderer->perfIndexUploadBytes += dataLength;
++		renderer->perfIndexUploadBytes += uploadBytes;
+ 		renderer->perfTotalIndexUploadCalls += 1;
+-		renderer->perfTotalIndexUploadBytes += dataLength;
++		renderer->perfTotalIndexUploadBytes += uploadBytes;
+ 	}
+ }
+diff --git a/src/FNA3D_Driver_OpenGL.h b/src/FNA3D_Driver_OpenGL.h
+index 7fe3fd9..c90224b 100644
+--- a/src/FNA3D_Driver_OpenGL.h
++++ b/src/FNA3D_Driver_OpenGL.h
+@@ -233,10 +233,7 @@ typedef unsigned char	GLboolean;
+ #define GL_MAX_VERTEX_ATTRIBS				0x8869
+ 
+-/* NoOverwrite Uploads */
+-#define GL_MAP_READ_BIT					0x0001
++/* Mapped buffer uploads */
+ #define GL_MAP_WRITE_BIT				0x0002
+-#define GL_MAP_INVALIDATE_RANGE_BIT			0x0004
+-#define GL_MAP_INVALIDATE_BUFFER_BIT			0x0008
+-#define GL_MAP_FLUSH_EXPLICIT_BIT			0x0010
++#define GL_MAP_INVALIDATE_BUFFER_BIT		0x0008
+ #define GL_MAP_UNSYNCHRONIZED_BIT			0x0020
+ 
+diff --git a/src/FNA3D_Driver_OpenGL_glfuncs.h b/src/FNA3D_Driver_OpenGL_glfuncs.h
+index 7ebabcb..cba98b4 100644
+--- a/src/FNA3D_Driver_OpenGL_glfuncs.h
++++ b/src/FNA3D_Driver_OpenGL_glfuncs.h
+@@ -70,5 +70,5 @@ GL_PROC(BaseGL, void, glDisableVertexAttribArray, (GLint a))
+ GL_PROC(BaseGL, void, glDrawArrays, (GLenum a, GLint b, GLsizei c))
+ GL_PROC(BaseGL, void, glDrawBuffers, (GLsizei a, const GLenum *b))
+-GL_PROC(BaseGL, void, glDrawElements, (GLenum a, GLsizei b, GLenum c, const GLvoid *d))
++GL_PROC(BaseGL, void, glDrawRangeElements, (GLenum a, GLuint b, GLuint c, GLsizei d, GLenum e, const GLvoid *f))
+ GL_PROC(BaseGL, void, glEnable, (GLenum a))
+ GL_PROC(BaseGL, void, glEnableVertexAttribArray, (GLint a))
+@@ -103,5 +103,5 @@ GL_PROC(CoreGL, const GLubyte*, glGetStringi, (GLenum a, GLuint b))
+ /* Base vertex support makes life WAY easier for batching */
+ GL_PROC_EXT(ARB_draw_elements_base_vertex, OES, void, glDrawElementsInstancedBaseVertex, (GLenum a, GLsizei b, GLenum c, const GLvoid *d, GLsizei e, GLint f))
+-GL_PROC_EXT(ARB_draw_elements_base_vertex, OES, void, glDrawElementsBaseVertex, (GLenum a, GLsizei b, GLenum c, const GLvoid *d, GLint e))
++GL_PROC_EXT(ARB_draw_elements_base_vertex, OES, void, glDrawRangeElementsBaseVertex, (GLenum a, GLuint b, GLuint c, GLsizei d, GLenum e, const GLvoid *f, GLint g))
+ 
+ /* These are in every desktop driver and _should_ be in every ES3 driver */
+diff --git a/src/FNA3D_Driver_SDL.c b/src/FNA3D_Driver_SDL.c
+index fbccd12..b609bdd 100644
+--- a/src/FNA3D_Driver_SDL.c
++++ b/src/FNA3D_Driver_SDL.c
+@@ -34,13 +34,5 @@
+ #define MAX_FRAMES_IN_FLIGHT 3
+ #define MAX_UPLOAD_CYCLE_COUNT 4
+-
+-/* Transfer buffer size - 可通过环境变量调整
+- * 移动设备建议: 8 MiB (内存受限)
+- * 桌面设备建议: 16-32 MiB (更大的纹理上传) */
+-#ifdef __ANDROID__
+-#define TRANSFER_BUFFER_SIZE 8388608 /* 8 MiB - 移动设备优化 */
+-#else
+ #define TRANSFER_BUFFER_SIZE 16777216 /* 16 MiB */
+-#endif
+ 
+ static inline SDL_GPUSampleCount XNAToSDL_SampleCount(int32_t sampleCount)
+@@ -332,4 +324,5 @@ typedef struct SDLGPU_TextureHandle /* Cast from FNA3D_Texture* */
+ 	SDL_GPUTexture *texture;
+ 	SDL_GPUTextureCreateInfo createInfo;
++	struct SDLGPU_TextureHandle *nextDisposal;
+ 	uint8_t boundAsRenderTarget;
+ 	uint8_t hasValidDepthContents;
+@@ -360,5 +353,5 @@ typedef struct SDLGPU_BufferHandle /* Cast from FNA3D_Buffer* */
+ 	SDL_GPUBuffer *buffer;
+ 	uint32_t size;
+-	SDL_AtomicInt lastDrawGeneration;
++	uint64_t lastDrawGeneration;
+ } SDLGPU_BufferHandle;
+ 
+@@ -546,4 +539,5 @@ typedef struct SDLGPU_Renderer
+ 	SDL_GPUCopyPass *copyPass;
+ 	SDL_Mutex *copyPassMutex;
++	SDLGPU_TextureHandle *pendingTextureDisposals;
+ 	/* Readbacks and resets may replace the render command buffer during presentation. */
+ 	SDL_Mutex *presentMutex;
+@@ -819,4 +813,17 @@ static void SDLGPU_INTERNAL_BeginRenderPass(
+ );
+ 
++static bool SDLGPU_INTERNAL_CanCycleRenderTarget(SDLGPU_TextureHandle *target)
++{
++#ifdef SDL_PLATFORM_ANDROID
++	/* Each in-flight copy of a 2880x1920 RGBA8 target costs over 21 MiB
++	 * of shared RAM. Let Vulkan synchronize writes to large attachments. */
++	if ((uint64_t) target->createInfo.width * target->createInfo.height >= 1024 * 1024)
++	{
++		return false;
++	}
++#endif
++	return !target->boundAsRenderTarget;
++}
++
+ static void SDLGPU_INTERNAL_EndRenderPass(
+ 	SDLGPU_Renderer *renderer
+@@ -925,10 +932,10 @@ static void SDLGPU_INTERNAL_BeginRenderPass(
+ 		colorAttachmentInfos[i].mip_level = 0;
+ 
+-		/* Avoid LOADOP_DONT_CARE on color targets: non-cleared passes expose
+-		 * uninitialized TBDR/GMEM tile memory on Adreno 8xx Vulkan drivers. */
+ 		colorAttachmentInfos[i].load_op =
+ 			renderer->shouldClearColorOnBeginPass ?
+ 				SDL_GPU_LOADOP_CLEAR :
+-				SDL_GPU_LOADOP_LOAD;
++				(renderer->discardColorOnNextPass ?
++					SDL_GPU_LOADOP_DONT_CARE :
++					SDL_GPU_LOADOP_LOAD);
+ 
+ 		/* We always have to store just in case changing render state breaks the render pass. */
+@@ -944,7 +951,6 @@ static void SDLGPU_INTERNAL_BeginRenderPass(
+ 
+ 		colorAttachmentInfos[i].cycle =
+-			renderer->nextRenderPassColorAttachments[i]->boundAsRenderTarget || colorAttachmentInfos[i].load_op == SDL_GPU_LOADOP_LOAD ?
+-				false :
+-				true; /* cycle if we can, it's fast! */
++			colorAttachmentInfos[i].load_op != SDL_GPU_LOADOP_LOAD &&
++			SDLGPU_INTERNAL_CanCycleRenderTarget(renderer->nextRenderPassColorAttachments[i]);
+ 
+ 		if (renderer->nextRenderPassColorResolves[i] != NULL)
+@@ -1017,7 +1023,7 @@ static void SDLGPU_INTERNAL_BeginRenderPass(
+ 
+ 		depthStencilAttachmentInfo.cycle =
+-			!ds->boundAsRenderTarget &&
+ 			depthStencilAttachmentInfo.load_op != SDL_GPU_LOADOP_LOAD &&
+-			depthStencilAttachmentInfo.stencil_load_op != SDL_GPU_LOADOP_LOAD;
++			depthStencilAttachmentInfo.stencil_load_op != SDL_GPU_LOADOP_LOAD &&
++			SDLGPU_INTERNAL_CanCycleRenderTarget(ds);
+ 
+ 		depthStencilAttachmentInfo.clear_depth = ds->pendingClearDepth;
+@@ -1268,4 +1274,6 @@ static void SDLGPU_INTERNAL_RecordFrame(SDLGPU_Renderer *renderer)
+ }
+ 
++static void SDLGPU_INTERNAL_DrainTextureDisposals(SDLGPU_Renderer *renderer);
++
+ static void SDLGPU_SwapBuffers(
+ 	FNA3D_Renderer *driverData,
+@@ -1283,4 +1291,5 @@ static void SDLGPU_SwapBuffers(
+ 	SDL_LockMutex(renderer->presentMutex);
+ 	SDLGPU_INTERNAL_EndRenderPass(renderer);
++	SDLGPU_INTERNAL_DrainTextureDisposals(renderer);
+ 
+ 	if (!SDLGPU_INTERNAL_ClaimWindow(
+@@ -1606,5 +1615,5 @@ static void SDLGPU_SetRenderTargets(
+ 			!renderer->shouldClearColorOnBeginPass
+ 		) {
+-			renderer->discardColorOnNextPass = 0;
++			renderer->discardColorOnNextPass = 1;
+ 			if (newDepthStencil != NULL)
+ 			{
+@@ -1633,5 +1642,5 @@ static void SDLGPU_SetRenderTargets(
+ 	renderer->nextRenderPassDepthStencilAttachment = newDepthStencil;
+ 	renderer->renderTargetInUse = newRenderTargetInUse;
+-	renderer->discardColorOnNextPass = 0;
++	renderer->discardColorOnNextPass = (preserveTargetContents == 0) ? 1 : 0;
+ 	if (preserveTargetContents == 0 && newDepthStencil != NULL)
+ 	{
+@@ -2957,4 +2966,5 @@ static void SDLGPU_INTERNAL_BindVertexSamplers(
+ 	if (slotCount == 0)
+ 	{
++		renderer->boundVertexSamplerSlots = 0;
+ 		return;
+ 	}
+@@ -2974,8 +2984,5 @@ static void SDLGPU_INTERNAL_BindVertexSamplers(
+ 	);
+ 
+-	if (slotCount > renderer->boundVertexSamplerSlots)
+-	{
+-		renderer->boundVertexSamplerSlots = slotCount;
+-	}
++	renderer->boundVertexSamplerSlots = slotCount;
+ }
+ 
+@@ -2997,4 +3004,5 @@ static void SDLGPU_INTERNAL_BindFragmentSamplers(
+ 	if (slotCount == 0)
+ 	{
++		renderer->boundFragmentSamplerSlots = 0;
+ 		return;
+ 	}
+@@ -3014,8 +3022,5 @@ static void SDLGPU_INTERNAL_BindFragmentSamplers(
+ 	);
+ 
+-	if (slotCount > renderer->boundFragmentSamplerSlots)
+-	{
+-		renderer->boundFragmentSamplerSlots = slotCount;
+-	}
++	renderer->boundFragmentSamplerSlots = slotCount;
+ }
+ 
+@@ -3130,5 +3135,5 @@ static inline void SDLGPU_INTERNAL_MarkBoundVertexBuffersUsed(
+ 		if (vb != NULL)
+ 		{
+-			SDL_SetAtomicInt(&vb->lastDrawGeneration, SDL_GetAtomicInt(&renderer->renderSubmitGeneration));
++			vb->lastDrawGeneration = renderer->renderSubmitGeneration;
+ 		}
+ 	}
+@@ -3165,5 +3170,5 @@ static void SDLGPU_DrawInstancedPrimitives(
+ 
+ 	SDLGPU_INTERNAL_MarkBoundVertexBuffersUsed(renderer);
+-	SDL_SetAtomicInt(&indexHandle->lastDrawGeneration, SDL_GetAtomicInt(&renderer->renderSubmitGeneration));
++	indexHandle->lastDrawGeneration = renderer->renderSubmitGeneration;
+ 
+ 	SDL_DrawGPUIndexedPrimitives(
+@@ -3706,4 +3711,29 @@ static FNA3D_Renderbuffer* SDLGPU_GenDepthStencilRenderbuffer(
+ }
+ 
++/* Disposal can run on the managed finalizer thread. Only the render thread
++ * may invalidate cached sampler/attachment bindings and release their handles. */
++static void SDLGPU_INTERNAL_QueueTextureDisposal(SDLGPU_Renderer *renderer, SDLGPU_TextureHandle *handle)
++{
++	SDL_LockMutex(renderer->copyPassMutex);
++	handle->nextDisposal = renderer->pendingTextureDisposals;
++	renderer->pendingTextureDisposals = handle;
++	SDL_UnlockMutex(renderer->copyPassMutex);
++}
++
++static void SDLGPU_INTERNAL_DrainTextureDisposals(SDLGPU_Renderer *renderer)
++{
++	SDLGPU_TextureHandle *handle, *next;
++	SDL_LockMutex(renderer->copyPassMutex);
++	handle = renderer->pendingTextureDisposals;
++	renderer->pendingTextureDisposals = NULL;
++	SDL_UnlockMutex(renderer->copyPassMutex);
++	while (handle != NULL)
++	{
++		next = handle->nextDisposal;
++		SDLGPU_INTERNAL_FreeTextureHandle(renderer, handle);
++		handle = next;
++	}
++}
++
+ static void SDLGPU_AddDisposeTexture(
+ 	FNA3D_Renderer *driverData,
+@@ -3713,5 +3743,5 @@ static void SDLGPU_AddDisposeTexture(
+ 	SDLGPU_TextureHandle *textureHandle = (SDLGPU_TextureHandle*) texture;
+ 
+-	SDLGPU_INTERNAL_FreeTextureHandle(renderer, textureHandle);
++	SDLGPU_INTERNAL_QueueTextureDisposal(renderer, textureHandle);
+ }
+ 
+@@ -3723,5 +3753,5 @@ static void SDLGPU_AddDisposeRenderbuffer(
+ 	SDLGPU_Renderbuffer *renderbufferHandle = (SDLGPU_Renderbuffer*) renderbuffer;
+ 
+-	SDLGPU_INTERNAL_FreeTextureHandle(renderer, renderbufferHandle->textureHandle);
++	SDLGPU_INTERNAL_QueueTextureDisposal(renderer, renderbufferHandle->textureHandle);
+ 
+ 	SDL_free(renderbufferHandle);
+@@ -3868,4 +3898,13 @@ static void SDLGPU_SetTextureData2D(
+ 		(textureHandle->createInfo.layer_count_or_depth <= 1) &&
+ 		(textureHandle->createInfo.num_levels <= 1);
++#ifdef SDL_PLATFORM_ANDROID
++	/* SDL's initial layout transition can still reference a newly created
++	 * texture. Upload in place until a draw could depend on its contents. */
++	if (textureHandle->createInfo.usage == SDL_GPU_TEXTUREUSAGE_SAMPLER &&
++		!SDL_GetAtomicInt(&textureHandle->hasBeenSampled))
++	{
++		cycleTexture = false;
++	}
++#endif
+ 
+ 	SDLGPU_INTERNAL_SetTextureData(
+@@ -4045,5 +4084,5 @@ static FNA3D_Buffer* SDLGPU_GenVertexBuffer(
+ 	);
+ 	bufferHandle->size = sizeInBytes;
+-	SDL_SetAtomicInt(&bufferHandle->lastDrawGeneration, 0);
++	bufferHandle->lastDrawGeneration = 0;
+ 
+ 	return (FNA3D_Buffer*) bufferHandle;
+@@ -4069,5 +4108,5 @@ static FNA3D_Buffer* SDLGPU_GenIndexBuffer(
+ 	);
+ 	bufferHandle->size = (uint32_t) sizeInBytes;
+-	SDL_SetAtomicInt(&bufferHandle->lastDrawGeneration, 0);
++	bufferHandle->lastDrawGeneration = 0;
+ 
+ 	return (FNA3D_Buffer*) bufferHandle;
+@@ -4292,14 +4331,7 @@ static void SDLGPU_SetVertexBufferData(
+ 		if (
+ 			options == FNA3D_SETDATAOPTIONS_NONE &&
+-			SDL_GetAtomicInt(&bufferHandle->lastDrawGeneration) == SDL_GetAtomicInt(&renderer->renderSubmitGeneration)
++			bufferHandle->lastDrawGeneration == renderer->renderSubmitGeneration
+ 		) {
+-			SDL_LockMutex(renderer->presentMutex);
+-			SDL_LockMutex(renderer->copyPassMutex);
+-			if (SDL_GetAtomicInt(&bufferHandle->lastDrawGeneration) == SDL_GetAtomicInt(&renderer->renderSubmitGeneration))
+-			{
+-				SDLGPU_INTERNAL_FlushCommands(renderer);
+-			}
+-			SDL_UnlockMutex(renderer->copyPassMutex);
+-			SDL_UnlockMutex(renderer->presentMutex);
++			SDLGPU_INTERNAL_FlushCommands(renderer);
+ 		}
+ 		cycle = false;
+@@ -5293,4 +5325,5 @@ static void SDLGPU_DestroyDevice(FNA3D_Device *device)
+ 
+ 	SDL_UnlockMutex(renderer->copyPassMutex);
++	SDLGPU_INTERNAL_DrainTextureDisposals(renderer);
+ 	SDL_UnlockMutex(renderer->presentMutex);
+ 	SDL_DestroyMutex(renderer->copyPassMutex);
