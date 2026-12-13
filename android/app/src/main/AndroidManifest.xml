@@ -80,7 +80,8 @@
             android:screenOrientation="behind" android:windowSoftInputMode="adjustResize"
             android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden|uiMode" />
         <activity android:name="app.com.tmlpocket.feature.stores.GogLoginActivity"
-            android:exported="false" android:theme="@style/Theme.MobileLauncher"
+            android:exported="false" android:theme="@android:style/Theme.Material.Light.Dialog.NoActionBar"
+            android:windowSoftInputMode="adjustResize"
             android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|uiMode" />
         <activity android:name="dev.tmod.studio.StudioActivity" android:exported="false"
             android:windowSoftInputMode="adjustResize"
@@ -119,7 +120,7 @@
             android:configChanges="orientation|keyboard|keyboardHidden|navigation|screenSize|screenLayout|smallestScreenSize|uiMode"
             android:exported="true"
             android:screenOrientation="sensorLandscape"
-            android:theme="@style/Theme.MobileLauncher">
+            android:theme="@style/Theme.MobileLauncher.Start">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />

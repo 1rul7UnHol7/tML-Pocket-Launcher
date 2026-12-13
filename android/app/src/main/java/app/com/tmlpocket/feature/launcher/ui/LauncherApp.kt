@@ -37,30 +37,37 @@ internal fun quickLabel(id: String) = when (id) {
 }
 
 @Composable
-internal fun LauncherApp(ui: LauncherUi, accepted: Boolean, crash: GameCrashReports.Report?) {
+internal fun LauncherApp(ui: LauncherUi, accepted: Boolean, crash: GameCrashReports.Report?, playIntro: Boolean = false, startAngle: Float = 0f) {
     LauncherTheme(ui.preferences) {
-        Surface(Modifier.fillMaxSize()) {
-            if (!accepted) {
-                NoticeScreen(ui, true)
-            } else {
-                LaunchedEffect(ui) { if (!ui.state.has("appVersion") && !ui.state.optBoolean("busy")) ui.action("state") }
-                val workspace = androidx.compose.runtime.saveable.rememberSaveableStateHolder()
-                StoreDownloadHost(ui) {
-                    if (ui.launching && ui.launchError.isEmpty()) {
-                        GameLoadingScreen(ui)
-                    } else if (ui.runtimeDownloadScreenVisible) {
-                        DotnetRuntimeDownloadScreen(ui)
-                    } else {
-                        workspace.SaveableStateProvider("launcher") { LauncherTutorialHost(ui) { LauncherWindow(ui) } }
-                        if (ui.launchError.isNotEmpty()) {
-                            LaunchErrorDialog(ui)
-                        } else {
-                            if (ui.showRuntimeSetupDialog) DotnetRuntimeSetupDialog(ui)
-                            LauncherUpdateDialog(ui)
-                            if (crash != null) key(crash.session) { CrashReportDialog(ui, crash) }
-                            ui.perfFixesConflict?.let { PerfFixesConflictDialog(ui, it) }
-                            ui.lowRamWarning?.let { LowRamDialog(ui, it) }
-                        }
+        LauncherIntro(playIntro && ui.returnToGame == null, startAngle) { fading ->
+            LauncherContent(ui, accepted, crash, fading)
+        }
+    }
+}
+
+@Composable
+private fun LauncherContent(ui: LauncherUi, accepted: Boolean, crash: GameCrashReports.Report?, fading: Boolean) {
+    Surface(Modifier.fillMaxSize()) {
+        if (!accepted) {
+            NoticeScreen(ui, true)
+        } else {
+            LaunchedEffect(ui) { if (!ui.state.has("appVersion") && !ui.state.optBoolean("busy")) ui.action("state") }
+            val workspace = androidx.compose.runtime.saveable.rememberSaveableStateHolder()
+            StoreDownloadHost(ui) {
+                if (ui.launching && ui.launchError.isEmpty()) {
+                    GameLoadingScreen(ui)
+                } else if (ui.runtimeDownloadScreenVisible) {
+                    DotnetRuntimeDownloadScreen(ui)
+                } else {
+                    workspace.SaveableStateProvider("launcher") { LauncherTutorialHost(ui) { LauncherWindow(ui) } }
+                    if (ui.launchError.isNotEmpty()) {
+                        LaunchErrorDialog(ui)
+                    } else if (!fading) {
+                        if (ui.showRuntimeSetupDialog) DotnetRuntimeSetupDialog(ui)
+                        LauncherUpdateDialog(ui)
+                        if (crash != null) key(crash.session) { CrashReportDialog(ui, crash) }
+                        ui.perfFixesConflict?.let { PerfFixesConflictDialog(ui, it) }
+                        ui.lowRamWarning?.let { LowRamDialog(ui, it) }
                     }
                 }
             }

@@ -21,6 +21,7 @@ internal interface ISteamConnection : IDisposable
 {
     SteamClient Client { get; }
     bool IsConnected { get; }
+    string AvatarUrl => "";
     event Action<SteamConnectionException>? Disconnected;
     Task ConnectAsync(CancellationToken ct);
     Task<SteamTokens> AuthenticateAsync(string username, string password, IAuthenticator authenticator, CancellationToken ct);
@@ -45,6 +46,8 @@ internal sealed class SteamConnection : ISteamConnection, IDebugListener
     private volatile string diagnostic = "CM 连接失败";
     private SteamConnectionException? disconnectReason;
     private int disposed;
+    private volatile string avatarUrl = "";
+    public string AvatarUrl => avatarUrl;
     public SteamClient Client { get; }
     public bool IsConnected => Client.IsConnected && disconnectReason == null;
     public event Action<SteamConnectionException>? Disconnected;
@@ -66,6 +69,13 @@ internal sealed class SteamConnection : ISteamConnection, IDebugListener
         callbacks = new CallbackManager(Client);
         subscriptions.Add(callbacks.Subscribe<SteamClient.ConnectedCallback>(_ => connected.TrySetResult(true)));
         subscriptions.Add(callbacks.Subscribe<SteamUser.LoggedOnCallback>(c => loggedOn.TrySetResult(c)));
+        subscriptions.Add(callbacks.Subscribe<SteamFriends.PersonaStateCallback>(c =>
+        {
+            if (c.FriendID != Client.SteamID || c.AvatarHash is not { Length: 20 } hash) return;
+            avatarUrl = hash.Any(b => b != 0)
+                ? $"https://avatars.steamstatic.com/{Convert.ToHexStringLower(hash)}_medium.jpg"
+                : "";
+        }));
         subscriptions.Add(callbacks.Subscribe<SteamUser.LoggedOffCallback>(c =>
             OnLost(new SteamConnectionException($"Steam 已结束会话：{c.Result}", CanRetry(c.Result)))));
         subscriptions.Add(callbacks.Subscribe<SteamClient.DisconnectedCallback>(c =>
@@ -132,6 +142,12 @@ internal sealed class SteamConnection : ISteamConnection, IDebugListener
         var result = await loggedOn.Task.WaitAsync(TimeSpan.FromSeconds(35), ct);
         if (result.Result != EResult.OK)
             throw new SteamConnectionException($"Steam 会话登录失败：{result.Result} / {result.ExtendedResult}", CanRetry(result.Result));
+        // Persona data arrives asynchronously and must never delay or fail sign-in.
+        if (Client.SteamID is { } self)
+        {
+            try { Client.GetHandler<SteamFriends>()?.RequestFriendInfo(self, EClientPersonaStateFlag.PlayerName | EClientPersonaStateFlag.Presence); }
+            catch (Exception) { /* The profile can fall back to the platform icon. */ }
+        }
     }
 
     public async Task LogOnAnonymousAsync(CancellationToken ct)

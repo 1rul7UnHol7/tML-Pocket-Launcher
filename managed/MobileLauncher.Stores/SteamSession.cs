@@ -43,6 +43,11 @@ internal sealed class SteamSession : IAuthenticator, IDisposable
         {
             var result = new JsonObject { ["phase"] = phase, ["message"] = message, ["account"] = account, ["owned"] = owned };
             result["steamId"] = connection?.Client?.SteamID?.ConvertToUInt64().ToString() ?? "";
+            if (phase == "ready" && connection is { } current)
+            {
+                result["displayName"] = current.Client?.GetHandler<SteamFriends>()?.GetPersonaName() ?? "";
+                result["avatarUrl"] = current.AvatarUrl;
+            }
             result["canReconnect"] = refreshToken.Length > 0 && phase is "error" or "disconnected";
             result["diagnostics"] = string.Join('\n', diagnostics);
             if (credentials && refreshToken.Length > 0) result["credentials"] = new JsonObject { ["username"] = account, ["refreshToken"] = refreshToken };

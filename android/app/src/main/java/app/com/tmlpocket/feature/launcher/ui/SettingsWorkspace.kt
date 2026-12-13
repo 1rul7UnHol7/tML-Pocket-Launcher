@@ -54,6 +54,7 @@ private val hits = listOf(
     SettingHit("触控与输入","模组快捷键轮盘","4 向模组快捷轮盘（怒气、肾上腺素、冲刺等）","hotkey wheel calamity rage adrenaline dash"),
     SettingHit("外观","界面语言","切换启动器显示语言","language locale i18n"),
     SettingHit("外观","主题模式与样式","浅色/深色、泰拉风、玻璃风与液态玻璃效果","theme dark light tml liquid glass skin"),
+    SettingHit("外观","启动器进入动画","界面动效","launcher intro startup animation"),
     SettingHit("外观","游戏加载背景","PNG / JPEG / GIF / WebP / MP4","loading background wallpaper"),
     SettingHit("外观","游戏加载动画","自定义启动动画（GIF / WebP / MP4）","loading animation gif webp mp4"),
     SettingHit("外观","启动器方向","横屏或竖屏显示启动器","orientation landscape portrait"),

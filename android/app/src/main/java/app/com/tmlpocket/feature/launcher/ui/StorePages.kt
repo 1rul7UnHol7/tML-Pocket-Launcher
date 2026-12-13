@@ -43,10 +43,6 @@ internal fun StorePage(page: String, ui: LauncherUi) {
         StoreDownloadsPage(ui)
         return
     }
-    if (page == "gog") {
-        GameContentEntry(GameEntryEdge.Top, Modifier.fillMaxSize()) { GogStorePage(ui) }
-        return
-    }
     var status by remember { mutableStateOf<JSONObject?>(null) }
     var error by remember { mutableStateOf("") }
     var revision by remember { mutableIntStateOf(0) }
@@ -72,55 +68,74 @@ internal fun StorePage(page: String, ui: LauncherUi) {
         }
         return
     }
-    val account = status?.optJSONObject("steam")
+    val account = status?.optJSONObject(if (page == "gog") "gog" else "steam")
+    if (status == null && error.isEmpty()) {
+        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
+        return
+    }
     GameContentEntry(GameEntryEdge.Top, Modifier.fillMaxSize(), replayKey = account?.optString("phase") ?: "loading") {
-        SteamSurface { SteamAccount(ui, account, error) { revision++ } }
+        if (page == "gog") {
+            GogSurface { GogStorePage(ui, account, error, MaterialTheme.colorScheme) { revision++ } }
+        } else SteamSurface { SteamAccount(ui, account, error) { revision++ } }
     }
 }
 
 @Composable
-private fun GogStorePage(ui: LauncherUi) {
-    var account by remember { mutableStateOf<JSONObject?>(null) }
-    var error by remember { mutableStateOf("") }
-    var attempt by remember { mutableIntStateOf(0) }
-    LaunchedEffect(ui, attempt) {
-        error = ""
-        try {
-            val current = (ui.request("store.status") as JSONObject).getJSONObject("gog")
-            if (current.optString("phase") == "ready") {
-                account = current
-            } else {
-                val result = ui.request("store.gog.authorize")
-                if (result == false) ui.back() else account = result as JSONObject
-            }
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            error = e.message ?: "GOG 授权失败"
+private fun GogStorePage(ui: LauncherUi, account: JSONObject?, connectionError: String, colors: ColorScheme, refresh: () -> Unit) {
+    var confirmed by remember { mutableStateOf<JSONObject?>(null) }
+    val current = confirmed ?: account
+    if (current?.optString("phase") == "ready") {
+        Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(18.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            GogAccount(ui, current) { confirmed = null; refresh() }
         }
+        return
     }
-    Surface(
-        modifier = Modifier.fillMaxSize().wrapContentSize(Alignment.Center).widthIn(max = 440.dp),
-        shape = RoundedCornerShape(16.dp),
-    ) {
-        Column {
-            Row(Modifier.fillMaxWidth().background(Color(0xff392647)).padding(12.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                Icon(painterResource(R.drawable.library_gog_brand), null, Modifier.size(26.dp), tint = Color.White)
-                Text(ui.t(if (account == null) "账户登录" else "已连接"), color = Color.White)
+    var attempt by remember { mutableIntStateOf(0) }
+    var address by remember(attempt) { mutableStateOf<android.net.Uri?>(null) }
+    var failure by remember(attempt) { mutableStateOf("") }
+    var exchanging by remember(attempt) { mutableStateOf(false) }
+    val scope = rememberCoroutineScope()
+    LaunchedEffect(attempt, account != null) {
+        if (account == null) return@LaunchedEffect
+        try {
+            val result = ui.request("store.gog.auth", JSONObject().put("state", java.util.UUID.randomUUID().toString())) as JSONObject
+            val uri = android.net.Uri.parse(result.getString("url"))
+            require(uri.scheme == "https" && uri.encodedAuthority == "auth.gog.com" && uri.encodedPath == "/auth")
+            address = uri
+        } catch (e: CancellationException) { throw e }
+        catch (e: Exception) { failure = e.message ?: "GOG 授权失败" }
+    }
+    StoreLoginFrame(ui, gog = true) {
+        val url = address
+        when {
+            failure.isNotBlank() || (account == null && connectionError.isNotBlank()) -> {
+                Text(ui.t(failure.ifBlank { connectionError }), color = MaterialTheme.colorScheme.error)
+                StoreAction(primary = true, onClick = { attempt++; refresh() }) { Text(ui.t("重试")) }
             }
-            GameContentEntry(GameEntryEdge.Top, replayKey = (account != null) to error.isNotEmpty()) {
-                Column(Modifier.verticalScroll(rememberScrollState()).padding(16.dp)) {
-                    when {
-                        error.isNotEmpty() -> {
-                            Text(ui.t(error), color = MaterialTheme.colorScheme.error)
-                            StoreAction(primary = true, onClick = { attempt++ }) { Text(ui.t("打开 GOG 官方登录")) }
+            url == null || exchanging -> LinearProgressIndicator(Modifier.fillMaxWidth())
+            else -> app.com.tmlpocket.feature.stores.InlineGogLogin(url, colors, ui.language, ui::back,
+                onFailure = { failure = "GOG 授权失败" }, onCode = { code ->
+                    if (!exchanging) {
+                        exchanging = true
+                        scope.launch {
+                            try {
+                                val result = kotlinx.coroutines.withTimeoutOrNull(60000) {
+                                    val login = ui.request("store.gog.login", JSONObject().put("code", code)) as? JSONObject
+                                    if (login?.optString("phase") == "ready") login
+                                    else (ui.request("store.status") as JSONObject).optJSONObject("gog")
+                                }
+                                if (result?.optString("phase") == "ready") {
+                                    confirmed = result
+                                    refresh()
+                                } else failure = "GOG 授权失败"
+
+                            } catch (e: CancellationException) { throw e }
+                            catch (e: Exception) { failure = "GOG 授权失败" }
+                            finally { exchanging = false }
                         }
-                        account != null -> GogAccount(ui, account, ui::back)
-                        else -> LinearProgressIndicator(Modifier.fillMaxWidth())
                     }
-                }
-            }
+                })
         }
     }
 }
@@ -238,10 +253,13 @@ private fun SteamAccount(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 SteamBrand()
+                IconButton(onClick = { cloudImportOpen = true }, enabled = enabled, modifier = Modifier.size(42.dp)) {
+                    StoreIcon("cloud", Modifier.size(24.dp), ui.t("云导入"), steamBlue.copy(alpha = if (enabled) 1f else .4f))
+                }
                 Spacer(Modifier.weight(1f))
                 StoreIcon("user")
-                Column {
-                    Text(account.optString("account"), fontSize = 12.sp)
+                Column(Modifier.weight(1f, fill = false)) {
+                    Text(account.optString("account"), fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     Text(ui.t("已连接"), color = Color(0xff91b670), fontSize = 10.sp)
                 }
                 TextButton(
@@ -249,24 +267,6 @@ private fun SteamAccount(
                     enabled = enabled,
                 ) {
                     Text(ui.t("退出登录"), fontSize = 11.sp)
-                }
-            }
-            HorizontalDivider(color = Color.White.copy(alpha = .09f))
-            Row(
-                Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Column(Modifier.weight(1f).padding(end = 8.dp)) {
-                    Text(ui.t("Steam 云存档与订阅导入"), fontSize = 13.sp, fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold)
-                    Text(
-                        ui.t("从 Steam Cloud 单向导入世界/角色（覆盖前自动备份），或批量下载已订阅工坊模组。"),
-                        fontSize = 11.sp,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-                LauncherButton(onClick = { cloudImportOpen = true }, enabled = enabled) {
-                    Text(ui.t("云导入"), fontSize = 12.sp)
                 }
             }
             HorizontalDivider(color = Color.White.copy(alpha = .09f))
@@ -282,7 +282,7 @@ private fun SteamAccount(
         }
         return
     }
-    SteamLoginFrame(ui) {
+    StoreLoginFrame(ui) {
         Row(
             Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,

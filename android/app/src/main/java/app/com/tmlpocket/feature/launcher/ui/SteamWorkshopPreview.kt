@@ -15,6 +15,8 @@ internal object SteamWorkshopPreview {
         "avatars.fastly.steamstatic.com",
         "avatars.akamai.steamstatic.com",
         "avatars.steamstatic.com",
+        "images.gog-statics.com",
+        "images.gog.com",
         "shared.fastly.steamstatic.com",
         "shared.akamai.steamstatic.com",
         "img.youtube.com",

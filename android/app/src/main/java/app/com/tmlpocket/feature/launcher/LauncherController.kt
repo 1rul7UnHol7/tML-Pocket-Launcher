@@ -411,6 +411,7 @@ internal class LauncherController(private val context: Context) {
                 "steam.cloud.list",
                 "mods.configs.schema",
                 "store.gog.installers",
+                "store.profiles",
             )) {
             if (!closed) workshopReadWorker.execute {
                 val result = runCatching {

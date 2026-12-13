@@ -72,6 +72,19 @@ async Task HandleAsync(Socket socket)
                         data["modConfigsDir"]!.GetValue<string>(),
                         data["language"]?.GetValue<string>());
                     break;
+                case "profiles":
+                    static object Profile(JsonObject snapshot, string idKey, string nameKey)
+                    {
+                        var phase = snapshot["phase"]?.ToString();
+                        return new {
+                            phase,
+                            id = phase == "ready" ? snapshot[idKey]?.ToString() ?? "" : "",
+                            name = phase == "ready" ? snapshot[nameKey]?.ToString() ?? "" : "",
+                            avatarUrl = phase == "ready" ? snapshot["avatarUrl"]?.ToString() ?? "" : ""
+                        };
+                    }
+                    result = new { steam = Profile(steam.Snapshot(), "steamId", "displayName"), gog = Profile(gog.Snapshot(), "userId", "account") };
+                    break;
                 case "status": result = new { steam = steam.Snapshot(true), gog = gog.Snapshot(true) }; break;
                 case "steam.login": steam.Begin(data); result = steam.Snapshot(); break;
                 case "steam.guard": steam.SubmitCode(data["code"]!.GetValue<string>()); result = steam.Snapshot(); break;

@@ -37,6 +37,8 @@ internal class StoreCredentials(context: Context) {
             .generateKey()
     }
 
+    fun hasSavedAccount() = preferences.contains("steam") || preferences.contains("gog")
+
     fun read(platform: String): JSONObject? {
         synchronized(lock) {
             val encoded = preferences.getString(platform, null) ?: return null

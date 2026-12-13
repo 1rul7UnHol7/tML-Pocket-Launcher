@@ -124,7 +124,26 @@ class MainActivity : ComponentActivity() {
         ui = LauncherUi(this, session, ::request)
         savedInstanceState?.getStringArrayList("pages")?.filter { it in destinations }?.forEach(ui::navigate)
         if (intent.action == WORKSHOP_ACTION) enterWorkshop(intent, savedInstanceState == null)
-        setContent { LauncherApp(ui, noticeAccepted, pendingCrash) }
+        val playIntro = savedInstanceState == null && intent.action == Intent.ACTION_MAIN &&
+            ui.preferences.optBoolean("launcherIntro", true)
+        var startAngle by mutableStateOf(0f)
+        if (Build.VERSION.SDK_INT >= 31) {
+            splashScreen.setOnExitAnimationListener { splash ->
+                if (!playIntro) {
+                    splash.remove()
+                    return@setOnExitAnimationListener
+                }
+                // Match the five linear turns in launch_intro_turn before removing the system layer.
+                val start = splash.iconAnimationStart
+                val duration = splash.iconAnimationDuration?.toMillis() ?: 0L
+                if (start != null && duration > 0L) {
+                    val elapsed = java.time.Duration.between(start, java.time.Instant.now()).toMillis()
+                    startAngle = (elapsed.coerceIn(0L, duration) * 1800f / duration) % 360f
+                }
+                splash.remove()
+            }
+        }
+        setContent { LauncherApp(ui, noticeAccepted, pendingCrash, playIntro, startAngle) }
         enterImmersiveMode()
     }
 
@@ -532,7 +551,17 @@ class MainActivity : ComponentActivity() {
             }
             else ->
                 controller.request(method, params) { result ->
-                    if (method == "settings.save" && result.isSuccess) applyOrientation()
+                    if (method == "settings.save" && result.isSuccess) {
+                        val patch = params.optJSONObject("preferences")
+                        if (Build.VERSION.SDK_INT >= 31 && patch?.has("launcherIntro") == true) {
+                            // Android draws the splash before MainActivity can read preferences.
+                            val themeId = if (patch.getBoolean("launcherIntro")) R.style.Theme_MobileLauncher_Start
+                                else R.style.Theme_MobileLauncher_StaticStart
+                            runCatching { splashScreen.setSplashScreenTheme(themeId) }
+                                .onFailure { Log.w("tMLPocketLauncher", "Unable to update the system splash theme", it) }
+                        }
+                        applyOrientation()
+                    }
                     if (method == "store.gog.logout" && result.isSuccess) {
                         android.webkit.CookieManager.getInstance().removeAllCookies(null)
                         android.webkit.CookieManager.getInstance().flush()
