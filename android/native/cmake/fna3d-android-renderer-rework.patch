@@ -504,7 +504,15 @@
  
      ID3D10Blob_Release(blob);
      return retval;
-@@ -1060,6 +1293,8 @@
+@@ -844,6 +1077,7 @@
+     if (vshader != NULL)
+     {
+         ctx->vertexShader = vshader;
+         ctx->vertexNeedsBound = 1;
++        ctx->pixelNeedsBound = 1;
+     } // if
+ 
+@@ -1060,6 +1294,8 @@
              pshader->shaderMaps[pshader->numMaps].val = realPS;
              pshader->numMaps++;
          } // if
