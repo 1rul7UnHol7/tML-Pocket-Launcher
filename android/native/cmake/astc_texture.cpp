@@ -5,6 +5,7 @@
 
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <condition_variable>
 #include <cstdio>
 #include <cstdlib>
@@ -273,8 +274,15 @@ bool writeBlocksFile(const char *path, const uint64_t contentHash[2],
     const uint8_t *blocks, size_t blockSize, const uint8_t *zipped, uLong compressedSize)
 {
     // Publish complete files atomically so a killed process leaves a usable cache on the next launch.
-    char temporary[1160];
-    int len = std::snprintf(temporary, sizeof(temporary), "%s.tmp", path);
+    // Use an atomic per-write sequence so async writeWorker and synchronous fallback never collide.
+    static std::atomic<uint64_t> tmpSeq{ 0 };
+    char temporary[1184];
+    int len = std::snprintf(
+        temporary,
+        sizeof(temporary),
+        "%s.%llu.tmp",
+        path,
+        static_cast<unsigned long long>(tmpSeq.fetch_add(1, std::memory_order_relaxed) + 1));
     if (len < 0 || static_cast<size_t>(len) >= sizeof(temporary)) return false;
     FILE *file = std::fopen(temporary, "wb");
     if (!file) return false;

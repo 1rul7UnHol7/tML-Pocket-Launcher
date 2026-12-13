@@ -199,7 +199,7 @@ object GameRuntime {
         val decoupledWorldScale = preferences.optBoolean("decoupledWorldScale", false)
         val dynamicResolutionScale = preferences.optBoolean("dynamicResolutionScale", false)
         val worldUpscaleFilter = preferences.optString("worldUpscaleFilter", "smooth").ifBlank { "smooth" }
-        setEnvironment("TML_DECOUPLED_WORLD_SCALE", if (decoupledWorldScale || dynamicResolutionScale) "1" else "0")
+        setEnvironment("TML_DECOUPLED_WORLD_SCALE", if (decoupledWorldScale) "1" else "0")
         setEnvironment("TML_WORLD_UPSCALE_FILTER", worldUpscaleFilter)
         setEnvironment("TML_DYNAMIC_RES_SCALE", if (dynamicResolutionScale) "1" else "0")
         setEnvironment("FNA3D_SHADER_LOW_PRECISION", if (preferences.optBoolean("shaderLowPrecision", false)) "1" else "0")

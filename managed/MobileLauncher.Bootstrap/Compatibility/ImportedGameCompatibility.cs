@@ -149,13 +149,15 @@ public sealed class ImportedGameCompatibility : IDisposable
             _ = int.TryParse(Environment.GetEnvironmentVariable("TML_CUSTOM_RESOLUTION_HEIGHT"), out int customHeight);
             bool hasCustomResolution = customWidth > 0 && customHeight > 0;
             bool hasExplicitResolution = hasCustomResolution || fixed1080p;
-            int backBufferPercent = (decoupledWorldScale && !hasExplicitResolution) ? 100 : renderPercent;
+            int backBufferPercent = (decoupledWorldScale && !hasExplicitResolution && renderPercent is >= 25 and < 50)
+                ? 50
+                : renderPercent;
             string resolutionModeLabel = hasCustomResolution
                 ? $"custom({customWidth}x{customHeight})"
                 : fixed1080p
                     ? "fixed(2400x1080)"
-                    : decoupledWorldScale
-                        ? $"decoupled-ui100/world({(renderPercent is >= 25 and <= 100 ? renderPercent : 100)}%)"
+                    : decoupledWorldScale && renderPercent is >= 25 and < 50
+                        ? $"decoupled-ui50/world({renderPercent}%)"
                         : renderPercent is >= 25 and < 100
                             ? $"scale({renderPercent}%)"
                             : "native(100%)";
