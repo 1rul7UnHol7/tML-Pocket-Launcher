@@ -1,73 +1,79 @@
 <div align="center">
 
-<h1><img src="docs/branding/tml-pocket-launcher/current/readme-banner.svg" width="100%" alt="tML Pocket Launcher" /></h1>
+<h1>tML Pocket Launcher</h1>
 
-**Play modded Terraria on Android.**
+<img src="docs/branding/tml-pocket-launcher/current/pocket-launcher-192.png" width="80" height="80" alt="tML Pocket Launcher icon" />
 
-<img src="docs/branding/tml-pocket-launcher/current/pocket-launcher-192.png" width="80" height="80" alt="Launcher icon" />
+**Play modded Terraria on Android with desktop tModLoader. Install mods directly from the Steam Workshop.**
 
-[English](README.md) · [简体中文](README.zh-CN.md)
+[![Launcher release](https://img.shields.io/github/v/release/FireworkSky/tML-Pocket-Launcher?label=launcher&color=409566)](https://github.com/FireworkSky/tML-Pocket-Launcher/releases/latest)
+![Android 9+ · ARM64](https://img.shields.io/badge/Android-9%2B%20%7C%20ARM64-278557?logo=android&logoColor=white)
+![.NET 10 / 11](https://img.shields.io/badge/.NET-10%20%2F%2011-512BD4?logo=dotnet&logoColor=white)
+[![GPL-3.0-only](https://img.shields.io/badge/license-GPL--3.0--only-e56b24)](LICENSE)
+<br />
+[![Total downloads](https://img.shields.io/github/downloads/FireworkSky/tML-Pocket-Launcher/total?color=1675d1)](https://github.com/FireworkSky/tML-Pocket-Launcher/releases)
+[![Last commit](https://img.shields.io/github/last-commit/FireworkSky/tML-Pocket-Launcher?color=62b122)](https://github.com/FireworkSky/tML-Pocket-Launcher/commits/main/)
 
-![Android 9+ · ARM64](https://img.shields.io/badge/Android-9%2B%20ARM64-375b49?style=flat-square&logo=android&logoColor=white)
-![.NET 10 / 11](https://img.shields.io/badge/.NET-10%20%2F%2011-604982?style=flat-square&logo=dotnet&logoColor=white)
-![Jetpack Compose](https://img.shields.io/badge/UI-Jetpack%20Compose-385776?style=flat-square&logo=jetpackcompose&logoColor=white)
+[![Download Android APK](https://img.shields.io/badge/Download-APK-238636?logo=android&logoColor=white)](https://fireworksky.github.io/tML-Pocket-Launcher/en.html#install)
+[![iOS project](https://img.shields.io/badge/iOS-Project-0969da?logo=apple&logoColor=white)](https://github.com/IndiiSkies/tML-Pocket-iOS)
+[![Discord members](https://img.shields.io/badge/dynamic/json?url=https%3A%2F%2Fdiscord.com%2Fapi%2Fv10%2Finvites%2FEzChN5tDW%3Fwith_counts%3Dtrue&query=%24.approximate_member_count&label=Discord&suffix=%20members&logo=discord&logoColor=white&color=5865F2)](https://discord.gg/EzChN5tDW)
+[![QQ group](https://img.shields.io/badge/QQ-Group-12b7f5?logo=qq&logoColor=white)](https://qm.qq.com/q/260HNI4rsU)
+[![YouTube](https://img.shields.io/badge/YouTube-%40tMLPocketLauncher-202124?logo=youtube&logoColor=white)](https://www.youtube.com/@tMLPocketLauncher)
 
-[![GitHub Release](https://img.shields.io/github/v/release/FireworkSky/tML-Pocket-Launcher?style=flat-square&color=ac5437)](https://github.com/FireworkSky/tML-Pocket-Launcher/releases/latest)
-[![GitHub Stars](https://img.shields.io/github/stars/FireworkSky/tML-Pocket-Launcher?style=flat-square&color=9a673d)](https://github.com/FireworkSky/tML-Pocket-Launcher/stargazers)
-[![License](https://img.shields.io/badge/license-GPL--3.0--only-545465?style=flat-square)](LICENSE)
-[![Join the Discord community](https://img.shields.io/badge/dynamic/json?url=https%3A%2F%2Fdiscord.com%2Fapi%2Fv10%2Finvites%2FEzChN5tDW%3Fwith_counts%3Dtrue&query=%24.approximate_member_count&label=Discord&suffix=%20members&logo=discord&logoColor=white&color=5865F2&style=flat-square)](https://discord.gg/EzChN5tDW)
-[![Sponsor on Patreon](https://img.shields.io/badge/Patreon-Sponsor-FF424D?style=flat-square&logo=patreon&logoColor=white)](https://www.patreon.com/cw/tMLPocketLauncher)
+The iPhone and iPad port is experimental. [Check device requirements and setup instructions](https://github.com/IndiiSkies/tML-Pocket-iOS).
 
-[Download](https://fireworksky.github.io/tML-Pocket-Launcher/en.html#install) · [Quick start](#quick-start) · [Documentation](docs/README.md) · [Development](docs/development.md) · [Community and contact](#community-and-contact)
+[Quick start](#quick-start) · [Troubleshooting](docs/troubleshooting.md) · [Docs](docs/README.md) · [Community](#community-and-contact) · [简体中文](README.zh-CN.md)
+
+<img src="website/assets/1.jpg" width="100%" alt="Modded gameplay with touch controls" />
 
 </div>
 
-## Status
-
-This project targets **Android 9 / API 28+ on `arm64-v8a`**, with experimental `armeabi-v7a` (Android 7.1.2 / API 25) builds running on .NET 11. On physical Android devices, it runs tModLoader `2026.09.3.1` and `2026.10.3.1` with Terraria `1.4.4.9`, `1.4.5.x` (PE), and `1.4.6.1` (GOG) assets, including world play, large content mods, touch and keyboard/mouse input, and experimental multiplayer hosting. Stability, custom Vulkan drivers, renderer plugins, and individual mods still depend on device hardware and GPU drivers.
-
 ## Features
 
-![Launcher home screen in English](website/assets/2.jpg)
-
-- Import Steam Terraria ZIPs and GOG Linux `.sh` installers, download directly via SteamKit2 (with Steam Guard and ownership checks) or GOG web login, or use an installed international (`com.and.games505.TerrariaPaid`) or Japanese (`jp.co.spikechunsoft.android.terrariajp`) Terraria PE package.
-- Convert Terraria PE audio, fonts, and textures on-device through the C++/JNI converter, which groups atlas sheets, streams FSB5 directly to MS-ADPCM, reuses LZX buffers, and caches converted textures locally with async warmup to keep peak RAM low.
-- Queue, pause, and resume official tModLoader release downloads (from GitHub, or Gitee in mainland China) or import release ZIPs. Keep multiple tML versions installed and separate characters, worlds, mods, control layouts, and launch settings by game instance, with manual, import/export, and optional pre-launch save backups.
-- Inspect mod metadata offline, check and download missing dependencies from the enable prompt, check for mod updates, browse Steam Workshop for tML mods and Terraria worlds/resource packs, and share modpacks via share codes or offline QR codes.
-- Run games on SDL3 and FNA3D using native OpenGL ES 3 or Vulkan (SDL GPU), or install external Renderer APK Plugins for GL4ES, ANGLE, MobileGL, MobileGlues, and ARM64 DXVK Native (D3D11). Adreno ARM64 devices can also use the bundled experimental Mesa Turnip driver or import custom AdrenoTools Vulkan driver ZIPs.
-- Tune graphics and performance with GLES TBDR depth and render-target discard (on by default), MojoShader bound-program caching and uniform-only `ApplyEffect` attribute skipping, GLES sampler caching, Vulkan `TML_VULKAN_MAILBOX` fallback for uncapped FPS (including HyperOS), pre-rotation safe presentation, ASTC 6×6 texture compression (auto-enabled on low-tier, ≤ 6 GiB, or 32-bit devices with optional on-disk originals), custom render resolution (`1600×720` default when unset), and renderer diagnostics.
-- Choose between the bundled .NET 10 runtime and an optional downloadable .NET 11 runtime per instance on ARM64 (or .NET 11 on ARMv7), with 4-tier performance profiles, an inline memory allocation slider with live RAM bar and low-RAM pre-launch guard, CoreCLR GC high-memory and Gen0 floor tuning across all conserve modes, `TML_DISPLAY_REFRESH_HZ` detection, ADPF hints, Swappy pacing controls, optional 120 FPS / uncapped rendering, and faster mod loading.
-- Use built-in engine optimization patches (lighting, tile painting, collision, minimap, and `SpriteBatch.Begin` fast paths), Game Effects & Speed presets, opt-in Boss Effects patches for Calamity, Fargo's Souls, and Wrath of the Gods, and a crash advisor with one-tap fixes.
-- Play with dual-joystick touch controls, live in-game and launcher layout editors, per-instance default or PE control textures, aim-only and interaction gestures, precision magnifier, universal mod UI touch scrollbars and hit-testing (Magic Storage, chest rename, container transfers, Mod Hotkey Wheel), Android keyboard input, or a physical keyboard and mouse with auto-hiding touch controls and an input-device HUD.
-- Optional draggable FPS/performance HUD, Discord Rich Presence (biome, boss HP%, and multiplayer status), and experimental multiplayer hosting on tModLoader `2026.09.3.1` and `2026.10.3.1`.
-- Jetpack Compose launcher defaulting to the Liquid Glass theme (clear and tinted variants, light/dark modes, custom image/video wallpapers, animated WebP loading artwork, interactive tutorial, landscape and portrait layouts, searchable settings, and English, Simplified Chinese, Russian, Spanish, and Portuguese translations), alongside the GitHub Pages site in `website/`.
-
-Terraria downloaded through the launcher's Steam integration can launch offline. Imported Steam ZIPs require an online ownership check at each launch. Imported GOG resources can launch offline.
+- **Mods** — Install Workshop mods, fetch missing dependencies, and share modpacks with a share code or QR code.
+- **Game sources** — Download Terraria from Steam or GOG, import local files, or use an installed copy of Terraria PE.
+- **Profiles** — Keep multiple tModLoader versions installed. Each instance has its own characters, worlds, mods, and optional automatic backups.
+- **Controls** — Move joysticks and buttons in-game, bind mod hotkeys, or use a keyboard and mouse.
+- **Performance** — Switch between OpenGL ES and Vulkan. Adjust resolution, memory, and frame rate.
+- **Multiplayer** — Host a world on your phone and invite friends to join (experimental).
 
 ## Quick start
 
-1. Get a copy of Terraria. Buy the PC edition on [Steam](https://store.steampowered.com/app/105600/Terraria/) or [GOG](https://www.gog.com/en/game/terraria), or install the Android edition from [Google Play](https://play.google.com/store/apps/details?id=com.and.games505.TerrariaPaid) (international or Japanese edition).
-2. Install the [launcher APK](https://github.com/FireworkSky/tML-Pocket-Launcher/releases/latest) on an arm64 device running Android 9 or later. Open **Games → Add game** to sign in or import Steam/GOG files. If Terraria PE is already installed, the launcher detects it automatically and prepares assets when you launch.
-3. Choose **Set Up Game** on Home and pick a tModLoader version (`2026.09.3.1` or `2026.10.3.1`) to download and install. Add your mods, adjust renderers, drivers, or .NET 11 under **Settings** if needed, and tap **Launch game**.
-4. Open **Controls** from Home to switch, create, import, or export layouts, pick default or PE control textures, and tap **Edit** to adjust positions and key mappings. You can also edit layouts while in-game.
+You need **Android 9 or later (ARM64)** and a copy of Terraria from [Steam](https://store.steampowered.com/app/105600/Terraria/), [GOG](https://www.gog.com/en/game/terraria), or [Google Play](https://play.google.com/store/apps/details?id=com.and.games505.TerrariaPaid).
 
-Development builds can download missing dependencies directly from the mod activation prompt and check for launcher updates under **Settings → About**. For what is included in a published APK, see its [release notes](https://github.com/FireworkSky/tML-Pocket-Launcher/releases).
+1. [Install the launcher APK](https://github.com/FireworkSky/tML-Pocket-Launcher/releases/latest). Open **Games → Add game** and choose your game source.
+2. On Home, select **Set up game** and install a tModLoader version.
+3. Tap **Get mods**, enable your picks in **Mod management**, then tap **Launch game**.
 
-## Boundaries
+[Setup and backups](docs/getting-started.md) · [Terraria PE](docs/terraria-pe.md) · [Release notes](https://github.com/FireworkSky/tML-Pocket-Launcher/releases)
 
-Terraria PE conversion is built into arm64 APKs and detects installed international or Japanese Android editions by package name. Leave at least 2 GiB of free storage during initial conversion and texture cache warmup; later launches verify and reuse the local cache.
+<details>
+<summary>Offline play, PE conversion, and compatibility</summary>
 
-After preparing Terraria PE, open **Controls → Control textures** to switch between default artwork and imported PE textures. Each instance stores its own choice across Steam, GOG, and PE sources.
+- Terraria downloaded through the launcher from Steam and imported GOG copies work offline. Steam ZIP imports require an online ownership check at every launch. GOG imports require a single-file installer.
+- For Terraria PE, install the international or Japanese Android edition and leave at least 2 GiB free for initial conversion.
+- Hosting supports tModLoader `2026.09.3.1` and `2026.10.3.1`. Mod compatibility and performance depend on the device and GPU driver.
+- ARM64 ships with .NET 10 and can download .NET 11. [Experimental ARMv7 builds](docs/development.md#building-the-armv7-test-apk) use .NET 11 only.
+- Renderer plugins and custom drivers run native code in the game process. SHA-256 checks verify file integrity. [Compatibility notes](docs/android-launcher.md)
 
-On ARM64, .NET 10 is bundled and used by default. Selecting .NET 11 downloads the runtime once inside the app and shares it across instances. Experimental ARMv7 (`armeabi-v7a`) builds target Android API 25 and bundle .NET 11 only.
+</details>
 
-External renderer APK plugins and imported AdrenoTools Vulkan drivers load native libraries into the game process. SHA-256 checks verify file integrity, not publisher identity.
+## Community and contact
 
-Game instances share Terraria assets and installed tML release files. Workshop reuses an existing Steam session or falls back to anonymous access; item permissions may block some downloads, and on-device transfers still need wider testing.
+[Discord](https://discord.gg/EzChN5tDW) · [QQ group](https://qm.qq.com/q/260HNI4rsU) · [QQ Channel](https://pd.qq.com/s/dl5d1o946h) · [YouTube](https://www.youtube.com/@tMLPocketLauncher) · [Issues](https://github.com/FireworkSky/tML-Pocket-Launcher/issues) · [Patreon](https://www.patreon.com/cw/tMLPocketLauncher)
 
-GOG imports require a single-file installer. Interrupted official tModLoader downloads can be resumed under **Downloads** after restarting the launcher. The experimental hosting patch loads automatically on tModLoader `2026.09.3.1` and `2026.10.3.1`. The archived browser preview in `ui/launcher/` uses sample data.
+[Contributing](CONTRIBUTING.md) · [Development](docs/development.md) · [Security](SECURITY.md)
+
+When reporting an issue, include your device, Android and launcher versions, steps to reproduce, and sanitized logs.
+
+## Thanks to the tModLoader team
+
+Thank you to the tModLoader team and everyone who contributes to the mod loader, its APIs, and its documentation. Your work makes it possible for Android players to enjoy the mods that the Terraria community creates for desktop tModLoader. [tModLoader on GitHub](https://github.com/tModLoader/tModLoader)
 
 ## Build
+
+<details>
+<summary>Build instructions and repository layout</summary>
 
 ### Prerequisites
 
@@ -146,17 +152,16 @@ Both Debug and Release builds (from Android Studio or the command line) include 
 | `external/`        | Native submodules (`SDL`, `FNA3D`, `FAudio`, `tML-Pocket-Patches`)         |
 | `docs/`            | User, architecture, renderer plugin, development, and branding docs        |
 
-## Contributing
-
-Read [CONTRIBUTING.md](CONTRIBUTING.md), [SECURITY.md](SECURITY.md) and [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md). Report issues with device/version information and sanitized logs. Do not upload credentials or game resources.
+</details>
 
 ## License
 
 The original launcher code is licensed under the GNU General Public License v3.0 (`GPL-3.0-only`). [Full license](LICENSE)
 
-Third-party components are subject to their respective terms. The supplied MobileJoystick source has no separate license file. Terraria assets and third-party marks belong to their respective owners. [Third-party notices](THIRD_PARTY_NOTICES.md)
+Terraria assets and third-party marks belong to their respective owners. [Third-party notices](THIRD_PARTY_NOTICES.md)
 
-## Third-party components and licenses
+<details>
+<summary>Third-party components and licenses</summary>
 
 The tables list the main libraries and assets shipped in the Android launcher. See [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) for Android forks, bundled notice files, and the separate notices for the archived browser demo in `ui/launcher/`.
 
@@ -180,21 +185,10 @@ The tables list the main libraries and assets shipped in the Android launcher. S
 
 ¹ SteamKit2's [NuGet metadata](https://www.nuget.org/packages/SteamKit2/3.5.0) declares `LGPL-2.1-only`. Its [bundled license text](android/app/src/main/assets/licenses/steamkit-license.txt) permits version 2.1 or later.
 
-### Android app and bundled assets
+### Android app
 
 | Library or asset | Copyright / attribution | License | Official link |
 | --- | --- | --- | --- |
 | Jetpack Compose & AndroidX | Google / Android Open Source Project | Apache-2.0 | [AndroidX](https://developer.android.com/jetpack/androidx) |
-| Android Games Frame Pacing (Swappy) | Google / Android Open Source Project | Apache-2.0 | [Android Game SDK](https://developer.android.com/games/sdk/frame-pacing) |
-| ZXing Core 3.5.3 | ZXing authors | Apache-2.0 | [zxing/zxing](https://github.com/zxing/zxing) |
-| Pixelarticons 2.4.2 | Gerrit Halfmann | MIT | [halfmage/pixelarticons](https://github.com/halfmage/pixelarticons) |
-| RAL-ControlPacks | RotatingArtDev, 阳光下 | MIT | [RotatingArtDev/RAL-ControlPacks](https://github.com/RotatingArtDev/RAL-ControlPacks) |
-| UIGenerator (layout backdrop) | NotLe0n | MIT | [NotLe0n/UIGenerator](https://github.com/NotLe0n/UIGenerator) |
 
-## Community and contact
-
-- [Join the Discord community](https://discord.gg/EzChN5tDW)
-- [Join the tML Pocket Launcher QQ group (Group 1)](https://qm.qq.com/q/260HNI4rsU)
-- [Join the tML Pocket Launcher QQ Channel](https://pd.qq.com/s/dl5d1o946h)
-- [Follow @tMLPocketLauncher on YouTube](https://www.youtube.com/@tMLPocketLauncher)
-- [Report a problem on GitHub Issues](https://github.com/FireworkSky/tML-Pocket-Launcher/issues)
+</details>

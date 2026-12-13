@@ -187,10 +187,12 @@ set(SDL3_LIBRARIES SDL3-shared)
 include(cmake/Sdl2CompatOptions.cmake)
 include(cmake/FaudioOptions.cmake)
 include(cmake/Fna3dOptions.cmake)
+include(cmake/Fna3dLegacy.cmake)
+set(fna3d_targets FNA3D FNA3D_017 FNA3D_016)
 include(cmake/Theorafile.cmake)
 
 # Use -O3 + ThinLTO on hot rendering/audio/ASTC paths, and -Os/-Oz on cold glue/compat layers.
-foreach(hot_target FNA3D mojoshader FAudio-shared astcenc-neon-static astcenc-none-static tml_astc_texture)
+foreach(hot_target ${fna3d_targets} mojoshader FAudio-shared astcenc-neon-static astcenc-none-static tml_astc_texture)
     if(TARGET ${hot_target})
         target_compile_options(${hot_target} PRIVATE
             "$<$<CONFIG:Debug>:-O2>"
@@ -225,12 +227,14 @@ foreach(noexc_target astcenc-neon-static astcenc-none-static tml_astc_texture)
         target_compile_options(${noexc_target} PRIVATE "$<$<COMPILE_LANGUAGE:CXX>:-fno-exceptions;-fno-rtti>")
     endif()
 endforeach()
-foreach(shared_perf_target SDL3-shared SDL2 FNA3D FAudio-shared theorafile)
+foreach(shared_perf_target SDL3-shared SDL2 ${fna3d_targets} FAudio-shared theorafile)
     if(TARGET ${shared_perf_target})
         target_link_options(${shared_perf_target} PRIVATE "$<$<NOT:$<CONFIG:Debug>>:-flto=thin;-Wl,--gc-sections;-Wl,--icf=safe>")
     endif()
 endforeach()
-target_link_options(FNA3D PRIVATE "-Wl,--exclude-libs,ALL")
+foreach(engine IN LISTS fna3d_targets)
+    target_link_options(${engine} PRIVATE "-Wl,--exclude-libs,ALL")
+endforeach()
 
 add_subdirectory("${DOTNETHOST_DIR}" "${CMAKE_BINARY_DIR}/dotnethost")
 
@@ -288,10 +292,14 @@ target_link_libraries(main PRIVATE
 
 # The stores process also loads main, before any game-library preloads. Keep the
 # game's libraries as build dependencies, not DT_NEEDED entries on libmain.
-add_dependencies(main FAudio-shared FNA3D SDL2)
+add_dependencies(main FAudio-shared ${fna3d_targets} SDL2)
 
-set_target_properties(FNA3D PROPERTIES OUTPUT_NAME "FNA3D_sdl3" NO_SONAME TRUE)
-target_link_options(FNA3D PRIVATE "-Wl,-soname,libFNA3D.so")
+# Preload exactly one variant. FNA always imports the same SONAME.
+set_target_properties(FNA3D PROPERTIES OUTPUT_NAME "FNA3D_sdl3")
+foreach(engine IN LISTS fna3d_targets)
+    set_target_properties(${engine} PROPERTIES NO_SONAME TRUE)
+    target_link_options(${engine} PRIVATE "-Wl,-soname,libFNA3D.so")
+endforeach()
 set_target_properties(FAudio-shared PROPERTIES OUTPUT_NAME "FAudio_sdl3" NO_SONAME TRUE)
 target_link_options(FAudio-shared PRIVATE "-Wl,-soname,libFAudio.so")
 

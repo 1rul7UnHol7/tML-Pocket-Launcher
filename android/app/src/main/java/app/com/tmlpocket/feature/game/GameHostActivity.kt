@@ -46,6 +46,7 @@ import app.com.tmlpocket.feature.launcher.ui.launcherColors
 import androidx.compose.ui.graphics.toArgb
 import app.com.tmlpocket.feature.launcher.LoadingArtwork
 import app.com.tmlpocket.feature.launcher.LauncherSettings
+import app.com.tmlpocket.feature.renderers.Fna3dVersion
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.CompletableFuture
 import kotlin.math.roundToInt
@@ -192,7 +193,11 @@ abstract class GameHostActivity : Activity(), InputManager.InputDeviceListener {
     @Suppress("DEPRECATION")
     private val launchProgress by lazy { intent.getParcelableExtra<ResultReceiver>("launchProgress") }
 
-    fun getLibraries() = arrayOf("SDL3", "SDL2_compat", "FAudio_sdl3", "FNA3D_sdl3", "theorafile", "main")
+    private val fna3d by lazy {
+        Fna3dVersion.find(intent.getStringExtra("fna3dVersion")) ?: Fna3dVersion.CURRENT
+    }
+
+    fun getLibraries() = arrayOf("SDL3", "SDL2_compat", "FAudio_sdl3", fna3d.library, "theorafile", "main")
 
     override fun onCreate(savedInstanceState: Bundle?) {
         crashSession = intent.getStringExtra("crashSession")
@@ -756,6 +761,8 @@ abstract class GameHostActivity : Activity(), InputManager.InputDeviceListener {
                 this,
                 (intent.getStringArrayExtra("launcherArguments") ?: emptyArray()),
                 diagnose,
+                renderer = intent.getStringExtra("rendererPlugin"),
+                engine = fna3d,
             )
             if (!userRequestedExit) {
                 check(!startupVisible) { LauncherSettings(this).localizedContext().getString(R.string.game_exit_before_first_frame, latestDetail) }

@@ -1,0 +1,524 @@
+diff --git a/astc_texture.cpp b/astc_texture.cpp
+index 74dae55..85a007b 100644
+--- a/astc_texture.cpp
++++ b/astc_texture.cpp
+@@ -4,7 +4,5 @@
+ #include <zlib.h>
+ 
+-#include <algorithm>
+ #include <array>
+-#include <condition_variable>
+ #include <cstdio>
+ #include <cstdlib>
+@@ -15,11 +13,5 @@
+ #include <new>
+ #include <string>
+-#include <thread>
+ #include <unistd.h>
+-#ifdef __ANDROID__
+-#include <pthread.h>
+-#include <sys/resource.h>
+-#endif
+-#include <vector>
+ 
+ struct TmlAstcSpool
+@@ -33,28 +25,8 @@ struct TmlAstcSpool
+ };
+ 
+-struct TmlAstcJob
+-{
+-    astcenc_context *context = nullptr;
+-    astcenc_image *image = nullptr;
+-    const astcenc_swizzle *swizzle = nullptr;
+-    uint8_t *blocks = nullptr;
+-    size_t blockSize = 0;
+-    astcenc_error result = ASTCENC_SUCCESS;
+-};
+-
+ struct TmlAstcEncoder
+ {
+     std::mutex mutex;
+-    astcenc_context *context = nullptr;
+-    astcenc_context *multiContext = nullptr;
+-    unsigned int multiThreads = 1;
+-    std::mutex poolMutex;
+-    std::condition_variable poolCv;
+-    std::condition_variable doneCv;
+-    std::vector<std::thread> workers;
+-    TmlAstcJob activeJob;
+-    uint64_t jobGeneration = 0;
+-    unsigned int remainingWorkers = 0;
+-    bool shutdownPool = false;
++    astcenc_context *context;
+     char directory[1024];
+     size_t cacheBytes = 0;
+@@ -71,6 +43,4 @@ struct TmlAstcOriginal
+     std::string cachePath;
+     long offset = 0;
+-    long cacheOffset = 0;
+-    uint64_t contentHash[2] = { 0, 0 };
+ };
+ 
+@@ -78,5 +48,4 @@ namespace
+ {
+ constexpr int kBlock = 6;
+-constexpr size_t kMultiThreadPixelThreshold = 65536; // >= 256x256 benefits from parallel ASTC encoding
+ constexpr size_t kCacheBudget = 384 * 1024 * 1024;
+ constexpr long kSpoolBudget = 384 * 1024 * 1024;
+@@ -124,32 +93,4 @@ void computeContentHash(const uint8_t *data, size_t size, int width, int height,
+ }
+ 
+-bool isFullHashCacheStem(const std::string &stem)
+-{
+-    const auto dash = stem.rfind('-');
+-    return dash != std::string::npos && (stem.size() - dash - 1) == 32;
+-}
+-
+-bool appendToSpool(TmlAstcEncoder &encoder, TmlAstcOriginal &original,
+-    const uint8_t *zipped, uLong compressedSize)
+-{
+-    if (!encoder.spool || !zipped || compressedSize == 0) return false;
+-    auto &spool = *encoder.spool;
+-    std::lock_guard<std::mutex> spoolLock(spool.mutex);
+-    if (spool.end >= kSpoolBudget || compressedSize > static_cast<uLong>(kSpoolBudget - spool.end))
+-        return false;
+-    std::clearerr(spool.file);
+-    if (std::fseek(spool.file, spool.end, SEEK_SET) == 0 &&
+-        std::fwrite(zipped, 1, compressedSize, spool.file) == compressedSize)
+-    {
+-        original.spool = encoder.spool;
+-        original.offset = spool.end;
+-        spool.end += static_cast<long>(compressedSize);
+-        return true;
+-    }
+-    return false;
+-}
+-
+-bool loadBlocks(const char *path, const uint64_t expectedHash[2], uint8_t *blocks, size_t blockSize,
+-    uLong *compressedSizeOut, std::unique_ptr<uint8_t[]> *zippedOut)
+ {
+     FILE *file = std::fopen(path, "rb");
+@@ -168,15 +109,6 @@ bool loadBlocks(const char *path, const uint64_t expectedHash[2], uint8_t *block
+         std::fread(blocks, 1, blockSize, file) == blockSize && !std::ferror(file) &&
+         checksum == crc32(0, blocks, static_cast<uInt>(blockSize));
+-    std::unique_ptr<uint8_t[]> zipped;
+     if (valid)
+     {
+-        if (zippedOut != nullptr)
+-        {
+-            zipped.reset(new (std::nothrow) uint8_t[storedCompressedSize]);
+-            valid = zipped != nullptr &&
+-                std::fread(zipped.get(), 1, storedCompressedSize, file) == storedCompressedSize &&
+-                std::fgetc(file) == EOF && !std::ferror(file);
+-        }
+-        else if (std::fseek(file, 0, SEEK_END) != 0)
+         {
+             valid = false;
+@@ -190,9 +122,4 @@ bool loadBlocks(const char *path, const uint64_t expectedHash[2], uint8_t *block
+     }
+     std::fclose(file);
+-    if (valid)
+-    {
+-        *compressedSizeOut = static_cast<uLong>(storedCompressedSize);
+-        if (zippedOut != nullptr) *zippedOut = std::move(zipped);
+-    }
+     return valid;
+ }
+@@ -210,5 +137,5 @@ bool saveBlocks(TmlAstcEncoder &encoder, const char *path, const uint64_t conten
+     // The game owns one device on one render thread. Publish complete files
+     // atomically so a killed process leaves a usable cache on the next launch.
+-    char temporary[1160];
++    char temporary[1152];
+     int len = std::snprintf(temporary, sizeof(temporary), "%s.tmp", path);
+     if (len < 0 || static_cast<size_t>(len) >= sizeof(temporary)) return false;
+@@ -245,71 +172,15 @@ TmlAstcEncoder *TmlAstc_CreateEncoder(const char *cacheDirectory, int originalsO
+         return nullptr;
+     }
+-    const unsigned int hwThreads = std::thread::hardware_concurrency();
+-    const unsigned int multiThreads = std::clamp(hwThreads / 2u, 1u, 4u);
+-    if (multiThreads >= 2u &&
+-        astcenc_context_alloc(&config, multiThreads, &encoder->multiContext, nullptr) == ASTCENC_SUCCESS)
+-    {
+-        encoder->multiThreads = multiThreads;
+-        encoder->workers.reserve(multiThreads - 1u);
+-        for (unsigned int tid = 1u; tid < multiThreads; ++tid)
+-        {
+-            encoder->workers.emplace_back([encoder, tid]() {
+-#ifdef __ANDROID__
+-                // Background ASTC workers should not preempt the game render thread.
+-                pthread_setname_np(pthread_self(), "tml-astc");
+-                setpriority(PRIO_PROCESS, 0, 10);
+-#endif
+-                uint64_t seenGen = 0;
+-                while (true)
+-                {
+-                    TmlAstcJob job;
+-                    {
+-                        std::unique_lock<std::mutex> lk(encoder->poolMutex);
+-                        encoder->poolCv.wait(lk, [&]() {
+-                            return encoder->shutdownPool || encoder->jobGeneration != seenGen;
+-                        });
+-                        if (encoder->shutdownPool) return;
+-                        seenGen = encoder->jobGeneration;
+-                        job = encoder->activeJob;
+-                    }
+-                    astcenc_error err = astcenc_compress_image(
+-                        job.context, job.image, job.swizzle, job.blocks, job.blockSize, tid);
+-                    {
+-                        std::lock_guard<std::mutex> lk(encoder->poolMutex);
+-                        if (err != ASTCENC_SUCCESS && encoder->activeJob.result == ASTCENC_SUCCESS)
+-                        {
+-                            encoder->activeJob.result = err;
+-                        }
+-                        if (--encoder->remainingWorkers == 0)
+-                        {
+-                            encoder->doneCv.notify_one();
+-                        }
+-                    }
+-                }
+-            });
+-        }
+-    }
+     if (cacheDirectory && *cacheDirectory && std::strlen(cacheDirectory) < sizeof(encoder->directory))
+     {
+         std::error_code error;
+-        std::vector<std::filesystem::path> legacyFiles;
+         const std::filesystem::directory_iterator end;
+         for (std::filesystem::directory_iterator entry(cacheDirectory, error); !error && entry != end; entry.increment(error))
+         {
+             if (entry->path().extension() != ".ta6") continue;
+-            if (!isFullHashCacheStem(entry->path().stem().string()))
+-            {
+-                legacyFiles.push_back(entry->path());
+-                continue;
+-            }
+             std::error_code sizeError;
+             auto size = entry->file_size(sizeError);
+             if (!sizeError) encoder->cacheBytes += static_cast<size_t>(size);
+         }
+-        for (const auto &legacy : legacyFiles)
+-        {
+-            std::error_code rmError;
+-            std::filesystem::remove(legacy, rmError);
+-        }
+         if (!error) std::strcpy(encoder->directory, cacheDirectory);
+     }
+@@ -340,18 +211,4 @@ void TmlAstc_DestroyEncoder(TmlAstcEncoder *encoder)
+ {
+     if (!encoder) return;
+-    if (!encoder->workers.empty())
+-    {
+-        {
+-            std::lock_guard<std::mutex> lk(encoder->poolMutex);
+-            encoder->shutdownPool = true;
+-        }
+-        encoder->poolCv.notify_all();
+-        for (auto &worker : encoder->workers)
+-        {
+-            if (worker.joinable()) worker.join();
+-        }
+-        encoder->workers.clear();
+-    }
+-    if (encoder->multiContext) astcenc_context_free(encoder->multiContext);
+     astcenc_context_free(encoder->context);
+     delete encoder;
+@@ -370,5 +227,4 @@ TmlAstcOriginal *TmlAstc_Encode(TmlAstcEncoder *encoder, int width, int height,
+     if (*blockSize + sizeof(TmlAstcOriginal) >= rgbaSize) return nullptr;
+ 
+-    auto *original = new (std::nothrow) TmlAstcOriginal{width, height, 0, nullptr, {}, {}, 0, 0, { 0, 0 }};
+     if (!original) return nullptr;
+ 
+@@ -381,32 +237,15 @@ TmlAstcOriginal *TmlAstc_Encode(TmlAstcEncoder *encoder, int width, int height,
+ 
+     uint64_t contentHash[2] = { 0, 0 };
+-    char path[1120];
+     bool cache = encoder->directory[0] != '\0';
+     if (cache)
+     {
+         computeContentHash(static_cast<const uint8_t *>(rgba), rgbaSize, width, height, contentHash);
+-        int len = std::snprintf(path, sizeof(path), "%s/%dx%d-%016llx%016llx.ta6",
+-            encoder->directory, width, height,
+-            static_cast<unsigned long long>(contentHash[0]),
+-            static_cast<unsigned long long>(contentHash[1]));
+         cache = len > 0 && static_cast<size_t>(len) < sizeof(path);
+     }
+ 
+     uLong cachedCompressedSize = 0;
+-    std::unique_ptr<uint8_t[]> cachedZipped;
+-    if (cache && loadBlocks(path, contentHash, *blocks, *blockSize, &cachedCompressedSize,
+-            encoder->spool ? &cachedZipped : nullptr))
+     {
+-        // Fast warm-cache hit: skip zlib compress2; mirror compressed original into
+-        // the unlinked spool when enabled so live textures survive cacheDir eviction.
+         original->compressedSize = cachedCompressedSize;
+-        original->contentHash[0] = contentHash[0];
+-        original->contentHash[1] = contentHash[1];
+         original->cachePath = path;
+-        original->cacheOffset = static_cast<long>(kHeaderSize + *blockSize);
+-        if (cachedZipped)
+-        {
+-            appendToSpool(*encoder, *original, cachedZipped.get(), cachedCompressedSize);
+-        }
+         return original;
+     }
+@@ -429,4 +268,6 @@ TmlAstcOriginal *TmlAstc_Encode(TmlAstcEncoder *encoder, int width, int height,
+     }
+ 
++    {
++    }
+     {
+         std::lock_guard<std::mutex> lock(encoder->mutex);
+@@ -434,31 +275,6 @@ TmlAstcOriginal *TmlAstc_Encode(TmlAstcEncoder *encoder, int width, int height,
+         astcenc_image image = { static_cast<unsigned>(width), static_cast<unsigned>(height), 1, ASTCENC_TYPE_U8, planes };
+         const astcenc_swizzle swizzle = { ASTCENC_SWZ_R, ASTCENC_SWZ_G, ASTCENC_SWZ_B, ASTCENC_SWZ_A };
+-        astcenc_error result = ASTCENC_SUCCESS;
+-        const size_t pixelCount = static_cast<size_t>(width) * static_cast<size_t>(height);
+-        if (encoder->multiContext && !encoder->workers.empty() && pixelCount >= kMultiThreadPixelThreshold)
+-        {
+-            {
+-                std::lock_guard<std::mutex> lk(encoder->poolMutex);
+-                encoder->activeJob = { encoder->multiContext, &image, &swizzle, *blocks, *blockSize, ASTCENC_SUCCESS };
+-                encoder->remainingWorkers = static_cast<unsigned int>(encoder->workers.size());
+-                ++encoder->jobGeneration;
+-            }
+-            encoder->poolCv.notify_all();
+-            result = astcenc_compress_image(encoder->multiContext, &image, &swizzle, *blocks, *blockSize, 0);
+-            {
+-                std::unique_lock<std::mutex> lk(encoder->poolMutex);
+-                encoder->doneCv.wait(lk, [&]() { return encoder->remainingWorkers == 0; });
+-                if (result == ASTCENC_SUCCESS)
+-                {
+-                    result = encoder->activeJob.result;
+-                }
+-            }
+-            astcenc_compress_reset(encoder->multiContext);
+-        }
+-        else
+-        {
+-            result = astcenc_compress_image(encoder->context, &image, &swizzle, *blocks, *blockSize, 0);
+-            astcenc_compress_reset(encoder->context);
+-        }
++        astcenc_error result = astcenc_compress_image(encoder->context, &image, &swizzle, *blocks, *blockSize, 0);
++        astcenc_compress_reset(encoder->context);
+         if (result != ASTCENC_SUCCESS)
+         {
+@@ -469,20 +285,7 @@ TmlAstcOriginal *TmlAstc_Encode(TmlAstcEncoder *encoder, int width, int height,
+         }
+ 
+-        bool offloaded = false;
+         if (cache && saveBlocks(*encoder, path, contentHash, *original, *blocks, *blockSize))
+         {
+             original->cachePath = path;
+-            original->cacheOffset = static_cast<long>(kHeaderSize + *blockSize);
+-            original->contentHash[0] = contentHash[0];
+-            original->contentHash[1] = contentHash[1];
+-            offloaded = true;
+-        }
+-
+-        if (appendToSpool(*encoder, *original, original->zipped, original->compressedSize))
+-        {
+-            offloaded = true;
+-        }
+-
+-        if (offloaded)
+         {
+             std::free(original->zipped);
+@@ -499,9 +302,4 @@ TmlAstcOriginal *TmlAstc_Encode(TmlAstcEncoder *encoder, int width, int height,
+         return nullptr;
+     }
+-    if (original->compressedSize < maxCompressed)
+-    {
+-        auto *shrunk = static_cast<uint8_t *>(std::realloc(original->zipped, original->compressedSize));
+-        if (shrunk) original->zipped = shrunk;
+-    }
+     return original;
+ }
+@@ -522,5 +320,4 @@ int TmlAstc_Read(const TmlAstcOriginal *original, int x, int y, int width, int h
+     void *destination, size_t destinationSize)
+ {
+-    if (!original || !destination) return 0;
+     if (x < 0 || y < 0 || width <= 0 || height <= 0 || x > original->width || y > original->height ||
+         width > original->width - x || height > original->height - y ||
+@@ -532,19 +329,6 @@ int TmlAstc_Read(const TmlAstcOriginal *original, int x, int y, int width, int h
+     {
+         stored.reset(new (std::nothrow) uint8_t[original->compressedSize]);
+-        if (stored)
+-        {
+-            std::lock_guard<std::mutex> spoolLock(original->spool->mutex);
+-            FILE *file = original->spool->file;
+-            std::clearerr(file);
+-            if (std::fflush(file) == 0 && std::fseek(file, original->offset, SEEK_SET) == 0 &&
+-                std::fread(stored.get(), 1, original->compressedSize, file) == original->compressedSize)
+-            {
+-                zipped = stored.get();
+-            }
+-        }
+     }
+-    if (!zipped && !original->cachePath.empty())
+     {
+-        if (!stored) stored.reset(new (std::nothrow) uint8_t[original->compressedSize]);
+         FILE *file = std::fopen(original->cachePath.c_str(), "rb");
+         if (!stored || !file)
+@@ -553,17 +337,4 @@ int TmlAstc_Read(const TmlAstcOriginal *original, int x, int y, int width, int h
+             return 0;
+         }
+-        std::array<char, 4> magic;
+-        uint64_t storedHash[2] = { 0, 0 };
+-        uint32_t checksum = 0;
+-        uint32_t storedCompressedSize = 0;
+-        bool readOk = std::fread(magic.data(), 1, magic.size(), file) == magic.size() && magic == kMagic &&
+-            std::fread(storedHash, sizeof(uint64_t), 2, file) == 2 &&
+-            storedHash[0] == original->contentHash[0] && storedHash[1] == original->contentHash[1] &&
+-            std::fread(&checksum, sizeof(checksum), 1, file) == 1 &&
+-            std::fread(&storedCompressedSize, sizeof(storedCompressedSize), 1, file) == 1 &&
+-            storedCompressedSize == static_cast<uint32_t>(original->compressedSize) &&
+-            std::fseek(file, original->cacheOffset, SEEK_SET) == 0 &&
+-            std::fread(stored.get(), 1, original->compressedSize, file) == original->compressedSize &&
+-            !std::ferror(file);
+         std::fclose(file);
+         if (!readOk) return 0;
+diff --git a/src/FNA3D.c b/src/FNA3D.c
+index bd42bd1..d025a31 100644
+--- a/src/FNA3D.c
++++ b/src/FNA3D.c
+@@ -215,5 +215,5 @@ uint32_t FNA3D_PrepareWindowAttributes(void)
+ 
+ 	selectedDriver = -1;
+-	allowGlesFallback = ((gpuhint && SDL_strcmp(gpuhint, "vulkan") == 0) || (hint && SDL_strcmp(hint, "D3D11") == 0)) &&
++	allowGlesFallback = gpuhint && SDL_strcmp(gpuhint, "vulkan") == 0 &&
+ 		SDL_GetHintBoolean("TML_VULKAN_GLES_FALLBACK", false);
+ 	FNA3D_LogInfo("FNA3D_PrepareWindowAttributes: hint=%s, iterating drivers...", hint ? hint : "(null)");
+@@ -289,8 +289,5 @@ FNA3D_Device* FNA3D_CreateDevice(
+ 			}
+ 			SDL_DestroyRenderer(bootstrap);
+-			if (!drivers[selectedDriver]->PrepareWindowAttributes(&flags))
+-			{
+-				return NULL;
+-			}
++			SDL_GL_SetAttribute(SDL_GL_CONTEXT_MAJOR_VERSION, 3);
+ 		}
+ 		device = drivers[selectedDriver]->CreateDevice(presentationParameters, debugMode);
+diff --git a/src/FNA3D_Driver_OpenGL.c b/src/FNA3D_Driver_OpenGL.c
+index b921ad2..ccf10dd 100644
+--- a/src/FNA3D_Driver_OpenGL.c
++++ b/src/FNA3D_Driver_OpenGL.c
+@@ -6543,11 +6543,4 @@ FNA3D_Device* OPENGL_CreateDevice(
+ 		(SDL_Window*) presentationParameters->deviceWindowHandle
+ 	);
+-	if (renderer->context == NULL)
+-	{
+-		FNA3D_LogError("Failed to create OpenGL context: %s", SDL_GetError());
+-		SDL_free(renderer);
+-		SDL_free(result);
+-		return NULL;
+-	}
+ 
+ 	/* Check for a possible ES/Core context */
+diff --git a/src/FNA3D_Driver_SDL.c b/src/FNA3D_Driver_SDL.c
+index 3ee90a3..fbccd12 100644
+--- a/src/FNA3D_Driver_SDL.c
++++ b/src/FNA3D_Driver_SDL.c
+@@ -587,5 +587,5 @@ typedef struct SDLGPU_Renderer
+ 	uint32_t lastFragmentUniformSize;
+ 
+-	SDL_AtomicInt renderSubmitGeneration;
++	uint64_t renderSubmitGeneration;
+ 	SDL_AtomicInt pendingTextureCycleRebind;
+ 	SDL_AtomicInt pendingBufferCycleRebind;
+@@ -609,10 +609,8 @@ typedef struct SDLGPU_Renderer
+ 	/* Sampler bind settings */
+ 	SDL_GPUTextureSamplerBinding vertexTextureSamplerBindings[MAX_VERTEXTEXTURE_SAMPLERS];
+-	SDLGPU_TextureHandle *boundVertexTextureHandles[MAX_VERTEXTEXTURE_SAMPLERS];
+ 	uint32_t boundVertexSamplerSlots;
+ 	uint8_t needVertexSamplerBind;
+ 
+ 	SDL_GPUTextureSamplerBinding fragmentTextureSamplerBindings[MAX_TEXTURE_SAMPLERS];
+-	SDLGPU_TextureHandle *boundFragmentTextureHandles[MAX_TEXTURE_SAMPLERS];
+ 	uint32_t boundFragmentSamplerSlots;
+ 	uint8_t needFragmentSamplerBind;
+@@ -1072,12 +1070,5 @@ static void SDLGPU_INTERNAL_ResetRenderCommandBufferState(
+ ) {
+ 	renderer->renderCommandBuffer = SDL_AcquireGPUCommandBuffer(renderer->device);
+-	{
+-		int nextGen = SDL_GetAtomicInt(&renderer->renderSubmitGeneration) + 1;
+-		if (nextGen == 0)
+-		{
+-			nextGen = 1;
+-		}
+-		SDL_SetAtomicInt(&renderer->renderSubmitGeneration, nextGen);
+-	}
++	renderer->renderSubmitGeneration += 1;
+ 
+ 	/* Reset state */
+@@ -2522,5 +2513,4 @@ static void SDLGPU_VerifyVertexSampler(
+ 		MOJOSHADER_sdlGetBoundShaderData(renderer->mojoshaderContext, &vertShader, &blah);
+ 		dummyTexture = SDLGPU_INTERNAL_GetDummyTextureForShaderSlot(renderer, vertShader, index);
+-		renderer->boundVertexTextureHandles[index] = NULL;
+ 
+ 		if (
+@@ -2576,5 +2566,4 @@ static void SDLGPU_VerifySampler(
+ 		MOJOSHADER_sdlGetBoundShaderData(renderer->mojoshaderContext, &blah, &fragShader);
+ 		dummyTexture = SDLGPU_INTERNAL_GetDummyTextureForShaderSlot(renderer, fragShader, index);
+-		renderer->boundFragmentTextureHandles[index] = NULL;
+ 
+ 		if (
+@@ -3040,24 +3029,5 @@ static void SDLGPU_INTERNAL_BindDeferredState(
+ 	if (SDL_GetAtomicInt(&renderer->pendingTextureCycleRebind))
+ 	{
+-		uint32_t slot;
+ 		SDL_SetAtomicInt(&renderer->pendingTextureCycleRebind, 0);
+-		for (slot = 0; slot < MAX_VERTEXTEXTURE_SAMPLERS; slot += 1)
+-		{
+-			SDLGPU_TextureHandle *owner = renderer->boundVertexTextureHandles[slot];
+-			if (owner != NULL)
+-			{
+-				renderer->vertexTextureSamplerBindings[slot].texture =
+-					__atomic_load_n(&owner->texture, __ATOMIC_ACQUIRE);
+-			}
+-		}
+-		for (slot = 0; slot < MAX_TEXTURE_SAMPLERS; slot += 1)
+-		{
+-			SDLGPU_TextureHandle *owner = renderer->boundFragmentTextureHandles[slot];
+-			if (owner != NULL)
+-			{
+-				renderer->fragmentTextureSamplerBindings[slot].texture =
+-					__atomic_load_n(&owner->texture, __ATOMIC_ACQUIRE);
+-			}
+-		}
+ 		renderer->needVertexSamplerBind = 1;
+ 		renderer->needFragmentSamplerBind = 1;
+@@ -3278,7 +3248,6 @@ static void SDLGPU_INTERNAL_FreeTextureHandle(
+ 	for (i = 0; i < MAX_VERTEXTEXTURE_SAMPLERS; i += 1)
+ 	{
+-		if (renderer->boundVertexTextureHandles[i] == handle || renderer->vertexTextureSamplerBindings[i].texture == handle->texture)
++		if (renderer->vertexTextureSamplerBindings[i].texture == handle->texture)
+ 		{
+-			renderer->boundVertexTextureHandles[i] = NULL;
+ 			renderer->vertexTextureSamplerBindings[i].texture = renderer->dummyTexture2D;
+ 			renderer->vertexTextureSamplerBindings[i].sampler = renderer->dummySampler;
+@@ -3288,7 +3257,6 @@ static void SDLGPU_INTERNAL_FreeTextureHandle(
+ 	for (i = 0; i < MAX_TEXTURE_SAMPLERS; i += 1)
+ 	{
+-		if (renderer->boundFragmentTextureHandles[i] == handle || renderer->fragmentTextureSamplerBindings[i].texture == handle->texture)
++		if (renderer->fragmentTextureSamplerBindings[i].texture == handle->texture)
+ 		{
+-			renderer->boundFragmentTextureHandles[i] = NULL;
+ 			renderer->fragmentTextureSamplerBindings[i].texture = renderer->dummyTexture2D;
+ 			renderer->fragmentTextureSamplerBindings[i].sampler = renderer->dummySampler;
+@@ -4381,14 +4349,7 @@ static void SDLGPU_SetIndexBufferData(
+ 		if (
+ 			options == FNA3D_SETDATAOPTIONS_NONE &&
+-			SDL_GetAtomicInt(&bufferHandle->lastDrawGeneration) == SDL_GetAtomicInt(&renderer->renderSubmitGeneration)
++			bufferHandle->lastDrawGeneration == renderer->renderSubmitGeneration
+ 		) {
+-			SDL_LockMutex(renderer->presentMutex);
+-			SDL_LockMutex(renderer->copyPassMutex);
+-			if (SDL_GetAtomicInt(&bufferHandle->lastDrawGeneration) == SDL_GetAtomicInt(&renderer->renderSubmitGeneration))
+-			{
+-				SDLGPU_INTERNAL_FlushCommands(renderer);
+-			}
+-			SDL_UnlockMutex(renderer->copyPassMutex);
+-			SDL_UnlockMutex(renderer->presentMutex);
++			SDLGPU_INTERNAL_FlushCommands(renderer);
+ 		}
+ 		cycle = false;

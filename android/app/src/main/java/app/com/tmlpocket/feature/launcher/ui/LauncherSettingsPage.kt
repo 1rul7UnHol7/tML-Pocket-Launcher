@@ -48,6 +48,7 @@ import app.com.tmlpocket.feature.launcher.LauncherSettings
 import app.com.tmlpocket.feature.launcher.SpritesheetAnalyzer
 import app.com.tmlpocket.feature.launcher.SpritesheetDrawable
 import app.com.tmlpocket.feature.launcher.SpritesheetSpec
+import app.com.tmlpocket.feature.renderers.Fna3dVersion
 import java.util.Locale
 import kotlin.math.roundToInt
 import kotlinx.coroutines.Dispatchers
@@ -113,7 +114,7 @@ private val settingDescriptions = mapOf(
     "模组开发环境" to "约 6.9 MiB，所有实例共用。在游戏内的「创意工坊 → 开发模组」创建或编译项目。用手机编辑器修改当前实例 ModSources 下的源码。",
     "CPU 调度" to "按实例保存，下次启动游戏时生效。无法识别性能核时沿用系统调度。",
     "启动参数" to "每行一个参数，在下一次启动生效。",
-    "FNA3D" to "按实例保存，重启游戏后生效。",
+    "FNA3D 渲染引擎版本" to "按实例保存，重启游戏后生效。版本号对应启动器版本。",
     "GLES 离屏渲染优化（实验）" to "允许 GPU 跳过读取即将重绘的临时画面。下次启动游戏时生效。",
     "节省纹理内存（实验）" to "支持 ASTC 的设备可压缩游戏和模组纹理。首次启动可能较慢，贴图细节可能略有变化。重启游戏后生效。",
     "Vulkan 性能日志" to "每 120 帧记录上传量、跳过的空提交和等待耗时。下次启动游戏时生效。",
@@ -1186,6 +1187,9 @@ private fun RendererSettings(ui: LauncherUi) {
         .ifEmpty { mapOf("native" to "系统原生 OpenGL ES 3","vulkan" to "SDL GPU · Vulkan") }
     val renderer = p.optString("rendererPlugin","native").takeIf { it in renderers } ?: "native"
     val isAngle = rendererOptions.any { it.optString("identity") == renderer && it.optString("backend") == "angle" }
+    val dxvk = rendererOptions.any { it.optString("identity") == renderer && it.optString("backend") == "dxvk" }
+    val engine = Fna3dVersion.find(p.optString("fna3dVersion")) ?: Fna3dVersion.CURRENT
+    val supportsAstc = renderer == "native" || isAngle || (renderer == "vulkan" && engine.supportsVulkanAstc)
     val customEnabled = p.optBoolean("customResolutionEnabled")
     val savedCustomW = p.optInt("customResolutionWidth")
         .takeIf { it in LauncherSettings.MIN_CUSTOM_RESOLUTION_WIDTH..LauncherSettings.MAX_CUSTOM_RESOLUTION_WIDTH }
@@ -1210,10 +1214,19 @@ private fun RendererSettings(ui: LauncherUi) {
     SettingsPanel {
         SettingsHeading(ui.t("游戏渲染"))
         Choice(ui,"渲染模式",renderer,renderers) { ui.save("rendererPlugin",it) }
+        if (dxvk) {
+            SettingsRow(ui, "FNA3D 渲染引擎版本", "DXVK 仅支持当前版 FNA3D。切换渲染模式后可选择旧版。") {
+                SettingsBadge(ui.t("当前版本"))
+            }
+        } else {
+            val versions = Fna3dVersion.entries.associate {
+                it.id to if (it == Fna3dVersion.CURRENT) "当前版本" else "v${it.id}"
+            }
+            Choice(ui, "FNA3D 渲染引擎版本", engine.id, versions) { ui.save("fna3dVersion", it) }
+        }
         RendererPluginsRow(ui, rendererPlugins) { managePlugins = true }
         if (renderer == "native" || isAngle) SettingToggle(ui,"glesDiscardTargets","GLES 离屏渲染优化（实验）")
-        if (renderer in setOf("native","vulkan") || isAngle) SettingToggle(ui,"textureMemorySaving","节省纹理内存（实验）")
-        val dxvk = rendererOptions.any { it.optString("identity") == renderer && it.optString("backend") == "dxvk" }
+        if (supportsAstc) SettingToggle(ui,"textureMemorySaving","节省纹理内存（实验）")
         if (renderer == "vulkan" || dxvk) {
             val compatible = ui.state.optBoolean("customVulkanSupported")
             val drivers = linkedMapOf("system" to "系统驱动（默认）")
@@ -1386,7 +1399,7 @@ private fun RendererSettings(ui: LauncherUi) {
             },
         )
     }
-    if (renderer in setOf("native","vulkan") || isAngle) SettingsPanel {
+    if (supportsAstc) SettingsPanel {
         SettingsHeading(ui.t("纹理缓存"))
         SettingToggle(ui,"textureOriginalsOnDisk","纹理备份存到磁盘（实验）",true)
         Text(ui.t("按实例保存，重启游戏后生效。"),Modifier.padding(12.dp),style = MaterialTheme.typography.labelMedium)

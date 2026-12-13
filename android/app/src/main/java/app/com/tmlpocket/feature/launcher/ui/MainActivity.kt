@@ -438,12 +438,15 @@ class MainActivity : ComponentActivity() {
                             val crashSession = GameCrashReports.begin(
                                 applicationContext,
                                 it.optString("version"),
-                                controller.settings.read().optString("rendererPlugin", "native"),
+                                plan.getString("rendererPlugin"),
+                                plan.getString("fna3dVersion"),
                             )
                             try {
                                 startActivity(
                                     Intent(this, GameActivity::class.java)
                                         .putExtra("launcherArguments", args)
+                                        .putExtra("rendererPlugin", plan.getString("rendererPlugin"))
+                                        .putExtra("fna3dVersion", plan.getString("fna3dVersion"))
                                         .putExtra("launchProgress", launchProgressReceiver())
                                         .putExtra("crashSession", crashSession)
                                         .putExtra("layoutEditor", editor?.code ?: 0)
