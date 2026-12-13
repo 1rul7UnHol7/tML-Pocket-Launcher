@@ -152,15 +152,37 @@ public sealed class ImportedGameCompatibility : IDisposable
             int backBufferPercent = (decoupledWorldScale && !hasExplicitResolution && renderPercent is >= 25 and < 50)
                 ? 50
                 : renderPercent;
-            string resolutionModeLabel = hasCustomResolution
-                ? $"custom({customWidth}x{customHeight})"
-                : fixed1080p
-                    ? "fixed(2400x1080)"
-                    : decoupledWorldScale && renderPercent is >= 25 and < 50
-                        ? $"decoupled-ui50/world({renderPercent}%)"
-                        : renderPercent is >= 25 and < 100
-                            ? $"scale({renderPercent}%)"
-                            : "native(100%)";
+            // True decoupling: keep the BackBuffer/Main.screenWidth at native size so the UI stays
+            // 1:1 crisp, and let DecoupledWorldScalePatch render the world into the requested
+            // (W x H) off-screen target. Without this, a custom 240x160 backbuffer zooms the UI ~10x.
+            bool explicitForBackBuffer = hasExplicitResolution && !decoupledWorldScale;
+            string resolutionModeLabel;
+            if (decoupledWorldScale && hasExplicitResolution)
+            {
+                resolutionModeLabel = hasCustomResolution
+                    ? $"decoupled-ui-native/world({customWidth}x{customHeight})"
+                    : "decoupled-ui-native/world(2400x1080)";
+            }
+            else if (hasCustomResolution)
+            {
+                resolutionModeLabel = $"custom({customWidth}x{customHeight})";
+            }
+            else if (fixed1080p)
+            {
+                resolutionModeLabel = "fixed(2400x1080)";
+            }
+            else if (decoupledWorldScale && renderPercent is >= 25 and < 50)
+            {
+                resolutionModeLabel = $"decoupled-ui50/world({renderPercent}%)";
+            }
+            else if (renderPercent is >= 25 and < 100)
+            {
+                resolutionModeLabel = $"scale({renderPercent}%)";
+            }
+            else
+            {
+                resolutionModeLabel = "native(100%)";
+            }
 
             var mainType = game.GetType("Terraria.Main", throwOnError: true)!;
             var fnaAssembly = mainType.BaseType?.Assembly;
@@ -329,7 +351,7 @@ public sealed class ImportedGameCompatibility : IDisposable
                 }
 
                 bool hasTarget = false;
-                if (hasExplicitResolution)
+                if (explicitForBackBuffer)
                 {
                     if (cachedTargetW <= 0 || cachedTargetH <= 0)
                     {
@@ -352,14 +374,9 @@ public sealed class ImportedGameCompatibility : IDisposable
                             rawW, rawH, backBufferPercent, fixed1080p: false, customWidth: 0, customHeight: 0,
                             cachedMinW, cachedMinH, out int resolvedW, out int resolvedH))
                         {
-                            // On QHD+ displays with Decoupled World Scale, cap native UI BackBuffer height to 1080p
-                            // to save swapchain VRAM while keeping UI razor-sharp.
-                            if (decoupledWorldScale && !hasExplicitResolution && resolvedH > 1080)
-                            {
-                                float ratio = 1080f / resolvedH;
-                                resolvedW = Math.Max(cachedMinW, ((int)Math.Round(resolvedW * ratio)) & ~1);
-                                resolvedH = 1080;
-                            }
+                            // Decoupled mode keeps the UI BackBuffer at the true display size. Capping it to
+                            // 1080p (the old "razor-sharp" trick) upscaled the whole UI by 1.6x on 1440p+
+                            // panels, which made menus and chat text oversized and soft.
                             if (lastDisplayW > 0 && (lastDisplayW != rawW || lastDisplayH != rawH))
                                 AppContext.SetData("MobileLauncher.RenderResolution", null);
                             lastDisplayW = rawW;
