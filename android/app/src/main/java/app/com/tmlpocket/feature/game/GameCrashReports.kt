@@ -123,8 +123,6 @@ internal object GameCrashReports {
                     .put("fastModLoad", prefs.optBoolean("fastModLoad", false))
                     .put("modLoadFastPath", prefs.optBoolean("modLoadFastPath", true))
                     .put("resolution", resolution)
-                    .put("decoupledWorldScale", prefs.optBoolean("decoupledWorldScale", false))
-                    .put("dynamicResolutionScale", prefs.optBoolean("dynamicResolutionScale", false))
                     .put("worldUpscaleFilter", prefs.optString("worldUpscaleFilter", "smooth"))
                     .put("shaderLowPrecision", prefs.optBoolean("shaderLowPrecision", false))
                     .put("highRefreshRate", prefs.optBoolean("highRefreshRate", true))

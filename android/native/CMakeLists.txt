@@ -31,6 +31,7 @@ set(SDL_MOBILEGLUES_EGL_PATCH "${CMAKE_CURRENT_SOURCE_DIR}/cmake/sdl-mobileglues
 set(SDL_MOBILEGL_PATCH "${CMAKE_CURRENT_SOURCE_DIR}/cmake/sdl-mobilegl.patch")
 set(SDL_ANDROID_RENDERER_FIXES_PATCH "${CMAKE_CURRENT_SOURCE_DIR}/cmake/sdl-android-renderer-fixes.patch")
 set(SDL_ANDROID_RENDERER_REWORK_PATCH "${CMAKE_CURRENT_SOURCE_DIR}/cmake/sdl-android-renderer-rework.patch")
+set(SDL_ANDROID_PERF_WAVE3_PATCH "${CMAKE_CURRENT_SOURCE_DIR}/cmake/sdl-android-perf-wave3.patch")
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
     "${SDL_MOBILEGL_PATCH}"
     "${SDL_PATCH_SCRIPT}"
@@ -45,6 +46,7 @@ set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
     "${SDL_MOBILEGLUES_EGL_PATCH}"
     "${SDL_ANDROID_RENDERER_FIXES_PATCH}"
     "${SDL_ANDROID_RENDERER_REWORK_PATCH}"
+    "${SDL_ANDROID_PERF_WAVE3_PATCH}"
 )
 FetchContent_Declare(
     SDL3
@@ -132,6 +134,12 @@ execute_process(
     COMMAND_ERROR_IS_FATAL ANY
 )
 
+execute_process(
+    COMMAND "${CMAKE_COMMAND}" "-DGIT_EXECUTABLE=${GIT_EXECUTABLE}" "-DPATCH_FILE=${SDL_ANDROID_PERF_WAVE3_PATCH}" -P "${SDL_PATCH_SCRIPT}"
+    WORKING_DIRECTORY "${SDL3_SOURCE_DIR}"
+    COMMAND_ERROR_IS_FATAL ANY
+)
+
 file(GLOB ndk_shader_tool_dirs "${CMAKE_ANDROID_NDK}/shader-tools/*")
 find_program(TML_GLSLC glslc PATHS ${ndk_shader_tool_dirs} NO_DEFAULT_PATH NO_CMAKE_FIND_ROOT_PATH REQUIRED)
 set(present_shader_dir "${CMAKE_CURRENT_BINARY_DIR}/present-shaders")
@@ -146,6 +154,15 @@ foreach(stage vert frag)
     )
     list(APPEND present_shader_headers "${shader_header}")
 endforeach()
+set(cas_shader_source "${CMAKE_CURRENT_SOURCE_DIR}/shaders/present_cas.frag")
+set(cas_shader_header "${present_shader_dir}/tml_present_cas_frag.inc")
+add_custom_command(OUTPUT "${cas_shader_header}"
+    COMMAND "${CMAKE_COMMAND}" -E make_directory "${present_shader_dir}"
+    COMMAND "${TML_GLSLC}" --target-env=vulkan1.0 -O -mfmt=c "${cas_shader_source}" -o "${cas_shader_header}"
+    DEPENDS "${cas_shader_source}"
+    VERBATIM
+)
+list(APPEND present_shader_headers "${cas_shader_header}")
 add_custom_target(tml_present_shaders DEPENDS ${present_shader_headers})
 add_dependencies(SDL3-shared tml_present_shaders)
 target_include_directories(SDL3-shared PRIVATE "${present_shader_dir}")

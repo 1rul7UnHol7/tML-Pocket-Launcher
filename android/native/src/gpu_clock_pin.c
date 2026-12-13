@@ -17,10 +17,26 @@
 
 static pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER;
 static pthread_mutex_t wake_lock = PTHREAD_MUTEX_INITIALIZER;
-static pthread_cond_t wake_cond = PTHREAD_COND_INITIALIZER;
+static pthread_cond_t wake_cond;
+static pthread_once_t wake_cond_once = PTHREAD_ONCE_INIT;
+static bool wake_cond_monotonic = false;
 static pthread_t worker;
 static bool joinable;
 static atomic_bool running;
+
+static void init_wake_cond(void) {
+    pthread_condattr_t attr;
+    if (pthread_condattr_init(&attr) == 0) {
+        if (pthread_condattr_setclock(&attr, CLOCK_MONOTONIC) == 0 &&
+            pthread_cond_init(&wake_cond, &attr) == 0) {
+            wake_cond_monotonic = true;
+            pthread_condattr_destroy(&attr);
+            return;
+        }
+        pthread_condattr_destroy(&attr);
+    }
+    pthread_cond_init(&wake_cond, NULL);
+}
 
 struct pin {
     int fd;
@@ -132,7 +148,7 @@ static void *hold_pin(void *unused) {
         pthread_mutex_lock(&wake_lock);
         if (atomic_load(&running)) {
             struct timespec ts;
-            clock_gettime(CLOCK_REALTIME, &ts);
+            clock_gettime(wake_cond_monotonic ? CLOCK_MONOTONIC : CLOCK_REALTIME, &ts);
             ts.tv_nsec += 25000000L;
             if (ts.tv_nsec >= 1000000000L) {
                 ts.tv_sec += 1;
@@ -150,6 +166,7 @@ static void *hold_pin(void *unused) {
 }
 
 bool gpu_clock_pin_set(bool on) {
+    pthread_once(&wake_cond_once, init_wake_cond);
     pthread_mutex_lock(&lock);
     if (joinable) {
         if (on && atomic_load(&running)) {

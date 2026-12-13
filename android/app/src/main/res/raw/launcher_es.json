@@ -3072,12 +3072,9 @@
   "本机 GPU（{gpu}）推荐使用：系统原生 OpenGL ES 3": "GPU ({gpu}) — Recomendado: OpenGL ES 3 nativo",
   "低精度着色器 mediump（实验，省 GPU）": "Shaders de baja precisión mediump (experimental)",
   "将片元着色器降为 mediump 以减轻 Mali 等中低端 GPU 负载（顶点着色器保持 highp）。若部分模组特效异常可关闭，下次启动生效。": "Usa precisión mediump en shaders de fragmentos para reducir carga de GPU (los de vértices siguen en highp). Se aplica al reiniciar.",
-  "保持 UI 清晰（仅缩放游戏世界）": "Mantener interfaz nítida (solo escalar mundo)",
-  "降低内部渲染分辨率时，仅缩放游戏世界画面，UI、文字、小地图与触控按钮保持 100% 原生清晰度。下次启动游戏时生效。": "Aplica el control de resolución solo al mundo del juego mientras mantiene la interfaz, el texto y los controles al 100%. Se aplica al reiniciar.",
-  "世界缩放滤镜": "Filtro de escalado del mundo",
-  "选择放大缩放后世界画面的滤镜：平滑更柔和，锐利像素保留像素边缘。": "Elige cómo se reescala el mundo: Suave (bilineal) o Píxel nítido (más cercano).",
+  "画面放大滤镜": "Filtro de reescalado",
+  "控制低分辨率放大到屏幕时的滤镜：平滑柔和、锐利像素（点采样）或 CAS 锐化（0 额外世界 RT）。下次启动生效。": "Elige cómo se reescalan las resoluciones bajas: Suave (bilineal), Píxel nítido (nearest) o Nitidez CAS (sin RT extra). Se aplica al reiniciar.",
   "平滑（柔和）": "Suave (bilineal)",
   "锐利像素（点采样）": "Píxel nítido (nearest)",
-  "动态分辨率缩放 DRS（实验，仅缩放世界）": "Resolución dinámica DRS (experimental)",
-  "战斗掉帧时自动按 5% 步进在当前上限与 65% 间微调世界分辨率，流畅后自动恢复，不影响 UI 清晰度。下次启动生效。": "Ajusta automáticamente la resolución del mundo en pasos del 5% (hasta 65%) cuando bajan los FPS sin afectar la nitidez de la interfaz. Se aplica al reiniciar."
+  "CAS 锐化（清晰边缘）": "Nitidez CAS (detalles nítidos)"
 }

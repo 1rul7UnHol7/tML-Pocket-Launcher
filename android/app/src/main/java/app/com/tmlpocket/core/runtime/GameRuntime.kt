@@ -196,12 +196,13 @@ object GameRuntime {
         setEnvironment("TML_FIXED_2400_1080", if (fixed1080p) "1" else "0")
         setEnvironment("TML_CUSTOM_RESOLUTION_WIDTH", if (useCustomResolution) customWidth.toString() else "0")
         setEnvironment("TML_CUSTOM_RESOLUTION_HEIGHT", if (useCustomResolution) customHeight.toString() else "0")
-        val decoupledWorldScale = preferences.optBoolean("decoupledWorldScale", false)
-        val dynamicResolutionScale = preferences.optBoolean("dynamicResolutionScale", false)
-        val worldUpscaleFilter = preferences.optString("worldUpscaleFilter", "smooth").ifBlank { "smooth" }
-        setEnvironment("TML_DECOUPLED_WORLD_SCALE", if (decoupledWorldScale) "1" else "0")
+        val worldUpscaleFilter = when (preferences.optString("worldUpscaleFilter", "smooth").lowercase()) {
+            "crisp", "cas" -> preferences.optString("worldUpscaleFilter").lowercase()
+            else -> "smooth"
+        }
         setEnvironment("TML_WORLD_UPSCALE_FILTER", worldUpscaleFilter)
-        setEnvironment("TML_DYNAMIC_RES_SCALE", if (dynamicResolutionScale) "1" else "0")
+        setEnvironment("FNA3D_BACKBUFFER_SCALE_NEAREST", if (worldUpscaleFilter == "crisp") "1" else "0")
+        setEnvironment("FNA3D_BACKBUFFER_CAS", if (worldUpscaleFilter == "cas") "1" else "0")
         setEnvironment("FNA3D_SHADER_LOW_PRECISION", if (preferences.optBoolean("shaderLowPrecision", false)) "1" else "0")
         Log.i(
             TAG,

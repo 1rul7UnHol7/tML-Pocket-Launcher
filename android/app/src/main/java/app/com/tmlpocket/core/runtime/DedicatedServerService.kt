@@ -1,9 +1,15 @@
 package app.com.tmlpocket.core.runtime
 
+import android.app.ActivityManager
+import android.app.Notification
+import android.app.NotificationChannel
+import android.app.NotificationManager
 import android.app.Service
 import android.content.Context
 import android.content.Intent
+import android.content.pm.ServiceInfo
 import android.os.Binder
+import android.os.Build
 import android.os.Bundle
 import android.os.IBinder
 import android.os.Process
@@ -11,6 +17,7 @@ import android.os.ResultReceiver
 import android.system.Os
 import android.util.Log
 import app.com.tmlpocket.core.platform.NativeCoreClr
+import app.com.tmlpocket.feature.launcher.LauncherAppIcon
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
@@ -36,6 +43,7 @@ class DedicatedServerService : Service() {
             return START_NOT_STICKY
         }
         running = true
+        promoteToForeground()
         val thread = Thread(null, {
             val result = runCatching {
                 environment.keySet().forEach { key -> Os.setenv(key, environment.getString(key)!!, true) }
@@ -78,8 +86,40 @@ class DedicatedServerService : Service() {
         return START_NOT_STICKY
     }
 
+    private fun promoteToForeground() {
+        runCatching {
+            val channelId = "dedicated-server"
+            val title = "tML-Pocket Dedicated Server"
+            val manager = getSystemService(NotificationManager::class.java)
+            if (Build.VERSION.SDK_INT >= 26 && manager != null) {
+                val channel = NotificationChannel(channelId, title, NotificationManager.IMPORTANCE_LOW)
+                manager.createNotificationChannel(channel)
+            }
+            val iconRes = LauncherAppIcon.mipmapRes(LauncherAppIcon.readSavedPreset(this))
+            val builder = if (Build.VERSION.SDK_INT >= 26) {
+                Notification.Builder(this, channelId)
+            } else {
+                @Suppress("DEPRECATION")
+                Notification.Builder(this)
+            }
+            val notification = builder
+                .setSmallIcon(iconRes)
+                .setContentTitle(title)
+                .setOngoing(true)
+                .build()
+            if (Build.VERSION.SDK_INT >= 34) {
+                startForeground(FOREGROUND_NOTIFICATION_ID, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
+            } else {
+                startForeground(FOREGROUND_NOTIFICATION_ID, notification)
+            }
+        }.onFailure {
+            Log.w(TAG, "Dedicated server foreground promotion skipped; continuing as background service", it)
+        }
+    }
+
     companion object {
         private const val TAG = "tMLPocketServer"
+        private const val FOREGROUND_NOTIFICATION_ID = 2
         private val owner = Binder()
 
         fun launch(context: Context, arguments: String): Int {
@@ -93,8 +133,28 @@ class DedicatedServerService : Service() {
                 "XDG_CACHE_HOME", "TML_ANDROID", "TML_ANDROID_CACHE", "TML_ANDROID_GAME_ROOT",
                 "TML_TMODLOADER_ASSEMBLY", "TML_ANDROID_CONTENT", "TML_ANDROID_TERRARIA_ROOT", "TML_PE_TEXTURE_CACHE",
                 "TML_SERVER_HOST", "TML_SERVER_CRYPTO", "DOTNET_EnableDiagnostics",
-                "DOTNET_gcConcurrent", "DOTNET_TieredCompilation")) {
+                "DOTNET_gcConcurrent", "DOTNET_TieredCompilation",
+                "DOTNET_GCDynamicAdaptationMode", "DOTNET_GCConserveMemory", "DOTNET_GCHighMemPercent",
+                "TML_FAST_MOD_LOAD", "TML_PERF_MOD_LOAD", "TML_PERF_GC_TUNING")) {
                 Os.getenv(name)?.let { environment.putString(name, it) }
+            }
+            // Keep :server memory conservative so :game and :server coexist without triggering Android LMKD.
+            val conserve = environment.getString("DOTNET_GCConserveMemory")?.toIntOrNull() ?: 0
+            if (conserve < 5) {
+                environment.putString("DOTNET_GCConserveMemory", "5")
+            }
+            if (Process.is64Bit()) {
+                val am = context.getSystemService(ActivityManager::class.java)
+                val memInfo = ActivityManager.MemoryInfo()
+                if (am != null) {
+                    am.getMemoryInfo(memInfo)
+                    if (memInfo.totalMem > 0L) {
+                        val mib = 1024L * 1024L
+                        val targetMiB = ((memInfo.totalMem * 25L / 100L) / mib).toInt().coerceIn(512, 3072)
+                        val roundedMiB = ((targetMiB / 256) * 256).coerceAtLeast(512)
+                        environment.putString("DOTNET_GCHeapHardLimit", (roundedMiB.toLong() * mib).toString(16))
+                    }
+                }
             }
             // CoreCLR reads this value in hexadecimal. The Java entry thread uses 8 MiB.
             environment.putString("DOTNET_Thread_DefaultStackSize", "100000")
@@ -114,7 +174,11 @@ class DedicatedServerService : Service() {
             val request = Intent(context, DedicatedServerService::class.java)
                 .putExtra("args", args).putExtra("environment", environment).putExtra("reply", reply)
                 .putExtras(Bundle().apply { putBinder("owner", owner) })
-            context.startService(request)
+            if (Build.VERSION.SDK_INT >= 26) {
+                context.startForegroundService(request)
+            } else {
+                context.startService(request)
+            }
             if (!ready.await(20, TimeUnit.SECONDS)) {
                 Log.w(TAG, "Timed out waiting for the server process to acknowledge startup")
                 return -1

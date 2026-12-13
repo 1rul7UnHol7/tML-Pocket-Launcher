@@ -1,0 +1,27 @@
+#version 450
+
+layout(set = 2, binding = 0) uniform sampler2D backbuffer;
+layout(location = 0) in vec3 uvLod;
+layout(location = 0) out vec4 color;
+
+void main() {
+    vec2 invSize = 1.0 / vec2(textureSize(backbuffer, 0));
+    vec2 uv = uvLod.xy;
+    vec4 center = textureLod(backbuffer, uv, uvLod.z);
+    vec3 e = center.rgb;
+    vec3 b = textureLod(backbuffer, uv + vec2(0.0, -invSize.y), uvLod.z).rgb;
+    vec3 d = textureLod(backbuffer, uv + vec2(-invSize.x, 0.0), uvLod.z).rgb;
+    vec3 f = textureLod(backbuffer, uv + vec2(invSize.x, 0.0), uvLod.z).rgb;
+    vec3 h = textureLod(backbuffer, uv + vec2(0.0, invSize.y), uvLod.z).rgb;
+
+    vec3 mn = min(min(min(b, d), min(f, h)), e);
+    vec3 mx = max(max(max(b, d), max(f, h)), e);
+    vec3 rcpMx = 1.0 / max(mx, vec3(1e-4));
+    vec3 amp = clamp(min(mn, 2.0 - mx) * rcpMx, 0.0, 1.0);
+    amp = sqrt(amp);
+
+    // Single-pass AMD FidelityFX CAS weight (sharpness ~= 0.65 for 2D pixel art + UI text).
+    vec3 w = amp * (-0.165);
+    vec3 outRgb = clamp((e + (b + d + f + h) * w) / (1.0 + 4.0 * w), 0.0, 1.0);
+    color = vec4(outRgb, center.a);
+}
