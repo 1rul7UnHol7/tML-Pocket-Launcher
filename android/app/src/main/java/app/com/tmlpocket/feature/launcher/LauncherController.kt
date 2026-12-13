@@ -620,6 +620,45 @@ internal class LauncherController(private val context: Context) {
                 emit()
                 return
             }
+            "engineEffects.applyRecommended" -> {
+                reply(runCatching {
+                    check(!busy) { "已有任务正在执行，请等待或取消" }
+                    val memInfo = readMemoryInfo()
+                    val totalRamMiB = memInfo.totalMem.coerceAtLeast(0L) / (1024L * 1024L)
+                    val availRamMiB = memInfo.availMem.coerceAtLeast(0L) / (1024L * 1024L)
+                    val recommended = recommendedEngineTier(memInfo)
+                    val saved = EngineEffectsConfig.save(
+                        gameStorage.userData(),
+                        JSONObject().put("tier", recommended),
+                        recommended,
+                    )
+                    if ("mobile-perf" !in patches.enabledBuiltinIds()) {
+                        patches.toggle("mobile-perf", true, null)
+                    }
+                    val prefPatch = JSONObject()
+                        .put("performanceProfile", if (recommended == "flagship") "high" else "balanced")
+                        .put("adpfEnabled", true)
+                        .put("swappyEnabled", true)
+                        .put("modLoadFastPath", true)
+                    if (recommended == "low" || totalRamMiB in 1L..8192L || availRamMiB in 1L..3499L) {
+                        prefPatch.put("textureMemorySaving", true)
+                    }
+                    if (recommended == "low" || recommended == "mid") {
+                        prefPatch.put("gameFrameRateCap", 60)
+                    }
+                    preferencesVersion.incrementAndGet()
+                    try {
+                        settings.save(prefPatch).also { cachedPreferences = it }
+                    } finally {
+                        preferencesVersion.incrementAndGet()
+                    }
+                    data.put("engineEffects", saved)
+                    data.put("patches", patches.list())
+                    saved
+                })
+                emit()
+                return
+            }
             "turnip.delete" -> {
                 reply(runCatching {
                     check(!busy) { "已有任务正在执行，请等待或取消" }

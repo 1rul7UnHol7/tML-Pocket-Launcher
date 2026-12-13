@@ -75,6 +75,7 @@ constexpr int title_editor = 4;
 std::atomic<int> g_editor_request{0};
 std::atomic_bool g_world_editor_available{false};
 std::atomic_bool g_title_editor_available{false};
+std::atomic<std::int32_t> g_pending_memory_trim_level{0};
 thread_local std::string g_last_event_text;
 thread_local std::string g_last_clipboard_text;
 
@@ -366,6 +367,7 @@ Java_app_com_tmlpocket_core_platform_NativeCoreClr_nativeClearBridgeActivity(
         g_editor_request.store(0);
         g_world_editor_available.store(false);
         g_title_editor_available.store(false);
+        g_pending_memory_trim_level.store(0, std::memory_order_release);
     }
 #if defined(__aarch64__)
     {
@@ -412,6 +414,19 @@ Java_app_com_tmlpocket_core_platform_NativeCoreClr_nativeUpdateThermalState(
     mobile_launcher::adpf_update_thermal_state(
         static_cast<std::int32_t>(pressure_level),
         static_cast<float>(headroom));
+}
+
+extern "C" JNIEXPORT void JNICALL
+Java_app_com_tmlpocket_core_platform_NativeCoreClr_nativeReportMemoryTrim(
+    JNIEnv*,
+    jclass,
+    jint level) {
+    const std::int32_t incoming = static_cast<std::int32_t>(level);
+    std::int32_t current = g_pending_memory_trim_level.load(std::memory_order_relaxed);
+    while (incoming > current &&
+           !g_pending_memory_trim_level.compare_exchange_weak(
+               current, incoming, std::memory_order_release, std::memory_order_relaxed)) {
+    }
 }
 
 extern "C" JNIEXPORT void JNICALL
@@ -651,6 +666,10 @@ extern "C" int tml_pocket_bridge_get_thermal_pressure() {
 
 extern "C" float tml_pocket_bridge_get_thermal_headroom() {
     return mobile_launcher::adpf_get_thermal_headroom();
+}
+
+extern "C" int tml_pocket_bridge_consume_memory_trim() {
+    return static_cast<int>(g_pending_memory_trim_level.exchange(0, std::memory_order_acq_rel));
 }
 
 extern "C" int tml_pocket_bridge_is_frame_pacing_active() {

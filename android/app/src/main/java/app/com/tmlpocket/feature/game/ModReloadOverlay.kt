@@ -96,13 +96,23 @@ internal class ModReloadOverlay(
 
     fun showBootCancel(cancelling: Boolean) {
         if (disposed) return
-        cancellingLocal = cancelling
+        if (mode != Mode.BOOT_CANCEL_ONLY) {
+            cancellingLocal = cancelling
+        } else if (cancelling) {
+            cancellingLocal = true
+        }
         mode = Mode.BOOT_CANCEL_ONLY
         visibility = VISIBLE
     }
 
+    fun markCancelling() {
+        if (disposed) return
+        cancellingLocal = true
+    }
+
     fun hideBootCancel() {
         if (disposed) return
+        cancellingLocal = false
         if (mode == Mode.BOOT_CANCEL_ONLY) {
             mode = Mode.IDLE
             visibility = GONE

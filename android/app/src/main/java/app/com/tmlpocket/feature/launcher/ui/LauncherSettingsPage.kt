@@ -1422,14 +1422,39 @@ private fun RendererSettings(ui: LauncherUi) {
     val rendererPlugins = ui.state.optJSONArray("rendererPlugins").objects()
     SettingsPanel {
         SettingsHeading(ui.t("游戏渲染"))
+        val gpuName = ui.state.optJSONObject("deviceInfo")?.optString("gpu").orEmpty()
+        val gpuAdvice = remember(gpuName) {
+            val g = gpuName.lowercase()
+            when {
+                "adreno" in g && (Regex("""adreno\D*8\d\d""").containsMatchIn(g)) ->
+                    "本机 GPU（$gpuName）推荐使用：SDL GPU Vulkan（系统驱动）或 ANGLE"
+                "adreno" in g ->
+                    "本机 GPU（$gpuName）推荐使用：ANGLE / SDL GPU Vulkan（可配合 Turnip）"
+                "mali" in g || "immortalis" in g ->
+                    "本机 GPU（$gpuName）推荐使用：系统原生 OpenGL ES 3（或 SDL GPU Vulkan）"
+                "powervr" in g || "xclipse" in g || "maleoon" in g ->
+                    "本机 GPU（$gpuName）推荐使用：系统原生 OpenGL ES 3"
+                else -> ""
+            }
+        }
+        if (gpuAdvice.isNotEmpty()) {
+            Text(
+                ui.t(gpuAdvice),
+                Modifier.padding(horizontal = 18.dp, vertical = 2.dp),
+                fontSize = 11.sp,
+                lineHeight = 15.sp,
+                color = MaterialTheme.colorScheme.primary,
+            )
+        }
         Choice(ui,"渲染模式",renderer,renderers) { ui.save("rendererPlugin",it) }
         if (rendererPlugins.isNotEmpty()) {
             RendererPluginsRow(ui, rendererPlugins) { managePlugins = true }
         }
         if (renderer == "native" || isAngle) SettingToggle(ui,"glesDiscardTargets","GLES 离屏渲染优化（实验）")
+        if (renderer == "native" || isAngle) SettingToggle(ui,"shaderLowPrecision","低精度着色器 mediump（实验，省 GPU）")
         if (renderer in setOf("native","vulkan") || isAngle) SettingToggle(ui,"textureMemorySaving","节省纹理内存（实验）")
         val dxvk = rendererOptions.any { it.optString("identity") == renderer && it.optString("backend") == "dxvk" }
-        if (renderer == "vulkan" || dxvk) {
+        if (renderer == "vulkan" || dxvk || isAngle) {
             val compatible = ui.state.optBoolean("customVulkanSupported")
             val drivers = linkedMapOf("system" to "系统驱动（默认）")
             if (compatible) {
@@ -1509,6 +1534,18 @@ private fun RendererSettings(ui: LauncherUi) {
                 editCustomResolution = true
             },
         )
+        SettingToggle(ui, "decoupledWorldScale", "保持 UI 清晰（仅缩放游戏世界）")
+        if (p.optBoolean("decoupledWorldScale") || p.optBoolean("dynamicResolutionScale")) {
+            Choice(
+                ui,
+                "世界缩放滤镜",
+                p.optString("worldUpscaleFilter", "smooth").ifBlank { "smooth" },
+                linkedMapOf("smooth" to "平滑（柔和）", "crisp" to "锐利像素（点采样）"),
+            ) {
+                ui.save("worldUpscaleFilter", it)
+            }
+        }
+        SettingToggle(ui, "dynamicResolutionScale", "动态分辨率缩放 DRS（实验，仅缩放世界）")
         Choice(ui, "游戏帧率上限", p.optString("gameFrameRateCap", "60"),
             linkedMapOf("60" to "60 FPS", "120" to "120 FPS", "0" to "无限制")) {
             ui.save("gameFrameRateCap", it.toInt())

@@ -49,6 +49,9 @@ object NativeCoreClr {
     external fun nativeUpdateThermalState(pressureLevel: Int, headroom: Float)
 
     @JvmStatic
+    external fun nativeReportMemoryTrim(level: Int)
+
+    @JvmStatic
     external fun nativePostAndroidEvent(
         kind: Int,
         timestampNanos: Long,

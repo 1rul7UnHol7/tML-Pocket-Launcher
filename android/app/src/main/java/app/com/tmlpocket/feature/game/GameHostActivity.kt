@@ -195,6 +195,8 @@ abstract class GameHostActivity : Activity(), InputManager.InputDeviceListener {
     @Volatile private var startupVisible = true
     @Volatile private var rendererFirstFrame = false
     @Volatile private var bootModLoadActive = false
+    @Volatile private var modLoadSessionActive = false
+    @Volatile private var modLoadCancelSent = false
     @Volatile private var lastModLoadError = false
     @Volatile private var coldBootRevealing = false
     private var crashSession: String? = null
@@ -597,14 +599,27 @@ abstract class GameHostActivity : Activity(), InputManager.InputDeviceListener {
     }
 
     private fun cancelActiveModLoad() {
-        if (!bridgeAttached) return
+        if (!bridgeAttached || modLoadCancelSent) return
+        modLoadCancelSent = true
+        modReloadOverlay?.markCancelling()
         // AndroidLauncherAction.Cancel == 3
         AndroidBridge.postLauncherAction(3)
     }
 
     internal fun updateModLoadState(snapshot: app.com.tmlpocket.feature.launcher.ui.ModLoadSnapshot) {
         if (isFinishing || isDestroyed) return
-        if (!snapshot.active) lastModLoadError = snapshot.error
+        if (snapshot.active) {
+            if (!modLoadSessionActive) {
+                modLoadSessionActive = true
+                modLoadCancelSent = snapshot.cancelling
+            } else if (snapshot.cancelling) {
+                modLoadCancelSent = true
+            }
+        } else {
+            modLoadSessionActive = false
+            modLoadCancelSent = false
+            lastModLoadError = snapshot.error
+        }
 
         if (startupVisible) {
             bootModLoadActive = snapshot.active
@@ -618,7 +633,7 @@ abstract class GameHostActivity : Activity(), InputManager.InputDeviceListener {
                 startupProgressBar?.progress = startupLastPercent
                 startupPercentText?.text = "$startupLastPercent%"
                 startupStatusText?.text = detail
-                ensureModReloadOverlay().showBootCancel(snapshot.cancelling)
+                ensureModReloadOverlay().showBootCancel(snapshot.cancelling || modLoadCancelSent)
             } else {
                 modReloadOverlay?.hideBootCancel()
             }
@@ -639,6 +654,8 @@ abstract class GameHostActivity : Activity(), InputManager.InputDeviceListener {
         markRendererFirstFrame()
         startupVisible = false
         bootModLoadActive = false
+        modLoadSessionActive = false
+        modLoadCancelSent = false
         if (bridgeAttached) AndroidBridge.setStartupLoading(false)
         val fastReveal = lastModLoadError || failed
         val revealBundle = Bundle().apply { putBoolean("fast", fastReveal) }
@@ -885,6 +902,20 @@ abstract class GameHostActivity : Activity(), InputManager.InputDeviceListener {
             return
         }
         toolsOverlay?.toggleVisibility()
+    }
+
+    override fun onTrimMemory(level: Int) {
+        super.onTrimMemory(level)
+        if (bridgeAttached && level >= android.content.ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW) {
+            NativeCoreClr.nativeReportMemoryTrim(level)
+        }
+    }
+
+    override fun onLowMemory() {
+        super.onLowMemory()
+        if (bridgeAttached) {
+            NativeCoreClr.nativeReportMemoryTrim(android.content.ComponentCallbacks2.TRIM_MEMORY_RUNNING_CRITICAL)
+        }
     }
 
     override fun onRequestPermissionsResult(

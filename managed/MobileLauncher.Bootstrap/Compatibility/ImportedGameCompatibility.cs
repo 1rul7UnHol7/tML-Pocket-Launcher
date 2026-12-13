@@ -143,18 +143,22 @@ public sealed class ImportedGameCompatibility : IDisposable
             }
 
             _ = int.TryParse(Environment.GetEnvironmentVariable("TML_RENDER_RESOLUTION_PERCENT"), out int renderPercent);
+            bool decoupledWorldScale = Environment.GetEnvironmentVariable("TML_DECOUPLED_WORLD_SCALE") == "1";
             bool fixed1080p = Environment.GetEnvironmentVariable("TML_FIXED_2400_1080") == "1";
             _ = int.TryParse(Environment.GetEnvironmentVariable("TML_CUSTOM_RESOLUTION_WIDTH"), out int customWidth);
             _ = int.TryParse(Environment.GetEnvironmentVariable("TML_CUSTOM_RESOLUTION_HEIGHT"), out int customHeight);
             bool hasCustomResolution = customWidth > 0 && customHeight > 0;
             bool hasExplicitResolution = hasCustomResolution || fixed1080p;
+            int backBufferPercent = (decoupledWorldScale && !hasExplicitResolution) ? 100 : renderPercent;
             string resolutionModeLabel = hasCustomResolution
                 ? $"custom({customWidth}x{customHeight})"
                 : fixed1080p
                     ? "fixed(2400x1080)"
-                    : renderPercent is >= 50 and < 100
-                        ? $"scale({renderPercent}%)"
-                        : "native(100%)";
+                    : decoupledWorldScale
+                        ? $"decoupled-ui100/world({(renderPercent is >= 25 and <= 100 ? renderPercent : 100)}%)"
+                        : renderPercent is >= 25 and < 100
+                            ? $"scale({renderPercent}%)"
+                            : "native(100%)";
 
             var mainType = game.GetType("Terraria.Main", throwOnError: true)!;
             var fnaAssembly = mainType.BaseType?.Assembly;
@@ -343,9 +347,17 @@ public sealed class ImportedGameCompatibility : IDisposable
                     if (rawW != lastDisplayW || rawH != lastDisplayH || cachedTargetW <= 0 || cachedTargetH <= 0)
                     {
                         if (AndroidDisplayResolution.TryResolveTarget(
-                            rawW, rawH, renderPercent, fixed1080p: false, customWidth: 0, customHeight: 0,
+                            rawW, rawH, backBufferPercent, fixed1080p: false, customWidth: 0, customHeight: 0,
                             cachedMinW, cachedMinH, out int resolvedW, out int resolvedH))
                         {
+                            // On QHD+ displays with Decoupled World Scale, cap native UI BackBuffer height to 1080p
+                            // to save swapchain VRAM while keeping UI razor-sharp.
+                            if (decoupledWorldScale && !hasExplicitResolution && resolvedH > 1080)
+                            {
+                                float ratio = 1080f / resolvedH;
+                                resolvedW = Math.Max(cachedMinW, ((int)Math.Round(resolvedW * ratio)) & ~1);
+                                resolvedH = 1080;
+                            }
                             if (lastDisplayW > 0 && (lastDisplayW != rawW || lastDisplayH != rawH))
                                 AppContext.SetData("MobileLauncher.RenderResolution", null);
                             lastDisplayW = rawW;
