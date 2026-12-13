@@ -14,10 +14,10 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.platform.LocalContext
 import app.com.tmlpocket.core.platform.NativeCoreClr
 import app.com.tmlpocket.core.runtime.AssetBootstrap
-import app.com.tmlpocket.core.runtime.DotnetRuntime
 import app.com.tmlpocket.core.runtime.GameRuntime
 import app.com.tmlpocket.feature.installation.GamePackageInstaller
 import app.com.tmlpocket.feature.installation.GameStorage
+import app.com.tmlpocket.feature.launcher.LauncherSettings
 import app.com.tmlpocket.feature.mods.ModDevelopmentPack
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -37,7 +37,8 @@ class StudioAnalysisService : Service() {
                 val storage = GameStorage(this)
                 val game = GamePackageInstaller(storage.packageRoot).compilerRoot(storage.instances().versionId())
                     ?: error("当前实例缺少 tModLoader")
-                val runtime = DotnetRuntime.supported.first()
+                val preferredMajor = runCatching { LauncherSettings(this).read().optString("dotnetRuntime") }.getOrDefault("")
+                val runtime = AssetBootstrap.requireInstalledRuntime(this, preferredMajor)
                 val (dotnet, host) = AssetBootstrap.prepareLauncher(this, runtime)
                 val pack = ModDevelopmentPack(filesDir)
                 val framework = if (pack.installed) pack.references else File(dotnet, "shared/Microsoft.NETCore.App/${runtime.version}")

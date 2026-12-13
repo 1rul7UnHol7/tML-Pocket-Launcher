@@ -1,0 +1,12 @@
+{
+    global:
+        Java_*;
+        JNI_OnLoad;
+        JNI_OnUnload;
+        SDL_main;
+        tml_*;
+        gpu_clock_pin_set;
+        mobile_launcher_log_info;
+    local:
+        *;
+};

@@ -51,7 +51,7 @@ object GameRuntime {
             strings.getString(R.string.launch_prepare),
             52,
         )
-        val runtime = DotnetRuntime.forLaunch(preferences.optString("dotnetRuntime")) { AssetBootstrap.net11Installed(context) }
+        val runtime = AssetBootstrap.requireInstalledRuntime(context, preferences.optString("dotnetRuntime"))
         var lastProgress = ""
         val prepared = AssetBootstrap.prepare(context, arguments, runtime) { stage, current, total ->
             val pct = if (total > 0) (current.toLong() * 100 / total).toInt().coerceIn(0, 100) else 0

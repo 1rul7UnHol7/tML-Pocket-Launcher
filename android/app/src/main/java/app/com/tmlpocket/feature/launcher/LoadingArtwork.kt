@@ -88,19 +88,6 @@ internal object LoadingArtwork {
         return normalized
     }
 
-    fun redetectSpritesheet(context: Context, background: Boolean): SpritesheetSpec {
-        val file = custom(context, background).takeIf(File::isFile)
-            ?: return SpritesheetSpec()
-        val bitmap = decodeRasterBitmap(file, cover = background, spec = null)
-            ?: throw InvalidFile("无法读取图片")
-        val detected = try {
-            SpritesheetAnalyzer.detect(bitmap, background)
-        } finally {
-            bitmap.recycle()
-        }
-        return saveSpritesheetSpec(context, background, detected)
-    }
-
     fun decodePreviewBitmap(context: Context, background: Boolean): Bitmap? {
         val file = custom(context, background).takeIf(File::isFile) ?: return null
         return decodeRasterBitmap(file, cover = background, spec = null)

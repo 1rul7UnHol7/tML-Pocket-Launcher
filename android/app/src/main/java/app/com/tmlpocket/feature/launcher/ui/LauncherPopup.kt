@@ -260,21 +260,6 @@ private fun popupMotion(visible: Boolean, right: Boolean, bottom: Boolean, finis
     return motion
 }
 
-@Composable
-internal fun EditorPanelPresence(panel: String, content: @Composable (String, Modifier) -> Unit) {
-    // The web editor has separate retained surfaces for palette, inspector/selection and menu.
-    for (surface in listOf("add", "inspector", "view")) key(surface) {
-        val visible = if (surface == "inspector") panel.isNotEmpty() && panel != "add" && panel != "view" else panel == surface
-        var previous by remember { mutableStateOf("") }
-        if (visible || previous.isNotEmpty()) {
-            val displayed = if (visible) panel else previous
-            SideEffect { if (visible) previous = displayed }
-            val motion = popupMotion(visible, false, false) { previous = "" }
-            content(displayed, Modifier.popupTransform(motion, TransformOrigin.Center).blockPopupInput(!visible))
-        }
-    }
-}
-
 private fun Modifier.popupTransform(motion: State<PopupMotion>, pivot: TransformOrigin) = graphicsLayer {
     val frame = motion.value
     alpha = frame.pose.alpha

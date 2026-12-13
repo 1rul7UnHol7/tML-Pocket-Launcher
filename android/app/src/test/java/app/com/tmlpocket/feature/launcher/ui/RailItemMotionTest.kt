@@ -1,5 +1,6 @@
 package app.com.tmlpocket.feature.launcher.ui
 
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import app.com.tmlpocket.R
 import org.junit.Assert.assertEquals
@@ -22,26 +23,21 @@ class RailItemMotionTest {
         assertTrue(railTapAnimationEnabled(motionEnabled = true, returningToGame = false))
         assertEquals(false, railTapAnimationEnabled(motionEnabled = false, returningToGame = false))
         assertEquals(false, railTapAnimationEnabled(motionEnabled = true, returningToGame = true))
-        assertEquals(1500, RailTapMillis)
-        assertEquals(1f, railTapScale(0f), 0f)
-        assertEquals(1.5f, railTapScale(.5f), .0001f)
-        assertEquals(1f, railTapScale(1f), 0f)
-        assertEquals(0f, railTapEmphasis(0f), 0f)
-        assertEquals(1f, railTapEmphasis(.5f), .0001f)
-        assertEquals(0f, railTapEmphasis(1f), 0f)
     }
 
-    @Test fun gesturesFinishAtTheirOriginalSpeedWhileFeedbackLasts1500ms() {
-        for ((route, duration) in mapOf("settings" to 650, "games" to 480, "home" to 440,
-            "mods" to 440, "controls" to 440, "manage" to 440)) {
-            val midpoint = duration / (2f * RailTapMillis)
-            assertEquals(.5f, railGlyphProgress(route, midpoint), .0001f)
-            assertEquals(1.5f, railTapScale(railGlyphProgress(route, midpoint)), .0001f)
-            assertEquals(1f, railGlyphProgress(route, (duration + 1f) / RailTapMillis), .0001f)
-            assertEquals(1f, railTapScale(railGlyphProgress(route, .9f)), .0001f)
-        }
-        assertTrue(railTapEmphasis(1490f / RailTapMillis) > 0f)
-        assertEquals(0f, railTapEmphasis(1f), 0f)
+    @Test fun routeAtUsesPaintedSlotsDuringEntrance() {
+        val slots = mainRail.mapIndexed { index, item ->
+            item.first to Rect(0f, index * 100f, 60f, index * 100f + 100f)
+        }.toMap()
+        // At rest the painted slots are the layout slots.
+        assertEquals("home", railRouteAt(Offset(30f, 50f), slots, clock = null, railHeight = 600))
+        assertEquals("games", railRouteAt(Offset(30f, 150f), slots, clock = null, railHeight = 600))
+        assertEquals(null, railRouteAt(Offset(90f, 50f), slots, clock = null, railHeight = 600))
+        assertEquals("settings", railRouteAt(Offset(30f, 550f), slots, clock = 1f, railHeight = 600))
+        // At the start of the entrance the first items are painted above the rail and the
+        // last three below it. The later-painted item wins where two painted slots overlap.
+        assertEquals("mods", railRouteAt(Offset(30f, -50f), slots, clock = 0f, railHeight = 600))
+        assertEquals("settings", railRouteAt(Offset(30f, 650f), slots, clock = 0f, railHeight = 600))
     }
 
     @Test fun allSixSlotsArriveIn1500ms() {

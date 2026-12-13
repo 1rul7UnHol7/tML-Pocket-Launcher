@@ -124,7 +124,7 @@ internal fun GameLoadingScreen(ui: LauncherUi) {
             .semantics { contentDescription = description },
         contentAlignment = Alignment.Center,
     ) {
-        LoadingAnimation(ui, Modifier.fillMaxSize(), background = true, animate = loadingAnimationEnabled)
+        LoadingAnimation(ui, Modifier.fillMaxSize(), background = true)
         Spacer(Modifier.fillMaxSize().background(if (liquid) Color.Black.copy(alpha = .22f)
             else colors.background.copy(alpha = if (colors.background.luminance() > .5f) .78f else .28f)))
         Column(
@@ -134,8 +134,10 @@ internal fun GameLoadingScreen(ui: LauncherUi) {
         ) {
             if (loadingAnimationEnabled) {
                 LoadingAnimation(ui, Modifier.size(width = 186.dp, height = 164.dp), cropFill = true)
-                Spacer(Modifier.height(20.dp))
+            } else {
+                Spacer(Modifier.size(width = 186.dp, height = 164.dp))
             }
+            Spacer(Modifier.height(20.dp))
             Column(Modifier.width(320.dp)) {
                 Box(
                     Modifier

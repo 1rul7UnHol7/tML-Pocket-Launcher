@@ -99,7 +99,7 @@ internal fun LaunchDock(ui: LauncherUi, narrow: Boolean) {
             Icon(painterResource(R.drawable.launcher_play),null,Modifier.size(15.dp))
             val action = when {
                 state.optBoolean("ready") -> "启动游戏"
-                state.optString("operation") == "runtime.download11" && state.optBoolean("busy") -> "下载中"
+                ui.isDownloadingDotnetRuntime -> "下载中"
                 ui.needsRuntimeSetup -> "运行环境"
                 else -> "准备游戏"
             }
@@ -117,10 +117,12 @@ internal fun HomeDashboard(ui: LauncherUi,tab: String,narrow: Boolean) {
     val tools = ui.preferences.optJSONArray("quickTools")?.libraryStrings() ?: listOf("mods","browse","controls","storage")
     val state = ui.state
     val liquidHome = LocalLauncherSkin.current == "liquid"
+    val perfFixesConflict = evaluatePerfFixesConflict(state)
+    val missingRuntime = state.has("runtimeAvailability") && !ui.anyRuntimeInstalled && ui.canDownloadDotnetRuntime
     BoxWithConstraints(Modifier.fillMaxSize()) {
     val availableHeight = maxHeight
     val fillLandscapeDashboard =
-        liquidHome && !narrow && tab == "dashboard" && state.optBoolean("storageGranted") && state.isNull("error")
+        liquidHome && !narrow && tab == "dashboard" && state.optBoolean("storageGranted") && state.isNull("error") && perfFixesConflict == null && !missingRuntime
     val dashboardHeight = availableHeight.coerceIn(212.dp, 280.dp)
     Column(
         Modifier.fillMaxSize().verticalScroll(rememberScrollState()),
@@ -139,6 +141,70 @@ internal fun HomeDashboard(ui: LauncherUi,tab: String,narrow: Boolean) {
             Icon(painterResource(R.drawable.launcher_folder),null,Modifier.size(18.dp))
             Text(ui.t("授予文件访问权限后，将自动创建共享游戏目录和模组文件夹。"),(if (narrow) Modifier.weight(1f) else Modifier.widthIn(max = 332.dp)).padding(horizontal = 10.dp),fontSize = 11.sp,lineHeight = 17.sp,color = MaterialTheme.colorScheme.onSurfaceVariant)
             LauncherButton(onClick = { ui.action("files.permission") },modifier = Modifier.width(if (narrow) 101.dp else 134.dp)) { Text(ui.t("授予文件访问权限"),textAlign = TextAlign.Center,fontSize = 12.sp,lineHeight = 17.sp) }
+        }
+        if (missingRuntime) {
+            val colors = MaterialTheme.colorScheme
+            val isLight = colors.background.luminance() > 0.45f
+            val accent = colors.primary
+            val bannerShape = if (liquidHome) GlassSquircleShape(18.dp) else RoundedCornerShape(12.dp)
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .padding(bottom = 10.dp)
+                    .background(accent.copy(alpha = if (isLight) 0.12f else 0.16f), bannerShape)
+                    .border(1.dp, accent.copy(alpha = if (isLight) 0.45f else 0.50f), bannerShape)
+                    .padding(horizontal = 14.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                Text(
+                    ui.t(if (ui.isDownloadingDotnetRuntime) ui.runtimeStatus else "尚未下载 .NET 运行时，请下载 .NET 10 或 .NET 11 以启动游戏和商店功能。"),
+                    Modifier.weight(1f),
+                    fontSize = 11.5.sp,
+                    lineHeight = 16.sp,
+                    color = colors.onSurface,
+                    fontWeight = FontWeight.Medium,
+                )
+                LauncherButton(
+                    onClick = { ui.openRuntimeSetup() },
+                    highlighted = true,
+                ) {
+                    Text(ui.t(if (ui.isDownloadingDotnetRuntime) "查看进度" else "下载运行时"), fontSize = 11.sp, maxLines = 1)
+                }
+            }
+        }
+        if (perfFixesConflict != null) {
+            val isLight = MaterialTheme.colorScheme.background.luminance() > 0.45f
+            val warnTint = if (isLight) Color(0xFFB45309) else Color(0xFFF59E0B)
+            val warnFill = Color(0xFFF59E0B).copy(alpha = if (isLight) 0.14f else 0.12f)
+            val warnStroke = Color(0xFFF59E0B).copy(alpha = if (isLight) 0.55f else 0.45f)
+            val bannerShape = if (liquidHome) GlassSquircleShape(18.dp) else RoundedCornerShape(12.dp)
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .padding(bottom = 10.dp)
+                    .background(warnFill, bannerShape)
+                    .border(1.dp, warnStroke, bannerShape)
+                    .padding(horizontal = 14.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                Text(
+                    ui.t("⚠ 检测到已启用「{mods}」模组，会与启动器内置的本地性能优化冲突。")
+                        .replace("{mods}", perfFixesConflict.modNames.joinToString("、")),
+                    Modifier.weight(1f),
+                    fontSize = 11.5.sp,
+                    lineHeight = 16.sp,
+                    color = warnTint,
+                    fontWeight = FontWeight.Medium,
+                )
+                LauncherButton(
+                    onClick = { ui.disablePerfFixesMod(perfFixesConflict.modIds, perfFixesConflict.modNames) },
+                    highlighted = true,
+                ) {
+                    Text(ui.t("禁用模组"), fontSize = 11.sp, maxLines = 1)
+                }
+            }
         }
         if (tab == "overview") LauncherPanel(Modifier.fillMaxWidth()) {
             Row(Modifier.fillMaxWidth().padding(12.dp),verticalAlignment = Alignment.CenterVertically) {
@@ -450,7 +516,9 @@ private fun GameSetupPanel(ui: LauncherUi, modifier: Modifier, fillHeight: Boole
                 when (index) {
                     0 -> { ui.gameTab = "terraria"; ui.navigate("games") }
                     1 -> ui.navigate("versions")
-                    else -> if (!checking) {
+                    else -> if (!state.optBoolean("runtime") && ui.canDownloadDotnetRuntime) {
+                        ui.openRuntimeSetup()
+                    } else if (!checking) {
                         checking = true
                         scope.launch {
                             try {

@@ -46,11 +46,6 @@ internal class SaveBackupRepository(private val userData: File, private val back
             .map { metadata(it) })
     }
 
-    fun hasSaves(): Boolean = locked { data, backups ->
-        recoverLocked(data, backups)
-        savesExist(data)
-    }
-
     fun create(cancelled: () -> Boolean = { false }): JSONObject = locked { data, backups ->
         recoverLocked(data, backups)
         createLocked(data, backups, cancelled)

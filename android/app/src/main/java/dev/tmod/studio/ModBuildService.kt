@@ -13,10 +13,10 @@ import android.os.Messenger
 import android.os.Process
 import app.com.tmlpocket.core.platform.NativeCoreClr
 import app.com.tmlpocket.core.runtime.AssetBootstrap
-import app.com.tmlpocket.core.runtime.DotnetRuntime
 import app.com.tmlpocket.core.runtime.GameRuntime
 import app.com.tmlpocket.feature.installation.GamePackageInstaller
 import app.com.tmlpocket.feature.installation.GameStorage
+import app.com.tmlpocket.feature.launcher.LauncherSettings
 import app.com.tmlpocket.feature.mods.ModDevelopmentPack
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
@@ -62,8 +62,8 @@ class ModBuildService : Service() {
         val save = storage.userData()
         val pack = ModDevelopmentPack(filesDir)
         check(pack.installed) { "缺少 .NET 10 开发包" }
-        // Use the bundled compiler runtime independently of the optional game runtime.
-        val runtime = DotnetRuntime.supported.first()
+        val preferredMajor = runCatching { LauncherSettings(this).read().optString("dotnetRuntime") }.getOrDefault("")
+        val runtime = AssetBootstrap.requireInstalledRuntime(this, preferredMajor)
         val (dotnet, host) = AssetBootstrap.prepareLauncher(this, runtime)
         System.loadLibrary("main")
         GameRuntime.loadAndroidCryptoProvider(dotnet.absolutePath, runtime)

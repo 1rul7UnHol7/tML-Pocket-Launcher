@@ -246,6 +246,7 @@ android {
 
     androidResources {
         localeFilters += listOf("en", "zh-rCN", "zh", "ru", "es", "pt")
+        noCompress += listOf("xz")
         ignoreAssetsPatterns.add("ui") // Ignore generated assets from older WebView builds.
         ignoreAssetsPatterns.add("tmodloader-default")
         if (arm32) {
@@ -263,7 +264,6 @@ android {
         }
         jniLibs {
             useLegacyPackaging = true
-            pickFirsts += "lib/arm64-v8a/libc++_shared.so"
         }
         resources {
             excludes += listOf(
@@ -276,6 +276,7 @@ android {
                 "META-INF/com/android/build/gradle/**",
                 "DebugProbesKt.bin",
                 "kotlin-tooling-metadata.json",
+                "org/apache/commons/codec/**",
             )
         }
     }

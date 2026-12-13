@@ -8,6 +8,7 @@
   <ItemGroup>
     <Reference Include="../../external/monomod/*.dll" Private="false" />
     <None Include="../../external/monomod/*.dll"
+          Exclude="../../external/monomod/MonoMod.Iced.dll;../../external/monomod/Mono.Cecil.Mdb.dll;../../external/monomod/Mono.Cecil.Pdb.dll"
           Link="MonoMod.Android/%(Filename)%(Extension)"
           CopyToOutputDirectory="PreserveNewest"
           CopyToPublishDirectory="PreserveNewest" />

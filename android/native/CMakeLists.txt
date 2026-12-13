@@ -79,7 +79,14 @@ set(SDL_DUMMYCAMERA OFF CACHE BOOL "" FORCE)
 set(SDL_OFFSCREEN OFF CACHE BOOL "" FORCE)
 set(SDL_RENDER_VULKAN OFF CACHE BOOL "" FORCE)
 set(SDL_RENDER_GPU OFF CACHE BOOL "" FORCE)
+set(SDL_SENSOR OFF CACHE BOOL "" FORCE)
+set(SDL_HAPTIC OFF CACHE BOOL "" FORCE)
+set(SDL_VIRTUAL_JOYSTICK OFF CACHE BOOL "" FORCE)
+set(SDL_POWER OFF CACHE BOOL "" FORCE)
+set(SDL_TEST_LIBRARY OFF CACHE BOOL "" FORCE)
+set(SDL_ASSERTIONS "disabled" CACHE STRING "" FORCE)
 FetchContent_MakeAvailable(SDL3)
+target_compile_definitions(SDL3-shared PRIVATE SDL_LEAN_AND_MEAN=1)
 execute_process(
     COMMAND "${CMAKE_COMMAND}" "-DGIT_EXECUTABLE=${GIT_EXECUTABLE}" "-DPATCH_FILE=${SDL_FRAGMENT_SAMPLER_CACHE_PATCH}" -P "${SDL_PATCH_SCRIPT}"
     WORKING_DIRECTORY "${SDL3_SOURCE_DIR}"
@@ -182,24 +189,51 @@ include(cmake/FaudioOptions.cmake)
 include(cmake/Fna3dOptions.cmake)
 include(cmake/Fna3dLegacy.cmake)
 set(fna3d_targets FNA3D FNA3D_017 FNA3D_016)
-if(ANDROID_ABI STREQUAL "armeabi-v7a")
-    include(cmake/Theorafile.cmake)
-endif()
+include(cmake/Theorafile.cmake)
 
-# Keep debug symbols while benchmarking the graphics stack at release optimization,
-# and use -O3 + ThinLTO for non-Debug release/RelWithDebInfo builds.
-foreach(graphics_target SDL3-shared SDL2 ${fna3d_targets} mojoshader FAudio-shared astcenc-neon-static astcenc-none-static tml_astc_texture theorafile)
-    if(TARGET ${graphics_target})
-        target_compile_options(${graphics_target} PRIVATE
+# Use -O3 + ThinLTO on hot rendering/audio/ASTC paths, and -Os/-Oz on cold glue/compat layers.
+foreach(hot_target ${fna3d_targets} mojoshader FAudio-shared astcenc-neon-static astcenc-none-static tml_astc_texture)
+    if(TARGET ${hot_target})
+        target_compile_options(${hot_target} PRIVATE
             "$<$<CONFIG:Debug>:-O2>"
             "$<$<NOT:$<CONFIG:Debug>>:-O3;-flto=thin;-ffunction-sections;-fdata-sections>"
         )
     endif()
 endforeach()
+foreach(size_target SDL3-shared theorafile)
+    if(TARGET ${size_target})
+        target_compile_options(${size_target} PRIVATE
+            "$<$<CONFIG:Debug>:-O2>"
+            "$<$<NOT:$<CONFIG:Debug>>:-Os;-flto=thin;-ffunction-sections;-fdata-sections>"
+        )
+    endif()
+endforeach()
+if(TARGET SDL2)
+    target_compile_options(SDL2 PRIVATE
+        "$<$<CONFIG:Debug>:-O2>"
+        "$<$<NOT:$<CONFIG:Debug>>:-Oz;-flto=thin;-ffunction-sections;-fdata-sections>"
+    )
+endif()
+# Keep -O3 on SDL3 hot Vulkan/audio paths while building the rest of SDL3 with -Os.
+file(GLOB SDL3_HOT_SOURCES "${SDL3_SOURCE_DIR}/src/gpu/vulkan/*.c" "${SDL3_SOURCE_DIR}/src/audio/*.c")
+set_source_files_properties(${SDL3_HOT_SOURCES} PROPERTIES COMPILE_OPTIONS "$<$<NOT:$<CONFIG:Debug>>:-O3>")
+# Cold image decoding & shader profile tables in FNA3D/MojoShader compile smaller with -Os.
+set_source_files_properties("${LIBS_DIR}/FNA3D/src/FNA3D_Image.c" PROPERTIES COMPILE_OPTIONS "$<$<NOT:$<CONFIG:Debug>>:-Os>")
+file(GLOB MOJOSHADER_PROFILE_SOURCES "${LIBS_DIR}/FNA3D/MojoShader/profiles/*.c")
+set_source_files_properties(${MOJOSHADER_PROFILE_SOURCES} PROPERTIES COMPILE_OPTIONS "$<$<NOT:$<CONFIG:Debug>>:-Os>")
+# Disable exceptions/RTTI on pure-performance C++ static libraries that never throw.
+foreach(noexc_target astcenc-neon-static astcenc-none-static tml_astc_texture)
+    if(TARGET ${noexc_target})
+        target_compile_options(${noexc_target} PRIVATE "$<$<COMPILE_LANGUAGE:CXX>:-fno-exceptions;-fno-rtti>")
+    endif()
+endforeach()
 foreach(shared_perf_target SDL3-shared SDL2 ${fna3d_targets} FAudio-shared theorafile)
     if(TARGET ${shared_perf_target})
-        target_link_options(${shared_perf_target} PRIVATE "$<$<NOT:$<CONFIG:Debug>>:-flto=thin;-Wl,--gc-sections>")
+        target_link_options(${shared_perf_target} PRIVATE "$<$<NOT:$<CONFIG:Debug>>:-flto=thin;-Wl,--gc-sections;-Wl,--icf=safe>")
     endif()
+endforeach()
+foreach(engine IN LISTS fna3d_targets)
+    target_link_options(${engine} PRIVATE "-Wl,--exclude-libs,ALL")
 endforeach()
 
 add_subdirectory("${DOTNETHOST_DIR}" "${CMAKE_BINARY_DIR}/dotnethost")
@@ -238,9 +272,13 @@ target_include_directories(main PRIVATE
 
 target_compile_options(main PRIVATE
     "$<$<CONFIG:Debug>:-O2>"
-    "$<$<NOT:$<CONFIG:Debug>>:-O3;-flto=thin;-ffunction-sections;-fdata-sections>"
+    "$<$<NOT:$<CONFIG:Debug>>:-Os;-flto=thin;-ffunction-sections;-fdata-sections>"
 )
-target_link_options(main PRIVATE "$<$<NOT:$<CONFIG:Debug>>:-flto=thin;-Wl,--gc-sections>")
+target_link_options(main PRIVATE
+    "-Wl,--version-script=${CMAKE_CURRENT_SOURCE_DIR}/libmain.map"
+    "-Wl,--exclude-libs,ALL"
+    "$<$<NOT:$<CONFIG:Debug>>:-flto=thin;-Wl,--gc-sections;-Wl,--icf=safe>"
+)
 
 target_link_libraries(main PRIVATE
     dotnethost

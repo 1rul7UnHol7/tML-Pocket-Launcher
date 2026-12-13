@@ -192,7 +192,6 @@ private fun AppearanceSettings(ui: LauncherUi) {
         Choice(ui, "主题样式", p.launcherThemeStyle, mapOf("liquid" to "液态玻璃","tml" to "泰拉风","default" to "玻璃风"), before = { if (p.launcherThemeStyle == "liquid") LiquidControls(ui) }) { ui.save("themeStyle",it) }
         Choice(ui, "启动器方向", p.optString("orientation","landscape"), mapOf("portrait" to "竖屏","landscape" to "横屏")) { ui.save("orientation",it) }
         SettingToggle(ui,"motion","界面动效",true)
-        SettingToggle(ui,"loadingAnimationEnabled","显示游戏加载动画",true)
         AnimationSettings(ui)
         AnimationSettings(ui, background = true)
     }
@@ -229,6 +228,7 @@ private fun AnimationSettings(ui: LauncherUi, background: Boolean = false) {
     val version = if (background) ui.loadingBackgroundVersion else ui.loadingArtworkVersion
     val info = remember(version, background) { LoadingArtwork.inspect(context, background) }
     val custom = info.kind != LoadingArtwork.ArtworkKind.DEFAULT
+    val removed = !background && !ui.preferences.optBoolean("loadingAnimationEnabled", true)
     fun updated() {
         if (background) ui.loadingBackgroundVersion++ else ui.loadingArtworkVersion++
     }
@@ -238,6 +238,9 @@ private fun AnimationSettings(ui: LauncherUi, background: Boolean = false) {
             ui.run {
                 try {
                     withContext(Dispatchers.IO) { LoadingArtwork.import(context, uri, background) }
+                    if (!background && !ui.preferences.optBoolean("loadingAnimationEnabled", true)) {
+                        ui.request("settings.save", params("preferences" to params("loadingAnimationEnabled" to true)))
+                    }
                     updated()
                 } catch (cancelled: kotlinx.coroutines.CancellationException) {
                     throw cancelled
@@ -250,6 +253,7 @@ private fun AnimationSettings(ui: LauncherUi, background: Boolean = false) {
         }
     }
     val detail = when {
+        removed -> "已移除游戏加载动画"
         info.kind == LoadingArtwork.ArtworkKind.STATIC_OR_SPRITESHEET && info.spec.isSpritesheet ->
             "${ui.t("精灵图")} ${info.spec.columns}×${info.spec.rows} · ${info.spec.frameCount} ${ui.t("帧")} · ${info.spec.fps} FPS"
         background -> "PNG / JPEG / GIF / WebP / MP4"
@@ -271,8 +275,21 @@ private fun AnimationSettings(ui: LauncherUi, background: Boolean = false) {
             verticalArrangement = Arrangement.spacedBy(6.dp),
             modifier = Modifier.fillMaxWidth(),
         ) {
-            LoadingAnimation(ui, if (background) Modifier.size(76.dp, 48.dp) else Modifier.size(48.dp), background)
-            if (info.kind == LoadingArtwork.ArtworkKind.STATIC_OR_SPRITESHEET) {
+            if (removed) {
+                Box(
+                    Modifier
+                        .size(48.dp)
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f))
+                        .border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(10.dp)),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text("—", color = MaterialTheme.colorScheme.onSurfaceVariant, fontWeight = FontWeight.SemiBold)
+                }
+            } else {
+                LoadingAnimation(ui, if (background) Modifier.size(76.dp, 48.dp) else Modifier.size(48.dp), background)
+            }
+            if (!removed && info.kind == LoadingArtwork.ArtworkKind.STATIC_OR_SPRITESHEET) {
                 TextButton(enabled = !busy, onClick = { editSheet = true }) {
                     Text(ui.t("精灵图设置"))
                 }
@@ -282,9 +299,35 @@ private fun AnimationSettings(ui: LauncherUi, background: Boolean = false) {
             }) {
                 Text(ui.t(if (background) "选择背景文件" else "选择动图"))
             }
-            if (custom) TextButton(enabled = !busy, onClick = {
-                if (LoadingArtwork.clear(context, background)) updated()
-                else ui.notify(ui.t(if (background) "无法恢复主题背景" else "无法恢复默认动画"))
+            if (!background && !removed) {
+                TextButton(enabled = !busy, onClick = {
+                    busy = true
+                    ui.run {
+                        try {
+                            withContext(Dispatchers.IO) { LoadingArtwork.clear(context, false) }
+                            ui.request("settings.save", params("preferences" to params("loadingAnimationEnabled" to false)))
+                            updated()
+                            ui.notify("已移除游戏加载动画")
+                        } finally { busy = false }
+                    }
+                }) { Text(ui.t("移除动画")) }
+            }
+            if (custom || removed) TextButton(enabled = !busy, onClick = {
+                busy = true
+                ui.run {
+                    try {
+                        val cleared = withContext(Dispatchers.IO) { LoadingArtwork.clear(context, background) }
+                        if (!cleared) {
+                            ui.notify(ui.t(if (background) "无法恢复主题背景" else "无法恢复默认动画"))
+                        } else {
+                            if (!background && removed) {
+                                ui.request("settings.save", params("preferences" to params("loadingAnimationEnabled" to true)))
+                            }
+                            updated()
+                            if (!background) ui.notify("已恢复默认动画")
+                        }
+                    } finally { busy = false }
+                }
             }) { Text(ui.t(if (background) "恢复主题背景" else "恢复默认动画")) }
         }
     }
@@ -689,7 +732,7 @@ private fun MemoryAllocationBlock(
                                 .padding(start = 12.dp, end = 10.dp, top = 7.dp, bottom = 7.dp),
                         ) {
                             Text(
-                                if (isAuto) "${ui.t("自动")} · ${effectiveMiB}MB" else "${effectiveMiB}MB",
+                                "${effectiveMiB}MB",
                                 fontSize = 12.sp,
                                 fontWeight = FontWeight.SemiBold,
                                 maxLines = 1,
@@ -814,7 +857,7 @@ private fun MemoryAllocationBlock(
                         overflow = TextOverflow.Ellipsis,
                     )
                     Text(
-                        "${ui.t(if (isAuto) "自动分配" else "已分配")}: ${effectiveMiB}MB",
+                        "${ui.t("已分配")}: ${effectiveMiB}MB",
                         style = barTextStyle,
                         maxLines = 1,
                         softWrap = false,
@@ -828,14 +871,10 @@ private fun MemoryAllocationBlock(
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                     verticalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
-                    LauncherButton(
-                        onClick = { persist(0) },
-                        selected = isAuto,
-                    ) { Text(ui.t("自动"), fontSize = 11.sp) }
                     for (mib in quickPresets) {
                         LauncherButton(
                             onClick = { persist(mib) },
-                            selected = !isAuto && effectiveMiB == mib,
+                            selected = effectiveMiB == mib,
                         ) { Text("${mib / 1024} GB", fontSize = 11.sp) }
                     }
                 }
@@ -905,13 +944,7 @@ private fun MemoryAllocationBlock(
                 }
             },
             dismissButton = {
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    SettingAction(ui, "自动") {
-                        persist(0)
-                        showNumberDialog = false
-                    }
-                    SettingAction(ui, "取消") { showNumberDialog = false }
-                }
+                SettingAction(ui, "取消") { showNumberDialog = false }
             },
             confirmButton = {
                 LauncherButton(
@@ -1099,12 +1132,17 @@ private fun RuntimeSettings(ui: LauncherUi) {
         else if (supported.length() > 1) {
             val selected = p.optString("dotnetRuntime", "10")
             val choices = (0 until supported.length()).map(supported::getString).associateWith { ".NET $it" }
+            val selectedDownloadOp = if (selected == "11") "runtime.download11" else "runtime.download10"
+            val selectedDownloadable = if (selected == "11") ui.state.optBoolean("net11DownloadSupported") else ui.state.optBoolean("net10DownloadSupported")
+            val selectedInstalled = if (selected == "11") ui.state.optBoolean("net11Installed") else ui.state.optBoolean("net10Installed")
             Choice(ui, ".NET 运行时", selected, choices, before = {
-                if (selected == "11" && ui.state.optBoolean("net11DownloadSupported") && !ui.state.optBoolean("net11Installed")) {
+                if (selectedDownloadable && !selectedInstalled) {
                     val busy = ui.state.optBoolean("busy")
-                    LauncherButton(onClick = { ui.action("runtime.download11") }, enabled = !busy) {
-                        Text(ui.t(if (busy && ui.state.optString("operation") == "runtime.download11") "下载中" else "下载运行时"))
+                    LauncherButton(onClick = { ui.startDotnetRuntimeDownload(selected) }, enabled = !busy) {
+                        Text(ui.t(if (busy && ui.state.optString("operation") == selectedDownloadOp) "下载中" else "下载运行时"))
                     }
+                } else if (selectedInstalled) {
+                    SettingsBadge(ui.t("已安装"))
                 }
             }) { ui.save("dotnetRuntime", it) }
         }

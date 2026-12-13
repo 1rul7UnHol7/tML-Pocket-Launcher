@@ -141,11 +141,30 @@ internal fun EngineEffectsSettings(ui: LauncherUi) {
     val fasterGlow = savedEffects.optBoolean("SimdLightBlur", true) &&
         savedEffects.optBoolean("AssetLookupCache", true)
     val multiCoreBoost = savedEffects.optBoolean("BigLittleParallelTuning", true)
+    val compactMemory = savedEffects.optBoolean("CompactMemory", true)
+    val poolAssetBuffers = savedEffects.optBoolean("PoolAssetBuffers", true)
+    val lazyMusic = savedEffects.optBoolean("LazyMusic", true)
+    val trimHookMemory = savedEffects.optBoolean("TrimHookMemory", true)
+    val lazyTextures = savedEffects.optBoolean("LazyTextures", true)
+    val backgroundXnbPreload = savedEffects.optBoolean("BackgroundXnbPreload", true)
+    val modPackFixes = savedEffects.optBoolean("ModPackFixes", true)
+    val interfaceListPerTick = savedEffects.optBoolean("InterfaceListPerTick", true)
+    val preframeSections = savedEffects.optBoolean("PreframeSections", true)
+    val spreadWorldUpdate = savedEffects.optBoolean("SpreadWorldUpdate", true)
+    val blurLightInBackground = savedEffects.optBoolean("BlurLightInBackground", true)
+    val replayEntityDraws = savedEffects.optBoolean("ReplayEntityDraws", true)
+    val splitTicks = savedEffects.optBoolean("SplitTicks", true)
+    val blockClientTileSpawns = savedEffects.optBoolean("BlockClientTileSpawns", true)
+    val tileStreaming = savedEffects.optBoolean("TileStreaming", true)
+    val smoothOtherPlayers = savedEffects.optBoolean("SmoothOtherPlayers", true)
+    val weakPcMode = savedEffects.optBoolean("WeakPcMode", false)
+    val hideOtherPlayersAttacks = savedEffects.optBoolean("HideOtherPlayersAttacks", false)
 
     val activeTier = savedEffects.optString("tier").ifBlank { EngineEffectsConfig.detectTier(savedEffects) }
     val mobilePerfEnabled = ui.state.optJSONArray("patches").objects()
         .any { it.optString("id") == "mobile-perf" && it.optBoolean("enabled") }
-    val knownOptMods = setOf("toptimization", "highfpssupport", "performancefixes")
+    val perfFixesConflict = evaluatePerfFixesConflict(ui.state)
+    val knownOptMods = setOf("toptimization", "highfpssupport")
     val detectedOptMods = ui.state.optJSONArray("mods").objects()
         .filter { it.optBoolean("enabled") && !it.optBoolean("builtin") }
         .filter { mod ->
@@ -283,6 +302,32 @@ internal fun EngineEffectsSettings(ui: LauncherUi) {
                     lineHeight = 16.sp,
                     color = colors.onSurfaceVariant,
                 )
+            }
+
+            if (perfFixesConflict != null) {
+                Column(
+                    Modifier
+                        .fillMaxWidth()
+                        .background(warnBg, shape)
+                        .border(1.dp, warnBorder, shape)
+                        .padding(horizontal = 10.dp, vertical = 8.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    Text(
+                        ui.t("⚠ 检测到已启用「{mods}」模组，会与启动器内置的本地性能优化冲突。")
+                            .replace("{mods}", perfFixesConflict.modNames.joinToString("、")),
+                        fontSize = 11.sp,
+                        lineHeight = 16.sp,
+                        color = warnColor,
+                        fontWeight = FontWeight.Medium,
+                    )
+                    LauncherButton(
+                        onClick = { ui.disablePerfFixesMod(perfFixesConflict.modIds, perfFixesConflict.modNames) },
+                        highlighted = true,
+                    ) {
+                        Text(ui.t("禁用模组"), fontSize = 11.sp)
+                    }
+                }
             }
 
             if (detectedOptMods.isNotEmpty()) {
@@ -734,6 +779,190 @@ internal fun EngineEffectsSettings(ui: LauncherUi) {
                         warning = if (!multiCoreBoost && recommendedTier != "flagship") ui.t("⚠ 关闭此项可能导致帧率下降或画面卡顿。") else null,
                         warnColor = warnColor,
                         onCheckedChange = { savePatch("BigLittleParallelTuning" to it) },
+                    )
+
+                    HorizontalDivider(color = colors.outlineVariant.copy(alpha = 0.5f))
+
+                    // 6. Memory & Asset Loading optimizations
+                    Text(
+                        ui.t("内存与资源加载优化"),
+                        fontSize = 11.5.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = colors.primary,
+                    )
+                    EffectToggleRow(
+                        title = ui.t("内存精简与对象池回收"),
+                        subtitle = ui.t("去重图鉴数据、自动修剪共享数组池并清理已卸载模组残留，降低大型模组包内存占用。"),
+                        checked = compactMemory,
+                        warning = null,
+                        warnColor = warnColor,
+                        onCheckedChange = { savePatch("CompactMemory" to it) },
+                    )
+                    EffectToggleRow(
+                        title = ui.t("资源解压缓冲区复用"),
+                        subtitle = ui.t("复用原图与 XNB 解压大缓冲区，减少加载与切图时的内存峰值与卡顿。"),
+                        checked = poolAssetBuffers,
+                        warning = null,
+                        warnColor = warnColor,
+                        onCheckedChange = { savePatch("PoolAssetBuffers" to it) },
+                    )
+                    EffectToggleRow(
+                        title = ui.t("音乐按需解码"),
+                        subtitle = ui.t("仅在播放时打开模组音乐流，静默一段时间后自动释放，大幅节省音乐包内存。"),
+                        checked = lazyMusic,
+                        warning = null,
+                        warnColor = warnColor,
+                        onCheckedChange = { savePatch("LazyMusic" to it) },
+                    )
+                    EffectToggleRow(
+                        title = ui.t("精简挂钩 IL 缓存"),
+                        subtitle = ui.t("加载完成后释放 MonoMod 中间代码副本，节省数十 MB 托管内存（卸载前自动恢复）。"),
+                        checked = trimHookMemory,
+                        warning = null,
+                        warnColor = warnColor,
+                        onCheckedChange = { savePatch("TrimHookMemory" to it) },
+                    )
+                    EffectToggleRow(
+                        title = ui.t("纹理按需加载（实验）"),
+                        subtitle = ui.t("推迟加载模组纹理直到首次绘制，可显著降低显存与内存占用；首次绘制个别模组贴图时可能有短暂微卡顿。"),
+                        checked = lazyTextures,
+                        warning = null,
+                        warnColor = warnColor,
+                        onCheckedChange = { savePatch("LazyTextures" to it) },
+                    )
+                    EffectToggleRow(
+                        title = ui.t("后台预解压附近原版纹理（实验）"),
+                        subtitle = ui.t("探索时在后台提前解压附近原版 XNB 纹理（上限 24 MB），减少进入新区域时的首帧卡顿。"),
+                        checked = backgroundXnbPreload,
+                        warning = null,
+                        warnColor = warnColor,
+                        onCheckedChange = { savePatch("BackgroundXnbPreload" to it) },
+                    )
+
+                    HorizontalDivider(color = colors.outlineVariant.copy(alpha = 0.5f))
+
+                    // 7. Rendering, UI & Modpack Fixes
+                    Text(
+                        ui.t("渲染、界面与大型模组专项优化"),
+                        fontSize = 11.5.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = colors.primary,
+                    )
+                    EffectToggleRow(
+                        title = ui.t("大型模组包专项优化"),
+                        subtitle = ui.t("内置灾厄、Luminance、灾厄熵、灾厄大修、InnoVault、法狗、魔法存储、合成表浏览、真实天空等模组的高开销修复。"),
+                        checked = modPackFixes,
+                        warning = null,
+                        warnColor = warnColor,
+                        onCheckedChange = { savePatch("ModPackFixes" to it) },
+                    )
+                    EffectToggleRow(
+                        title = ui.t("界面层列表复用与缓存"),
+                        subtitle = ui.t("复用每帧界面图层列表并按逻辑帧缓存模组界面修改，保持触控按钮实时响应。"),
+                        checked = interfaceListPerTick,
+                        warning = null,
+                        warnColor = warnColor,
+                        onCheckedChange = { savePatch("InterfaceListPerTick" to it) },
+                    )
+                    EffectToggleRow(
+                        title = ui.t("探索时区块预构建"),
+                        subtitle = ui.t("按镜头移动方向每帧小预算提前构建附近未完成区块，消除高速跑图掉帧。"),
+                        checked = preframeSections,
+                        warning = null,
+                        warnColor = warnColor,
+                        onCheckedChange = { savePatch("PreframeSections" to it) },
+                    )
+
+                    HorizontalDivider(color = colors.outlineVariant.copy(alpha = 0.5f))
+
+                    // 8. High-FPS Advanced Optimizations
+                    Text(
+                        ui.t("高帧率进阶优化（>60 FPS）"),
+                        fontSize = 11.5.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = colors.primary,
+                    )
+                    EffectToggleRow(
+                        title = ui.t("分散单人世界更新（实验）"),
+                        subtitle = ui.t("在高于 60 FPS 的单人游戏中将世界更新分散到渲染间隔执行，使帧时间更平稳。"),
+                        checked = spreadWorldUpdate,
+                        warning = null,
+                        warnColor = warnColor,
+                        onCheckedChange = { savePatch("SpreadWorldUpdate" to it) },
+                    )
+                    EffectToggleRow(
+                        title = ui.t("后台线程光照模糊（实验）"),
+                        subtitle = ui.t("在后台线程并行执行光照模糊，减轻主线程压力。"),
+                        checked = blurLightInBackground,
+                        warning = null,
+                        warnColor = warnColor,
+                        onCheckedChange = { savePatch("BlurLightInBackground" to it) },
+                    )
+                    EffectToggleRow(
+                        title = ui.t("实体绘制帧间复用（实验）"),
+                        subtitle = ui.t("高帧率模式下在相邻渲染帧间复用未变化实体、玩家与粒子的绘制顶点，降低重复开销。"),
+                        checked = replayEntityDraws,
+                        warning = null,
+                        warnColor = warnColor,
+                        onCheckedChange = { savePatch("ReplayEntityDraws" to it) },
+                    )
+                    EffectToggleRow(
+                        title = ui.t("拆分游戏刻更新（需 HighFPSSupport）"),
+                        subtitle = ui.t("启用 HighFPSSupport 运动插值时将单人世界更新拆分为 4 个子阶段以平滑帧间隔。"),
+                        checked = splitTicks,
+                        warning = null,
+                        warnColor = warnColor,
+                        onCheckedChange = { savePatch("SplitTicks" to it) },
+                    )
+
+                    HorizontalDivider(color = colors.outlineVariant.copy(alpha = 0.5f))
+
+                    // 9. Multiplayer Optimizations
+                    Text(
+                        ui.t("多人联机优化"),
+                        fontSize = 11.5.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = colors.primary,
+                    )
+                    EffectToggleRow(
+                        title = ui.t("拦截客户端幽灵刷怪"),
+                        subtitle = ui.t("联机破坏方块时拦截仅在客户端错误触发的 NPC 生成，避免出现幽灵怪。"),
+                        checked = blockClientTileSpawns,
+                        warning = null,
+                        warnColor = warnColor,
+                        onCheckedChange = { savePatch("BlockClientTileSpawns" to it) },
+                    )
+                    EffectToggleRow(
+                        title = ui.t("联机区块流式预加载"),
+                        subtitle = ui.t("移动遇到未加载区块时平滑暂留速度防穿模，主机端按玩家速度提前发送前方区块。"),
+                        checked = tileStreaming,
+                        warning = null,
+                        warnColor = warnColor,
+                        onCheckedChange = { savePatch("TileStreaming" to it) },
+                    )
+                    EffectToggleRow(
+                        title = ui.t("平滑远程玩家位移"),
+                        subtitle = ui.t("平滑吸收联机其他玩家的服务器位置纠偏瞬移，让多人移动更自然。"),
+                        checked = smoothOtherPlayers,
+                        warning = null,
+                        warnColor = warnColor,
+                        onCheckedChange = { savePatch("SmoothOtherPlayers" to it) },
+                    )
+                    EffectToggleRow(
+                        title = ui.t("联机弱机降频模式"),
+                        subtitle = ui.t("联机时将远离屏幕的非 Boss 实体降至 1/6 更新频率，显著降低低配机联机卡顿。"),
+                        checked = weakPcMode,
+                        warning = null,
+                        warnColor = warnColor,
+                        onCheckedChange = { savePatch("WeakPcMode" to it) },
+                    )
+                    EffectToggleRow(
+                        title = ui.t("隐藏其他玩家攻击弹幕"),
+                        subtitle = ui.t("联机时不更新也不绘制其他玩家的友方攻击弹幕（保留治疗、敌方攻击与 PvP 弹幕）。"),
+                        checked = hideOtherPlayersAttacks,
+                        warning = null,
+                        warnColor = warnColor,
+                        onCheckedChange = { savePatch("HideOtherPlayersAttacks" to it) },
                     )
                 }
             }
