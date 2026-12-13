@@ -41,6 +41,8 @@ set(prerotation_patch "${CMAKE_CURRENT_LIST_DIR}/fna3d-vulkan-prerotation.patch"
 set(gles_texture_sampler_patch "${CMAKE_CURRENT_LIST_DIR}/fna3d-gles-texture-samplers.patch")
 set(gles_tbdr_discard_patch "${CMAKE_CURRENT_LIST_DIR}/fna3d-gles-tbdr-discard.patch")
 set(gles_shader_state_fastpath_patch "${CMAKE_CURRENT_LIST_DIR}/fna3d-gles-shader-state-fastpath.patch")
+set(gles_stream_discard_patch "${CMAKE_CURRENT_LIST_DIR}/fna3d-gles-stream-discard.patch")
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${gles_stream_discard_patch}")
 set(sdlgpu_sampler_patch "${CMAKE_CURRENT_LIST_DIR}/fna3d-sdlgpu-sampler-cache.patch")
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${gles_color_framebuffer_patch}" "${sampler_state_patch}" "${sdlgpu_sampler_patch}" "${gles_texture_sampler_patch}" "${gles_tbdr_discard_patch}" "${gles_shader_state_fastpath_patch}" "${prerotation_patch}")
 set(astc_patch "${CMAKE_CURRENT_LIST_DIR}/fna3d-astc.patch")
@@ -87,7 +89,7 @@ execute_process(
     COMMAND_ERROR_IS_FATAL ANY
 )
 execute_process(
-    COMMAND "${GIT_EXECUTABLE}" --git-dir=.unused-git-dir apply --ignore-space-change "${gles_texture_sampler_patch}" "${gles_tbdr_discard_patch}" "${gles_shader_state_fastpath_patch}" "${prerotation_patch}"
+    COMMAND "${GIT_EXECUTABLE}" --git-dir=.unused-git-dir apply --ignore-space-change "${gles_texture_sampler_patch}" "${gles_tbdr_discard_patch}" "${gles_shader_state_fastpath_patch}" "${gles_stream_discard_patch}" "${prerotation_patch}"
     WORKING_DIRECTORY "${fna_overlay}"
     COMMAND_ERROR_IS_FATAL ANY
 )
