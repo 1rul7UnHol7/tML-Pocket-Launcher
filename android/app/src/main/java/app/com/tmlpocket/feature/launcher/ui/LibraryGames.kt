@@ -4,6 +4,8 @@ import androidx.activity.compose.BackHandler
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.repeatOnLifecycle
+import kotlinx.coroutines.delay
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.Image
@@ -124,25 +126,6 @@ private fun LibraryEditions(ui: LauncherUi) {
     val sources = listOf("steam" to "Steam", "gog" to "GOG", "android" to ui.t("Android 版"))
     val ready = !ui.state.optBoolean("busy")
     val resourceReady = ui.terrariaResourceReady
-    var openingGog by remember { mutableStateOf(false) }
-    fun openStore(source: String) {
-        if (source != "gog") {
-            ui.navigate(source)
-            return
-        }
-        if (openingGog) return
-        openingGog = true
-        ui.run {
-            try {
-                val account = (ui.request("store.status") as JSONObject).getJSONObject("gog")
-                if (account.optString("phase") == "ready" || ui.request("store.gog.authorize") != false) {
-                    ui.navigate("gog")
-                }
-            } finally {
-                openingGog = false
-            }
-        }
-    }
     val activePackage = ui.state.libraryString("androidPackage")
     val packages = inspection?.optJSONArray("packages").objects()
     val compatible = packages.filter { it.optString("status") == "unity" }
@@ -150,6 +133,28 @@ private fun LibraryEditions(ui: LauncherUi) {
     val selected = packages.find { it.optString("packageName") == packageName } ?: detected
     val available = compatible.isNotEmpty() && inspection?.libraryString("targetTml").orEmpty().isNotEmpty()
     val lifecycle = LocalLifecycleOwner.current.lifecycle
+    var storeLogins by remember(ui) { mutableStateOf(emptyMap<String, Boolean>()) }
+    LaunchedEffect(ui, lifecycle, ready) {
+        if (!ready) return@LaunchedEffect
+        lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+            while (true) {
+                try {
+                    val status = ui.request("store.profiles") as JSONObject
+                    storeLogins = buildMap {
+                        for (platform in listOf("steam", "gog")) {
+                            val phase = status.optJSONObject(platform)?.optString("phase").orEmpty()
+                            if (phase.isNotBlank()) put(platform, phase == "ready")
+                        }
+                    }
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (_: Exception) {
+                    storeLogins = emptyMap()
+                }
+                delay(5000)
+            }
+        }
+    }
     DisposableEffect(lifecycle) {
         val observer = LifecycleEventObserver { _, event -> if (event == Lifecycle.Event.ON_RESUME) revision++ }
         lifecycle.addObserver(observer)
@@ -206,7 +211,14 @@ private fun LibraryEditions(ui: LauncherUi) {
                         }
                     }
                     if (i < 2) {
-                        EditionAction(ui.t("登录") + " " + label, R.drawable.library_login, color, Color.White, ready && (id != "gog" || !openingGog)) { openStore(id) }
+                        val signedIn = storeLogins[id]
+                        EditionAction(
+                            if (signedIn == true) ui.t("直接下载") else ui.t("登录") + " " + label,
+                            if (signedIn == true) R.drawable.launcher_download else R.drawable.library_login,
+                            color, Color.White, ready,
+                            status = signedIn?.let { ui.t(if (it) "已登录" else "未登录") },
+                            signedIn = signedIn == true,
+                        ) { ui.navigate(id) }
                         EditionAction(ui.t("本地导入"), R.drawable.library_folder, paper, ink, resourceReady) { importing = id }
                     } else {
                         val active = activePackage.isNotEmpty() && detected?.optString("packageName") == activePackage
@@ -251,7 +263,7 @@ private fun LibraryEditions(ui: LauncherUi) {
                 }
                 if (source != "android") {
                     LibraryButton(ui.t("本地导入"), resourceReady) { dialog = ""; importing = source }
-                    LibraryButton(ui.t("登录并下载"), ready && (source != "gog" || !openingGog)) { dialog = ""; openStore(source) }
+                    LibraryButton(ui.t(if (storeLogins[source] == true) "直接下载" else "登录并下载"), ready) { dialog = ""; ui.navigate(source) }
                 } else {
                     if (packages.size > 1) LibraryChoice(ui.t("切换 Terraria 版本"), selected?.optString("packageName").orEmpty(),
                         packages.map { it.getString("packageName") to (ui.t(if (it.optString("channel") == "google-play-jp") "日版" else "国际版") + " · " + it.getString("version")) }) { packageName = it }
@@ -277,7 +289,8 @@ private fun LibraryEditions(ui: LauncherUi) {
 }
 
 @Composable
-private fun ColumnScope.EditionAction(label: String, icon: Int?, background: Color, ink: Color, enabled: Boolean, run: () -> Unit) {
+private fun ColumnScope.EditionAction(label: String, icon: Int?, background: Color, ink: Color, enabled: Boolean,
+                                      status: String? = null, signedIn: Boolean = false, run: () -> Unit) {
     val unit = (LocalConfiguration.current.screenWidthDp * .00114f).coerceIn(.8f,1.8f)
     Surface(onClick = run, enabled = enabled, color = background, contentColor = ink, shape = RoundedCornerShape(7.dp),
         modifier = Modifier.fillMaxWidth().weight(1.05f).then(if (enabled) Modifier else Modifier.drawWithCache {
@@ -287,10 +300,17 @@ private fun ColumnScope.EditionAction(label: String, icon: Int?, background: Col
         if (icon == null) Box(Modifier.fillMaxSize().padding(horizontal = 12.dp, vertical = 12.dp)
             .background(MaterialTheme.colorScheme.surface, RoundedCornerShape(6.dp)), contentAlignment = Alignment.Center) {
             Text(label, color = ink, fontSize = (14*unit).sp)
-        } else Row(Modifier.padding(horizontal = (21*unit).dp, vertical = 5.dp), verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(7.dp)) {
-            if (icon != null) Icon(painterResource(icon), null, Modifier.size(21.dp), tint = ink)
-            Text(label, color = ink, fontSize = (15*unit).sp)
+        } else Box(Modifier.fillMaxSize()) {
+            Row(Modifier.align(Alignment.CenterStart).padding(horizontal = (21*unit).dp, vertical = 5.dp),
+                verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(7.dp)) {
+                Icon(painterResource(icon), null, Modifier.size(21.dp), tint = ink)
+                Text(label, color = ink, fontSize = (15*unit).sp, maxLines = 1)
+            }
+            if (status != null) Text(
+                status, Modifier.align(Alignment.BottomEnd).padding(end = 9.dp, bottom = 5.dp),
+                color = if (signedIn) Color(0xff84f5aa) else Color(0xffd1d5db),
+                fontSize = 11.sp, lineHeight = 14.sp, fontWeight = FontWeight.Medium, maxLines = 1,
+            )
         }
     }
 }

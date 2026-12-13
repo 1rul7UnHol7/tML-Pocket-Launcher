@@ -39,7 +39,7 @@ import androidx.compose.ui.unit.*
 import androidx.compose.ui.window.*
 import org.json.JSONObject
 
-internal enum class LauncherPopupKind { Modal, WideModal, Sheet, Files, FullScreen, Gog }
+internal enum class LauncherPopupKind { Modal, WideModal, Sheet, Files, FullScreen, Gog, SteamCloud }
 
 private class PopupEntry(
     val kind: LauncherPopupKind,
@@ -119,6 +119,9 @@ internal fun LauncherPopupHost(preferences: JSONObject, content: @Composable () 
                                 val gap = if (compact) 24.dp else 32.dp
                                 val portrait = maxWidth < maxHeight
                                 val dimensions = when (entry.kind) {
+                                    LauncherPopupKind.SteamCloud -> Modifier.size(
+                                        minOf(890.dp, maxWidth * if (compact) .95f else .90f),
+                                        minOf(580.dp, maxHeight * .88f))
                                     LauncherPopupKind.Modal -> Modifier.width(minOf(540.dp, (maxWidth - gap).coerceAtLeast(1.dp)))
                                         .heightIn(max = (maxHeight - gap).coerceAtLeast(1.dp))
                                     LauncherPopupKind.WideModal -> if (compact) Modifier.fillMaxWidth().fillMaxHeight(.94f)
@@ -132,13 +135,15 @@ internal fun LauncherPopupHost(preferences: JSONObject, content: @Composable () 
                                         minOf(maxHeight * if (portrait) .78f else .80f, if (portrait) 680.dp else 620.dp))
                                 }
                                 val radius = when (entry.kind) {
+                                    LauncherPopupKind.SteamCloud -> 6.dp
                                     LauncherPopupKind.Files, LauncherPopupKind.FullScreen -> 0.dp
                                     else -> if (liquid) 28.dp else if (preferences.launcherThemeStyle == "tml") 6.dp else if (compact) 20.dp else 24.dp
                                 }
                                 val pivot = if (!sheet) TransformOrigin.Center else if (compact) TransformOrigin(.5f,1f) else TransformOrigin(1f,.5f)
                                 val shape = if (liquid && radius > 0.dp) GlassSquircleShape(radius)
                                     else androidx.compose.foundation.shape.RoundedCornerShape(radius)
-                                val surface = if (liquid) Modifier.launcherGlass(GlassRole.Popup, radius)
+                                val surface = if (entry.kind == LauncherPopupKind.SteamCloud) Modifier
+                                    else if (liquid) Modifier.launcherGlass(GlassRole.Popup, radius)
                                     else Modifier.background(MaterialTheme.colorScheme.surface, shape).border(1.dp, MaterialTheme.colorScheme.outlineVariant, shape)
                                 Box(Modifier.align(position).then(if (liquid && entry.kind == LauncherPopupKind.Sheet) Modifier.padding(10.dp) else Modifier).then(dimensions).popupTransform(motion, pivot)
                                     .clip(shape).then(surface).blockPopupInput(!top)

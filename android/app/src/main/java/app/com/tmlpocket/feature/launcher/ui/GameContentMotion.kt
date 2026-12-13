@@ -52,9 +52,10 @@ internal fun GameContentEntry(
     edge: GameEntryEdge,
     modifier: Modifier = Modifier,
     replayKey: Any = Unit,
+    animateEntry: Boolean = true,
     content: @Composable () -> Unit,
 ) {
-    val enabled = launcherMotionEnabled()
+    val enabled = launcherMotionEnabled() && animateEntry
     val parentMoving = LocalGamePaneMoving.current
     val progress = remember(edge, replayKey) { Animatable(if (enabled && !parentMoving) 0f else 1f) }
     LaunchedEffect(progress, enabled, parentMoving) {

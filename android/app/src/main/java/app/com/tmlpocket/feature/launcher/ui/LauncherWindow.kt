@@ -2,6 +2,8 @@ package app.com.tmlpocket.feature.launcher.ui
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.*
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.*
 import androidx.compose.foundation.gestures.awaitEachGesture
@@ -12,6 +14,7 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.foundation.layout.*
@@ -97,6 +100,8 @@ internal fun LauncherWindow(ui: LauncherUi) {
     var news by rememberSaveable { mutableStateOf(false) }
     var homeTab by rememberSaveable { mutableStateOf("dashboard") }
     val visiblePage = ui.page
+    val introEnabled = remember { ui.preferences.optBoolean("launcherIntro", true) }
+    var skipFirstHome by rememberSaveable { mutableStateOf(!introEnabled && visiblePage == "home") }
     val replayTutorial = LocalReplayTutorial.current
     BackHandler { if (ui.returnToGame != null && visiblePage == "manage") ui.returnToGame?.invoke() else if (ui.pages.size > 1) ui.back() else exit = true }
     if (exit) LauncherAlertDialog(onDismissRequest = { exit = false },title = { Text(ui.t("退出启动器")) },
@@ -114,12 +119,14 @@ internal fun LauncherWindow(ui: LauncherUi) {
         })) },confirmButton = { TextButton(onClick = { help = false }) { Text(ui.t("关闭")) } })
     BoxWithConstraints(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
         val portrait = maxWidth <= 480.dp
+        val compactAccount = maxWidth < 760.dp
+        val showWordmark = !portrait || maxWidth >= 430.dp
         val tapAnimation = railTapAnimationEnabled(launcherMotionEnabled(), ui.returnToGame != null)
         val mainRailMotion = !portrait && tapAnimation
-        val railEntrance = rememberRailEntrance(mainRailMotion, visiblePage)
+        val railEntrance = rememberRailEntrance(mainRailMotion && introEnabled, visiblePage)
         LauncherBackground(ui)
         Row(Modifier.fillMaxSize().imePadding()) {
-            if (!portrait && ui.returnToGame == null) LauncherRail(ui, visiblePage, false, railEntrance)
+            if (!portrait && ui.returnToGame == null) LauncherRail(ui, visiblePage, false, tapAnimation, railEntrance)
             Column(Modifier.weight(1f).fillMaxHeight()) {
                 val labels = when (visiblePage) {
                     "home" -> listOf("dashboard" to "工作台", "overview" to "配置概览","news" to "更新公告")
@@ -174,7 +181,7 @@ internal fun LauncherWindow(ui: LauncherUi) {
                     Box(capsule.then(if (liquid) Modifier.height(if (portrait) 42.dp else 40.dp).padding(horizontal = 14.dp) else Modifier), contentAlignment = Alignment.Center) {
                     Text(ui.t(if (librarySection) destinations[section].orEmpty() else destinations[visiblePage].orEmpty()),Modifier.widthIn(max = 170.dp),style = if (liquid) MaterialTheme.typography.titleMedium else MaterialTheme.typography.titleLarge,maxLines = 1,overflow = TextOverflow.Ellipsis)
                     }
-                    if (visiblePage == "home" && LocalLauncherSkin.current == "tml") Image(painterResource(R.drawable.launcher_wordmark),null,Modifier.padding(horizontal = 8.dp).width(if (portrait) 112.dp else 82.dp).height(if (portrait) 20.dp else 16.dp))
+                    if (visiblePage == "home" && tml && showWordmark) Image(painterResource(R.drawable.launcher_wordmark),null,Modifier.padding(horizontal = 8.dp).width(if (portrait) 112.dp else 82.dp).height(if (portrait) 20.dp else 16.dp))
                     if (visiblePage == "games") {
                         Row(Modifier.weight(1f).padding(horizontal = 4.dp).horizontalScroll(rememberScrollState()),
                             horizontalArrangement = Arrangement.spacedBy(if (liquid) 8.dp else 4.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -184,7 +191,7 @@ internal fun LauncherWindow(ui: LauncherUi) {
                             }
                         }
                     } else {
-                        Box((if (liquid && portrait && !showImportMenu) Modifier.width(10.dp) else Modifier.weight(1f)).padding(start = if (portrait) 0.dp else 20.dp),
+                        Box((if (liquid && portrait && !showImportMenu && visiblePage != "home") Modifier.width(10.dp) else Modifier.weight(1f)).padding(start = if (portrait) 0.dp else 20.dp),
                             contentAlignment = tabAlignment) {
                             if (!portrait) LauncherTabs(labels,selected,select,librarySection)
                         }
@@ -216,6 +223,7 @@ internal fun LauncherWindow(ui: LauncherUi) {
                     } else if (visiblePage != "controls") IconButton(onClick = { ui.navigate("downloads") },modifier = Modifier.size(40.dp)) {
                         Icon(painterResource(R.drawable.launcher_download),ui.t("下载与任务"),Modifier.size(19.dp))
                     }
+                    if (visiblePage == "home") HomeAccounts(ui, compact = compactAccount)
                     }
                 }
                 if (portrait && labels.isNotEmpty() && visiblePage != "games") {
@@ -250,7 +258,11 @@ internal fun LauncherWindow(ui: LauncherUi) {
                         .padding(top = topPad, bottom = bottomPad)) { route ->
                         key(route) {
                             when (route) {
-                                "home" -> GameContentEntry(GameEntryEdge.Right, Modifier.fillMaxSize(), replayKey = homeTab) { HomeDashboard(ui,homeTab,portrait) }
+                                "home" -> {
+                                    GameContentEntry(GameEntryEdge.Right, Modifier.fillMaxSize(), replayKey = homeTab,
+                                        animateEntry = !skipFirstHome) { HomeDashboard(ui,homeTab,portrait) }
+                                    if (skipFirstHome) SideEffect { skipFirstHome = false }
+                                }
                                 "manage", "players", "worlds", "textures", "packs", "mod-projects" -> GameContentEntry(GameEntryEdge.Right, Modifier.fillMaxSize()) { LibraryPage(route, ui) }
                                 "games","instances","versions","installed-versions","backups","files","patches" -> LibraryPage(route,ui)
                                 "mods" -> StorePage("workshop", ui)
@@ -292,7 +304,7 @@ internal fun LauncherWindow(ui: LauncherUi) {
                     pageBody(Modifier.weight(1f))
                 }
                 if (visiblePage == "home") LaunchDock(ui,portrait)
-                if (portrait && ui.returnToGame == null) LauncherRail(ui, visiblePage, true)
+                if (portrait && ui.returnToGame == null) LauncherRail(ui, visiblePage, true, tapAnimation)
             }
         }
         val ms = if (LocalLauncherMotion.current) 180 else 0
@@ -324,30 +336,39 @@ private fun LauncherRail(
     ui: LauncherUi,
     page: String,
     horizontal: Boolean,
+    animateIcons: Boolean,
     entrance: State<Float>? = null,
 ) {
     val active = mainRailRoute(page)
     val bounds = remember { mutableStateMapOf<String, Rect>() }
+    var tappedRoute by remember(animateIcons) { mutableStateOf<String?>(null) }
+    var tap by remember { mutableIntStateOf(0) }
+    val progress = remember(tap, animateIcons) { Animatable(if (animateIcons && tappedRoute != null) 0f else 1f) }
+    val tapInFlight by remember(progress) { derivedStateOf { progress.value < 1f } }
+    LaunchedEffect(progress) {
+        if (tappedRoute != null) progress.animateTo(1f, tween(RailTapMillis, easing = LinearEasing))
+    }
+    // Pointer releases and accessibility clicks both replay feedback, even on the active tab.
+    val activate by rememberUpdatedState<(String) -> Unit> { route ->
+        if (animateIcons) {
+            tappedRoute = route
+            tap++
+        }
+        ui.navigate(route)
+    }
     val inputs = remember { mainRail.associate { it.first to MutableInteractionSource() } }
     val liquid = LocalLauncherSkin.current == "liquid"
     var railHeight by remember { mutableIntStateOf(0) }
     val currentEntrance by rememberUpdatedState(entrance)
-    // The rail owns the pointer gesture: the selection lens follows the finger while it is
-    // down, lifts while held, and the page commits once on release. Items change colour only
-    // with selection; their selectable handling stays for accessibility activation. Tapping
-    // the current page therefore gives lens press feedback and does nothing else, because
-    // navigate() returns immediately for the current page.
-    var pressRoute by remember { mutableStateOf<String?>(null) }
+    // Preview the destination with icon tint until release inside a slot.
     var dragRoute by remember { mutableStateOf<String?>(null) }
-    val shown = dragRoute ?: pressRoute ?: active
-    val entering = currentEntrance?.value?.let { it < 1f } == true
+    val shown = dragRoute ?: active
     val drag = Modifier.pointerInput(horizontal) {
         awaitEachGesture {
             val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
             val start = railRouteAt(down.position, bounds, currentEntrance?.value, railHeight)
                 ?: return@awaitEachGesture
             down.consume()
-            pressRoute = start
             dragRoute = start
             try {
                 var finger = down
@@ -358,15 +379,19 @@ private fun LauncherRail(
                     finger.consume()
                     dragRoute = railRouteAt(finger.position, bounds, currentEntrance?.value, railHeight) ?: dragRoute
                 }
-                railRouteAt(finger.position, bounds, currentEntrance?.value, railHeight)?.let { ui.navigate(it) }
+                if (!finger.pressed && !finger.isConsumed) {
+                    val target = railRouteAt(finger.position, bounds, currentEntrance?.value, railHeight)
+                    finger.consume()
+                    if (target != null) activate(target)
+                }
             } finally {
-                pressRoute = null
                 dragRoute = null
             }
         }
     }
     val entry: @Composable (Int, Pair<String,String>, Modifier) -> Unit = { index, (route,label), modifier ->
         key(route) {
+            val playing = tappedRoute == route && tapInFlight
             val title = ui.t(label)
             val ink = if (shown == route) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
             Box(
@@ -379,32 +404,36 @@ private fun LauncherRail(
                     .measureHighlight(route, bounds)
                     .railEntryLayer(entrance, index, bounds[route], railHeight)
                     .selectable(active == route, interactionSource = inputs.getValue(route), indication = null, role = Role.Tab) {
-                        ui.navigate(route)
+                        activate(route)
                     },
                 contentAlignment = Alignment.Center,
             ) {
                 Icon(
                     painterResource(routeIcon(route)), title,
-                    Modifier.size(if (liquid) 20.dp else 21.dp),
+                    Modifier.size(if (liquid) 20.dp else 21.dp)
+                        .then(if (playing) Modifier.railTapFeedback(route, progress.asState(), ink, liquid)
+                            .railTapGlyph(route, progress.asState(), ink) else Modifier),
                     tint = ink,
+                )
+                if (playing) Text(
+                    title,
+                    Modifier.offset(y = 18.dp).graphicsLayer { alpha = railTapEmphasis(progress.value) }
+                        .clearAndSetSemantics { },
+                    color = ink,
+                    fontSize = if (liquid) 10.sp else 10.5.sp,
+                    lineHeight = 13.sp,
+                    maxLines = 1,
+                    softWrap = false,
+                    overflow = TextOverflow.Ellipsis,
                 )
             }
         }
-    }
-    val lens: @Composable () -> Unit = {
-        MovingHighlight(
-            if (entering) null else bounds[shown],
-            tab = false,
-            verticalRail = !horizontal,
-            held = pressRoute != null,
-        )
     }
     val surface = if (LocalLauncherSkin.current == "tml" && MaterialTheme.colorScheme.background.luminance() > .45f) Color(0xeeeff5fd) else MaterialTheme.colorScheme.surface.copy(alpha = .9f)
     val railSurface = if (liquid) Modifier.launcherGlass(GlassRole.Dock, if (horizontal) 31.dp else 30.dp,
         capsule = horizontal, trackPointerLight = false) else Modifier.background(surface)
     if (horizontal) {
         Box(if (liquid) Modifier.fillMaxWidth().padding(start = 14.dp, end = 14.dp, bottom = 12.dp).height(62.dp).then(railSurface).padding(horizontal = 5.dp, vertical = 4.dp).then(drag) else Modifier.fillMaxWidth().height(68.dp).then(railSurface).padding(start = 8.dp,end = 8.dp,top = 2.dp,bottom = 10.dp).then(drag)) {
-            lens()
             Row(Modifier.fillMaxSize(),horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                 mainRail.forEachIndexed { index, item -> entry(index, item, Modifier.weight(1f).fillMaxHeight()) }
             }
@@ -413,7 +442,6 @@ private fun LauncherRail(
         Column(if (liquid) Modifier.width(82.dp).fillMaxHeight().padding(start = 8.dp, top = 8.dp, bottom = 8.dp).then(railSurface).padding(horizontal = 5.dp, vertical = 8.dp) else Modifier.width(76.dp).fillMaxHeight().then(railSurface).padding(horizontal = 8.dp,vertical = 6.dp)) {
             Box(Modifier.fillMaxSize().onSizeChanged { railHeight = it.height }
                 .then(if (entrance == null) Modifier else Modifier.clipToBounds()).then(drag)) {
-                lens()
                 Column(Modifier.fillMaxSize()) {
                     mainRail.forEachIndexed { index, item ->
                         entry(index, item, Modifier.weight(1f).fillMaxWidth())

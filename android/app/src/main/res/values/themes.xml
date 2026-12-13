@@ -8,6 +8,12 @@
         <item name="android:navigationBarColor">#000000</item>
     </style>
 
+    <style name="Theme.MobileLauncher.Start" parent="Theme.MobileLauncher">
+        <item name="android:windowBackground">@color/launch_intro_background</item>
+    </style>
+
+    <style name="Theme.MobileLauncher.StaticStart" parent="Theme.MobileLauncher.Start" />
+
     <style name="Theme.MobileLauncher.Game" parent="Theme.MobileLauncher">
         <item name="android:windowIsTranslucent">false</item>
         <item name="android:windowBackground">@android:color/black</item>

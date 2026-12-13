@@ -192,6 +192,7 @@ private fun AppearanceSettings(ui: LauncherUi) {
         Choice(ui, "主题样式", p.launcherThemeStyle, mapOf("liquid" to "液态玻璃","tml" to "泰拉风","default" to "玻璃风"), before = { if (p.launcherThemeStyle == "liquid") LiquidControls(ui) }) { ui.save("themeStyle",it) }
         Choice(ui, "启动器方向", p.optString("orientation","landscape"), mapOf("portrait" to "竖屏","landscape" to "横屏")) { ui.save("orientation",it) }
         SettingToggle(ui,"motion","界面动效",true)
+        SettingToggle(ui,"launcherIntro","启动器进入动画",true)
         AnimationSettings(ui)
         AnimationSettings(ui, background = true)
     }
