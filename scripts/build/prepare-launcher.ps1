@@ -52,7 +52,9 @@ if (-not $Arm32) {
 python (Join-Path $PSScriptRoot 'draw-control-art.py') (Join-Path $assetRoot 'touch-drawings.json')
 if ($LASTEXITCODE -ne 0) { throw 'Touch drawing compilation failed' }
 & (Join-Path $PSScriptRoot 'prepare-game-references.ps1')
-$useArm64R2R = (-not $Arm32) -and ($env:TML_SKIP_R2R -ne '1')
+# Default to pure TieredPGO JIT (opt-in via TML_ENABLE_R2R=1): ARMv8.0 R2R slows splash startup
+# and inserts cross-assembly stubs on MobileLauncher.Patches calls into tModLoader/FNA.
+$useArm64R2R = (-not $Arm32) -and ($env:TML_ENABLE_R2R -eq '1')
 if ($useArm64R2R) {
     $r2rGameplayOut = Join-Path $publishRoot 'r2r-gameplay'
     dotnet publish (Join-Path $repoRoot 'managed/MobileLauncher.Gameplay/MobileLauncher.Gameplay.csproj') -c Release -r linux-bionic-arm64 -p:UseAppHost=false -p:PublishReadyToRun=true -p:PublishReadyToRunComposite=false "-p:PublishReadyToRunCrossgen2ExtraArgs=--instruction-set:base" --self-contained false -o $r2rGameplayOut --nologo

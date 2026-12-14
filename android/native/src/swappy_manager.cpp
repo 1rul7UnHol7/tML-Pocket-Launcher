@@ -45,6 +45,7 @@ ANativeWindow* g_vk_window = nullptr;
 std::uint64_t g_vk_refresh_ns = 0;
 std::vector<std::uint64_t> g_vk_supported_refresh_ns;
 std::uint64_t g_vk_applied_swap_ns = 0;
+std::int32_t g_vk_applied_vrr_fps = 0;
 
 constexpr int kGlMaxConsecutiveFailures = 3;
 bool g_gl_active = false;
@@ -87,7 +88,9 @@ void apply_vrr_frame_rate_hint(ANativeWindow* window, std::int32_t fps) {
     static int vrr_enabled = -1;
     if (vrr_enabled < 0) {
         const char* env = std::getenv("TML_VRR_HINT");
-        vrr_enabled = (env != nullptr && std::strcmp(env, "0") == 0) ? 0 : 1;
+        // Opt-in only: forcing FIXED_SOURCE 60Hz on 120Hz LTPO panels halves vsync granularity
+        // (16.67ms vs 8.33ms), turning minor 17ms frames into 60->30 FPS half-vsync cliffs.
+        vrr_enabled = (env != nullptr && std::strcmp(env, "1") == 0) ? 1 : 0;
     }
     if (!vrr_enabled) {
         return;
@@ -162,12 +165,15 @@ void apply_vk_swap_interval_locked() {
     if (swap_ns != g_vk_applied_swap_ns) {
         SwappyVk_setSwapIntervalNS(g_vk_device, g_vk_swapchain, swap_ns);
         g_vk_applied_swap_ns = swap_ns;
-        apply_vrr_frame_rate_hint(g_vk_window, fps);
         log_info_fmt(
             "SwappyVk swap interval set: target=%d fps, swap=%llu ns (refresh=%llu ns)",
             static_cast<int>(fps),
             static_cast<unsigned long long>(swap_ns),
             static_cast<unsigned long long>(g_vk_refresh_ns));
+    }
+    if (fps != g_vk_applied_vrr_fps) {
+        g_vk_applied_vrr_fps = fps;
+        apply_vrr_frame_rate_hint(g_vk_window, fps);
     }
 }
 
@@ -499,6 +505,7 @@ extern "C" void tml_swappy_vk_destroy_swapchain(void* device, std::uint64_t swap
         mobile_launcher::g_vk_window = nullptr;
         mobile_launcher::g_vk_active = false;
         mobile_launcher::g_vk_applied_swap_ns = 0;
+        mobile_launcher::g_vk_applied_vrr_fps = 0;
         mobile_launcher::update_any_active_locked();
     }
     SwappyVk_destroySwapchain(vk_device, vk_swapchain);
@@ -517,6 +524,7 @@ extern "C" void tml_swappy_vk_destroy_device(void* device) {
         mobile_launcher::g_vk_window = nullptr;
         mobile_launcher::g_vk_active = false;
         mobile_launcher::g_vk_applied_swap_ns = 0;
+        mobile_launcher::g_vk_applied_vrr_fps = 0;
         mobile_launcher::update_any_active_locked();
     }
     SwappyVk_destroyDevice(vk_device);

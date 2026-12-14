@@ -74,6 +74,9 @@ int compile(void* jit, void* info, void* method, unsigned flags, uint8_t** entry
     Compilation call;
     int result = config.original(jit, info, method, flags, entry, size);
     if (result == 0 && !call.parent) {
+        if (!g_fast_path_enabled.load(std::memory_order_relaxed)) {
+            return config.notify(jit, info, method, flags, entry, size, result, &call.allocation);
+        }
         const uint32_t epoch = g_detour_epoch.load(std::memory_order_acquire);
         if (is_cached_unhooked(method, epoch)) {
             return result;
@@ -141,6 +144,9 @@ int compile11(void* jit, void* info, void* method, unsigned flags, uint8_t** ent
     CompileScope11 call;
     int result = config11.original(jit, info, method, flags, entry, size);
     if (result == 0 && !call.parent) {
+        if (!g_fast_path_enabled.load(std::memory_order_relaxed)) {
+            return config11.notify(jit, info, method, flags, entry, size, result, call.writable);
+        }
         const uint32_t epoch = g_detour_epoch.load(std::memory_order_acquire);
         if (is_cached_unhooked(method, epoch)) {
             return result;

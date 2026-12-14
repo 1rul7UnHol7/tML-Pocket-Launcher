@@ -114,6 +114,7 @@ std::atomic<bool> g_fast_v2_disabled{false};
 std::atomic<std::int64_t> g_last_gpu_duration_ns{0};
 std::atomic<std::int64_t> g_last_gpu_timestamp_ns{0};
 std::atomic<std::int64_t> g_gpu_peak_since_report_ns{0};
+std::atomic<std::int64_t> g_last_v2_start_ns{0};
 std::atomic<std::int32_t> g_ndk_in_flight{0};
 
 constexpr std::int32_t kJavaFallbackReportStride = 4;
@@ -133,14 +134,22 @@ std::int64_t monotonic_time_nanos() {
 std::int64_t consume_fresh_gpu_duration_nanos(std::int64_t now_mono_ns) {
     const std::int64_t peak = g_gpu_peak_since_report_ns.exchange(0, std::memory_order_acq_rel);
     const std::int64_t last_ts = g_last_gpu_timestamp_ns.load(std::memory_order_acquire);
-    if (last_ts <= 0 || now_mono_ns - last_ts > kGpuSampleFreshnessNanos) {
+    if (peak <= 0 || last_ts <= 0 || now_mono_ns - last_ts > kGpuSampleFreshnessNanos) {
         return 0;
     }
-    if (peak > 0) {
-        return peak;
+    return peak;
+}
+
+std::int64_t next_monotonic_work_start_ns(std::int64_t now_mono_ns, std::int64_t total_ns) {
+    std::int64_t candidate = now_mono_ns > total_ns ? (now_mono_ns - total_ns) : 1LL;
+    std::int64_t prev = g_last_v2_start_ns.load(std::memory_order_relaxed);
+    while (true) {
+        const std::int64_t next = candidate > prev ? candidate : (prev + 1LL);
+        if (g_last_v2_start_ns.compare_exchange_weak(
+                prev, next, std::memory_order_relaxed, std::memory_order_relaxed)) {
+            return next;
+        }
     }
-    const std::int64_t latest = g_last_gpu_duration_ns.load(std::memory_order_relaxed);
-    return latest > 0 ? latest : 0;
 }
 
 bool is_disabled_by_env() {
@@ -372,8 +381,7 @@ void adpf_report_frame_work(std::int64_t target_duration_nanos, std::int64_t act
                         if (gpu_ns > 0) {
                             const std::int64_t total_ns =
                                 actual_duration_nanos >= gpu_ns ? actual_duration_nanos : gpu_ns;
-                            const std::int64_t start_ns =
-                                now_mono > total_ns ? (now_mono - total_ns) : 1LL;
+                            const std::int64_t start_ns = next_monotonic_work_start_ns(now_mono, total_ns);
                             g_fast_wd_set_start.load(std::memory_order_relaxed)(wd, start_ns);
                             g_fast_wd_set_total.load(std::memory_order_relaxed)(wd, total_ns);
                             g_fast_wd_set_cpu.load(std::memory_order_relaxed)(wd, actual_duration_nanos);
@@ -521,8 +529,7 @@ void adpf_report_frame_work(std::int64_t target_duration_nanos, std::int64_t act
                 if (gpu_ns > 0) {
                     const std::int64_t total_ns =
                         actual_duration_nanos >= gpu_ns ? actual_duration_nanos : gpu_ns;
-                    const std::int64_t start_ns =
-                        now_mono > total_ns ? (now_mono - total_ns) : 1LL;
+                    const std::int64_t start_ns = next_monotonic_work_start_ns(now_mono, total_ns);
                     g_state.work_duration_set_start(g_state.work_duration, start_ns);
                     g_state.work_duration_set_total(g_state.work_duration, total_ns);
                     g_state.work_duration_set_cpu(g_state.work_duration, actual_duration_nanos);
@@ -592,6 +599,7 @@ void adpf_shutdown() {
     g_last_gpu_duration_ns.store(0, std::memory_order_relaxed);
     g_last_gpu_timestamp_ns.store(0, std::memory_order_relaxed);
     g_gpu_peak_since_report_ns.store(0, std::memory_order_relaxed);
+    g_last_v2_start_ns.store(0, std::memory_order_relaxed);
     g_fast_v2_disabled.store(false, std::memory_order_relaxed);
 
     std::lock_guard lock(g_state.mutex);

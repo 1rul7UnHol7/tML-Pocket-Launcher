@@ -100,7 +100,7 @@ index 05999ece..4e7a7cfd 100644
      SDL_LockMutex(renderer->submitLock);
  
      if (!VULKAN_INTERNAL_FlushPendingSubmitsLocked(renderer)) {
-@@ -13140,6 +13178,308 @@ static void VULKAN_INTERNAL_ReleaseCommandBuffer(VulkanCommandBuffer *vulkanComm
+@@ -13140,6 +13178,315 @@ static void VULKAN_INTERNAL_ReleaseCommandBuffer(VulkanCommandBuffer *vulkanComm
      renderer->submittedCommandBufferCount += 1;
  }
  
@@ -327,7 +327,14 @@ index 05999ece..4e7a7cfd 100644
 +
 +static void VULKAN_INTERNAL_InitAsyncSubmit(VulkanRenderer *renderer)
 +{
-+    renderer->asyncSubmitEnabled = SDL_GetHintBoolean("TML_VULKAN_ASYNC_SUBMIT", true);
++    bool defaultAsyncSubmit = true;
++#ifdef SDL_PLATFORM_ANDROID
++    const VulkanSwappyBridge *swappy = VULKAN_INTERNAL_GetSwappyBridge();
++    if (swappy != NULL && swappy->isEnabledConfig()) {
++        defaultAsyncSubmit = false;
++    }
++#endif
++    renderer->asyncSubmitEnabled = SDL_GetHintBoolean("TML_VULKAN_ASYNC_SUBMIT", defaultAsyncSubmit);
 +    SDL_SetAtomicInt(&renderer->asyncSubmitInFlight, 0);
 +    if (!renderer->asyncSubmitEnabled) {
 +        return;
@@ -409,7 +416,7 @@ index 05999ece..4e7a7cfd 100644
  static bool VULKAN_Submit(
      SDL_GPUCommandBuffer *commandBuffer)
  {
-@@ -13210,6 +13550,83 @@ static bool VULKAN_Submit(
+@@ -13210,6 +13557,83 @@ static bool VULKAN_Submit(
          return false;
      }
  
@@ -493,7 +500,7 @@ index 05999ece..4e7a7cfd 100644
      VulkanCommandBuffer *initCmd = NULL;
      if (renderer->pendingInitBarrierCmdBuf != NULL &&
          SDL_GetCurrentThreadID() == renderer->createDeviceThreadId) {
-@@ -13217,28 +13624,12 @@ static bool VULKAN_Submit(
+@@ -13217,28 +13631,12 @@ static bool VULKAN_Submit(
          renderer->pendingInitBarrierCmdBuf = NULL;
          renderer->pendingInitBarrierCount = 0;
          if (!VULKAN_INTERNAL_EndCommandBuffer(renderer, initCmd)) {
@@ -523,7 +530,7 @@ index 05999ece..4e7a7cfd 100644
      VulkanCommandBuffer *batchedPrefix[17];
      VkCommandBuffer submitCmdBufs[18];
      Uint32 prefixCount = 0;
-@@ -13257,16 +13648,48 @@ static bool VULKAN_Submit(
+@@ -13257,16 +13655,48 @@ static bool VULKAN_Submit(
      }
  
      submitCmdBufs[prefixCount] = vulkanCommandBuffer->commandBuffer;
@@ -578,7 +585,7 @@ index 05999ece..4e7a7cfd 100644
      submitInfo.sType = VK_STRUCTURE_TYPE_SUBMIT_INFO;
      submitInfo.pNext = NULL;
      submitInfo.commandBufferCount = prefixCount + 1;
-@@ -14949,6 +15372,7 @@ static SDL_GPUDevice *VULKAN_CreateDevice(bool debugMode, bool preferLowPower, S
+@@ -14949,6 +15379,7 @@ static SDL_GPUDevice *VULKAN_CreateDevice(bool debugMode, bool preferLowPower, S
  
      VULKAN_INTERNAL_InitPipelineCache(renderer);
      VULKAN_INTERNAL_InitGplCache(renderer);

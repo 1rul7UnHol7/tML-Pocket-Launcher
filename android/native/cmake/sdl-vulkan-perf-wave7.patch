@@ -376,7 +376,7 @@
 +        }
 +    }
 +#ifdef SDL_PLATFORM_ANDROID
-+    if (SDL_GetHintBoolean("TML_VULKAN_GPU_TIMESTAMPS", true) &&
++    if (SDL_GetHintBoolean("TML_VULKAN_GPU_TIMESTAMPS", false) &&
 +        renderer->physicalDeviceProperties.properties.limits.timestampPeriod > 0.0f &&
 +        renderer->queueTimestampValidBits > 0 &&
 +        renderer->tmlVkCreateQueryPool != NULL &&
