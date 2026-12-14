@@ -147,24 +147,33 @@ public sealed class ImportedGameCompatibility : IDisposable
             bool fixed1080p = Environment.GetEnvironmentVariable("TML_FIXED_2400_1080") == "1";
             _ = int.TryParse(Environment.GetEnvironmentVariable("TML_CUSTOM_RESOLUTION_WIDTH"), out int customWidth);
             _ = int.TryParse(Environment.GetEnvironmentVariable("TML_CUSTOM_RESOLUTION_HEIGHT"), out int customHeight);
+            _ = int.TryParse(Environment.GetEnvironmentVariable("TML_UI_RESOLUTION_PERCENT"), out int uiPercent);
+            if (uiPercent is < 50 or > 100)
+            {
+                uiPercent = 100;
+            }
             bool hasCustomResolution = customWidth > 0 && customHeight > 0;
             bool hasExplicitResolution = hasCustomResolution || fixed1080p;
-            // Decoupled World Scale promises a native-resolution UI, so the BackBuffer ignores the
-            // render-percent slider completely: the slider only reaches DecoupledWorldScalePatch,
-            // which scales the *world* render target. Applying the percent to the BackBuffer shrank
-            // the UI at e.g. 25% (800x534 on a 3200x2136 panel, stretched 4x) and made menus and
-            // chat unreadable even with the toggle on.
-            int backBufferPercent = decoupledWorldScale ? 100 : renderPercent;
-            // True decoupling: keep the BackBuffer/Main.screenWidth at native size so the UI stays
-            // 1:1 crisp, and let DecoupledWorldScalePatch render the world into the requested
-            // (W x H) off-screen target. Without this, a custom 240x160 backbuffer zooms the UI ~10x.
+            // Decoupled World Scale promises an independent UI: the render-percent slider and custom
+            // resolution only reach DecoupledWorldScalePatch (the world target), while the UI slider
+            // sets the BackBuffer percentage. At 100% the UI stays 1:1 crisp; below that menus and
+            // HUD render smaller and are stretched to the panel, which is the cheap trade.
+            // Applying no UI percentage at all at 25% (800x534 stretched 4x) made menus and chat
+            // unreadable, so the floor is 50%.
+            int backBufferPercent = decoupledWorldScale ? uiPercent : renderPercent;
+            // True decoupling: a custom/fixed resolution describes the *world* target, so it must not
+            // shrink the BackBuffer; the world target is rendered off-screen by
+            // DecoupledWorldScalePatch and composited over the UI-resolution BackBuffer.
             bool explicitForBackBuffer = hasExplicitResolution && !decoupledWorldScale;
             string resolutionModeLabel;
-            if (decoupledWorldScale && hasExplicitResolution)
+            if (decoupledWorldScale)
             {
-                resolutionModeLabel = hasCustomResolution
-                    ? $"decoupled-ui-native/world({customWidth}x{customHeight})"
-                    : "decoupled-ui-native/world(2400x1080)";
+                string worldLabel = hasCustomResolution
+                    ? $"{customWidth}x{customHeight}"
+                    : fixed1080p
+                        ? "2400x1080"
+                        : renderPercent is >= 25 and < 100 ? $"{renderPercent}%" : "native";
+                resolutionModeLabel = $"decoupled-ui({uiPercent}%)/world({worldLabel})";
             }
             else if (hasCustomResolution)
             {
@@ -173,10 +182,6 @@ public sealed class ImportedGameCompatibility : IDisposable
             else if (fixed1080p)
             {
                 resolutionModeLabel = "fixed(2400x1080)";
-            }
-            else if (decoupledWorldScale && renderPercent is >= 25 and < 100)
-            {
-                resolutionModeLabel = $"decoupled-ui-native/world({renderPercent}%)";
             }
             else if (renderPercent is >= 25 and < 100)
             {
@@ -631,17 +636,22 @@ public sealed class ImportedGameCompatibility : IDisposable
 
                         int bbW = getBbW(pp);
                         int bbH = getBbH(pp);
-                        if (bbW <= 0 || bbH <= 0 || (bbW == displayW && bbH == displayH))
+                        // Compare against the resolved target, not the panel: with the decoupled UI
+                        // slider the BackBuffer is intentionally a percentage of the panel, and the
+                        // old panel comparison "repaired" it back to native every 1.5 s.
+                        int expectedW = cachedTargetW > 0 ? cachedTargetW : displayW;
+                        int expectedH = cachedTargetH > 0 ? cachedTargetH : displayH;
+                        if (bbW <= 0 || bbH <= 0 || (bbW == expectedW && bbH == expectedH))
                         {
                             return;
                         }
 
                         repairs++;
                         Console.WriteLine(
-                            $"[ImportedGame] BackBuffer {bbW}x{bbH} does not match panel {displayW}x{displayH}; re-applying native UI size.");
+                            $"[ImportedGame] BackBuffer {bbW}x{bbH} does not match requested {expectedW}x{expectedH}; re-applying UI resolution.");
                         try
                         {
-                            bridge.ShowToast($"[render] repair {bbW}x{bbH} -> {displayW}x{displayH}", true);
+                            bridge.ShowToast($"[render] repair {bbW}x{bbH} -> {expectedW}x{expectedH}", true);
                         }
                         catch
                         {
@@ -650,7 +660,7 @@ public sealed class ImportedGameCompatibility : IDisposable
 
                         try
                         {
-                            setDisplayMode.Invoke(null, new object[] { displayW, displayH, true });
+                            setDisplayMode.Invoke(null, new object[] { expectedW, expectedH, true });
                         }
                         catch (Exception failure)
                         {

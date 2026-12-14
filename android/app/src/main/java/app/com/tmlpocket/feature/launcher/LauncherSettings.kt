@@ -156,6 +156,7 @@ class LauncherSettings(private val context: Context) {
                 "vulkanDriver" -> require(value == "system" || value == "turnip" || (value is String && ImportedVulkanDrivers(context).find(value) != null)) { "所选驱动未安装" }
                 "rendererPlugin" -> require(value is String && RendererSelection.isValidIdentity(value))
                 "renderResolutionPercent" -> require(value is Number && value.toInt() in MIN_RENDER_RESOLUTION_PERCENT..MAX_RENDER_RESOLUTION_PERCENT)
+                "uiResolutionPercent" -> require(value is Number && value.toInt() in MIN_UI_RESOLUTION_PERCENT..MAX_UI_RESOLUTION_PERCENT)
                 "customResolutionWidth" -> require(value is Number && value.toInt() in MIN_CUSTOM_RESOLUTION_WIDTH..MAX_CUSTOM_RESOLUTION_WIDTH)
                 "customResolutionHeight" -> require(value is Number && value.toInt() in MIN_CUSTOM_RESOLUTION_HEIGHT..MAX_CUSTOM_RESOLUTION_HEIGHT)
                 "managedMemoryMode" -> require(value in listOf("default", "balanced", "aggressive"))
@@ -273,6 +274,8 @@ class LauncherSettings(private val context: Context) {
         const val MAX_CUSTOM_RESOLUTION_HEIGHT = 2160
         const val MIN_RENDER_RESOLUTION_PERCENT = 25
         const val MAX_RENDER_RESOLUTION_PERCENT = 100
+        const val MIN_UI_RESOLUTION_PERCENT = 50
+        const val MAX_UI_RESOLUTION_PERCENT = 100
         const val MIN_MANAGED_HEAP_LIMIT_MIB = 512
         const val MAX_MANAGED_HEAP_LIMIT_MIB = 12288
         val PERFORMANCE_PROFILES = listOf("power-saving", "balanced", "high", "max")
@@ -292,7 +295,7 @@ class LauncherSettings(private val context: Context) {
         val INSTANCE_FIELDS = RESOLUTION_FIELDS + setOf(
             "fna3dSdl", "rendererPlugin", "vulkanDriver",
             "gameFrameRateCap", "highRefreshRate", "vulkanDiagnostics",
-            "glesDiscardTargets", "textureMemorySaving", "textureOriginalsOnDisk", "decoupledWorldScale", "dynamicResolutionScale", "worldUpscaleFilter", "shaderLowPrecision", "managedMemoryMode", "managedHeapLimitMiB",
+            "glesDiscardTargets", "textureMemorySaving", "textureOriginalsOnDisk", "decoupledWorldScale", "dynamicResolutionScale", "worldUpscaleFilter", "uiResolutionPercent", "shaderLowPrecision", "managedMemoryMode", "managedHeapLimitMiB",
             "gameCores", "steadyCores", "gpuHighClock", "turnipSysmem",
             "dotnetRuntime", "cpuScheduling", "performanceProfile", "adpfEnabled", "swappyEnabled", "fastModLoad", "modLoadFastPath",
             "launchArguments", "autoBackup", "controlTextureSource",

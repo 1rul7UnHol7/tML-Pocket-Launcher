@@ -199,7 +199,12 @@ object GameRuntime {
         val decoupledWorldScale = preferences.optBoolean("decoupledWorldScale", false)
         val dynamicResolutionScale = preferences.optBoolean("dynamicResolutionScale", false)
         val worldUpscaleFilter = preferences.optString("worldUpscaleFilter", "smooth").ifBlank { "smooth" }
+        // Only consulted while decoupled world scale is on: it becomes the BackBuffer percentage so
+        // the UI/menu layer can render below native while the world target stays at its own size.
+        val uiResolution = preferences.optInt("uiResolutionPercent", 100)
+            .coerceIn(LauncherSettings.MIN_UI_RESOLUTION_PERCENT, LauncherSettings.MAX_UI_RESOLUTION_PERCENT)
         setEnvironment("TML_DECOUPLED_WORLD_SCALE", if (decoupledWorldScale) "1" else "0")
+        setEnvironment("TML_UI_RESOLUTION_PERCENT", uiResolution.toString())
         setEnvironment("TML_WORLD_UPSCALE_FILTER", worldUpscaleFilter)
         setEnvironment("TML_DYNAMIC_RES_SCALE", if (dynamicResolutionScale) "1" else "0")
         setEnvironment("FNA3D_SHADER_LOW_PRECISION", if (preferences.optBoolean("shaderLowPrecision", false)) "1" else "0")
@@ -212,7 +217,7 @@ object GameRuntime {
                     renderResolution < 100 -> "scale(${renderResolution}%)"
                     else -> "native(100%)"
                 }
-            }",
+            }${if (decoupledWorldScale) ", decoupled-ui(${uiResolution}%)" else ""}",
         )
         // The game's FNA.dll calls the SDL2 ABI provided by sdl2-compat on SDL3.
         setEnvironment("FNA_PLATFORM_BACKEND", "SDL2")

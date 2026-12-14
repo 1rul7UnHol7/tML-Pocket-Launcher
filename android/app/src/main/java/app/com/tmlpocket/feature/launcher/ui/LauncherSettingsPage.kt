@@ -1539,6 +1539,37 @@ private fun RendererSettings(ui: LauncherUi) {
             },
         )
         SettingToggle(ui, "decoupledWorldScale", "保持 UI 清晰（仅缩放游戏世界）")
+        if (p.optBoolean("decoupledWorldScale")) {
+            val uiPercent = p.optInt("uiResolutionPercent", 100)
+                .coerceIn(LauncherSettings.MIN_UI_RESOLUTION_PERCENT, LauncherSettings.MAX_UI_RESOLUTION_PERCENT)
+            var dragUiPercent by remember { mutableStateOf<Int?>(null) }
+            Column(Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 6.dp)) {
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                    Text(ui.t("界面分辨率（UI）"), fontSize = 13.sp)
+                    Text("${dragUiPercent ?: uiPercent}%", fontSize = 12.sp, color = MaterialTheme.colorScheme.primary)
+                }
+                Slider(
+                    value = (dragUiPercent ?: uiPercent).toFloat(),
+                    onValueChange = {
+                        dragUiPercent = it.roundToInt().coerceIn(
+                            LauncherSettings.MIN_UI_RESOLUTION_PERCENT,
+                            LauncherSettings.MAX_UI_RESOLUTION_PERCENT,
+                        )
+                    },
+                    onValueChangeFinished = {
+                        dragUiPercent?.let { ui.save("uiResolutionPercent", it) }
+                        dragUiPercent = null
+                    },
+                    valueRange = LauncherSettings.MIN_UI_RESOLUTION_PERCENT.toFloat()..LauncherSettings.MAX_UI_RESOLUTION_PERCENT.toFloat(),
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                Text(
+                    ui.t("菜单、聊天与 HUD 的内部渲染分辨率。100% 为原生清晰，越低越省 GPU；世界分辨率仍由上方滑块决定。"),
+                    fontSize = 11.sp,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        }
         if (p.optBoolean("decoupledWorldScale") || p.optBoolean("dynamicResolutionScale")) {
             Choice(
                 ui,
