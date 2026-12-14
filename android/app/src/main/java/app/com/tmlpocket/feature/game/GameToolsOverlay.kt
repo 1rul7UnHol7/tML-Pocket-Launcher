@@ -49,9 +49,18 @@ internal class GameToolsOverlay(private val activity: GameHostActivity) : FrameL
                 setColor(0xcf142137.toInt())
                 setStroke(dp(1), 0x669bb7df)
             }
-            setImageResource(R.drawable.pocket_launcher_foreground)
-            scaleType = android.widget.ImageView.ScaleType.FIT_CENTER
-            setPadding(dp(4), dp(4), dp(4), dp(4))
+            val customIcon = app.com.tmlpocket.feature.launcher.LauncherAppIcon.loadCustomBitmap(context)
+            if (customIcon != null) {
+                setImageBitmap(customIcon)
+                scaleType = android.widget.ImageView.ScaleType.CENTER_CROP
+                setPadding(dp(2), dp(2), dp(2), dp(2))
+                clipToOutline = true
+            } else {
+                val preset = app.com.tmlpocket.feature.launcher.LauncherAppIcon.readSavedPreset(context)
+                setImageResource(app.com.tmlpocket.feature.launcher.LauncherAppIcon.foregroundDrawableRes(preset))
+                scaleType = android.widget.ImageView.ScaleType.FIT_CENTER
+                setPadding(dp(4), dp(4), dp(4), dp(4))
+            }
             visibility = GONE
             setOnClickListener { if (!closeMenu()) showTools() }
         }

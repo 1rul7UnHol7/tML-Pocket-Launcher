@@ -120,12 +120,33 @@
             android:configChanges="orientation|keyboard|keyboardHidden|navigation|screenSize|screenLayout|smallestScreenSize|uiMode"
             android:exported="true"
             android:screenOrientation="sensorLandscape"
-            android:theme="@style/Theme.MobileLauncher.Start">
+            android:theme="@style/Theme.MobileLauncher.Start" />
+        <activity-alias
+            android:name="app.com.tmlpocket.feature.launcher.ui.MainActivityAliasClassic"
+            android:enabled="true"
+            android:exported="true"
+            android:icon="@mipmap/ic_launcher_classic"
+            android:roundIcon="@mipmap/ic_launcher_classic_round"
+            android:label="${launcherLabel}"
+            android:targetActivity="app.com.tmlpocket.feature.launcher.ui.MainActivity">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
-        </activity>
+        </activity-alias>
+        <activity-alias
+            android:name="app.com.tmlpocket.feature.launcher.ui.MainActivityAliasPreview"
+            android:enabled="false"
+            android:exported="true"
+            android:icon="@mipmap/ic_launcher_preview"
+            android:roundIcon="@mipmap/ic_launcher_preview_round"
+            android:label="${launcherLabel}"
+            android:targetActivity="app.com.tmlpocket.feature.launcher.ui.MainActivity">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
         <activity android:name="com.discord.socialsdk.AuthenticationActivity" tools:node="remove" />
         <service android:name="com.discord.socialsdk.ForegroundService" tools:node="remove" />
     </application>

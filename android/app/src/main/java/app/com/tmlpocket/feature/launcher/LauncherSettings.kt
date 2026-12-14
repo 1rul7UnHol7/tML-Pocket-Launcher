@@ -153,6 +153,9 @@ class LauncherSettings(private val context: Context) {
                     value is Number && (value.toInt() == 0 || value.toInt() in MIN_MANAGED_HEAP_LIMIT_MIB..MAX_MANAGED_HEAP_LIMIT_MIB),
                 )
                 "background" -> require(value in listOf("none", "diy", "custom", "video"))
+                "wallpaperVideoAudio" -> require(value is Boolean)
+                "launcherFont" -> require(value in listOf("system", "sans", "serif", "mono", "cursive", "custom"))
+                "launcherIcon" -> require(value in listOf(LauncherAppIcon.CLASSIC, LauncherAppIcon.PREVIEW))
                 "backgroundTint" ->
                     require(value is String && Regex("^#[0-9a-fA-F]{6}$").matches(value))
                 "quickTools" ->

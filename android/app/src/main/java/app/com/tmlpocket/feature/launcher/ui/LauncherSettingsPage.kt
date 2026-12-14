@@ -25,6 +25,8 @@ import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shadow
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.TextStyle
@@ -43,6 +45,8 @@ import app.com.tmlpocket.BuildConfig
 import androidx.compose.ui.res.painterResource
 import app.com.tmlpocket.R
 import app.com.tmlpocket.core.runtime.GameRuntime
+import app.com.tmlpocket.feature.launcher.LauncherAppIcon
+import app.com.tmlpocket.feature.launcher.LauncherFont
 import app.com.tmlpocket.feature.launcher.LoadingArtwork
 import app.com.tmlpocket.feature.launcher.LauncherSettings
 import app.com.tmlpocket.feature.launcher.SpritesheetAnalyzer
@@ -137,6 +141,8 @@ private val settingDescriptions = mapOf(
     "缓存管理" to "仅清理启动器下载临时文件。",
     "界面语言" to "选择启动器的显示语言。",
     "主题样式" to "选择启动器使用的主题视觉样式。",
+    "启动器字体" to "选择启动器字体预设，或导入本地 TTF / OTF 字体。",
+    "TMLP 图标" to "切换桌面应用图标（经典绿树 / 金树）及启动器图标。",
     "启动器方向" to "默认横屏，切换后保留当前页面。",
     "单指点按映射为鼠标左键" to "直接触控时，单指轻点会在触点位置单击左键。下次启动游戏时生效。",
     "MobileJoystick" to "随启动器加载的游戏补丁，提供双摇杆、触屏背包、菜单与地图。",
@@ -190,6 +196,8 @@ private fun AppearanceSettings(ui: LauncherUi) {
         Choice(ui, "界面语言", p.optString("language","system"), mapOf("system" to "跟随系统", "zh-CN" to "简体中文", "en" to "English", "ru" to "Русский", "es" to "Español", "pt" to "Português")) { ui.save("language",it) }
         ThemeModeRow(ui)
         Choice(ui, "主题样式", p.launcherThemeStyle, mapOf("liquid" to "液态玻璃","tml" to "泰拉风","default" to "玻璃风"), before = { if (p.launcherThemeStyle == "liquid") LiquidControls(ui) }) { ui.save("themeStyle",it) }
+        LauncherFontSettings(ui)
+        LauncherAppIconSettings(ui)
         Choice(ui, "启动器方向", p.optString("orientation","landscape"), mapOf("portrait" to "竖屏","landscape" to "横屏")) { ui.save("orientation",it) }
         SettingToggle(ui,"motion","界面动效",true)
         SettingToggle(ui,"launcherIntro","启动器进入动画",true)
@@ -216,6 +224,162 @@ private fun AppearanceSettings(ui: LauncherUi) {
         "shortcuts" -> ShortcutPicker(ui) { sheet = "" }
         "activity" -> SettingsSheet(ui, "操作记录", "本次会话的最近 50 条记录；配置、下载和提示分开查看。", { sheet = "" }) {
             ActivityList(ui)
+        }
+    }
+}
+
+@Composable
+private fun LauncherFontSettings(ui: LauncherUi) {
+    val context = LocalContext.current
+    var busy by remember { mutableStateOf(false) }
+    val hasCustomFont = remember(ui.launcherFontVersion) { LauncherFont.custom(context).isFile }
+    val selectedFont = ui.preferences.optString("launcherFont", "system")
+
+    val fontPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) {
+            busy = true
+            ui.run {
+                try {
+                    withContext(Dispatchers.IO) { LauncherFont.import(context, uri) }
+                    ui.launcherFontVersion++
+                    ui.save("launcherFont", "custom")
+                    ui.notify(ui.t("已应用自定义字体"))
+                } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                    throw cancelled
+                } catch (error: LauncherFont.InvalidFile) {
+                    ui.notify(ui.t(error.messageKey))
+                } catch (_: Exception) {
+                    ui.notify(ui.t("字体文件导入失败"))
+                } finally {
+                    busy = false
+                }
+            }
+        }
+    }
+
+    val options = buildMap {
+        put("system", "系统默认")
+        put("sans", "无衬线")
+        put("serif", "衬线体")
+        put("mono", "等宽体")
+        put("cursive", "手写体")
+        if (hasCustomFont) put("custom", "自定义字体")
+    }
+    Choice(ui, "启动器字体", if (selectedFont == "custom" && !hasCustomFont) "system" else selectedFont, options) {
+        ui.save("launcherFont", it)
+    }
+    SettingsRow(ui, "导入自定义字体", "支持 TTF / OTF 字体文件，实时生效于启动器界面。") {
+        TextButton(
+            enabled = !busy,
+            onClick = { fontPicker.launch(arrayOf("font/ttf", "font/otf", "application/x-font-ttf", "application/x-font-otf", "application/octet-stream", "*/*")) },
+        ) {
+            Text(ui.t("选择 TTF/OTF"))
+        }
+        if (hasCustomFont) {
+            TextButton(
+                enabled = !busy,
+                onClick = {
+                    if (LauncherFont.clear(context)) {
+                        ui.launcherFontVersion++
+                        if (selectedFont == "custom") ui.save("launcherFont", "system")
+                    } else {
+                        ui.notify(ui.t("无法清除自定义字体"))
+                    }
+                },
+            ) {
+                Text(ui.t("恢复默认字体"))
+            }
+        }
+    }
+}
+
+@Composable
+internal fun LauncherAppIconBadge(ui: LauncherUi, modifier: Modifier = Modifier) {
+    val context = LocalContext.current
+    val preset = LauncherAppIcon.resolvePreset(ui.preferences.optString("launcherIcon", ""))
+    val customBitmap = remember(ui.launcherIconVersion) { LauncherAppIcon.loadCustomBitmap(context) }
+    if (customBitmap != null) {
+        Image(
+            bitmap = customBitmap.asImageBitmap(),
+            contentDescription = null,
+            contentScale = ContentScale.Crop,
+            modifier = modifier.clip(RoundedCornerShape(10.dp)),
+        )
+    } else {
+        Image(
+            painter = painterResource(LauncherAppIcon.inAppDrawableRes(preset)),
+            contentDescription = null,
+            contentScale = ContentScale.Fit,
+            modifier = modifier,
+        )
+    }
+}
+
+@Composable
+private fun LauncherAppIconSettings(ui: LauncherUi) {
+    val context = LocalContext.current
+    var busy by remember { mutableStateOf(false) }
+    val selectedPreset = LauncherAppIcon.resolvePreset(ui.preferences.optString("launcherIcon", ""))
+    val hasCustomIcon = remember(ui.launcherIconVersion) { LauncherAppIcon.custom(context).isFile }
+
+    val iconPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) {
+            busy = true
+            ui.run {
+                try {
+                    withContext(Dispatchers.IO) { LauncherAppIcon.importCustom(context, uri) }
+                    ui.launcherIconVersion++
+                    ui.notify(ui.t("已更新自定义图标"))
+                } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                    throw cancelled
+                } catch (error: LauncherAppIcon.InvalidFile) {
+                    ui.notify(ui.t(error.messageKey))
+                } catch (_: Exception) {
+                    ui.notify(ui.t("图标文件导入失败"))
+                } finally {
+                    busy = false
+                }
+            }
+        }
+    }
+
+    val presetChoices = linkedMapOf(
+        LauncherAppIcon.CLASSIC to "经典（绿树）",
+        LauncherAppIcon.PREVIEW to "金树图标",
+    )
+    Choice(
+        ui = ui,
+        label = "TMLP 图标",
+        value = selectedPreset,
+        choices = presetChoices,
+        before = { LauncherAppIconBadge(ui, Modifier.size(34.dp)) },
+    ) { chosen ->
+        ui.save("launcherIcon", chosen)
+        val ok = LauncherAppIcon.applyLauncherAlias(context, chosen)
+        ui.launcherIconVersion++
+        ui.notify(ui.t(if (ok) "已切换应用图标，桌面图标将在稍后刷新" else "切换应用图标失败"))
+    }
+    SettingsRow(ui, "自定义应用内图标", "支持 PNG / JPEG / WebP，应用于启动器与游戏内悬浮球按钮。") {
+        TextButton(
+            enabled = !busy,
+            onClick = { iconPicker.launch(arrayOf("image/png", "image/jpeg", "image/webp")) },
+        ) {
+            Text(ui.t("选择图片"))
+        }
+        if (hasCustomIcon) {
+            TextButton(
+                enabled = !busy,
+                onClick = {
+                    if (LauncherAppIcon.clearCustom(context)) {
+                        ui.launcherIconVersion++
+                        ui.notify(ui.t("已恢复默认图标"))
+                    } else {
+                        ui.notify(ui.t("无法清除自定义图标"))
+                    }
+                },
+            ) {
+                Text(ui.t("恢复默认图标"))
+            }
         }
     }
 }
@@ -1480,7 +1644,7 @@ private fun AboutSection(ui: LauncherUi) {
     SettingsPanel {
         SettingsHeading(ui.t("关于启动器"))
         Row(Modifier.fillMaxWidth().padding(18.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(12.dp)) {
-            Image(androidx.compose.ui.res.painterResource(app.com.tmlpocket.R.drawable.launcher_pocket_launcher),null,Modifier.size(48.dp))
+            LauncherAppIconBadge(ui, Modifier.size(48.dp))
             Column {
                 Text("tML Pocket Launcher",style=MaterialTheme.typography.titleMedium)
                 Text(ui.t("在 Android 上玩 tModLoader。导入自己的 Terraria 资源，为不同玩法建立实例，各自保存角色、世界、模组和触控布局。"),fontSize=12.sp)
