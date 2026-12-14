@@ -370,6 +370,51 @@ public sealed class ImportedGameCompatibility : IDisposable
                 }
             }
 
+            // Reads the composite-path counters exposed by DecoupledWorldScalePatch so the toast can
+            // tell whether mod EndCapture hooks force the extra native-resolution pass every frame.
+            string DescribeWorldCompositePath()
+            {
+                string path = ReadWorldCompositePath(out int fast, out int native, out string reason);
+                return $"path={path} fast={fast} native={native} reason={reason}";
+            }
+
+            string ReadWorldCompositePath(out int fast, out int native, out string reason)
+            {
+                fast = 0;
+                native = 0;
+                reason = "?";
+                try
+                {
+                    Assembly? patches = null;
+                    foreach (Assembly candidate in AppDomain.CurrentDomain.GetAssemblies())
+                    {
+                        if (candidate.GetName().Name == "MobileLauncher.Patches")
+                        {
+                            patches = candidate;
+                            break;
+                        }
+                    }
+
+                    var patchType = patches?.GetType("MobileLauncher.Patches.Performance.DecoupledWorldScalePatch");
+                    if (patchType is null)
+                    {
+                        return "unavailable";
+                    }
+
+                    const BindingFlags StaticAny = BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static;
+                    string path = patchType.GetProperty("LastEndCapturePath", StaticAny)?.GetValue(null) as string ?? "?";
+                    fast = patchType.GetProperty("FastPathFrames", StaticAny)?.GetValue(null) is int fastFrames ? fastFrames : 0;
+                    native = patchType.GetProperty("NativePathFrames", StaticAny)?.GetValue(null) is int nativeFrames ? nativeFrames : 0;
+                    string fullReason = patchType.GetProperty("LastNativeReason", StaticAny)?.GetValue(null) as string ?? "?";
+                    reason = fullReason.Length > 60 ? fullReason[..60] + "..." : fullReason;
+                    return path;
+                }
+                catch
+                {
+                    return "?";
+                }
+            }
+
             void ResolveAndroidDisplaySize(ref int width, ref int height, ref bool fullscreen)
             {
                 if (cachedMinW < 0)
@@ -509,6 +554,8 @@ public sealed class ImportedGameCompatibility : IDisposable
                     int ticks = 0;
                     int repairs = 0;
                     bool announcedRuntime = false;
+                    string? lastCompositePath = null;
+                    int pathToasts = 0;
                     _hooks.Add(new Hook(updateMethod, (Action<Action<object, object>, object, object>)((orig, self, time) =>
                     {
                         orig(self, time);
@@ -529,12 +576,37 @@ public sealed class ImportedGameCompatibility : IDisposable
                                 object? uiScaleValue = mainType.GetProperty("UIScale", Flags)?.GetValue(null)
                                     ?? mainType.GetField("UIScale", Flags)?.GetValue(null);
                                 string uiScale = uiScaleValue is float scale ? scale.ToString("0.00") : "?";
+                                lastCompositePath = ReadWorldCompositePath(out _, out _, out _);
                                 bridge.ShowToast(
-                                    $"[render] bb={rtW}x{rtH} scr={screenW}x{screenH} ui={uiScale} {resolutionModeLabel}", true);
+                                    $"[render] bb={rtW}x{rtH} scr={screenW}x{screenH} ui={uiScale} {resolutionModeLabel} {DescribeWorldCompositePath()}", true);
                             }
                             catch
                             {
                                 // Diagnostics only.
+                            }
+                        }
+
+                        // Also report when the composite path switches (menu fast-blit -> in-world
+                        // native-filter, or a filter starting/stopping), capped so it cannot spam.
+                        if (ticks >= 150 && pathToasts < 6 && ticks % 90 == 0)
+                        {
+                            string currentPath = ReadWorldCompositePath(out _, out _, out _);
+                            if (lastCompositePath is null)
+                            {
+                                lastCompositePath = currentPath;
+                            }
+                            else if (currentPath != lastCompositePath)
+                            {
+                                lastCompositePath = currentPath;
+                                pathToasts++;
+                                try
+                                {
+                                    bridge.ShowToast($"[render] {DescribeWorldCompositePath()}", true);
+                                }
+                                catch
+                                {
+                                    // Diagnostics only.
+                                }
                             }
                         }
 
@@ -578,7 +650,7 @@ public sealed class ImportedGameCompatibility : IDisposable
 
                         try
                         {
-                            setDisplayMode.Invoke(null, new object[] { bbW, bbH, true });
+                            setDisplayMode.Invoke(null, new object[] { displayW, displayH, true });
                         }
                         catch (Exception failure)
                         {
