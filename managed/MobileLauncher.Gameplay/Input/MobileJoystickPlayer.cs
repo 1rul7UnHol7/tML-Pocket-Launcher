@@ -21,10 +21,13 @@ public class MobileJoystickPlayer
 		bool npcHud = MobileJoystickInput.ShowNpcControls;
 		if (MobileJoystickConfig.Instance?.EnableMobileControls == true
 			&& !PlayerInput.UsingGamepad
+			&& !MobileTouchInput.UsingKeyboardMouse
 			&& (Main.mapFullscreen || player.talkNPC >= 0 && !npcHud
 				|| Main.ingameOptionsWindow || Main.inFancyUI || Main.playerInventory && !npcHud && !MobileJoystickInput.InventoryGameplayControls)) {
-			player.controlUseItem = player.controlUseTile = player.controlHook = player.controlMount = false;
-			player.controlLeft = player.controlRight = player.controlUp = player.controlDown = player.controlJump = false;
+			if (!MobileKeyboardBindings.HasPhysicalKeyDown()) {
+				player.controlUseItem = player.controlUseTile = player.controlHook = player.controlMount = false;
+				player.controlLeft = player.controlRight = player.controlUp = player.controlDown = player.controlJump = false;
+			}
 			return;
 		}
 		// Dialogue and shop clicks belong to their panels. Explicit HUD actions are applied below.
@@ -58,7 +61,8 @@ public class MobileJoystickPlayer
 		if ((MobileJoystickInput.HasAnyControlTouch || MobileJoystickInput.HasExternalUiTouch) && !KeyboardUseItemHeld()) {
 			player.controlUseItem = false;
 		}
-		if (mobileBag) player.controlUseItem = player.controlUseTile = false;
+		if (mobileBag && (!MobileTouchInput.UsingKeyboardMouse || MobileInventorySystem.BlocksWorldUse))
+			player.controlUseItem = player.controlUseTile = false;
 
 		bool canUseWorldItem = MobileJoystickInput.CanUseWorldItem;
 		bool swapUse = MobileJoystickInput.IsActionDown(MobileControlAction.SwapUseInteract);
@@ -108,10 +112,13 @@ public class MobileJoystickPlayer
 		// QuickMount is consumed before SetControls; injected in PostUpdateInput.
 		if (MobileJoystickInput.IsActionDown(MobileControlAction.AutoSelect)) PlayerInput.Triggers.Current.SmartSelect = true;
 
-		// Keep smart cursor active when mining with touch sticks while the mobile bag is open.
-		Main.SmartCursorWanted_Mouse = MobileJoystickInput.SmartCursorEnabled
-			&& (!Main.playerInventory || MobileJoystickInput.InventoryGameplayControls && MobileJoystickInput.ItemUseControlHeld);
-		player.controlSmart = Main.SmartCursorWanted_Mouse;
+		// Keep smart cursor active when mining with touch sticks while the mobile bag is open,
+		// without overwriting keyboard/mouse smart cursor state or mutating it while unfocused.
+		if (!MobileTouchInput.UsingKeyboardMouse && Main.hasFocus) {
+			Main.SmartCursorWanted_Mouse = MobileJoystickInput.SmartCursorEnabled
+				&& (!Main.playerInventory || MobileJoystickInput.InventoryGameplayControls && MobileJoystickInput.ItemUseControlHeld);
+			player.controlSmart = Main.SmartCursorWanted_Mouse;
+		}
 
 		// QuickBuff/QuickHeal/QuickMana/QuickMount are injected via PlayerInput.Triggers in PostUpdateInput.
 		MobileWorldInteraction.SetControls(player);
