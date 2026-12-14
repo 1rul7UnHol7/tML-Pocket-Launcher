@@ -49,7 +49,8 @@ set(astc_patch "${CMAKE_CURRENT_LIST_DIR}/fna3d-astc.patch")
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${fna_patch}" "${fna_perf_patch}" "${fna_texture_patch}" "${fna_vulkan_astc_patch}" "${fna_perf_wave2_patch}" "${fna_hyperos_mailbox_patch}" "${gles_patch}" "${astc_patch}")
 get_target_property(fna_sources FNA3D SOURCES)
 set(dxvk_patch "${CMAKE_CURRENT_LIST_DIR}/fna3d-android-dxvk.patch")
-set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${dxvk_patch}")
+set(fna_vulkan_perf_wave4_patch "${CMAKE_CURRENT_LIST_DIR}/fna3d-vulkan-perf-wave4.patch")
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${dxvk_patch}" "${fna_vulkan_perf_wave4_patch}")
 foreach(source src/FNA3D_Driver_D3D11.c src/FNA3D.c src/FNA3D_Driver_SDL.c src/FNA3D_Driver_OpenGL.c)
     configure_file("${LIBS_DIR}/FNA3D/${source}" "${fna_overlay}/${source}" COPYONLY)
     list(REMOVE_ITEM fna_sources "${source}")
@@ -89,7 +90,7 @@ execute_process(
     COMMAND_ERROR_IS_FATAL ANY
 )
 execute_process(
-    COMMAND "${GIT_EXECUTABLE}" --git-dir=.unused-git-dir apply --ignore-space-change "${gles_texture_sampler_patch}" "${gles_tbdr_discard_patch}" "${gles_shader_state_fastpath_patch}" "${gles_stream_discard_patch}" "${prerotation_patch}"
+    COMMAND "${GIT_EXECUTABLE}" --git-dir=.unused-git-dir apply --ignore-space-change "${gles_texture_sampler_patch}" "${gles_tbdr_discard_patch}" "${gles_shader_state_fastpath_patch}" "${gles_stream_discard_patch}" "${prerotation_patch}" "${fna_vulkan_perf_wave4_patch}"
     WORKING_DIRECTORY "${fna_overlay}"
     COMMAND_ERROR_IS_FATAL ANY
 )
