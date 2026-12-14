@@ -1545,7 +1545,7 @@ private fun RendererSettings(ui: LauncherUi) {
             var dragUiPercent by remember { mutableStateOf<Int?>(null) }
             Column(Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 6.dp)) {
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                    Text(ui.t("界面分辨率（UI）"), fontSize = 13.sp)
+                    Text(ui.t("UI resolution"), fontSize = 13.sp)
                     Text("${dragUiPercent ?: uiPercent}%", fontSize = 12.sp, color = MaterialTheme.colorScheme.primary)
                 }
                 Slider(
@@ -1564,7 +1564,7 @@ private fun RendererSettings(ui: LauncherUi) {
                     modifier = Modifier.fillMaxWidth(),
                 )
                 Text(
-                    ui.t("菜单、聊天与 HUD 的内部渲染分辨率。100% 为原生清晰，越低越省 GPU；世界分辨率仍由上方滑块决定。"),
+                    ui.t("Internal resolution for menus, chat and the HUD. 100% = native crisp, lower saves GPU. The world keeps the resolution above."),
                     fontSize = 11.sp,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
