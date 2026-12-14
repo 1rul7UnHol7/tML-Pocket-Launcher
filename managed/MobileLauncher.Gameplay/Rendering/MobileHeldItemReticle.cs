@@ -17,11 +17,21 @@ internal sealed class MobileHeldItemReticle : MobileSystem
 	};
 	private static AlphaTestEffect silhouette;
 	private static Texture2D jewel;
+	private static Texture2D bakedZenith;
+	private static Texture2D bakedZenithSource;
+	private static Rectangle bakedZenithFrame;
+	private static int bakedZenithPad;
+	private static bool bakedZenithFailed;
 
 	public override void Unload()
 	{
 		silhouette?.Dispose(); silhouette = null;
 		jewel?.Dispose(); jewel = null;
+		bakedZenith?.Dispose(); bakedZenith = null;
+		bakedZenithSource = null;
+		bakedZenithFrame = default;
+		bakedZenithPad = 0;
+		bakedZenithFailed = false;
 	}
 
 	internal static void Draw(SpriteBatch batch, Vector2 center, float diameter, bool preview,
@@ -52,12 +62,22 @@ internal sealed class MobileHeldItemReticle : MobileSystem
 			positions[i] = center + new Vector2(MathF.Cos(angle), MathF.Sin(angle)) * radius;
 			turns[i] = angle + MathHelper.Pi - tipAngle;
 		}
-		DrawOutline(batch, texture, frame, origin, positions, turns, itemScale, Rim * unit, red, opacity);
-		Color tint = Color.White * opacity;
-		for (int i = 0; i < 3; i++)
-			batch.Draw(texture, positions[i], frame, tint, turns[i], origin, itemScale, SpriteEffects.None, 0f);
-
 		var device = batch.GraphicsDevice;
+		Color tint = Color.White * opacity;
+		if (TryGetBakedZenith(device, texture, frame, Rim / (ItemSide / Math.Max(frame.Width, frame.Height)), out Texture2D baked, out int pad)) {
+			int tileW = frame.Width + pad * 2;
+			int tileH = frame.Height + pad * 2;
+			var tileSource = new Rectangle(red ? tileW : 0, 0, tileW, tileH);
+			Vector2 bakedOrigin = origin + new Vector2(pad);
+			for (int i = 0; i < 3; i++)
+				batch.Draw(baked, positions[i], tileSource, tint, turns[i], bakedOrigin, itemScale, SpriteEffects.None, 0f);
+		}
+		else {
+			DrawOutline(batch, texture, frame, origin, positions, turns, itemScale, Rim * unit, red, opacity);
+			for (int i = 0; i < 3; i++)
+				batch.Draw(texture, positions[i], frame, tint, turns[i], origin, itemScale, SpriteEffects.None, 0f);
+		}
+
 		if (jewel == null || jewel.IsDisposed || jewel.GraphicsDevice != device) {
 			jewel?.Dispose(); jewel = MakeJewel(device);
 		}
@@ -95,6 +115,87 @@ internal sealed class MobileHeldItemReticle : MobileSystem
 				batch.Draw(texture, positions[i] + offset * rim, frame, Color.White, turns[i], origin, scale, SpriteEffects.None, 0f);
 		}
 		batch.End();
+	}
+
+	// Pre-bake the gold and red outlined Zenith sprite once so each frame draws 3 sprites
+	// inside the active SpriteBatch instead of breaking the batch twice for AlphaTestEffect.
+	private static bool TryGetBakedZenith(GraphicsDevice device, Texture2D source, Rectangle frame, float texelRim, out Texture2D result, out int pad)
+	{
+		if (bakedZenith != null && !bakedZenith.IsDisposed && bakedZenith.GraphicsDevice == device
+			&& ReferenceEquals(bakedZenithSource, source) && bakedZenithFrame == frame) {
+			result = bakedZenith;
+			pad = bakedZenithPad;
+			return true;
+		}
+		if (bakedZenithFailed && ReferenceEquals(bakedZenithSource, source) && bakedZenithFrame == frame) {
+			result = null;
+			pad = 0;
+			return false;
+		}
+		try {
+			int r = Math.Clamp((int)MathF.Round(texelRim), 1, 8);
+			int w = frame.Width, h = frame.Height;
+			int tileW = w + r * 2, tileH = h + r * 2;
+			var src = new Color[w * h];
+			source.GetData(0, frame, src, 0, src.Length);
+			var dst = new Color[tileW * 2 * tileH];
+			Color gold = new(255, 187, 32);
+			Color crimson = new(204, 24, 44);
+			for (int tile = 0; tile < 2; tile++) {
+				Color outline = tile == 1 ? crimson : gold;
+				int xOff = tile * tileW;
+				for (int y = 0; y < h; y++) {
+					for (int x = 0; x < w; x++) {
+						byte a = src[y * w + x].A;
+						if (a == 0) continue;
+						for (int k = 0; k < OutlineOffsets.Length; k++) {
+							int dx = x + r + (int)OutlineOffsets[k].X * r;
+							int dy = y + r + (int)OutlineOffsets[k].Y * r;
+							int idx = dy * (tileW * 2) + xOff + dx;
+							if (a > dst[idx].A)
+								dst[idx] = Color.FromNonPremultiplied(outline.R, outline.G, outline.B, a);
+						}
+					}
+				}
+				for (int y = 0; y < h; y++) {
+					for (int x = 0; x < w; x++) {
+						Color fg = src[y * w + x];
+						if (fg.A == 0) continue;
+						int idx = (y + r) * (tileW * 2) + xOff + (x + r);
+						if (fg.A == 255 || dst[idx].A == 0) {
+							dst[idx] = fg;
+						}
+						else {
+							float inv = (255 - fg.A) / 255f;
+							Color bg = dst[idx];
+							dst[idx] = new Color(
+								(byte)Math.Min(255, fg.R + bg.R * inv),
+								(byte)Math.Min(255, fg.G + bg.G * inv),
+								(byte)Math.Min(255, fg.B + bg.B * inv),
+								(byte)Math.Min(255, fg.A + bg.A * inv));
+						}
+					}
+				}
+			}
+			bakedZenith?.Dispose();
+			bakedZenith = new Texture2D(device, tileW * 2, tileH);
+			bakedZenith.SetData(dst);
+			bakedZenithSource = source;
+			bakedZenithFrame = frame;
+			bakedZenithPad = r;
+			bakedZenithFailed = false;
+			result = bakedZenith;
+			pad = r;
+			return true;
+		}
+		catch {
+			bakedZenithSource = source;
+			bakedZenithFrame = frame;
+			bakedZenithFailed = true;
+			result = null;
+			pad = 0;
+			return false;
+		}
 	}
 
 	// A two-tile sprite for the gold and red jewel. It has the same three sectors as the item orbit.

@@ -84,6 +84,7 @@ internal data class ModLoadSnapshot(
     val reload: Boolean = false,
     val error: Boolean = false,
     val stage: Int = 0,
+    val stageCount: Int = 5,
     val stageFill: Float = 0f,
     val stageLabel: String = "",
     val modId: String = "",
@@ -95,6 +96,8 @@ internal data class ModLoadSnapshot(
     val cancelling: Boolean = false,
     val percent: Int = -1,
 ) {
+    val isShaderStage: Boolean
+        get() = stage >= 5
     fun displayTitle(): String {
         if (cancelling) return stageLabel.ifBlank { "Cancelling..." }
         val name = modName.ifBlank { modId }
@@ -119,6 +122,7 @@ internal data class ModLoadSnapshot(
         putBoolean("mod_reload", reload)
         putBoolean("mod_error", error)
         putInt("mod_stage", stage)
+        putInt("mod_stageCount", stageCount)
         putFloat("mod_stageFill", stageFill)
         putString("mod_stageLabel", stageLabel)
         putString("mod_id", modId)
@@ -133,13 +137,23 @@ internal data class ModLoadSnapshot(
     }
 
     companion object {
+        internal fun resolveStageAndCount(rawStage: Int, rawStageCount: Int?): Pair<Int, Int> {
+            val stage = rawStage.coerceIn(0, STAGE_LABELS.lastIndex)
+            val minCount = maxOf(5, stage + 1)
+            val count = (rawStageCount ?: minCount).coerceIn(minCount, STAGE_LABELS.size)
+            return stage to count
+        }
+
         fun fromJson(raw: String, progressPercent: Int): ModLoadSnapshot? = runCatching {
             val json = JSONObject(raw)
+            val rawStageCount = if (json.has("stageCount")) json.optInt("stageCount", 5) else null
+            val (stage, stageCount) = resolveStageAndCount(json.optInt("stage", 0), rawStageCount)
             ModLoadSnapshot(
                 active = json.optBoolean("active", false),
                 reload = json.optBoolean("reload", false),
                 error = json.optBoolean("error", false),
-                stage = json.optInt("stage", 0).coerceIn(0, 4),
+                stage = stage,
+                stageCount = stageCount,
                 stageFill = json.optDouble("stageFill", 0.0).toFloat().coerceIn(0f, 1f),
                 stageLabel = json.optString("stageLabel", ""),
                 modId = json.optString("modId", ""),
@@ -155,11 +169,14 @@ internal data class ModLoadSnapshot(
 
         fun fromBundle(bundle: Bundle?): ModLoadSnapshot? {
             if (bundle == null || !bundle.getBoolean("mod_has", false)) return null
+            val rawStageCount = if (bundle.containsKey("mod_stageCount")) bundle.getInt("mod_stageCount", 5) else null
+            val (stage, stageCount) = resolveStageAndCount(bundle.getInt("mod_stage", 0), rawStageCount)
             return ModLoadSnapshot(
                 active = bundle.getBoolean("mod_active", false),
                 reload = bundle.getBoolean("mod_reload", false),
                 error = bundle.getBoolean("mod_error", false),
-                stage = bundle.getInt("mod_stage", 0).coerceIn(0, 4),
+                stage = stage,
+                stageCount = stageCount,
                 stageFill = bundle.getFloat("mod_stageFill", 0f).coerceIn(0f, 1f),
                 stageLabel = bundle.getString("mod_stageLabel", ""),
                 modId = bundle.getString("mod_id", ""),
@@ -414,7 +431,7 @@ internal fun rememberModIconIndex(modsDirPath: String, activeModId: String): Mod
     return index
 }
 
-private val STAGE_LABELS = listOf("Find", "Load", "Setup", "Content", "Recipes")
+internal val STAGE_LABELS = listOf("Find", "Load", "Setup", "Content", "Recipes", "Shaders")
 
 private fun modAccentColor(id: String): Color {
     val palette = listOf(
@@ -983,13 +1000,14 @@ internal fun SegmentedModProgressBlock(
 
         Spacer(Modifier.height(7.dp))
 
-        // Unified 5-segment milestone bar during mod load, or sleek single bar during pre-mod boot / when disabled
-        if (isModActive && showStages) {
+        // Unified 5- or 6-segment milestone bar during mod load (+ cold shader warmup), or sleek single bar during pre-mod boot
+        if (isModActive && showStages && modLoad != null) {
+            val visibleStages = modLoad.stageCount.coerceIn(maxOf(5, modLoad.stage + 1), STAGE_LABELS.size)
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(5.dp),
             ) {
-                for (i in 0 until 5) {
+                for (i in 0 until visibleStages) {
                     val targetSeg = when {
                         i < modLoad.stage -> 1f
                         i == modLoad.stage -> modLoad.stageFill.coerceIn(0.08f, 1f)
@@ -1027,7 +1045,8 @@ internal fun SegmentedModProgressBlock(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(5.dp),
             ) {
-                STAGE_LABELS.forEachIndexed { i, label ->
+                for (i in 0 until visibleStages) {
+                    val label = STAGE_LABELS[i]
                     val labelColor = when {
                         i == modLoad.stage -> inkColor
                         i < modLoad.stage -> doneLabelColor
@@ -1036,10 +1055,12 @@ internal fun SegmentedModProgressBlock(
                     Text(
                         text = label,
                         color = labelColor,
-                        fontSize = 11.sp,
+                        fontSize = if (visibleStages > 5) 10.sp else 11.sp,
                         fontWeight = if (i == modLoad.stage) FontWeight.SemiBold else FontWeight.Normal,
                         textAlign = TextAlign.Center,
                         maxLines = 1,
+                        softWrap = false,
+                        overflow = TextOverflow.Clip,
                         modifier = Modifier.weight(1f),
                     )
                 }

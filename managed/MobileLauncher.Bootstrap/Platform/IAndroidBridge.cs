@@ -49,6 +49,8 @@ public interface IAndroidBridge
 
     float GetThermalHeadroom() => float.NaN;
 
+    int ConsumeMemoryTrimLevel() => 0;
+
     bool IsFramePacingActive => false;
 
     void SetTargetFrameRate(int fps) { }

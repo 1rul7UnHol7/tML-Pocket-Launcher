@@ -227,7 +227,7 @@ public partial class MobileInventorySystem
 		Tooltip(r, hidden ? T("Show") : T("Hide"));
 		if (Click(r)) toggle();
 	}
-	private static void SyncAppearance() { if (Main.netMode == NetmodeID.MultiplayerClient) NetMessage.SendData(MessageID.SyncPlayer, -1, -1, null, Main.myPlayer); }
+	private static void SyncAppearance() { if (Main.netMode != NetmodeID.SinglePlayer) NetMessage.SendData(MessageID.SyncPlayer, -1, -1, null, Main.myPlayer); }
 	private static void Border(Rectangle r, Color color)
 	{
 		Texture2D pixel = TextureAssets.MagicPixel.Value;

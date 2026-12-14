@@ -73,6 +73,7 @@ internal class ModReloadOverlay(
     private val motion = preferences.optBoolean("motion", true)
     private val config = LoadingUiConfig.fromPreferences(preferences)
     private var reloadMusicPlayer: LoadingMusicPlayer? = null
+    private var fadingMusicPlayer: LoadingMusicPlayer? = null
 
     fun pauseMusic() {
         reloadMusicPlayer?.pause()
@@ -86,6 +87,7 @@ internal class ModReloadOverlay(
     private var snapshot by mutableStateOf(ModLoadSnapshot())
     private var lastDisplayPercent by mutableIntStateOf(0)
     private var cancellingLocal by mutableStateOf(false)
+    private var bootSkippable by mutableStateOf(false)
     private var exitFast by mutableStateOf(false)
     private var exitIsColdBoot by mutableStateOf(false)
     private var exitNonce by mutableIntStateOf(0)
@@ -94,13 +96,14 @@ internal class ModReloadOverlay(
     val isReloadActive: Boolean
         get() = mode == Mode.RELOAD
 
-    fun showBootCancel(cancelling: Boolean) {
+    fun showBootCancel(cancelling: Boolean, skippable: Boolean = false) {
         if (disposed) return
-        if (mode != Mode.BOOT_CANCEL_ONLY) {
+        if (mode != Mode.BOOT_CANCEL_ONLY || bootSkippable != skippable) {
             cancellingLocal = cancelling
         } else if (cancelling) {
             cancellingLocal = true
         }
+        bootSkippable = skippable
         mode = Mode.BOOT_CANCEL_ONLY
         visibility = VISIBLE
     }
@@ -113,6 +116,7 @@ internal class ModReloadOverlay(
     fun hideBootCancel() {
         if (disposed) return
         cancellingLocal = false
+        bootSkippable = false
         if (mode == Mode.BOOT_CANCEL_ONLY) {
             mode = Mode.IDLE
             visibility = GONE
@@ -122,11 +126,15 @@ internal class ModReloadOverlay(
     fun updateReload(next: ModLoadSnapshot) {
         if (disposed) return
         if (mode != Mode.RELOAD) {
+            fadingMusicPlayer?.releaseNow()
+            fadingMusicPlayer = null
             lastDisplayPercent = 0
             cancellingLocal = false
             if (reloadMusicPlayer == null && config.musicVolume > 0.001f) {
                 reloadMusicPlayer = LoadingMusicPlayer(activity, config.musicVolume)
             }
+        } else if (!snapshot.isShaderStage && next.isShaderStage && !next.cancelling) {
+            cancellingLocal = false
         }
         snapshot = next
         if (next.percent in 0..100) {
@@ -139,8 +147,10 @@ internal class ModReloadOverlay(
 
     fun startReloadExit(fast: Boolean) {
         if (disposed) return
-        reloadMusicPlayer?.fadeOutAndRelease(if (fast) 140L else 360L)
+        fadingMusicPlayer?.releaseNow()
+        fadingMusicPlayer = reloadMusicPlayer
         reloadMusicPlayer = null
+        fadingMusicPlayer?.fadeOutAndRelease(if (fast) 140L else 360L)
         if (mode != Mode.RELOAD) {
             onFinished()
             return
@@ -166,6 +176,8 @@ internal class ModReloadOverlay(
         disposed = true
         reloadMusicPlayer?.releaseNow()
         reloadMusicPlayer = null
+        fadingMusicPlayer?.releaseNow()
+        fadingMusicPlayer = null
         disposeComposition()
         (parent as? ViewGroup)?.removeView(this)
     }
@@ -173,10 +185,11 @@ internal class ModReloadOverlay(
     @Composable
     override fun Content() {
         LauncherTheme(preferences) {
-            when (mode) {
-                Mode.IDLE -> Unit
-                Mode.BOOT_CANCEL_ONLY -> BootCancelPill(
+            when {
+                mode == Mode.IDLE -> Unit
+                mode == Mode.BOOT_CANCEL_ONLY -> BootCancelPill(
                     cancelling = cancellingLocal,
+                    skippable = bootSkippable,
                     skin = skin,
                     onClick = {
                         if (!cancellingLocal) {
@@ -185,42 +198,30 @@ internal class ModReloadOverlay(
                         }
                     },
                 )
-                Mode.RELOAD -> ReloadOverlayContent(
+                mode == Mode.REVEAL_EXIT && exitIsColdBoot -> ColdBootRevealVeil(
+                    skin = skin,
+                    motion = motion,
+                    fast = exitFast,
+                    nonce = exitNonce,
+                    onDone = {
+                        mode = Mode.IDLE
+                        visibility = GONE
+                        onFinished()
+                    },
+                )
+                else -> ReloadOverlayContent(
                     snap = snapshot,
                     percent = lastDisplayPercent,
                     cancelling = cancellingLocal || snapshot.cancelling,
-                    exiting = false,
-                    exitFast = false,
+                    exiting = mode == Mode.REVEAL_EXIT,
+                    exitFast = exitFast,
                     exitNonce = exitNonce,
-                    onExitDone = {},
+                    onExitDone = {
+                        mode = Mode.IDLE
+                        visibility = GONE
+                        onFinished()
+                    },
                 )
-                Mode.REVEAL_EXIT -> if (exitIsColdBoot) {
-                    ColdBootRevealVeil(
-                        skin = skin,
-                        motion = motion,
-                        fast = exitFast,
-                        nonce = exitNonce,
-                        onDone = {
-                            mode = Mode.IDLE
-                            visibility = GONE
-                            onFinished()
-                        },
-                    )
-                } else {
-                    ReloadOverlayContent(
-                        snap = snapshot,
-                        percent = lastDisplayPercent,
-                        cancelling = cancellingLocal || snapshot.cancelling,
-                        exiting = true,
-                        exitFast = exitFast,
-                        exitNonce = exitNonce,
-                        onExitDone = {
-                            mode = Mode.IDLE
-                            visibility = GONE
-                            onFinished()
-                        },
-                    )
-                }
             }
         }
     }
@@ -373,6 +374,7 @@ internal class ModReloadOverlay(
             if (!exiting) {
                 BootCancelPill(
                     cancelling = cancelling,
+                    skippable = snap.isShaderStage,
                     skin = skin,
                     onClick = {
                         if (!cancelling) {
@@ -443,6 +445,7 @@ private fun ColdBootRevealVeil(
 @Composable
 private fun BootCancelPill(
     cancelling: Boolean,
+    skippable: Boolean = false,
     skin: String,
     onClick: () -> Unit,
 ) {
@@ -474,7 +477,12 @@ private fun BootCancelPill(
             contentAlignment = Alignment.Center,
         ) {
             Text(
-                text = if (cancelling) "Cancelling..." else "Cancel",
+                text = when {
+                    skippable && cancelling -> "Skipping..."
+                    skippable -> "Skip"
+                    cancelling -> "Cancelling..."
+                    else -> "Cancel"
+                },
                 color = textColor.copy(alpha = if (cancelling) 0.65f else 1f),
                 fontSize = 12.sp,
                 fontWeight = FontWeight.Medium,

@@ -302,10 +302,17 @@ class MainActivity : ComponentActivity() {
                 ui.finishLaunch()
             }
             if (returningFromGame) {
-                ModLoadSnapshot.fromBundle(resultData)?.let { snap ->
-                    ui.modLoad = if (snap.active) snap else null
+                val modSnap = ModLoadSnapshot.fromBundle(resultData)
+                if (modSnap != null) {
+                    if (modSnap.active) {
+                        ui.modLoad = modSnap
+                    } else if (modSnap.error) {
+                        ui.modLoad = null
+                    }
                 }
-                resultData?.getString("detail")?.let { ui.launchDetail = it }
+                if (modSnap == null || modSnap.active || modSnap.error) {
+                    resultData?.getString("detail")?.let { ui.launchDetail = it }
+                }
                 val progress = resultData?.getInt("progress", -1) ?: -1
                 if (progress in 0..100) {
                     ui.launchProgressPercent = maxOf(ui.launchProgressPercent, progress)
@@ -322,7 +329,6 @@ class MainActivity : ComponentActivity() {
         }
         super.onStop()
     }
-
     override fun onDestroy() {
         stopLaunchMusicNow()
         requests.values.toList().forEach { it.cancel() }
@@ -618,7 +624,10 @@ class MainActivity : ComponentActivity() {
                 )
                 respond(id, Result.success(true))
             }
-            else ->
+            else -> {
+                if (method == "cancel" && params.optString("operation") == "launch.check") {
+                    stopLaunchMusicNow()
+                }
                 controller.request(method, params) { result ->
                     if (method == "settings.save" && result.isSuccess) {
                         val patch = params.optJSONObject("preferences")
@@ -637,6 +646,7 @@ class MainActivity : ComponentActivity() {
                     }
                     respond(id, result)
                 }
+            }
         }
     }
 

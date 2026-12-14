@@ -57,7 +57,7 @@ public partial class MobileInventorySystem
 	private static void SyncWorldChestSlot(Item[] items, int index)
 	{
 		int chest = Main.LocalPlayer.chest;
-		if (Main.netMode == NetmodeID.MultiplayerClient && chest >= 0
+		if (Main.netMode != NetmodeID.SinglePlayer && chest >= 0
 			&& TryGetOpenContainer(out var openItems) && ReferenceEquals(items, openItems))
 			NetMessage.SendData(MessageID.SyncChestItem, -1, -1, null, chest, index);
 	}

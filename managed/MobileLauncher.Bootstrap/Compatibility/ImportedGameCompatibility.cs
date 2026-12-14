@@ -153,7 +153,7 @@ public sealed class ImportedGameCompatibility : IDisposable
                 ? $"custom({customWidth}x{customHeight})"
                 : fixed1080p
                     ? "fixed(2400x1080)"
-                    : renderPercent is >= 50 and < 100
+                    : renderPercent is >= 25 and < 100
                         ? $"scale({renderPercent}%)"
                         : "native(100%)";
 
