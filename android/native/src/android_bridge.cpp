@@ -11,6 +11,8 @@
 #include <string>
 
 #include <dlfcn.h>
+#include <sys/mman.h>
+#include <unistd.h>
 #include <jni.h>
 #include <malloc.h>
 #include <time.h>
@@ -1052,4 +1054,30 @@ extern "C" void tml_pocket_name_close(int id) {
     jvalue args[1]{}; args[0].i = id;
     call_int(env, &BridgeMethods::close_control_name, "closeControlName", "(I)I", args);
     mobile_launcher_detach_current_thread();
+}
+
+extern "C" int tml_madvise_dontneed(const void* addr, size_t length) {
+    if (addr == nullptr || length == 0) {
+        return 0;
+    }
+    long page_size = sysconf(_SC_PAGESIZE);
+    if (page_size <= 0) {
+        page_size = 4096;
+    }
+    const uintptr_t page_mask = static_cast<uintptr_t>(page_size - 1);
+    const uintptr_t raw_start = reinterpret_cast<uintptr_t>(addr);
+    const uintptr_t raw_end = raw_start + length;
+    if (raw_end <= raw_start) {
+        return 0;
+    }
+    // Round start up and end down so we never advise memory outside [addr, addr + length).
+    const uintptr_t aligned_start = (raw_start + page_mask) & ~page_mask;
+    const uintptr_t aligned_end = raw_end & ~page_mask;
+    if (aligned_end <= aligned_start) {
+        return 0;
+    }
+    return madvise(
+        reinterpret_cast<void*>(aligned_start),
+        static_cast<size_t>(aligned_end - aligned_start),
+        MADV_DONTNEED) == 0 ? 1 : 0;
 }
