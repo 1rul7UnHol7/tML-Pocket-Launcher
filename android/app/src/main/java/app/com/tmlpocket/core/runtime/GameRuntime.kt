@@ -416,6 +416,7 @@ object GameRuntime {
             "MESA_DISK_CACHE_SINGLE_FILE",
             "MESA_DISK_CACHE_DATABASE",
             "TU_DEBUG",
+            "FD_DEV_FEATURES",
         )) {
             unsetEnvironment(name)
         }
@@ -430,6 +431,7 @@ object GameRuntime {
             "DXVK_LOG_LEVEL",
             "DXVK_LOG_PATH",
             "TML_VULKAN_GLES_FALLBACK",
+            "FNA3D_VULKAN_FORCE_MAILBOX_VSYNC",
             "SDL_GPU_DRIVER",
             "FNA3D_OPENGL_DRIVER",
             "FNA3D_OPENGL_LIBRARY",
@@ -503,6 +505,12 @@ object GameRuntime {
         }
     }
 
+    private fun needsAdreno740UbwcFlagHint(): Boolean {
+        if (Build.VERSION.SDK_INT < 35) return false
+        val soc = Build.SOC_MODEL.orEmpty().trim().uppercase()
+        return soc.startsWith("SM8550") || soc.startsWith("QCS8550") || soc == "KALAMA"
+    }
+
     private fun enableTurnip(
         context: Context,
         preferences: org.json.JSONObject,
@@ -515,6 +523,14 @@ object GameRuntime {
         if (dxvk) options.add("noubwc")
         if (preferences.optBoolean("turnipSysmem")) options.add("sysmem")
         if (options.isNotEmpty()) setEnvironment("TU_DEBUG", options.joinToString(","))
+        if (!dxvk && needsAdreno740UbwcFlagHint()) {
+            // Android 15+ SM8550/Adreno 740 firmware sets TP_UBWC_FLAG_HINT=1 in SurfaceFlinger; match it without disabling UBWC.
+            val devFeatures = System.getenv("FD_DEV_FEATURES").orEmpty().split(':').filterTo(linkedSetOf()) { it.isNotBlank() }
+            if (devFeatures.none { it.startsWith("enable_tp_ubwc_flag_hint=") }) {
+                devFeatures.add("enable_tp_ubwc_flag_hint=1")
+            }
+            setEnvironment("FD_DEV_FEATURES", devFeatures.joinToString(":"))
+        }
         val enabled = TurnipDriver.enable(context, selectedDriver)
         if (!enabled) clearTurnipEnvironment()
         return enabled
@@ -540,8 +556,11 @@ object GameRuntime {
             if (selectedDriver != "system") {
                 if (enableTurnip(context, preferences, selectedDriver, dxvk = false)) {
                     // SwappyVk resolves device functions from Android's system Vulkan loader.
-                    // Disable SwappyVk only so a runtime fallback to GLES3 still preserves SwappyGL.
+                    // Disable SwappyVk only so a runtime fallback to GLES3 still preserves SwappyGL,
+                    // and prefer triple-buffered MAILBOX presentation to avoid hard-FIFO frame drops.
                     setEnvironment("TML_PERF_SWAPPY_VK", "0")
+                    setEnvironment("TML_VULKAN_MAILBOX", "1")
+                    setEnvironment("FNA3D_VULKAN_FORCE_MAILBOX_VSYNC", "1")
                     if (wantTurbo) TurnipDriver.setGpuTurbo(true)
                     Log.i(TAG, "Vulkan driver: $selectedDriver (shaderCache=foz, gpuTurbo=$wantTurbo, SDL presentation)")
                 } else Log.w(TAG, "Vulkan driver '$selectedDriver' unavailable; requesting system Vulkan")

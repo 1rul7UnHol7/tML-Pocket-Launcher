@@ -12,6 +12,7 @@
 
 #include <android/api-level.h>
 #include <dlfcn.h>
+#include <sched.h>
 #include <sys/types.h>
 #include <unistd.h>
 
@@ -81,6 +82,17 @@ std::atomic<bool> g_unavailable{false};
 std::atomic<std::int32_t> g_thermal_pressure{kThermalPressureNormal};
 std::atomic<float> g_thermal_headroom{std::numeric_limits<float>::quiet_NaN()};
 
+// Lock-free fast-path mirror for steady-state per-frame NDK reporting & throttled Java fallback.
+std::atomic<std::int32_t> g_fast_backend{static_cast<std::int32_t>(AdpfBackend::Uninitialized)};
+std::atomic<std::int32_t> g_fast_scale_pct{100};
+std::atomic<std::int32_t> g_fast_tid{0};
+std::atomic<std::int64_t> g_fast_target_nanos{0};
+std::atomic<APerformanceHintSession*> g_fast_session{nullptr};
+std::atomic<ReportActualFn> g_fast_report_actual{nullptr};
+std::atomic<std::int32_t> g_ndk_in_flight{0};
+
+constexpr std::int32_t kJavaFallbackReportStride = 4;
+
 bool is_disabled_by_env() {
     const char* value = std::getenv("TML_PERF_ADPF");
     if (value == nullptr || value[0] == '\0') {
@@ -110,6 +122,12 @@ void log_warn_fmt(const char* fmt, ...) {
 }
 
 void close_ndk_session_locked() {
+    g_fast_session.store(nullptr, std::memory_order_release);
+    g_fast_tid.store(0, std::memory_order_release);
+    g_fast_target_nanos.store(0, std::memory_order_release);
+    while (g_ndk_in_flight.load(std::memory_order_acquire) > 0) {
+        sched_yield();
+    }
     if (g_state.session != nullptr && g_state.close_session != nullptr) {
         g_state.close_session(g_state.session);
     }
@@ -119,15 +137,24 @@ void close_ndk_session_locked() {
     g_state.logged_report_error = false;
 }
 
+void publish_fast_ndk_state_locked() {
+    g_fast_report_actual.store(g_state.report_actual, std::memory_order_relaxed);
+    g_fast_tid.store(g_state.session_tid, std::memory_order_relaxed);
+    g_fast_target_nanos.store(g_state.target_nanos, std::memory_order_relaxed);
+    g_fast_session.store(g_state.session, std::memory_order_release);
+}
+
 void ensure_initialized_locked() {
     if (g_state.backend != AdpfBackend::Uninitialized) {
         return;
     }
 
     g_state.target_scale_pct = read_profile_target_scale_pct();
+    g_fast_scale_pct.store(g_state.target_scale_pct, std::memory_order_release);
 
     if (is_disabled_by_env()) {
         g_state.backend = AdpfBackend::Unavailable;
+        g_fast_backend.store(static_cast<std::int32_t>(AdpfBackend::Unavailable), std::memory_order_release);
         g_unavailable.store(true, std::memory_order_release);
         log_info("ADPF: disabled via TML_PERF_ADPF=0");
         return;
@@ -136,6 +163,7 @@ void ensure_initialized_locked() {
     const int api_level = android_get_device_api_level();
     if (api_level < 31) {
         g_state.backend = AdpfBackend::Unavailable;
+        g_fast_backend.store(static_cast<std::int32_t>(AdpfBackend::Unavailable), std::memory_order_release);
         g_unavailable.store(true, std::memory_order_release);
         log_info_fmt("ADPF: unavailable on API %d (< 31); using clean no-op", api_level);
         return;
@@ -175,6 +203,7 @@ void ensure_initialized_locked() {
                         ? g_state.get_preferred_rate(g_state.manager)
                         : -1;
                     g_state.backend = AdpfBackend::Ndk;
+                    g_fast_backend.store(static_cast<std::int32_t>(AdpfBackend::Ndk), std::memory_order_release);
                     log_info_fmt(
                         "ADPF: NDK APerformanceHint initialized (api=%d, preferredUpdateRateNs=%lld, setThreads=%d)",
                         api_level,
@@ -188,6 +217,7 @@ void ensure_initialized_locked() {
 
     // API 31-32 (or API 33+ without NDK manager): fall back to Java PerformanceHintManager.
     g_state.backend = AdpfBackend::JavaFallback;
+    g_fast_backend.store(static_cast<std::int32_t>(AdpfBackend::JavaFallback), std::memory_order_release);
     log_info_fmt("ADPF: using Java PerformanceHintManager fallback (api=%d)", api_level);
 }
 
@@ -208,6 +238,58 @@ void adpf_report_frame_work(std::int64_t target_duration_nanos, std::int64_t act
 
     std::int64_t clamped_target = adpf_clamp_target_duration_nanos(target_duration_nanos);
     thread_local const std::int32_t tid = static_cast<std::int32_t>(gettid());
+
+    const auto fast_backend = static_cast<AdpfBackend>(g_fast_backend.load(std::memory_order_acquire));
+    if (fast_backend == AdpfBackend::Ndk) {
+        const std::int32_t scale_pct = g_fast_scale_pct.load(std::memory_order_relaxed);
+        const std::int64_t scaled_target = (scale_pct != 100)
+            ? adpf_clamp_target_duration_nanos((clamped_target * static_cast<std::int64_t>(scale_pct)) / 100LL)
+            : clamped_target;
+        if (g_fast_tid.load(std::memory_order_relaxed) == tid &&
+            g_fast_target_nanos.load(std::memory_order_relaxed) == scaled_target) {
+            g_ndk_in_flight.fetch_add(1, std::memory_order_acq_rel);
+            APerformanceHintSession* session = g_fast_session.load(std::memory_order_acquire);
+            ReportActualFn report = g_fast_report_actual.load(std::memory_order_relaxed);
+            if (session != nullptr && report != nullptr) {
+                (void)report(session, actual_duration_nanos);
+                g_ndk_in_flight.fetch_sub(1, std::memory_order_release);
+                return;
+            }
+            g_ndk_in_flight.fetch_sub(1, std::memory_order_release);
+        }
+    } else if (fast_backend == AdpfBackend::JavaFallback) {
+        const std::int32_t scale_pct = g_fast_scale_pct.load(std::memory_order_relaxed);
+        if (scale_pct != 100) {
+            clamped_target = adpf_clamp_target_duration_nanos(
+                (clamped_target * static_cast<std::int64_t>(scale_pct)) / 100LL);
+        }
+        thread_local std::int32_t java_stride_counter = 0;
+        thread_local std::int64_t java_peak_actual = 0;
+        thread_local std::int64_t java_last_target = 0;
+        if (actual_duration_nanos > java_peak_actual) {
+            java_peak_actual = actual_duration_nanos;
+        }
+        ++java_stride_counter;
+        if (java_last_target == clamped_target && java_stride_counter < kJavaFallbackReportStride) {
+            return;
+        }
+        const std::int64_t report_actual_ns = java_peak_actual;
+        java_stride_counter = 0;
+        java_peak_actual = 0;
+        java_last_target = clamped_target;
+
+        const int rc = adpf_java_report_frame_work(tid, clamped_target, report_actual_ns);
+        if (rc < 0) {
+            std::lock_guard lock(g_state.mutex);
+            if (g_state.backend == AdpfBackend::JavaFallback) {
+                g_state.backend = AdpfBackend::Unavailable;
+                g_fast_backend.store(static_cast<std::int32_t>(AdpfBackend::Unavailable), std::memory_order_release);
+                g_unavailable.store(true, std::memory_order_release);
+                log_info("ADPF: Java PerformanceHintManager unsupported on this device; disabling");
+            }
+        }
+        return;
+    }
 
     bool use_java_fallback = false;
     {
@@ -290,6 +372,7 @@ void adpf_report_frame_work(std::int64_t target_duration_nanos, std::int64_t act
                 g_state.logged_report_error = true;
                 log_warn_fmt("ADPF: reportActualWorkDuration failed (rc=%d)", rc);
             }
+            publish_fast_ndk_state_locked();
             return;
         }
     }
@@ -333,6 +416,7 @@ void adpf_shutdown() {
         std::memory_order_relaxed);
 
     std::lock_guard lock(g_state.mutex);
+    g_fast_backend.store(static_cast<std::int32_t>(AdpfBackend::Uninitialized), std::memory_order_release);
     close_ndk_session_locked();
     g_unavailable.store(false, std::memory_order_release);
     if (g_state.backend != AdpfBackend::Uninitialized) {

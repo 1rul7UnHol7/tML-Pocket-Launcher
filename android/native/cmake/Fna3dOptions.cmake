@@ -60,7 +60,7 @@ foreach(header FNA3D_Driver_OpenGL.h FNA3D_Driver_OpenGL_glfuncs.h FNA3D_Driver_
     configure_file("${LIBS_DIR}/FNA3D/src/${header}" "${fna_overlay}/src/${header}" COPYONLY)
 endforeach()
 get_target_property(mojo_sources mojoshader SOURCES)
-foreach(mojo_source MojoShader/mojoshader_opengl.c MojoShader/profiles/mojoshader_profile_glsl.c)
+foreach(mojo_source MojoShader/mojoshader_opengl.c MojoShader/mojoshader_sdlgpu.c MojoShader/profiles/mojoshader_profile_glsl.c)
     configure_file("${LIBS_DIR}/FNA3D/${mojo_source}" "${fna_overlay}/${mojo_source}" COPYONLY)
     list(REMOVE_ITEM mojo_sources "${mojo_source}")
     list(APPEND mojo_sources "${fna_overlay}/${mojo_source}")

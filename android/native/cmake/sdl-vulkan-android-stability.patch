@@ -1,0 +1,111 @@
+diff --git a/src/gpu/vulkan/SDL_gpu_vulkan.c b/src/gpu/vulkan/SDL_gpu_vulkan.c
+index 9fc4d2f..076288a 100644
+--- a/src/gpu/vulkan/SDL_gpu_vulkan.c
++++ b/src/gpu/vulkan/SDL_gpu_vulkan.c
+@@ -4625,7 +4625,11 @@ static bool VULKAN_INTERNAL_QuerySwapchainSupport(
+     CHECK_VULKAN_ERROR_AND_RETURN(result, vkGetPhysicalDeviceSurfaceCapabilitiesKHR, false);
+ 
+     if (!(outputDetails->capabilities.supportedCompositeAlpha & VK_COMPOSITE_ALPHA_OPAQUE_BIT_KHR)) {
+-        SDL_LogWarn(SDL_LOG_CATEGORY_GPU, "Opaque presentation unsupported! Expect weird transparency bugs!");
++        static bool tml_warned_opaque_unsupported = false;
++        if (!tml_warned_opaque_unsupported) {
++            tml_warned_opaque_unsupported = true;
++            SDL_LogWarn(SDL_LOG_CATEGORY_GPU, "Opaque presentation unsupported! Expect weird transparency bugs!");
++        }
+     }
+ 
+     result = renderer->vkGetPhysicalDeviceSurfaceFormatsKHR(
+@@ -4933,6 +4937,10 @@ static Uint32 VULKAN_INTERNAL_CreateSwapchain(
+     }
+ 
+     Uint32 requestedImageCount = renderer->allowedFramesInFlight;
++#ifdef SDL_PLATFORM_ANDROID
++    // Request triple buffering when supported so overlays/screen recorders don't starve FIFO/Swappy.
++    requestedImageCount = SDL_max(requestedImageCount, 3u);
++#endif
+ 
+ #ifdef SDL_PLATFORM_APPLE
+     windowData->width = swapchainSupportDetails.capabilities.currentExtent.width;
+@@ -4988,8 +4996,16 @@ static Uint32 VULKAN_INTERNAL_CreateSwapchain(
+     windowData->surfaceTransform = caps->currentTransform;
+     bool swapAxes = caps->currentTransform == VK_SURFACE_TRANSFORM_ROTATE_90_BIT_KHR ||
+                     caps->currentTransform == VK_SURFACE_TRANSFORM_ROTATE_270_BIT_KHR;
+-    if (renderer->prerotateDevice && (caps->supportedTransforms & caps->currentTransform) &&
+-        (swapAxes || caps->currentTransform == VK_SURFACE_TRANSFORM_ROTATE_180_BIT_KHR)) {
++    bool opaqueSwapchainUnsupported =
++        (caps->supportedCompositeAlpha & VK_COMPOSITE_ALPHA_OPAQUE_BIT_KHR) == 0;
++    bool needPresentPipeline =
++        renderer->prerotateDevice &&
++        (caps->supportedTransforms & caps->currentTransform) &&
++        (swapAxes ||
++         caps->currentTransform == VK_SURFACE_TRANSFORM_ROTATE_180_BIT_KHR ||
++         (opaqueSwapchainUnsupported &&
++          caps->currentTransform == VK_SURFACE_TRANSFORM_IDENTITY_BIT_KHR));
++    if (needPresentPipeline) {
+         SDL_GPUTextureFormat format = SwapchainCompositionToSDLFormat(windowData->swapchainComposition, windowData->usingFallbackFormat);
+         if (VULKAN_INTERNAL_PreparePresentPipeline(renderer, format)) {
+             swapchainCreateInfo.preTransform = caps->currentTransform;
+@@ -5047,6 +5063,7 @@ static Uint32 VULKAN_INTERNAL_CreateSwapchain(
+         (caps->supportedTransforms & VK_SURFACE_TRANSFORM_IDENTITY_BIT_KHR)) {
+         SDL_LogWarn(SDL_LOG_CATEGORY_GPU, "Pre-rotated swapchain unavailable (%d), retrying identity", (int)vulkanResult);
+         swapchainCreateInfo.preTransform = VK_SURFACE_TRANSFORM_IDENTITY_BIT_KHR;
++        windowData->surfaceTransform = VK_SURFACE_TRANSFORM_IDENTITY_BIT_KHR;
+         swapchainCreateInfo.imageExtent.width = windowData->width;
+         swapchainCreateInfo.imageExtent.height = windowData->height;
+         vulkanResult = renderer->vkCreateSwapchainKHR(renderer->logicalDevice, &swapchainCreateInfo, NULL, &windowData->swapchain);
+@@ -5120,15 +5137,18 @@ static Uint32 VULKAN_INTERNAL_CreateSwapchain(
+         windowData->textureContainers[i].canBeCycled = false;
+         windowData->textureContainers[i].header.info.width = swapchainCreateInfo.imageExtent.width;
+         windowData->textureContainers[i].header.info.height = swapchainCreateInfo.imageExtent.height;
++        SDL_GPUTextureFormat swapFormat = SwapchainCompositionToSDLFormat(
++            windowData->swapchainComposition,
++            windowData->usingFallbackFormat);
++        windowData->textureContainers[i].header.info.format = swapFormat;
+ #ifdef SDL_PLATFORM_ANDROID
+-        if (swapchainCreateInfo.preTransform != VK_SURFACE_TRANSFORM_IDENTITY_BIT_KHR) {
++        if (renderer->presentPipelines[swapFormat] != NULL &&
++            (swapchainCreateInfo.preTransform != VK_SURFACE_TRANSFORM_IDENTITY_BIT_KHR ||
++             opaqueSwapchainUnsupported)) {
+             windowData->textureContainers[i].prerotatedWindow = windowData;
+         }
+ #endif
+         windowData->textureContainers[i].header.info.layer_count_or_depth = 1;
+-        windowData->textureContainers[i].header.info.format = SwapchainCompositionToSDLFormat(
+-            windowData->swapchainComposition,
+-            windowData->usingFallbackFormat);
+         windowData->textureContainers[i].header.info.type = SDL_GPU_TEXTURETYPE_2D;
+         windowData->textureContainers[i].header.info.num_levels = 1;
+         windowData->textureContainers[i].header.info.sample_count = SDL_GPU_SAMPLECOUNT_1;
+@@ -7721,7 +7741,7 @@ static SDL_GPUSampler *VULKAN_CreateSampler(
+     vkSamplerCreateInfo.addressModeV = SDLToVK_SamplerAddressMode[createinfo->address_mode_v];
+     vkSamplerCreateInfo.addressModeW = SDLToVK_SamplerAddressMode[createinfo->address_mode_w];
+     vkSamplerCreateInfo.mipLodBias = createinfo->mip_lod_bias;
+-    vkSamplerCreateInfo.anisotropyEnable = createinfo->enable_anisotropy;
++    vkSamplerCreateInfo.anisotropyEnable = (createinfo->enable_anisotropy && renderer->desiredDeviceFeatures.samplerAnisotropy) ? VK_TRUE : VK_FALSE;
+     vkSamplerCreateInfo.maxAnisotropy = createinfo->max_anisotropy;
+     vkSamplerCreateInfo.compareEnable = createinfo->enable_compare;
+     vkSamplerCreateInfo.compareOp = SDLToVK_CompareOp[createinfo->compare_op];
+@@ -12447,8 +12467,6 @@ static Uint8 VULKAN_INTERNAL_IsDeviceSuitable(
+         physicalDevice,
+         &deviceFeatures);
+     if (!deviceFeatures.independentBlend ||
+-        !deviceFeatures.imageCubeArray ||
+-        !deviceFeatures.samplerAnisotropy ||
+         (renderer->desiredDeviceFeatures.depthClamp && !deviceFeatures.depthClamp) ||
+         (renderer->desiredDeviceFeatures.shaderClipDistance && !deviceFeatures.shaderClipDistance) ||
+         (renderer->desiredDeviceFeatures.drawIndirectFirstInstance && !deviceFeatures.drawIndirectFirstInstance)) {
+@@ -12700,6 +12718,14 @@ static Uint8 VULKAN_INTERNAL_CreateLogicalDevice(
+         renderer->supportsMultiDrawIndirect = true;
+     }
+ 
++    if (!haveDeviceFeatures.imageCubeArray) {
++        renderer->desiredDeviceFeatures.imageCubeArray = VK_FALSE;
++    }
++
++    if (!haveDeviceFeatures.samplerAnisotropy) {
++        renderer->desiredDeviceFeatures.samplerAnisotropy = VK_FALSE;
++    }
++
+     // creating the logical device
+ 
+     deviceCreateInfo.sType = VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO;
