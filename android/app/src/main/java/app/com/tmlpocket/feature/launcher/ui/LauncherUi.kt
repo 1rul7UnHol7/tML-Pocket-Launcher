@@ -44,6 +44,8 @@ internal class LauncherUi(
     var loadingBackgroundVersion by mutableIntStateOf(0)
     var loadingArtworkVersion by mutableIntStateOf(0)
     var wallpaperVersion by mutableIntStateOf(0)
+    var launcherFontVersion by mutableIntStateOf(0)
+    var launcherIconVersion by mutableIntStateOf(0)
     var saveImportRevision by mutableIntStateOf(0)
     var updateCheck by mutableIntStateOf(0)
     val history = mutableStateListOf<SessionEntry>()

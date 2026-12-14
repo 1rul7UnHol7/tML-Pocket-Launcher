@@ -38,7 +38,7 @@ internal fun quickLabel(id: String) = when (id) {
 
 @Composable
 internal fun LauncherApp(ui: LauncherUi, accepted: Boolean, crash: GameCrashReports.Report?, playIntro: Boolean = false, startAngle: Float = 0f) {
-    LauncherTheme(ui.preferences) {
+    LauncherTheme(ui.preferences, ui.launcherFontVersion) {
         LauncherIntro(playIntro && ui.returnToGame == null, startAngle) { fading ->
             LauncherContent(ui, accepted, crash, fading)
         }

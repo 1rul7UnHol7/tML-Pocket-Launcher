@@ -51,7 +51,7 @@ internal fun NoticeScreen(ui: LauncherUi, firstRun: Boolean) {
             LauncherPanel(Modifier.widthIn(max = 760.dp).fillMaxWidth()) {
                 Row(Modifier.fillMaxWidth().padding(horizontal, vertical),
                     verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
-                    Image(painterResource(R.drawable.launcher_pocket_launcher), null, Modifier.size(44.dp))
+                    LauncherAppIconBadge(ui, Modifier.size(44.dp))
                     Text(ui.t("使用前请阅读"), Modifier.semantics { heading() }, fontSize = titleSize.sp,
                         lineHeight = (titleSize * 1.3f).sp, fontWeight = FontWeight.Bold)
                 }
