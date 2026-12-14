@@ -409,7 +409,7 @@ index 05999ece..4e7a7cfd 100644
  static bool VULKAN_Submit(
      SDL_GPUCommandBuffer *commandBuffer)
  {
-@@ -13210,6 +13550,73 @@ static bool VULKAN_Submit(
+@@ -13210,6 +13550,83 @@ static bool VULKAN_Submit(
          return false;
      }
  
@@ -422,13 +422,23 @@ index 05999ece..4e7a7cfd 100644
 +        vulkanCommandBuffer->signalSemaphoreCount == 0 &&
 +        !vulkanCommandBuffer->isDefrag;
 +
-+    const bool canAsyncPresent =
++    bool canAsyncPresent =
 +        renderer->asyncSubmitEnabled &&
 +        renderer->asyncSubmitThread != NULL &&
 +        vulkanCommandBuffer->autoReleaseFence &&
 +        vulkanCommandBuffer->presentDataCount > 0 &&
 +        vulkanCommandBuffer->presentDataCount <= MAX_PRESENT_COUNT &&
 +        !vulkanCommandBuffer->isDefrag;
++#ifdef SDL_PLATFORM_ANDROID
++    if (canAsyncPresent) {
++        for (Uint32 j = 0; j < vulkanCommandBuffer->presentDataCount; j += 1) {
++            if (vulkanCommandBuffer->presentDatas[j].windowData->swappyActive) {
++                canAsyncPresent = false;
++                break;
++            }
++        }
++    }
++#endif
 +
 +    /* Fast path for non-present uploads when queue has room (never touches unifiedQueue). */
 +    if (canBatchUpload) {

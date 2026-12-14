@@ -191,28 +191,21 @@ void mobile_launcher::pause_game_scheduling(bool pause) {
 }
 
 namespace {
-std::once_flag g_little_mask_once;
+std::once_flag g_cluster_masks_once;
 cpu_set_t g_little_mask{};
+cpu_set_t g_perf_mask{};
 bool g_has_little_mask = false;
+bool g_has_perf_mask = false;
 
-void init_little_core_mask() {
+void init_cluster_masks() {
     CPU_ZERO(&g_little_mask);
-    const char* disable = std::getenv("TML_CPU_ISOLATION");
-    if (disable && (std::strcmp(disable, "0") == 0 || std::strcmp(disable, "false") == 0)) {
-        return;
-    }
+    CPU_ZERO(&g_perf_mask);
 
     // Probe all online CPUs (not just the calling thread's possibly already-restricted affinity).
-    cpu_set_t all_cpus;
-    CPU_ZERO(&all_cpus);
     const long online = sysconf(_SC_NPROCESSORS_CONF);
     const int limit = online > 0 ? static_cast<int>(std::min<long>(online, CPU_SETSIZE)) : 16;
-    for (int cpu = 0; cpu < limit; ++cpu) {
-        CPU_SET(cpu, &all_cpus);
-    }
 
     std::array<int, CPU_SETSIZE> scores{};
-    bool ok = false;
     // Try sysfs capacity / max_freq for online CPUs.
     auto try_attr = [&](const char* attr) {
         int found = 0;
@@ -232,8 +225,7 @@ void init_little_core_mask() {
         return found >= 2;
     };
 
-    ok = try_attr("cpu_capacity") || try_attr("cpufreq/cpuinfo_max_freq");
-    if (!ok) {
+    if (!try_attr("cpu_capacity") && !try_attr("cpufreq/cpuinfo_max_freq")) {
         return;
     }
 
@@ -244,26 +236,39 @@ void init_little_core_mask() {
         if (scores[cpu] < lowest) lowest = scores[cpu];
         if (scores[cpu] > highest) highest = scores[cpu];
     }
-    // Skip homogeneous or all-big SoCs (no slow LITTLE cluster to isolate onto).
-    if (highest <= 0 || lowest == INT_MAX || lowest == highest ||
-        static_cast<long long>(lowest) * 100LL >= static_cast<long long>(highest) * 65LL) {
+    if (highest <= 0 || lowest == INT_MAX || lowest == highest) {
         return;
     }
 
-    for (int cpu = 0; cpu < limit; ++cpu) {
-        if (scores[cpu] > 0 && scores[cpu] == lowest) {
-            CPU_SET(cpu, &g_little_mask);
+    const char* disable_iso = std::getenv("TML_CPU_ISOLATION");
+    const bool iso_allowed = !(disable_iso && (std::strcmp(disable_iso, "0") == 0 || std::strcmp(disable_iso, "false") == 0));
+    if (iso_allowed && static_cast<long long>(lowest) * 100LL < static_cast<long long>(highest) * 65LL) {
+        for (int cpu = 0; cpu < limit; ++cpu) {
+            if (scores[cpu] > 0 && scores[cpu] == lowest) {
+                CPU_SET(cpu, &g_little_mask);
+            }
+        }
+        g_has_little_mask = CPU_COUNT(&g_little_mask) > 0;
+        if (g_has_little_mask) {
+            __android_log_print(
+                ANDROID_LOG_INFO,
+                "tMLPocketCoreClr",
+                "CPU scheduling: isolated LITTLE cluster detected (%d cores, score=%d vs max=%d)",
+                CPU_COUNT(&g_little_mask),
+                lowest,
+                highest);
         }
     }
-    g_has_little_mask = CPU_COUNT(&g_little_mask) > 0;
-    if (g_has_little_mask) {
-        __android_log_print(
-            ANDROID_LOG_INFO,
-            "tMLPocketCoreClr",
-            "CPU scheduling: isolated LITTLE cluster detected (%d cores, score=%d vs max=%d)",
-            CPU_COUNT(&g_little_mask),
-            lowest,
-            highest);
+
+    // Match apply_profile() all-big guard so all-big SoCs stay unrestricted while big.LITTLE
+    // chips keep heavy burst tasks (e.g. ModLoader.Load) off LITTLE cores.
+    if (static_cast<long long>(lowest) * 100LL < static_cast<long long>(highest) * 55LL) {
+        for (int cpu = 0; cpu < limit; ++cpu) {
+            if (scores[cpu] > lowest) {
+                CPU_SET(cpu, &g_perf_mask);
+            }
+        }
+        g_has_perf_mask = CPU_COUNT(&g_perf_mask) > 0;
     }
 }
 }  // namespace
@@ -272,7 +277,7 @@ bool mobile_launcher::pin_current_thread_to_little_cores(const char* label, int 
     if (nice_value > 0) {
         (void)setpriority(PRIO_PROCESS, 0, nice_value);
     }
-    std::call_once(g_little_mask_once, init_little_core_mask);
+    std::call_once(g_cluster_masks_once, init_cluster_masks);
     if (!g_has_little_mask) {
         return false;
     }
@@ -292,6 +297,85 @@ bool mobile_launcher::pin_current_thread_to_little_cores(const char* label, int 
     return true;
 }
 
+bool mobile_launcher::pin_current_thread_to_performance_cores(const char* label, uint64_t* out_prev_mask) {
+    if (out_prev_mask != nullptr) {
+        *out_prev_mask = 0;
+    }
+    std::call_once(g_cluster_masks_once, init_cluster_masks);
+    if (!g_has_perf_mask) {
+        return false;
+    }
+
+    cpu_set_t prev{};
+    if (sched_getaffinity(0, sizeof(prev), &prev) != 0) {
+        return false;
+    }
+
+    uint64_t saved = 0;
+    const int bit_limit = std::min<int>(CPU_SETSIZE, 64);
+    for (int cpu = 64; cpu < CPU_SETSIZE; ++cpu) {
+        if (CPU_ISSET(cpu, &prev)) {
+            return false;
+        }
+    }
+    for (int cpu = 0; cpu < bit_limit; ++cpu) {
+        if (CPU_ISSET(cpu, &prev)) {
+            saved |= (1ULL << cpu);
+        }
+    }
+    if (saved == 0) {
+        return false;
+    }
+
+    cpu_set_t target{};
+    CPU_AND(&target, &prev, &g_perf_mask);
+    const int count = CPU_COUNT(&target);
+    if (count == 0 || CPU_EQUAL(&target, &prev)) {
+        return false;
+    }
+    if (sched_setaffinity(0, sizeof(target), &target) != 0) {
+        return false;
+    }
+    if (out_prev_mask != nullptr) {
+        *out_prev_mask = saved;
+    }
+    if (label && label[0] != '\0') {
+        __android_log_print(
+            ANDROID_LOG_INFO,
+            "tMLPocketCoreClr",
+            "CPU scheduling: pinned thread '%s' (tid=%d) to %d performance cores",
+            label,
+            static_cast<int>(gettid()),
+            count);
+    }
+    return true;
+}
+
+void mobile_launcher::restore_current_thread_affinity(uint64_t prev_mask) {
+    if (prev_mask == 0) {
+        return;
+    }
+    cpu_set_t mask{};
+    CPU_ZERO(&mask);
+    const int bit_limit = std::min<int>(CPU_SETSIZE, 64);
+    for (int cpu = 0; cpu < bit_limit; ++cpu) {
+        if ((prev_mask & (1ULL << cpu)) != 0) {
+            CPU_SET(cpu, &mask);
+        }
+    }
+    if (CPU_COUNT(&mask) > 0) {
+        (void)sched_setaffinity(0, sizeof(mask), &mask);
+    }
+}
+
 extern "C" int tml_pin_background_thread_little(const char* label, int nice_value) {
     return mobile_launcher::pin_current_thread_to_little_cores(label, nice_value) ? 1 : 0;
+}
+
+extern "C" int tml_pin_current_thread_performance(const char* label, uint64_t* out_prev_mask) {
+    return mobile_launcher::pin_current_thread_to_performance_cores(label, out_prev_mask) ? 1 : 0;
+}
+
+extern "C" void tml_restore_current_thread_affinity(uint64_t prev_mask) {
+    mobile_launcher::restore_current_thread_affinity(prev_mask);
 }

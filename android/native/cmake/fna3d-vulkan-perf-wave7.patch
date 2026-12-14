@@ -61,7 +61,7 @@
  				NULL
  			);
  		}
-+		renderer->transientDepthEnabled = SDL_GetHintBoolean("TML_VULKAN_TRANSIENT_DEPTH", true) ? 1 : 0;
++		renderer->transientDepthEnabled = SDL_GetHintBoolean("TML_VULKAN_TRANSIENT_DEPTH", false) ? 1 : 0;
  	}
  #endif
  	renderer->packedBlendStateDirty = 1;

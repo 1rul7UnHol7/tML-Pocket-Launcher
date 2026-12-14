@@ -112,17 +112,21 @@
              VK_NULL_HANDLE,
              image,
              usedRegion);
-@@ -5704,6 +5771,16 @@
+@@ -5704,6 +5771,20 @@
  static int SDLCALL VULKAN_INTERNAL_PipelineCacheSaveThread(void *userdata)
  {
      VulkanRenderer *renderer = (VulkanRenderer *)userdata;
 +#ifdef SDL_PLATFORM_ANDROID
 +    {
++        void *mainLib = dlopen("libmain.so", RTLD_LAZY | RTLD_NOLOAD);
 +        TmlPinBackgroundThreadLittleFn pinLittle = (TmlPinBackgroundThreadLittleFn)dlsym(
-+            RTLD_DEFAULT,
++            mainLib != NULL ? mainLib : RTLD_DEFAULT,
 +            "tml_pin_background_thread_little");
 +        if (pinLittle != NULL) {
 +            (void)pinLittle("vk-pipe-cache", 10);
++        }
++        if (mainLib != NULL) {
++            dlclose(mainLib);
 +        }
 +    }
 +#endif
@@ -143,14 +147,16 @@
      SDL_free(renderer->submittedCommandBuffers);
  
      for (Uint32 i = 0; i < renderer->uniformBufferPoolCount; i += 1) {
-@@ -6974,6 +7058,16 @@
+@@ -6974,6 +7062,18 @@
          vkUsageFlags |= VK_IMAGE_USAGE_STORAGE_BIT;
      }
  
 +    bool isTransientDepth = false;
 +#ifdef SDL_PLATFORM_ANDROID
 +    if (renderer->transientDepthEnabled &&
-+        createinfo->usage == SDL_GPU_TEXTUREUSAGE_DEPTH_STENCIL_TARGET) {
++        createinfo->usage == SDL_GPU_TEXTUREUSAGE_DEPTH_STENCIL_TARGET &&
++        createinfo->props != 0 &&
++        SDL_GetBooleanProperty(createinfo->props, "TML.android.transientDepth", false)) {
 +        isTransientDepth = true;
 +        // Vulkan spec forbids TRANSFER_* usage with TRANSIENT_ATTACHMENT_BIT.
 +        vkUsageFlags = VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT | VK_IMAGE_USAGE_TRANSIENT_ATTACHMENT_BIT;
@@ -342,11 +348,11 @@
      {
          const VulkanSwappyBridge *swappy = VULKAN_INTERNAL_GetSwappyBridge();
          if (swappy != NULL && swappy->isEnabledConfig()) {
-@@ -13671,20 +13882,56 @@
+@@ -13671,20 +13888,60 @@
      renderer->batchInitBarriersEnabled = SDL_GetHintBoolean("TML_VULKAN_BATCH_INIT_BARRIERS", true);
      renderer->singleSubmitEnabled = SDL_GetHintBoolean("TML_VULKAN_SINGLE_SUBMIT", true);
      renderer->umaBuffersEnabled = SDL_GetHintBoolean("TML_VULKAN_UMA_BUFFERS", true);
-+    renderer->transientDepthEnabled = SDL_GetHintBoolean("TML_VULKAN_TRANSIENT_DEPTH", true);
++    renderer->transientDepthEnabled = SDL_GetHintBoolean("TML_VULKAN_TRANSIENT_DEPTH", false);
      renderer->nextCommandBufferId = 0;
      renderer->hasUmaCoherentMemory = false;
 +    renderer->hasLazyMemory = false;
@@ -388,9 +394,13 @@
 +            renderer->gpuTsValidMask = renderer->queueTimestampValidBits >= 64
 +                ? ~0ULL
 +                : ((1ULL << renderer->queueTimestampValidBits) - 1ULL);
++            void *mainLib = dlopen("libmain.so", RTLD_LAZY | RTLD_NOLOAD);
 +            renderer->adpfRecordGpuDurationFn = (TmlAdpfRecordGpuDurationFn)dlsym(
-+                RTLD_DEFAULT,
++                mainLib != NULL ? mainLib : RTLD_DEFAULT,
 +                "tml_adpf_record_gpu_duration");
++            if (mainLib != NULL) {
++                dlclose(mainLib);
++            }
 +            SDL_LogInfo(
 +                SDL_LOG_CATEGORY_GPU,
 +                "Vulkan GPU timestamps active for ADPF v2 (period=%.2fns, validBits=%u, hook=%d)",
