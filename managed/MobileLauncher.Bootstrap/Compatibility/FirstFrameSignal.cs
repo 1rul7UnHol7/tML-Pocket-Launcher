@@ -19,6 +19,12 @@ public sealed class FirstFrameSignal(Action notify)
     private const string StatusInitializingTerraria = "tml-pocket:status:initializing-terraria";
     private const string StatusModsFinishing = "tml-pocket:status:mods-finishing";
 
+    private static int _holdStartup;
+
+    public static bool IsStartupHeld => Volatile.Read(ref _holdStartup) != 0;
+
+    public static void SetStartupHold(bool active) => Volatile.Write(ref _holdStartup, active ? 1 : 0);
+
     private readonly IAndroidBridge? _bridge = notify.Target as IAndroidBridge;
     private int _signaled;
     private int _rendererReadySignaled;
@@ -173,6 +179,9 @@ public sealed class FirstFrameSignal(Action notify)
                 if (currentState is not null && ReferenceEquals(currentState, loadMods))
                     return false;
             }
+
+            if (Volatile.Read(ref _holdStartup) != 0)
+                return false;
 
             return true;
         }
