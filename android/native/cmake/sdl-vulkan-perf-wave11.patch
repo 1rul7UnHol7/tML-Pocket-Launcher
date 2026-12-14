@@ -1,5 +1,5 @@
 diff --git a/src/gpu/vulkan/SDL_gpu_vulkan.c b/src/gpu/vulkan/SDL_gpu_vulkan.c
-index 05999ec..df29e27 100644
+index 05999ece..4e7a7cfd 100644
 --- a/src/gpu/vulkan/SDL_gpu_vulkan.c
 +++ b/src/gpu/vulkan/SDL_gpu_vulkan.c
 @@ -1304,6 +1304,17 @@ struct VulkanCommandPool
@@ -100,7 +100,7 @@ index 05999ec..df29e27 100644
      SDL_LockMutex(renderer->submitLock);
  
      if (!VULKAN_INTERNAL_FlushPendingSubmitsLocked(renderer)) {
-@@ -13140,6 +13178,289 @@ static void VULKAN_INTERNAL_ReleaseCommandBuffer(VulkanCommandBuffer *vulkanComm
+@@ -13140,6 +13178,308 @@ static void VULKAN_INTERNAL_ReleaseCommandBuffer(VulkanCommandBuffer *vulkanComm
      renderer->submittedCommandBufferCount += 1;
  }
  
@@ -202,27 +202,46 @@ index 05999ec..df29e27 100644
 +
 +#ifdef SDL_PLATFORM_ANDROID
 +                if (presentResult == VK_SUBOPTIMAL_KHR) {
++                    SDL_LockMutex(renderer->windowLock);
 +                    VULKAN_INTERNAL_CheckSurfaceRotation(renderer, presentData->windowData);
++                    SDL_UnlockMutex(renderer->windowLock);
 +                }
 +#else
 +                if (presentResult == VK_SUBOPTIMAL_KHR) {
++                    SDL_LockMutex(renderer->windowLock);
 +                    presentData->windowData->needsSwapchainRecreate = true;
++                    SDL_UnlockMutex(renderer->windowLock);
 +                }
 +#endif
 +                if (presentResult == VK_ERROR_OUT_OF_DATE_KHR || presentResult == VK_ERROR_SURFACE_LOST_KHR) {
++                    SDL_LockMutex(renderer->windowLock);
 +                    presentData->windowData->needsSwapchainRecreate = true;
++                    SDL_UnlockMutex(renderer->windowLock);
 +                }
 +                presentData->windowData->frameCounter =
 +                    (presentData->windowData->frameCounter + 1) % renderer->allowedFramesInFlight;
 +            } else {
 +                SDL_LogError(SDL_LOG_CATEGORY_GPU, "vk-submit vkQueuePresentKHR failed: %s", VkErrorMessages(presentResult));
++                SDL_LockMutex(renderer->windowLock);
 +                presentData->windowData->needsSwapchainRecreate = true;
++                SDL_UnlockMutex(renderer->windowLock);
 +                break;
 +            }
 +        }
 +    }
 +
 +    SDL_LockMutex(renderer->submitLock);
++
++    if (vulkanResult != VK_SUCCESS) {
++        /* Submission never reached the queue, so its fence will never signal: clean immediately instead of leaking. */
++        for (Uint32 i = 0; i < job->prefixCount; i += 1) {
++            VULKAN_INTERNAL_CleanCommandBuffer(renderer, job->prefixCmdBufs[i], true);
++        }
++        VULKAN_INTERNAL_CleanCommandBuffer(renderer, vulkanCommandBuffer, true);
++        VULKAN_INTERNAL_PerformPendingDestroys(renderer);
++        SDL_UnlockMutex(renderer->submitLock);
++        return;
++    }
 +
 +    for (Uint32 i = 0; i < job->prefixCount; i += 1) {
 +        VULKAN_INTERNAL_ReleaseCommandBuffer(job->prefixCmdBufs[i]);
@@ -390,10 +409,19 @@ index 05999ec..df29e27 100644
  static bool VULKAN_Submit(
      SDL_GPUCommandBuffer *commandBuffer)
  {
-@@ -13243,6 +13564,32 @@ static bool VULKAN_Submit(
-     VkCommandBuffer submitCmdBufs[18];
-     Uint32 prefixCount = 0;
+@@ -13210,6 +13550,73 @@ static bool VULKAN_Submit(
+         return false;
+     }
  
++    const bool canBatchUpload =
++        renderer->singleSubmitEnabled &&
++        vulkanCommandBuffer->autoReleaseFence &&
++        vulkanCommandBuffer->presentDataCount == 0 &&
++        !vulkanCommandBuffer->swapchainRequested &&
++        vulkanCommandBuffer->waitSemaphoreCount == 0 &&
++        vulkanCommandBuffer->signalSemaphoreCount == 0 &&
++        !vulkanCommandBuffer->isDefrag;
++
 +    const bool canAsyncPresent =
 +        renderer->asyncSubmitEnabled &&
 +        renderer->asyncSubmitThread != NULL &&
@@ -402,28 +430,101 @@ index 05999ec..df29e27 100644
 +        vulkanCommandBuffer->presentDataCount <= MAX_PRESENT_COUNT &&
 +        !vulkanCommandBuffer->isDefrag;
 +
-+    if (!canAsyncPresent && SDL_GetAtomicInt(&renderer->asyncSubmitInFlight) != 0) {
-+        /* Obey strict lock order: never block in DrainAsyncSubmit while holding submitLock. */
-+        SDL_UnlockMutex(renderer->submitLock);
-+        VULKAN_INTERNAL_DrainAsyncSubmit(renderer);
-+        SDL_LockMutex(renderer->submitLock);
++    /* Fast path for non-present uploads when queue has room (never touches unifiedQueue). */
++    if (canBatchUpload) {
++        const Uint32 hasInit = (renderer->pendingInitBarrierCmdBuf != NULL &&
++            SDL_GetCurrentThreadID() == renderer->createDeviceThreadId) ? 1u : 0u;
++        if (renderer->pendingSubmitCount + 1u + hasInit <= 15) {
++            if (hasInit) {
++                VulkanCommandBuffer *initCmdLocal = renderer->pendingInitBarrierCmdBuf;
++                renderer->pendingInitBarrierCmdBuf = NULL;
++                renderer->pendingInitBarrierCount = 0;
++                if (!VULKAN_INTERNAL_EndCommandBuffer(renderer, initCmdLocal)) {
++                    SDL_UnlockMutex(renderer->submitLock);
++                    return false;
++                }
++                renderer->pendingSubmitCommandBuffers[renderer->pendingSubmitCount++] = initCmdLocal;
++            }
++            renderer->pendingSubmitCommandBuffers[renderer->pendingSubmitCount++] = vulkanCommandBuffer;
++            SDL_UnlockMutex(renderer->submitLock);
++            return true;
++        }
 +    }
 +
-+    if (canAsyncPresent) {
-+        SDL_LockMutex(renderer->asyncSubmitLock);
-+        const bool queueFull = (renderer->asyncSubmitCount >= VULKAN_ASYNC_SUBMIT_QUEUE_CAPACITY);
-+        SDL_UnlockMutex(renderer->asyncSubmitLock);
-+        if (queueFull) {
++    /* Drain BEFORE popping pendingInitBarrierCmdBuf / pendingSubmitCommandBuffers and re-check in a loop
++     * after re-acquiring submitLock so neither command reordering nor concurrent unifiedQueue access can occur. */
++    if (!canAsyncPresent) {
++        while (SDL_GetAtomicInt(&renderer->asyncSubmitInFlight) != 0) {
++            SDL_UnlockMutex(renderer->submitLock);
++            VULKAN_INTERNAL_DrainAsyncSubmit(renderer);
++            SDL_LockMutex(renderer->submitLock);
++        }
++    } else {
++        for (;;) {
++            SDL_LockMutex(renderer->asyncSubmitLock);
++            const bool queueFull = (renderer->asyncSubmitCount >= VULKAN_ASYNC_SUBMIT_QUEUE_CAPACITY);
++            SDL_UnlockMutex(renderer->asyncSubmitLock);
++            if (!queueFull) {
++                break;
++            }
 +            SDL_UnlockMutex(renderer->submitLock);
 +            VULKAN_INTERNAL_DrainAsyncSubmit(renderer);
 +            SDL_LockMutex(renderer->submitLock);
 +        }
 +    }
 +
-     for (Uint32 i = 0; i < renderer->pendingSubmitCount; i += 1) {
-         batchedPrefix[prefixCount] = renderer->pendingSubmitCommandBuffers[i];
-         submitCmdBufs[prefixCount] = batchedPrefix[prefixCount]->commandBuffer;
-@@ -13267,6 +13614,43 @@ static bool VULKAN_Submit(
++    /* Acquire fence BEFORE draining pendingSubmitCommandBuffers/pendingInitBarrierCmdBuf so OOM never leaks them. */
++    VulkanFenceHandle *submitFence = VULKAN_INTERNAL_AcquireFenceFromPool(renderer);
++    if (submitFence == NULL) {
++        SDL_UnlockMutex(renderer->submitLock);
++        return false;
++    }
++
+     VulkanCommandBuffer *initCmd = NULL;
+     if (renderer->pendingInitBarrierCmdBuf != NULL &&
+         SDL_GetCurrentThreadID() == renderer->createDeviceThreadId) {
+@@ -13217,28 +13624,12 @@ static bool VULKAN_Submit(
+         renderer->pendingInitBarrierCmdBuf = NULL;
+         renderer->pendingInitBarrierCount = 0;
+         if (!VULKAN_INTERNAL_EndCommandBuffer(renderer, initCmd)) {
++            VULKAN_INTERNAL_ReturnFenceToPool(renderer, submitFence);
+             SDL_UnlockMutex(renderer->submitLock);
+             return false;
+         }
+     }
+ 
+-    const Uint32 neededSlots = (initCmd != NULL ? 2u : 1u);
+-    if (renderer->singleSubmitEnabled &&
+-        vulkanCommandBuffer->autoReleaseFence &&
+-        vulkanCommandBuffer->presentDataCount == 0 &&
+-        !vulkanCommandBuffer->swapchainRequested &&
+-        vulkanCommandBuffer->waitSemaphoreCount == 0 &&
+-        vulkanCommandBuffer->signalSemaphoreCount == 0 &&
+-        !vulkanCommandBuffer->isDefrag &&
+-        renderer->pendingSubmitCount + neededSlots <= 15) {
+-        if (initCmd != NULL) {
+-            renderer->pendingSubmitCommandBuffers[renderer->pendingSubmitCount++] = initCmd;
+-        }
+-        renderer->pendingSubmitCommandBuffers[renderer->pendingSubmitCount++] = vulkanCommandBuffer;
+-        SDL_UnlockMutex(renderer->submitLock);
+-        return true;
+-    }
+-
+     VulkanCommandBuffer *batchedPrefix[17];
+     VkCommandBuffer submitCmdBufs[18];
+     Uint32 prefixCount = 0;
+@@ -13257,16 +13648,48 @@ static bool VULKAN_Submit(
+     }
+ 
+     submitCmdBufs[prefixCount] = vulkanCommandBuffer->commandBuffer;
+-
+-    vulkanCommandBuffer->inFlightFence = VULKAN_INTERNAL_AcquireFenceFromPool(renderer);
+-    if (vulkanCommandBuffer->inFlightFence == NULL) {
+-        SDL_UnlockMutex(renderer->submitLock);
+-        return false;
+-    }
++    vulkanCommandBuffer->inFlightFence = submitFence;
+ 
      // Command buffer has a reference to the in-flight fence
      (void)SDL_AtomicIncRef(&vulkanCommandBuffer->inFlightFence->referenceCount);
  
@@ -453,11 +554,11 @@ index 05999ec..df29e27 100644
 +            return true;
 +        }
 +        SDL_UnlockMutex(renderer->asyncSubmitLock);
-+        /* Rare race if queue filled concurrently: fall through synchronously (prefix refs already set below). */
++        /* Shutdown race: release extra prefix fence refs and drain before synchronous fallback. */
 +        for (Uint32 i = 0; i < prefixCount; i += 1) {
 +            (void)SDL_AtomicDecRef(&vulkanCommandBuffer->inFlightFence->referenceCount);
 +        }
-+        if (SDL_GetAtomicInt(&renderer->asyncSubmitInFlight) != 0) {
++        while (SDL_GetAtomicInt(&renderer->asyncSubmitInFlight) != 0) {
 +            SDL_UnlockMutex(renderer->submitLock);
 +            VULKAN_INTERNAL_DrainAsyncSubmit(renderer);
 +            SDL_LockMutex(renderer->submitLock);
@@ -467,7 +568,7 @@ index 05999ec..df29e27 100644
      submitInfo.sType = VK_STRUCTURE_TYPE_SUBMIT_INFO;
      submitInfo.pNext = NULL;
      submitInfo.commandBufferCount = prefixCount + 1;
-@@ -14949,6 +15333,7 @@ static SDL_GPUDevice *VULKAN_CreateDevice(bool debugMode, bool preferLowPower, S
+@@ -14949,6 +15372,7 @@ static SDL_GPUDevice *VULKAN_CreateDevice(bool debugMode, bool preferLowPower, S
  
      VULKAN_INTERNAL_InitPipelineCache(renderer);
      VULKAN_INTERNAL_InitGplCache(renderer);

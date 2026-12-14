@@ -55,12 +55,12 @@ if ($LASTEXITCODE -ne 0) { throw 'Touch drawing compilation failed' }
 $useArm64R2R = (-not $Arm32) -and ($env:TML_SKIP_R2R -ne '1')
 if ($useArm64R2R) {
     $r2rGameplayOut = Join-Path $publishRoot 'r2r-gameplay'
-    dotnet publish (Join-Path $repoRoot 'managed/MobileLauncher.Gameplay/MobileLauncher.Gameplay.csproj') -c Release -r linux-bionic-arm64 -p:UseAppHost=false -p:PublishReadyToRun=true -p:PublishReadyToRunComposite=false --self-contained false -o $r2rGameplayOut --nologo
+    dotnet publish (Join-Path $repoRoot 'managed/MobileLauncher.Gameplay/MobileLauncher.Gameplay.csproj') -c Release -r linux-bionic-arm64 -p:UseAppHost=false -p:PublishReadyToRun=true -p:PublishReadyToRunComposite=false "-p:PublishReadyToRunCrossgen2ExtraArgs=--instruction-set:base" --self-contained false -o $r2rGameplayOut --nologo
     if ($LASTEXITCODE -ne 0) { throw 'Built-in gameplay R2R publish failed' }
     Copy-Item -LiteralPath (Join-Path $r2rGameplayOut 'MobileLauncher.Gameplay.dll') -Destination $assetRoot -Force
 
     $r2rPatchesOut = Join-Path $publishRoot 'r2r-patches'
-    dotnet publish (Join-Path $repoRoot 'external/tML-Pocket-Patches/MobileLauncher.Patches.csproj') -c Release -r linux-bionic-arm64 -p:UseAppHost=false -p:PublishReadyToRun=true -p:PublishReadyToRunComposite=false --self-contained false `
+    dotnet publish (Join-Path $repoRoot 'external/tML-Pocket-Patches/MobileLauncher.Patches.csproj') -c Release -r linux-bionic-arm64 -p:UseAppHost=false -p:PublishReadyToRun=true -p:PublishReadyToRunComposite=false "-p:PublishReadyToRunCrossgen2ExtraArgs=--instruction-set:base" --self-contained false `
         "-p:LauncherRoot=$repoRoot" "-p:DirectoryBuildPropsPath=$(Join-Path $repoRoot 'managed/Directory.Build.props')" -o $r2rPatchesOut --nologo
     if ($LASTEXITCODE -ne 0) { throw 'Built-in patches R2R publish failed' }
     Copy-Item -LiteralPath (Join-Path $r2rPatchesOut 'MobileLauncher.Patches.dll') -Destination $assetRoot -Force
