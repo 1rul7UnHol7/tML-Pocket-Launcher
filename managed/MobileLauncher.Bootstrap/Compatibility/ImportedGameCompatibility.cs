@@ -253,6 +253,8 @@ public sealed class ImportedGameCompatibility : IDisposable
             int cachedTargetH = 0;
             int loggedTargetW = -1;
             int loggedTargetH = -1;
+            int announcedW = -1;
+            int announcedH = -1;
             bool fullscreenApplied = false;
             bool inSetDisplayMode = false;
             int mismatchRetries = 0;
@@ -341,6 +343,30 @@ public sealed class ImportedGameCompatibility : IDisposable
                 }
             }
 
+            // Temporary on-screen readout so the applied UI/world resolution is visible without
+            // digging through logcat. Remove once the decoupled path is verified on device.
+            void AnnounceResolution(int width, int height)
+            {
+                if (width == announcedW && height == announcedH)
+                {
+                    return;
+                }
+
+                announcedW = width;
+                announcedH = height;
+                string panel = bridge.TryGetDisplaySize(out int panelW, out int panelH)
+                    ? $"{panelW}x{panelH}"
+                    : "unknown";
+                try
+                {
+                    bridge.ShowToast($"[render] UI {width}x{height} | {resolutionModeLabel} | panel {panel}", true);
+                }
+                catch
+                {
+                    // Toasts are diagnostic only; never let them break the launch.
+                }
+            }
+
             void ResolveAndroidDisplaySize(ref int width, ref int height, ref bool fullscreen)
             {
                 if (cachedMinW < 0)
@@ -396,6 +422,7 @@ public sealed class ImportedGameCompatibility : IDisposable
                 {
                     (width, height) = selected ?? (cachedTargetW, cachedTargetH);
                     fullscreen = true;
+                    AnnounceResolution(width, height);
                     EnsureMainLimits(width, height);
                     ForceApplyIfDesynced(width, height);
                     if (width != loggedTargetW || height != loggedTargetH)
@@ -461,6 +488,101 @@ public sealed class ImportedGameCompatibility : IDisposable
                         if (outer) inSetDisplayMode = false;
                     }
                 }, required: true);
+            }
+
+            // Safety net: with Decoupled World Scale + an explicit resolution the BackBuffer must
+            // stay at the panel size (the custom size is only the world render target). If a device
+            // applies its initial display mode before the surface reports its real size, the
+            // BackBuffer can stay at the small world size and the whole UI gets upscaled ~10x.
+            // Re-apply the native size a few times when that drift is detected.
+            if (decoupledWorldScale && hasExplicitResolution)
+            {
+                var updateMethod = Find(game, "Terraria.Main", "Update");
+                var updateParameters = updateMethod?.GetParameters();
+                if (updateMethod is not null &&
+                    updateParameters is { Length: 1 } &&
+                    updateParameters[0].ParameterType.FullName == "Microsoft.Xna.Framework.GameTime")
+                {
+                    int ticks = 0;
+                    int repairs = 0;
+                    bool announcedRuntime = false;
+                    _hooks.Add(new Hook(updateMethod, (Action<Action<object, object>, object, object>)((orig, self, time) =>
+                    {
+                        orig(self, time);
+                        ticks++;
+                        if (!announcedRuntime && ticks >= 120)
+                        {
+                            announcedRuntime = true;
+                            try
+                            {
+                                var rtGraphics = cachedGraphics ?? graphicsField?.GetValue(null);
+                                cachedGraphics ??= rtGraphics;
+                                var rtDevice = rtGraphics is null ? null : getGraphicsDevice?.Invoke(rtGraphics);
+                                var rtParams = rtDevice is null ? null : getPresParams?.Invoke(rtDevice);
+                                int rtW = rtParams is not null && getBbW is not null ? getBbW(rtParams!) : 0;
+                                int rtH = rtParams is not null && getBbH is not null ? getBbH(rtParams!) : 0;
+                                int screenW = getScreenW?.Invoke() ?? 0;
+                                int screenH = getScreenH?.Invoke() ?? 0;
+                                object? uiScaleValue = mainType.GetProperty("UIScale", Flags)?.GetValue(null)
+                                    ?? mainType.GetField("UIScale", Flags)?.GetValue(null);
+                                string uiScale = uiScaleValue is float scale ? scale.ToString("0.00") : "?";
+                                bridge.ShowToast(
+                                    $"[render] bb={rtW}x{rtH} scr={screenW}x{screenH} ui={uiScale} {resolutionModeLabel}", true);
+                            }
+                            catch
+                            {
+                                // Diagnostics only.
+                            }
+                        }
+
+                        if (inSetDisplayMode || repairs >= 4 || ticks % 90 != 0)
+                        {
+                            return;
+                        }
+
+                        if (!bridge.TryGetDisplaySize(out int displayW, out int displayH))
+                        {
+                            return;
+                        }
+
+                        var graphics = cachedGraphics ?? graphicsField?.GetValue(null);
+                        cachedGraphics ??= graphics;
+                        var device = graphics is null ? null : getGraphicsDevice?.Invoke(graphics);
+                        var pp = device is null ? null : getPresParams?.Invoke(device);
+                        if (pp is null || getBbW is null || getBbH is null)
+                        {
+                            return;
+                        }
+
+                        int bbW = getBbW(pp);
+                        int bbH = getBbH(pp);
+                        if (bbW <= 0 || bbH <= 0 || (bbW == displayW && bbH == displayH))
+                        {
+                            return;
+                        }
+
+                        repairs++;
+                        Console.WriteLine(
+                            $"[ImportedGame] BackBuffer {bbW}x{bbH} does not match panel {displayW}x{displayH}; re-applying native UI size.");
+                        try
+                        {
+                            bridge.ShowToast($"[render] repair {bbW}x{bbH} -> {displayW}x{displayH}", true);
+                        }
+                        catch
+                        {
+                            // Diagnostics only.
+                        }
+
+                        try
+                        {
+                            setDisplayMode.Invoke(null, new object[] { bbW, bbH, true });
+                        }
+                        catch (Exception failure)
+                        {
+                            Console.WriteLine($"[ImportedGame] Native UI re-apply failed: {failure.Message}");
+                        }
+                    })));
+                }
             }
 
             var relogic = Assembly.Load(new AssemblyName("ReLogic"));
