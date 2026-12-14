@@ -10,7 +10,6 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.graphicsLayer
@@ -18,7 +17,6 @@ import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.platform.LocalConfiguration
-import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -484,18 +482,14 @@ private fun GameSetupPanel(ui: LauncherUi, modifier: Modifier, fillHeight: Boole
     val compact = config.screenWidthDp <= 480
     val liquid = LocalLauncherSkin.current == "liquid"
     LauncherPanel(modifier) {
-        Box(Modifier.fillMaxWidth().height(if (compact) (config.screenHeightDp * .10f).coerceIn(56f, 84f).dp else if (liquid) 72.dp else 62.dp)) {
-            Image(painterResource(R.drawable.launcher_forest),null,Modifier.matchParentSize(),contentScale = ContentScale.Crop)
-            Spacer(Modifier.matchParentSize().background(Brush.verticalGradient(listOf(Color(0x2210212e),Color(0xec0a1a23)))))
-            Column(Modifier.align(Alignment.BottomStart).padding(start = 14.dp,bottom = 5.dp)) {
-                Text(ui.t("游戏准备"),color = Color.White,fontSize = 11.sp,lineHeight = 13.sp)
-                Text("tModLoader",color = Color.White,fontSize = 24.sp,lineHeight = 27.sp,fontWeight = FontWeight.Bold)
-            }
-            val badgeShape = if (liquid) androidx.compose.foundation.shape.CircleShape else RoundedCornerShape(4.dp)
-            Text(ui.t("{ready} / {total} 已就绪").replace("{ready}",ready.count { it }.toString()).replace("{total}","3"),
-                Modifier.align(Alignment.BottomEnd).padding(end = 14.dp,bottom = if (compact) 8.dp else 6.dp).background(Color(0xc90e202a),badgeShape).border(1.dp,Color.White.copy(alpha = .26f),badgeShape).padding(horizontal = if (liquid) 10.dp else 7.dp,vertical = 3.dp),
-                color = Color.White,style = MaterialTheme.typography.labelMedium)
+        Row(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 12.dp),
+            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            Text(ui.t("游戏准备"), Modifier.weight(1f), style = MaterialTheme.typography.titleMedium,
+                color = MaterialTheme.colorScheme.onSurface)
+            Text(ui.t("{ready} / {total} 已就绪").replace("{ready}", ready.count { it }.toString()).replace("{total}", ready.size.toString()),
+                color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.labelMedium)
         }
+        HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = if (liquid) .28f else 1f))
         val source = when (state.libraryString("terrariaSource")) {
             "android" -> ui.t("Android 版")
             "gog" -> "GOG"
@@ -506,7 +500,6 @@ private fun GameSetupPanel(ui: LauncherUi, modifier: Modifier, fillHeight: Boole
             if (state.optBoolean("peContentMismatch")) ui.t("{version} 无法提供转换后的 PE 资源所需文件，请选择其他 tModLoader 版本。").replace("{version}",tml)
             else tml.ifBlank { ui.t("下载官方版本，或导入发行 ZIP") },
             ui.t(ui.runtimeStatus))
-        val iconTileShape = if (liquid) GlassSquircleShape(12.dp) else MaterialTheme.shapes.small
         val rowHeight = if (compact) (config.screenHeightDp * .064f).coerceIn(46f, 56f).dp else (config.screenHeightDp * .076f).coerceIn(48f, 70f).dp
         listOf("Terraria","tModLoader","运行环境").forEachIndexed { index,label ->
             val rowMod =
@@ -531,11 +524,7 @@ private fun GameSetupPanel(ui: LauncherUi, modifier: Modifier, fillHeight: Boole
                     }
                 }
             }.padding(horizontal = if (liquid) 14.dp else 12.dp,vertical = 4.dp),verticalAlignment = Alignment.CenterVertically) {
-                Box(Modifier.size(36.dp).background(MaterialTheme.colorScheme.primaryContainer.copy(alpha = if (liquid) .65f else 1f),iconTileShape),contentAlignment = Alignment.Center) {
-                    if(index < 2) Image(painterResource(if(index == 0) R.drawable.launcher_terraria else R.drawable.launcher_tmodloader),null,Modifier.size(30.dp))
-                else Icon(painterResource(R.drawable.launcher_patch),null,Modifier.size(18.dp),tint = MaterialTheme.colorScheme.primary)
-                }
-                Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
+                Column(Modifier.weight(1f).padding(end = 12.dp)) {
                     Text(ui.t(label),style = MaterialTheme.typography.titleSmall)
                     Text(captions[index],style = MaterialTheme.typography.labelMedium,color = MaterialTheme.colorScheme.onSurfaceVariant,maxLines = 2)
                 }

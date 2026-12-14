@@ -36,6 +36,7 @@ private val hits = listOf(
     SettingHit("性能与运行",".NET 堆内存上限","自定义 CoreCLR 托管堆内存上限（仅 64 位）","heap limit ram allocator memory xmx dotnet coreclr"),
     SettingHit("性能与运行","ADPF 性能提示","向系统报告帧耗时与游戏状态，关闭可恢复系统默认调度","adpf performance hint game state clock cpu throttle"),
     SettingHit("性能与运行","Swappy 帧步调控制","控制垂直同步与呈现节奏，关闭可直出渲染","swappy frame pacing vsync fps stutter"),
+    SettingHit("性能与运行","后台加载模组","切到其他应用时继续加载模组。开启后，部分设备的系统帧率监测可能无法显示。下次启动游戏时生效。","background mod loading system fps monitor"),
     SettingHit("性能与运行","模组加速加载","加速模组预编译与资源加载，缩短大型模组启动时间（默认开启）","faster mod loading fast mod load parallel lazy jit preload startup boot speed"),
     SettingHit("性能与运行",".NET 运行时","按实例选择 .NET 10 / .NET 11 运行时","dotnet runtime 10 11"),
     SettingHit("性能与运行","C# 组件运行时","Steam、GOG、模组编译和 C# 分析","dotnet .net runtime 10 11 csharp"),
@@ -62,7 +63,7 @@ private val hits = listOf(
     SettingHit("外观","自定义背景","纯色、自定义色调、图片或本地视频背景","wallpaper background tint video image"),
     SettingHit("存储","游戏与用户数据","查看目录、存档备份、仅 Wi-Fi 下载与缓存清理","storage folder backup wifi cache downloads"),
     SettingHit("关于","关于启动器","版本检查更新、诊断日志、社区链接与开源许可","about version update logs license qq discord github"),
-)
+).filterNot { it.title == "后台加载模组" && android.os.Build.VERSION.SDK_INT < android.os.Build.VERSION_CODES.Q }
 
 private val categories = linkedMapOf("性能与运行" to R.drawable.launcher_chart,"游戏渲染" to R.drawable.launcher_wallpaper,
     "游戏补丁" to R.drawable.launcher_patch,"触控与输入" to R.drawable.launcher_joystick,"外观" to R.drawable.launcher_sliders,

@@ -357,7 +357,9 @@ internal fun LibraryCatalog(ui: LauncherUi, onClose: (() -> Unit)? = null, back:
     val guidedChoose = ui.guidedSetupStage == GuidedSetupStage.ChooseTml
     val expansion = rememberSaveable { mutableStateOf(onClose != null || guidedChoose) }
     GameContentEntry(GameEntryEdge.Right, Modifier.fillMaxSize(), replayKey = expansion.value) {
-        LibraryCatalogPane(ui, onClose, back, guidedChoose, expansion)
+        if (guidedChoose) TmlSetupFrame(Modifier.fillMaxSize()) {
+            LibraryCatalogPane(ui, onClose, back, true, expansion)
+        } else LibraryCatalogPane(ui, onClose, back, false, expansion)
     }
 }
 
@@ -369,12 +371,7 @@ internal fun GuidedTmlDownloadDialog(ui: LauncherUi) {
         onDismissRequest = ui::dismissGuidedTmlDialog,
         properties = DialogProperties(usePlatformDefaultWidth = false),
     ) {
-        Surface(
-            modifier = Modifier.fillMaxWidth(.96f).fillMaxHeight(.9f),
-            shape = RoundedCornerShape(24.dp),
-            color = MaterialTheme.colorScheme.background,
-            tonalElevation = 8.dp,
-        ) {
+        TmlSetupFrame(Modifier.widthIn(max = 760.dp).fillMaxWidth(.96f).fillMaxHeight(.9f)) {
             LibraryCatalogPane(
                 ui = ui,
                 onClose = ui::dismissGuidedTmlDialog,
@@ -395,6 +392,7 @@ private fun LibraryCatalogPane(
     expansion: MutableState<Boolean>,
 ) {
     var expanded by expansion
+    var filters by rememberSaveable { mutableStateOf(false) }
     var requested by rememberSaveable { mutableStateOf(onClose != null || guidedChoose) }
     val prefs = LocalContext.current.getSharedPreferences("launcher-catalog", Context.MODE_PRIVATE)
     var source by rememberSaveable { mutableStateOf(prefs.getString("source", "auto") ?: "auto") }
@@ -458,10 +456,15 @@ private fun LibraryCatalogPane(
             .minWithOrNull { a, b -> order.getValue(a).compare(order.getValue(b), "latest") }
     }
     Column(Modifier.fillMaxSize()) {
-        LauncherPanel(Modifier.fillMaxWidth().tutorialTarget(TutorialStep.Versions)) {
+        if (guidedChoose && expanded) {
+            TmlSetupHeader(ui, filters, { filters = !filters }, onClose ?: back)
+        }
+        if (!guidedChoose || !expanded || filters) LauncherPanel(
+            if (guidedChoose && expanded) Modifier.fillMaxWidth() else Modifier.fillMaxWidth().tutorialTarget(TutorialStep.Versions)
+        ) {
             Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp), horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
-                    Text(ui.t("tModLoader 发行版本"), style = MaterialTheme.typography.titleMedium)
+                    if (!guidedChoose || !expanded) Text(ui.t("tModLoader 发行版本"), style = MaterialTheme.typography.titleMedium)
                     if (requested) Text(ui.t(if (hasMore) "{matches} 个匹配 · 已加载 {loaded} 个版本，可继续加载" else "{matches} 个匹配 · 已加载 {loaded} 个版本")
                         .replace("{matches}", visible.size.toString()).replace("{loaded}", entries.size.toString()), style = MaterialTheme.typography.bodySmall)
                 }
@@ -473,7 +476,7 @@ private fun LibraryCatalogPane(
                         StoreIcon("refresh", label = ui.t("刷新版本列表"))
                     }
                 }
-                LibraryButton(ui.t(if (expanded) "收起下载" else "展开下载")) {
+                if (!guidedChoose || !expanded) LibraryButton(ui.t(if (expanded) "收起下载" else "展开下载")) {
                     if (expanded && onClose != null) onClose() else {
                         expanded = !expanded
                         requested = true
@@ -532,7 +535,7 @@ private fun LibraryCatalogPane(
                     val provider = if (id.startsWith("gitee-")) "Gitee" else "GitHub"
                     val preview = release.optBoolean("preview")
                     val subtitle = buildAnnotatedString {
-                        append("$tag · ")
+                        if (!guidedChoose) append("$tag · ")
                         withStyle(SpanStyle(color = if (preview) previewInk else stableInk)) {
                             append(ui.t(when {
                                 release == recommended -> "推荐稳定版"
@@ -545,14 +548,20 @@ private fun LibraryCatalogPane(
                         if (size > 0) append(" · ${librarySize(size)}")
                         if (tag.trimStart('v') == ui.state.libraryString("tml").trimStart('v')) append(" · ${ui.t("当前版本")}")
                     }
-                    LibraryCard(release.optString("name"), subtitle) {
-                        LibraryConfirm(ui, "下载并安装", "tModLoader $tag", ui.t("{size}官方发行包。独立安装并设为当前版本；同版本重新安装只替换该版本文件。保留模组与存档。").replace("{size}", "")) {
-                            val taskId = downloads.enqueue("download", params("id" to id), "tModLoader $tag", provider)
-                            if (taskId != null && ui.guidedSetupStage == GuidedSetupStage.ChooseTml) {
-                                downloads.guidedDownloadId = taskId
-                                ui.guidedSetupStage = GuidedSetupStage.DownloadingTml
-                            }
+                    val message = ui.t("{size}官方发行包。独立安装并设为当前版本；同版本重新安装只替换该版本文件。保留模组与存档。").replace("{size}", "")
+                    val install: () -> Unit = {
+                        val taskId = downloads.enqueue("download", params("id" to id), "tModLoader $tag", provider)
+                        if (taskId != null && ui.guidedSetupStage == GuidedSetupStage.ChooseTml) {
+                            downloads.guidedDownloadId = taskId
+                            ui.guidedSetupStage = GuidedSetupStage.DownloadingTml
                         }
+                    }
+                    if (guidedChoose) {
+                        TmlVersionRow(tag, subtitle, release == recommended) {
+                            TmlInstallButton(ui, tag, message, release == recommended, install)
+                        }
+                    } else LibraryCard(release.optString("name"), subtitle) {
+                        LibraryConfirm(ui, "下载并安装", "tModLoader $tag", message, onConfirm = install)
                     }
                 }
                 if (hasMore && error.isEmpty()) item { LibraryButton(ui.t("加载更多"), !loading) { page++ } }

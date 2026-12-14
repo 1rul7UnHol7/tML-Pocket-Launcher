@@ -226,6 +226,36 @@ internal static class NativeControlTheme
 	internal static string RadialBaseTexture => "PhonePurpleCircle";
 	internal static string RadialRingTexture => "PhoneRadialRing";
 
+	internal static void DrawPeSector(SpriteBatch batch, Vector2 center, float diameter, int slot, Color tint)
+	{
+		// Match the 78 px PE ring. Rotate a single top quadrant around its center.
+		const int size = 78;
+		const string key = "PeRadialSector";
+		if (!geometry.TryGetValue(key, out var sector)) {
+			var pixels = new Color[size * size];
+			for (int y = 0; y < size / 2; y++) {
+				for (int x = 0; x < size; x++) {
+					float dx = x + .5f - size / 2, dy = size / 2 - y - .5f;
+					float r2 = dx * dx + dy * dy;
+					if (dx >= -dy && dx < dy && r2 >= 20 * 20 && r2 < 38 * 38)
+						pixels[y * size + x] = Color.Lerp(new Color(255, 216, 55), new Color(255, 255, 125), dy / 38f);
+				}
+			}
+			sector = new Texture2D(batch.GraphicsDevice, size, size);
+			sector.SetData(pixels);
+			geometry.Add(key, sector);
+		}
+		batch.Draw(sector, center, null, tint, slot * MathHelper.PiOver2, sector.Size() * .5f,
+			diameter / size, SpriteEffects.None, 0f);
+	}
+
+	internal static void PeRadial(SpriteBatch batch, Vector2 center, float diameter, float radius, Color tint, bool centerPressed)
+	{
+		DefaultControlTextures.TryDrawDefault(batch, RadialRingTexture, center, diameter, tint);
+		DefaultControlTextures.TryDrawDefault(batch, centerPressed ? "PhoneYellowCircle" : RadialCenterTexture,
+			center, radius * 2f, tint);
+	}
+
 	internal static void Radial(SpriteBatch batch, Vector2 center, float radius, Color color)
 	{
 		float diameter = radius * 5.6f;
@@ -249,6 +279,7 @@ internal static class NativeControlTheme
 	// Resolve pack artwork first, then generated geometry or Terraria assets.
 	internal static Texture2D Texture(string name)
 	{
+		if (UiTextureAssets.UseMobileTextures && DefaultControlTextures.GetTexture(name) is { } mobile) return mobile;
 		int item = name switch {
 			"Settings" or "PhoneMenuGlyph" => ItemID.Wrench,
 			"GrappleHook" or "GrappleHookIdle" or "PhoneGrappleGlyph" => ItemID.GrapplingHook,

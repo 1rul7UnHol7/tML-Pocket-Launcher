@@ -34,7 +34,7 @@
     <string name="game_tools">游戏工具</string>
     <string name="game_tools_back_hint">手机返回键切换悬浮球显隐</string>
     <string name="game_tools_keyboard">弹出键盘</string>
-    <string name="game_tools_edit_controls">编辑控件布局</string>
+    <string name="game_tools_edit_controls">编辑当前页面</string>
     <string name="game_tools_edit_inventory">编辑背包界面</string>
     <string name="game_tools_edit_hud">编辑游戏 HUD</string>
     <string name="game_tools_edit_title">编辑标题界面</string>
@@ -71,4 +71,7 @@
     <string name="render_report_mods_enabled">启动时启用的模组：%1$s</string>
     <string name="render_report_mods_observed">检测到添加内容的模组：%1$s</string>
     <string name="render_report_frames">已显示帧的耗时样本（平均值、第 95 百分位数和最大值，单位：毫秒）</string>
+    <string name="game_document_picker_busy">已有文件选择器打开</string>
+    <string name="game_document_picker_failed">无法打开文件浏览页</string>
+    <string name="game_document_picker_no_uri">文件选择器未返回位置</string>
 </resources>

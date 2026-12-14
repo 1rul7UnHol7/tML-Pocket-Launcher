@@ -16,11 +16,19 @@ import java.util.Locale
 
 internal fun resolveLauncherThemeStyle(style: String?): String = when (style) {
     "default", "tml", "liquid" -> style
-    else -> "liquid"
+    else -> "tml"
 }
 
 internal val JSONObject.launcherThemeStyle: String
     get() = resolveLauncherThemeStyle(optString("themeStyle"))
+
+internal fun resolveLauncherThemeMode(mode: String?): String = when (mode) {
+    "light", "system" -> mode
+    else -> "dark" // Includes the legacy "tml" dark mode.
+}
+
+internal val JSONObject.launcherThemeMode: String
+    get() = resolveLauncherThemeMode(optString("theme"))
 
 class LauncherSettings(private val context: Context) {
     private val storage = context.getSharedPreferences("launcher-settings", Context.MODE_PRIVATE)
@@ -41,6 +49,7 @@ class LauncherSettings(private val context: Context) {
             .getOrDefault(JSONObject())
             .also { result ->
                 result.put("themeStyle", result.launcherThemeStyle)
+                result.put("theme", result.launcherThemeMode)
                 if (!result.has("liquidVariant") || result.optString("liquidVariant").isBlank()) {
                     result.put("liquidVariant", "clear")
                 }
@@ -158,6 +167,7 @@ class LauncherSettings(private val context: Context) {
                 "adpfEnabled",
                 "swappyEnabled",
                 "fastModLoad",
+                "backgroundModLoading",
                 "modLoadFastPath",
                 "discordPresence",
                 "autoBackup" -> require(value is Boolean)
@@ -307,7 +317,7 @@ class LauncherSettings(private val context: Context) {
             "gameFrameRateCap", "highRefreshRate", "vulkanDiagnostics",
             "glesDiscardTargets", "textureMemorySaving", "textureOriginalsOnDisk", "worldUpscaleFilter", "shaderLowPrecision", "managedMemoryMode", "managedHeapLimitMiB",
             "gameCores", "steadyCores", "gpuHighClock", "turnipSysmem",
-            "dotnetRuntime", "cpuScheduling", "performanceProfile", "adpfEnabled", "swappyEnabled", "fastModLoad", "modLoadFastPath",
+            "dotnetRuntime", "cpuScheduling", "performanceProfile", "adpfEnabled", "swappyEnabled", "fastModLoad", "modLoadFastPath", "backgroundModLoading",
             "launchArguments", "autoBackup", "controlTextureSource",
         )
     }

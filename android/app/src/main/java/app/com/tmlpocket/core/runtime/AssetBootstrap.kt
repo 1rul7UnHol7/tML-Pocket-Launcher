@@ -300,7 +300,6 @@ object AssetBootstrap {
             terrariaDirectory = installed.terrariaRoot.absolutePath,
             terrariaSource = installed.terrariaSource,
             textureCacheDirectory = textureCache?.absolutePath,
-            controlArtDirectory = controlArt?.absolutePath.orEmpty(),
             layoutArtDirectory = installer.layoutControlArt("pe")?.absolutePath.orEmpty(),
             userDataDirectory = userData.absolutePath,
         )

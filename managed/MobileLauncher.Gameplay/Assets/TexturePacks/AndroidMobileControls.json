@@ -803,6 +803,13 @@
       ],
       "scale": 1
     },
+    "mobile.action.edit-current-page": {
+      "displayName": "Edit current page",
+      "file": "MobileMenu/EditorMove.png",
+      "category": "action",
+      "offset": [0, 0],
+      "scale": 1
+    },
     "mobile.action.performance": {
       "displayName": "Performance",
       "file": "MobileControls/PerformanceGlyph.png",
@@ -918,6 +925,7 @@
     "DashGlyph": "mobile.action.dash",
     "DashGlyphLeft": "mobile.action.dash-left",
     "PerformanceGlyph": "mobile.action.performance",
+    "EditCurrentPageGlyph": "mobile.action.edit-current-page",
     "TrackpadGlyph": "mobile.action.trackpad",
     "DirectTouchGlyph": "mobile.action.direct-touch"
   }

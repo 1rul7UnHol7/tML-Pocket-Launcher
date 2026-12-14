@@ -10,6 +10,7 @@ import android.view.Display
 import app.com.tmlpocket.feature.installation.GameInstances
 import app.com.tmlpocket.feature.installation.GameStorage
 import app.com.tmlpocket.feature.installation.TouchDrawings
+import app.com.tmlpocket.feature.installation.PeInterfaceArt
 import app.com.tmlpocket.R
 import app.com.tmlpocket.BuildConfig
 import app.com.tmlpocket.core.platform.AndroidBridge
@@ -68,7 +69,7 @@ object GameRuntime {
             if (prepared.terrariaSource.name == "ANDROID") "pe" else "drawn",
         )
         preferences.put("controlTextureSource", controlTextureSource)
-        app.com.tmlpocket.feature.game.GameBackupRuntime.attach(context, File(prepared.userDataDirectory))
+        setEnvironment("TML_NATIVE_WORLD_SAVE", "1")
         loadAndroidCryptoProvider(prepared.runtimeRoot, runtime)
         AndroidBridge.setStartupStatus(
             strings.getString(R.string.launch_ready),
@@ -137,11 +138,19 @@ object GameRuntime {
             else -> ""
         }
         setEnvironment("TML_DESKTOP_SETTINGS_STYLE_PATH", settingsStylePath)
-        setEnvironment("TML_MOBILE_CONTROL_ART", prepared.controlArtDirectory)
-        setEnvironment("TML_LAYOUT_CONTROL_ART", prepared.layoutArtDirectory)
+        val peRoot = prepared.layoutArtDirectory.takeIf { it.isNotEmpty() }?.let(::File)
+        val peArt = try {
+            peRoot?.let { PeInterfaceArt.resolve(context, it) }.orEmpty()
+        } catch (error: Exception) {
+            // An optional, broken PE import must not break a PC session.
+            if (controlTextureSource == "pe") throw error
+            Log.w(TAG, "PE interface assets unavailable", error)
+            emptyMap()
+        }
+        setEnvironment("TML_PE_UI_ART", org.json.JSONObject(peArt.mapValues { it.value.absolutePath }).toString())
         setEnvironment("TML_CONTROL_TEXTURE_SOURCE", controlTextureSource)
         setEnvironment("TML_CONTROL_TEXTURE_SOURCE_PATH", GameInstances.controlTextureSourceFile(File(prepared.userDataDirectory)).absolutePath)
-        setEnvironment("TML_DRAWN_CONTROL_ART", TouchDrawings.load(context).prepareGame(context, prepared.controlArtDirectory).absolutePath)
+        setEnvironment("TML_DRAWN_CONTROL_ART", TouchDrawings.load(context).prepareGame(context).absolutePath)
         setEnvironment("TML_ANDROID_CACHE", context.cacheDir.absolutePath)
         val performanceProfile = preferences.optString("performanceProfile")
             .takeIf { it in LauncherSettings.PERFORMANCE_PROFILES }

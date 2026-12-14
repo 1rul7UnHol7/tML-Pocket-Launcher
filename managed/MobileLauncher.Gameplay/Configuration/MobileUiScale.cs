@@ -87,7 +87,7 @@ internal static class MobileUiScale
 		private readonly float scale;
 		private readonly Matrix matrix;
 		private readonly int width, height, x, y, lastX, lastY;
-		internal ModScope(bool enable, bool setInput = true, bool fullScreenPage = false)
+		internal ModScope(bool enable, bool setInput = true, bool fullScreenPage = false, float menuScale = 0f)
 		{
 			active = enable && !modContext && (!Main.gameMenu || fullScreenPage) && MobileJoystickConfig.Instance?.EnableMobileControls == true;
 			if (!active) return;
@@ -96,7 +96,7 @@ internal static class MobileUiScale
 			width = Main.screenWidth; height = Main.screenHeight;
 			x = Main.mouseX; y = Main.mouseY; lastX = Main.lastMouseX; lastY = Main.lastMouseY;
 			modContext = true;
-			float effective = ModLayerScale;
+			float effective = menuScale > 0 ? menuScale : ModLayerScale;
 			MobileItemDrawing.UiScaleUsed(null) = effective;
 			MobileItemDrawing.UiMatrix(null) = Matrix.CreateScale(effective, effective, 1f);
 			if (setInput) PlayerInput.SetZoom_UI();

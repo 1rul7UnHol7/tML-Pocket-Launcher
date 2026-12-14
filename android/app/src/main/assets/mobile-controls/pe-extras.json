@@ -1,0 +1,20 @@
+{
+  "MobileControls/DashGlyph": [[64,64],[16,16],[["svgPath","M1 3H5L10 8L5 13H1L6 8ZM7 3H11L16 8L11 13H7L12 8Z","#e3f5fc","#182b3b",1.15]]],
+  "MobileControls/DashGlyphLeft": [[64,64],[16,16],[["svgPath","M15 3H11L6 8L11 13H15L10 8ZM9 3H5L0 8L5 13H9L4 8Z","#e3f5fc","#182b3b",1.15]]],
+  "MobileControls/DirectTouchGlyph": [[64,64],[16,16],[["svgPath","M5 8V2H8V6H10V7H12V8H14V12H12V15H5V13H3V11H1V8H3V9H5Z","#e3f5fc","#182b3b",1.15],["svgPath","M6 11H12V12H11V14H6Z","#4d7689",null,0]]],
+  "MobileControls/KeyboardGlyph": [[64,64],[16,16],[["svgPath","M1 3H15V13H1Z","#e3f5fc","#182b3b",1.15],["svgPath","M2 5H4V7H2ZM5 5H7V7H5ZM8 5H10V7H8ZM11 5H14V7H11ZM3 8H5V9H3ZM6 8H8V9H6ZM9 8H11V9H9ZM12 8H14V9H12ZM4 10H12V12H4Z","#4d7689",null,0]]],
+  "MobileControls/MouseLeftAndRightGlyph": [[64,64],[16,16],[["svgPath","M5 1H11V2H13V12H12V14H10V15H6V14H4V12H3V2H5Z","#e3f5fc","#182b3b",1.15],["svgPath","M4 3H7V8H4ZM9 3H12V8H9Z","#419c9d",null,0]]],
+  "MobileControls/MouseMiddleGlyph": [[64,64],[16,16],[["svgPath","M5 1H11V2H13V12H12V14H10V15H6V14H4V12H3V2H5Z","#e3f5fc","#182b3b",1.15],["svgPath","M4 3H6V7H4ZM7 2H9V8H7ZM10 3H12V7H10Z","#4d7689",null,0]]],
+  "MobileControls/MouseWheelDownGlyph": [[64,64],[16,16],[["svgPath","M1 7L8 14L15 7H11V2H5V7Z","#e3f5fc","#182b3b",1.15],["svgPath","M6 3H10V6H6Z","#4d7689",null,0]]],
+  "MobileControls/MouseWheelUpGlyph": [[64,64],[16,16],[["svgPath","M1 9L8 2L15 9H11V14H5V9Z","#e3f5fc","#182b3b",1.15],["svgPath","M6 10H10V13H6Z","#4d7689",null,0]]],
+  "MobileControls/PerformanceGlyph": [[64,64],[16,16],[["svgPath","M1 9H4V14H1ZM6 5H9V14H6ZM11 2H14V14H11Z","#e3f5fc","#182b3b",1.15],["svgPath","M1.5 11H3.5V13.5H1.5ZM6.5 9H8.5V13.5H6.5ZM11.5 6H13.5V13.5H11.5Z","#4d7689",null,0]]],
+  "MobileControls/TrackpadGlyph": [[64,64],[16,16],[["svgPath","M1 2H15V14H1Z","#e3f5fc","#182b3b",1.15],["svgPath","M2 3H14V10H2ZM7 10H9V14H7Z","#4d7689",null,0]]],
+  "MobileInventory/Category1": [[32,32],[16,16],[["svgPath","M3 1H6V8H13V15H11V11H5V15H3Z","#c48546","#182b3b",1.15],["svgPath","M4 2H5V8H4ZM4 9H12V10H4Z","#ffdb8d",null,0]]],
+  "MobileInventory/Category3": [[32,32],[16,16],[["svgPath","M5 1H11V3H10V6L14 10V13L12 15H4L2 13V10L6 6V3H5Z","#efe4d0","#182b3b",1.15],["svgPath","M5 9H11L13 11V13L11 14H5L3 13V11Z","#fa629a",null,0]]],
+  "MobileInventory/CraftLock": [[32,32],[16,16],[["svgPath","M2 7H4V4H5V2H11V4H12V7H14V14H2ZM6 7H10V4H6Z","#f3da83","#182b3b",1.15],["svgPath","M7 9H9V12H7Z","#755536",null,0]]],
+  "MobileMenu/CharacterClothing": [[64,64],[16,16],[["svgPath","M1 4L5 2L8 5L11 2L15 4V8H12V14H4V8H1Z","#e3f5fc","#182b3b",1.15],["svgPath","M4 7H5V12H11V14H4Z","#4d7689",null,0]]],
+  "MobileMenu/CharacterHair": [[64,64],[16,16],[["svgPath","M1 10V6H3V3H6V1H12V3H14V6H15V12H13V14H11V9L8 7V10L5 8V12H3V10Z","#ffffff","#182b3b",1.15],["svgPath","M4 5H7V3H11V4H8V6H4Z","#a6b7ca",null,0]]],
+  "MobileMenu/Heart": [[64,64],[16,16],[["svgPath","M1 4H3V2H6V3H7V4H9V3H10V2H13V4H15V9H13V11H11V13H9V15H7V13H5V11H3V9H1Z","#ec4958","#182b3b",1.15],["svgPath","M3 4H6V6H5V8H3Z","#ffb9ab",null,0]]],
+  "MobileMenu/Mana": [[64,64],[16,16],[["svgPath","M8 1L10 6H15L11 9L13 15L8 12L3 15L5 9L1 6H6Z","#558bfd","#182b3b",1.15],["svgPath","M8 4L9 8L6 10Z","#c4eeff",null,0]]],
+  "MobileMenu/Missing": [[64,64],[16,16],[["svgPath","M3 2H13V8H10V10H7V6H10V5H3ZM7 12H10V15H7Z","#e3f5fc","#182b3b",1.15]]]
+}

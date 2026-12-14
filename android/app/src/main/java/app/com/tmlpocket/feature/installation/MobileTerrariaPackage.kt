@@ -44,9 +44,10 @@ internal object MobileTerrariaPackage {
         val recipes = context.assets.open("mobile-controls/control-sprites.json").bufferedReader().use {
             JSONObject(it.readText()).getJSONObject("assets")
         }
-        // New optional controls can use TouchDrawings until the next PE asset conversion.
+        // Only allow gaps recorded by the converter, never silently accept a damaged import.
+        val missing = PeInterfaceArt.excluded(root)
         return recipes.keys().asSequence().all { name ->
-            File(root, "$name.rawimg").length() > 12 || recipes.getJSONObject(name).optBoolean("optional")
+            File(root, "$name.rawimg").length() > 12 || name in missing || recipes.getJSONObject(name).optBoolean("optional")
         }
     }
 

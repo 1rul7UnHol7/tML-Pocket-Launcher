@@ -1352,6 +1352,7 @@ internal class LauncherController(private val context: Context) {
         launchProgress("handoff", "正在进入游戏…")
         return JSONObject().put("arguments", JSONArray(args)).put("version", installed.version)
             .put("rendererPlugin", renderer).put("fna3dVersion", engine.id)
+            .put("backgroundModLoading", preferences.optBoolean("backgroundModLoading"))
             .put("instance", instance).put("packId", pack.ifEmpty { active })
             .put("modsDir", File(gameStorage.userData(), "Mods").absolutePath)
     }

@@ -12,7 +12,7 @@ import java.util.concurrent.CancellationException
 import java.util.zip.GZIPInputStream
 import java.util.zip.GZIPOutputStream
 
-/** Published by the game process on return to title. A cache miss always works offline. */
+/** Read older cached maps when available. Build new previews offline on demand. */
 internal object WorldPreviews {
     private const val FORMAT = 1
     private fun fingerprint(file: File, mod: File?, check: () -> Unit): ByteArray {
@@ -39,7 +39,7 @@ internal object WorldPreviews {
         return digest.digest()
     }
 
-    // WorldPreviewCapture publishes RGB blocks, not the player's exploration map. Stream
+    // Legacy previews contain RGB blocks independent of the exploration map. Stream
     // them straight into the scene so even a large world needs no second full RGB array.
     fun readGameMap(file: File, check: () -> Unit,
                     draw: (Int, Int, Int, Int, IntArray) -> Unit): WorldHeader? {

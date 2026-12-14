@@ -61,7 +61,8 @@ public enum MobileControlAction
 	MapAlphaUp,
 	Dash,
 	KeyboardPanel,
-	MousePanel
+	MousePanel,
+	EditCurrentPage
 }
 
 internal readonly struct MobileControlButton
@@ -116,10 +117,14 @@ internal readonly struct MobileControlButton
 	public MobileLauncherControl Launcher { get; }
 	public Vector2 Dimensions { get; }
 
+	internal Rectangle ToolbarFace { get; init; }
+	internal bool JoinLeft { get; init; }
+	internal bool JoinRight { get; init; }
 	public Rectangle Bounds => new((int)(Center.X - Radius), (int)(Center.Y - Radius), (int)(Radius * 2f), (int)(Radius * 2f));
 
-	public bool Contains(Vector2 point) => Launcher != null ? Launcher.Contains(point, Center, Dimensions)
-		: Appearance != null ? Appearance.Contains(point, Center, new Vector2(Radius * 2)) : Action is MobileControlAction.Inventory or MobileControlAction.Chat or MobileControlAction.Map or MobileControlAction.MapStyle or MobileControlAction.PerformanceDisplay
+	public bool Contains(Vector2 point) => ToolbarFace.Width > 0 ? ToolbarFace.Contains(point.ToPoint())
+		: Launcher != null ? Launcher.Contains(point, Center, Dimensions)
+		: Appearance != null ? Appearance.Contains(point, Center, new Vector2(Radius * 2)) : Action is MobileControlAction.Inventory or MobileControlAction.Chat or MobileControlAction.Map or MobileControlAction.MapStyle or MobileControlAction.PerformanceDisplay or MobileControlAction.EditCurrentPage
 			or MobileControlAction.MapAlphaDown or MobileControlAction.MapAlphaUp
 		? Bounds.Contains(point.ToPoint())
 		: Vector2.DistanceSquared(point, Center) <= Radius * Radius;
@@ -135,6 +140,7 @@ internal readonly struct MobileControlLayout
 		JoystickRadius = joystickRadius;
 		AttackCenter = attackCenter;
 		AttackRadius = attackRadius;
+		MobileHudArtwork.JoinToolbar(buttons);
 		Buttons = buttons;
 		Scale = scale;
 		Sticks = sticks ?? new[] { new MobileControlStick(null, MobileJoystickRole.Move, joystickCenter, joystickRadius, "JoystickKnob"),
@@ -206,6 +212,7 @@ internal static partial class MobileJoystickInput
 	// button for the entire gesture, including its release outside the hitbox.
 	private static MobileControlButton? TopButtonAt(Vector2 point, MobileControlLayout layout)
 	{
+		if (MobileInventorySystem.LoadoutPickerOpen) return null;
 		for (int i = layout.Buttons.Length - 1; i >= 0; i--) {
 			var button = layout.Buttons[i];
 			if (button.Contains(point) && IsButtonAvailable(button)) return button;
@@ -406,6 +413,7 @@ internal static partial class MobileJoystickInput
 	private static bool DefaultInventoryButtonVisibility(string id, MobileControlAction action, bool mobileInventory,
 		string modKeybind, MobileLauncherControl launcher, List<string> additional)
 		=> MobileModKeybinds.ButtonKey(action, modKeybind, launcher) is string key && (InventoryModKey(key) || additional?.Exists(InventoryModKey) == true)
+			|| action is MobileControlAction.EditCurrentPage || launcher?.String("keycode") == "ACTION_EditCurrentPage"
 			|| action is MobileControlAction.PreviousHotbarSlot or MobileControlAction.NextHotbarSlot
 			|| (id == null ? lowerHudActions.Contains(action) || action == MobileControlAction.Inventory && !mobileInventory
 				: lowerHudButtonIds.Contains(id) || id == "button-Inventory" && !mobileInventory);
@@ -1194,7 +1202,7 @@ internal static partial class MobileJoystickInput
 				// Closing the bag exposes this HUD button beneath the same contact.
 				// A held or moved contact must not immediately open it again.
 				if (button.Action is MobileControlAction.Inventory or MobileControlAction.Chat or MobileControlAction.Map or MobileControlAction.MapStyle
-					or MobileControlAction.PerformanceDisplay or MobileControlAction.ToggleGameControls
+					or MobileControlAction.PerformanceDisplay or MobileControlAction.ToggleGameControls or MobileControlAction.EditCurrentPage
 					&& contact.State != TouchLocationState.Pressed) continue;
 				if (!IsCapturedButton(contact.Id, button) || !IsButtonAvailable(button) || !smartUseDrag && !button.Contains(contact.Position)) {
 					continue;

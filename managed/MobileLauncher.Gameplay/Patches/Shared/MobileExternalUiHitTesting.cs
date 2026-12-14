@@ -306,8 +306,9 @@ public sealed partial class MobileExternalUiSystem
 		var previous = drawingInterface;
 		drawingInterface = ui;
 		var state = ui.CurrentState;
-		bool page = IsFullScreenModPage(ui) && MobileJoystickConfig.Instance?.EnableMobileControls == true;
-		using var modScale = new MobileUiScale.ModScope(page, fullScreenPage: page);
+		using var menu = new MobileModMenuLayout(ui);
+		bool page = menu.Active || (IsFullScreenModPage(ui) && MobileJoystickConfig.Instance?.EnableMobileControls == true);
+		using var modScale = new MobileUiScale.ModScope(page, fullScreenPage: page, menuScale: menu.Scale);
 		float scale = Main.UIScale;
 		var previousMatrix = MobileItemDrawing.Transform(batch);
 		bool changeMatrix = page && previousMatrix != Main.UIScaleMatrix;
@@ -317,7 +318,7 @@ public sealed partial class MobileExternalUiSystem
 			? MobileModPopupTouch.Current : null, scale, state);
 		try {
 			if (changeMatrix) MobileItemDrawing.RestartWithTransform(batch, Main.UIScaleMatrix);
-			if (page) RefreshModLayout(ui);
+			if (page) RefreshModLayout(ui, menu.NeedsRecalculate);
 			orig(ui, batch, time);
 		}
 		finally {

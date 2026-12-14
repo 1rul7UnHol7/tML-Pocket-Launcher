@@ -62,10 +62,13 @@ internal static class MobileControlArtwork
 			NativeControlTheme.Legacy(batch, defaultTexture, center, radius * 2f, highlighted ? Color.White : color);
 			return true;
 		}
+		Item item = itemOverride ?? GetActionItem(action);
+		if (UiTextureAssets.UseMobileTextures && !highlighted && entry == null &&
+			action is (MobileControlAction.Grapple or MobileControlAction.Mount or MobileControlAction.QuickMount)
+			&& item is not { IsAir: false }) color *= .52f;
 		if (entry?.Category != "surface" || !DefaultControlTextures.TryDraw(batch, background, center, radius * 2f, highlighted ? Color.White : color))
 			NativeControlTheme.Legacy(batch, highlighted && entry == null ? "PhonePressedCircle" : background,
 				center, radius * 2f, highlighted ? Color.White : color);
-		Item item = itemOverride ?? GetActionItem(action);
 		if (action == MobileControlAction.Interact && MobileInteractionArtwork.DrawTarget(batch, center, radius * 1.35f, color)) return true;
 		if (item is { IsAir: false })
 			MobileJoystickSystem.DrawButtonItemIcon(batch, item, center, radius * 1.35f, color);
@@ -85,7 +88,7 @@ internal static class MobileControlArtwork
 		Item available = action is MobileControlAction.Heal or MobileControlAction.Mana ? GetActionItem(action) : null;
 		if (available is { IsAir: false })
 			MobileJoystickSystem.DrawButtonItemIcon(batch, available, center, size, color);
-		else
+		else if (!UiTextureAssets.UseMobileTextures || !DefaultControlTextures.TryDraw(batch, GetActionGlyph(action), center, size, color))
 			DrawItemTypeIcon(batch, PotionItemType(action), center, size, color);
 	}
 
@@ -124,7 +127,7 @@ internal static class MobileControlArtwork
 	internal static string GetButtonBackground(MobileControlAction action) => action switch {
 		MobileControlAction.Jump or MobileControlAction.AimModeToggle or MobileControlAction.TargetLockToggle
 			or MobileControlAction.SmartCursor or MobileControlAction.ToggleGameControls or MobileControlAction.PerformanceDisplay or MobileControlAction.ShowKeyboard
-			or MobileControlAction.KeyboardPanel or MobileControlAction.MousePanel
+			or MobileControlAction.KeyboardPanel or MobileControlAction.MousePanel or MobileControlAction.EditCurrentPage
 			or MobileControlAction.PreviousHotbarSlot or MobileControlAction.NextHotbarSlot or MobileControlAction.MouseMiddle or MobileControlAction.MouseLeftAndRight
 			or MobileControlAction.Dash => "PhoneTealCircle",
 		MobileControlAction.Grapple or MobileControlAction.Mount or MobileControlAction.QuickMount => "PhoneGreenCircle",
@@ -135,6 +138,7 @@ internal static class MobileControlArtwork
 	};
 
 	internal static string GetActionGlyph(MobileControlAction action) => action switch {
+		MobileControlAction.EditCurrentPage => "EditCurrentPageGlyph",
 		MobileControlAction.Jump => "PhoneJumpGlyph",
 		MobileControlAction.Grapple => "PhoneEmptyGrappleGlyph",
 		MobileControlAction.Mount or MobileControlAction.QuickMount => "PhoneMountGlyph",
@@ -203,6 +207,7 @@ internal static class MobileControlArtwork
 			DrawPointerModeIcon(batch, center, size, color);
 			return true;
 		}
+		if (UiTextureAssets.UseMobileTextures && DefaultControlTextures.TryDraw(batch, GetActionGlyph(action), center, size, color)) return true;
 		int item = action switch {
 			MobileControlAction.Grapple => ItemID.GrapplingHook,
 			MobileControlAction.Mount or MobileControlAction.QuickMount => ItemID.SlimySaddle,

@@ -35,7 +35,7 @@
     <string name="game_tools">Game tools</string>
     <string name="game_tools_back_hint">Press Back to show or hide the floating button</string>
     <string name="game_tools_keyboard">Open keyboard</string>
-    <string name="game_tools_edit_controls">Edit control layout</string>
+    <string name="game_tools_edit_controls">Edit current page</string>
     <string name="game_tools_edit_inventory">Edit inventory UI</string>
     <string name="game_tools_edit_hud">Edit gameplay HUD</string>
     <string name="game_tools_edit_title">Edit title screen</string>
@@ -73,4 +73,7 @@
     <string name="render_report_mods_enabled">Enabled mods at launch: %1$s</string>
     <string name="render_report_mods_observed">Mods observed adding content: %1$s</string>
     <string name="render_report_frames">Presented frame samples (mean, p95 and maximum in ms)</string>
+    <string name="game_document_picker_busy">Another file picker is open</string>
+    <string name="game_document_picker_failed">Could not open the file browser</string>
+    <string name="game_document_picker_no_uri">The file picker returned no location</string>
 </resources>

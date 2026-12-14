@@ -531,6 +531,7 @@ class MainActivity : ComponentActivity() {
                                         .putExtra("launcherArguments", args)
                                         .putExtra("rendererPlugin", plan.getString("rendererPlugin"))
                                         .putExtra("fna3dVersion", plan.getString("fna3dVersion"))
+                                        .putExtra("backgroundModLoading", plan.optBoolean("backgroundModLoading"))
                                         .putExtra("launchProgress", launchProgressReceiver())
                                         .putExtra("crashSession", crashSession)
                                         .putExtra("layoutEditor", editor?.code ?: 0)

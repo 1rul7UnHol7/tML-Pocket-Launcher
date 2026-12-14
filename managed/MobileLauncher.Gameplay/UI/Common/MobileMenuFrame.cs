@@ -11,12 +11,60 @@ internal static class MobileMenuFrame
 {
 	internal static Texture2D MenuTexture(string name) => UiTextureAssets.Request("MenuChrome/" + name).Value;
 
+	internal static void DrawSettingsPanel(SpriteBatch batch, MobileMenuLayout layout, float dim)
+	{
+		if (!UiTextureAssets.UseMobileTextures) {
+			batch.Draw(Terraria.GameContent.TextureAssets.MagicPixel.Value,
+				new Rectangle(0, 0, Terraria.GameInput.PlayerInput.RealScreenWidth, Terraria.GameInput.PlayerInput.RealScreenHeight),
+				Color.Black * dim);
+			DrawTexture(batch, MenuTexture("Panel"), layout.Panel, Color.White, layout.Scale, 12);
+			return;
+		}
+
+		// The PE panel sprite is opaque. The PE list backdrop has the translucent
+		// centre needed here, so the world remains visible through the settings.
+		DrawTexture(batch, MenuTexture("MultiplayerPanel"), layout.Panel, Color.White, layout.Scale, 12);
+		var pixel = Terraria.GameContent.TextureAssets.MagicPixel.Value;
+		batch.Draw(pixel, layout.At(2, 75, 532, 2), Color.Black * .32f);
+		batch.Draw(pixel, layout.At(2, 410, 532, 2), Color.Black * .32f);
+	}
+
+	internal static void DrawSettingsRow(SpriteBatch batch, Rectangle bounds, float scale)
+		=> DrawTexture(batch, MenuTexture("CreationRow"), bounds, Color.White * (UiTextureAssets.UseMobileTextures ? .82f : 1f), scale, 12);
+
 	internal static void DrawTab(SpriteBatch batch, int category, Rectangle bounds, bool selected, float scale)
 	{
+		if (UiTextureAssets.UseMobileTextures) {
+			DrawPeTab(batch, MenuTexture("Tab" + category), bounds, selected, scale);
+			return;
+		}
 		DrawTexture(batch, MenuTexture(selected ? "SelectionSelected" : "Button"), bounds, Color.White, scale, 8);
 		int size = (int)(Math.Min(bounds.Width, bounds.Height) * .64f);
 		batch.Draw(MenuTexture("Tab" + category), new Rectangle(bounds.Center.X - size / 2, bounds.Center.Y - size / 2, size, size),
 			selected ? Color.White : Color.White * .78f);
+	}
+
+	private static void DrawPeTab(SpriteBatch batch, Texture2D tab, Rectangle bounds, bool selected, float scale)
+	{
+		int edge = Math.Max(1, (int)MathF.Round(2 * scale));
+		var face = bounds;
+		face.Inflate(-edge, -edge);
+		if (face.Width < 1 || face.Height < 1) return;
+		var pixel = Terraria.GameContent.TextureAssets.MagicPixel.Value;
+		batch.Draw(pixel, bounds, new Color(14, 19, 40) * .9f);
+		// Imported tabs already contain a button AND a glyph. Use the interior
+		// at its original aspect ratio, extending the flat sides to the hit area.
+		bool framed = tab.Width == 64 && tab.Height == 52;
+		var source = framed ? new Rectangle(10, 6, 44, 40) : tab.Bounds;
+		float fit = Math.Min(face.Width / (float)source.Width, face.Height / (float)source.Height);
+		if (!framed) fit = Math.Min(fit, scale);
+		int w = Math.Max(1, (int)MathF.Round(source.Width * fit)), h = Math.Max(1, (int)MathF.Round(source.Height * fit));
+		var icon = new Rectangle(face.X + (face.Width - w) / 2, face.Y + (face.Height - h) / 2, w, h);
+		var tint = selected ? Color.White : new Color(214, 222, 245);
+		if (framed) batch.Draw(tab, face, new Rectangle(8, 26, 1, 1), tint);
+		else batch.Draw(pixel, face, new Color(63, 82, 151).MultiplyRGB(tint));
+		batch.Draw(tab, icon, source, tint);
+		if (selected) batch.Draw(pixel, new Rectangle(face.X, face.Y, face.Width, edge), new Color(112, 141, 211));
 	}
 
 	internal static void ToggleBounds(Rectangle row, float scale, out Rectangle off, out Rectangle on)
@@ -48,7 +96,9 @@ internal static class MobileMenuFrame
 		int inset = Math.Max(1, (int)(2 * scale));
 		Rectangle inner = new(track.X + inset, track.Y + inset, Math.Max(1, track.Width - inset * 2), Math.Max(1, track.Height - inset * 2));
 		if (item.TrackColor == null) {
-			batch.Draw(pixel, inner, new Color(52, 56, 68));
+			if (UiTextureAssets.UseMobileTextures)
+				DrawTexture(batch, UiTextureAssets.Request("MobileInventory/SliderTrack").Value, track, Color.White, scale, 3);
+			else batch.Draw(pixel, inner, new Color(52, 56, 68));
 		} else {
 			int steps = Math.Min(48, inner.Width);
 			var texel = new Rectangle(0, 0, 1, 1);

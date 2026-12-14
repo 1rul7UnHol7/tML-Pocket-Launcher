@@ -72,12 +72,21 @@ public partial class MobileInventorySystem
 	private void DrawInfoPhone()
 	{
 		var phone = layout.InfoPhone;
-		int edge = Math.Max(1, Math.Min(phone.Bounds.Width, phone.Bounds.Height) / 26);
-		InfoFrame(phone, infoPanelOpen ? InfoHighlight : InfoMuted,
-			infoPanelOpen ? new Color(47, 96, 101) : new Color(49, 66, 85), edge);
-		if (!DrawElement(phone, Color.White, "InfoPhone"))
-			MobileJoystickSystem.DrawItemIcon(Main.spriteBatch, ContentSamples.ItemsByType[ItemID.CellPhone], phone.Bounds.Center.ToVector2(),
-				Math.Min(phone.Bounds.Width, phone.Bounds.Height) * .8f, Color.White);
+		bool mobile = UiTextureAssets.UseMobileTextures;
+		bool enabled = infoPanelOpen || VisibleWorldInfoCount > 0;
+		if (mobile) InventoryButtonSurface(phone, "SlotGreen", Color.White * (enabled ? .86f : .52f));
+		else {
+			int edge = Math.Max(1, Math.Min(phone.Bounds.Width, phone.Bounds.Height) / 26);
+			InfoFrame(phone, infoPanelOpen ? InfoHighlight : InfoMuted,
+				infoPanelOpen ? new Color(47, 96, 101) : new Color(49, 66, 85), edge);
+		}
+		if (!DrawElement(phone, Color.White, "InfoPhone")) {
+			var item = ContentSamples.ItemsByType[ItemID.CellPhone];
+			float side = Math.Min(phone.Bounds.Width, phone.Bounds.Height);
+			if (mobile) MobileJoystickSystem.DrawButtonItemIcon(Main.spriteBatch, item, phone.Bounds.Center.ToVector2(),
+				side * .64f, Color.White * (enabled ? 1f : .45f));
+			else MobileJoystickSystem.DrawItemIcon(Main.spriteBatch, item, phone.Bounds.Center.ToVector2(), side * .8f, Color.White);
+		}
 		Tooltip(phone, T("LayoutInfoDisplays"));
 		if (infoPanelOpen || !Click(phone)) return;
 		CancelInventoryGesture();

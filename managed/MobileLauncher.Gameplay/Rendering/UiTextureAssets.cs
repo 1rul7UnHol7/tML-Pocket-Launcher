@@ -12,23 +12,19 @@ internal static class UiTextureAssets
 {
     private const string Prefix = "MobileJoystick/Assets/";
     private static readonly Dictionary<string, Asset<Texture2D>> Textures = new(StringComparer.Ordinal);
-    private static readonly Dictionary<string, string> Aliases =
-        JsonConvert.DeserializeObject<Dictionary<string, string>>(ReadText("Assets/asset-aliases.json"));
-    private static readonly string RootDirectory = Environment.GetEnvironmentVariable("TML_MOBILE_CONTROL_ART");
-    internal static string Root => RootDirectory;
-    private static readonly string DrawnRoot = Environment.GetEnvironmentVariable("TML_DRAWN_CONTROL_ART");
-    private static readonly string LayoutRoot = Environment.GetEnvironmentVariable("TML_LAYOUT_CONTROL_ART");
+    private static readonly string PcRoot = Environment.GetEnvironmentVariable("TML_DRAWN_CONTROL_ART");
+    private static readonly Dictionary<string, string> PeFiles =
+        JsonConvert.DeserializeObject<Dictionary<string, string>>(Environment.GetEnvironmentVariable("TML_PE_UI_ART") ?? "{}")
+        ?? new(StringComparer.Ordinal);
     private static readonly string SourceFile = Environment.GetEnvironmentVariable("TML_CONTROL_TEXTURE_SOURCE_PATH");
-    internal static readonly bool HasMobileTextures = !string.IsNullOrEmpty(LayoutRoot) && Directory.Exists(LayoutRoot);
+    internal static readonly bool HasMobileTextures = PeFiles.Count != 0;
     internal static bool UseMobileTextures { get; private set; } = HasMobileTextures &&
         Environment.GetEnvironmentVariable("TML_CONTROL_TEXTURE_SOURCE") == "pe";
     private static readonly Dictionary<string, string> Paths = new(StringComparer.Ordinal);
     private static readonly Dictionary<string, bool> AssetExists = new(StringComparer.Ordinal);
     // Prepared once before CoreCLR startup; caching avoids per-frame Directory.Exists() stat() syscalls.
-    private static readonly bool IsAvailable =
-        (!string.IsNullOrEmpty(DrawnRoot) && Directory.Exists(DrawnRoot)) ||
-        (!string.IsNullOrEmpty(RootDirectory) && Directory.Exists(RootDirectory));
-    internal static bool Available => IsAvailable;
+    private static readonly bool HasPcTextures = !string.IsNullOrEmpty(PcRoot) && Directory.Exists(PcRoot);
+    internal static bool Available => UseMobileTextures ? HasMobileTextures : HasPcTextures;
 
     internal static Stream Open(string name)
     {
@@ -53,6 +49,7 @@ internal static class UiTextureAssets
         finally { if (File.Exists(temporary)) File.Delete(temporary); }
 
         UseMobileTextures = mobile;
+        PeRadialMotion.Clear();
         Paths.Clear();
         AssetExists.Clear();
         // GPU assets are keyed by the resolved filename. Keep both sets until unload
@@ -64,15 +61,11 @@ internal static class UiTextureAssets
     {
         var name = path.StartsWith(Prefix, StringComparison.Ordinal) ? path[Prefix.Length..] : path;
         if (Paths.TryGetValue(name, out var cached)) return cached;
-        var drawn = Path.Combine(DrawnRoot ?? string.Empty, name + ".rawimg");
-        bool layoutArt = name.StartsWith("MobileInventory/", StringComparison.Ordinal)
-            || name.StartsWith("MobileControls/", StringComparison.Ordinal)
-            || name.StartsWith("MobileHud/", StringComparison.Ordinal);
-        var root = layoutArt ? (UseMobileTextures ? LayoutRoot : null) : Root;
-        if (string.IsNullOrEmpty(root) && name is ("MobileControls/DashGlyph" or "MobileControls/DashGlyphLeft"))
-            root = Root;
-        var original = string.IsNullOrEmpty(root) ? null : Path.Combine(root, Aliases.GetValueOrDefault(name, name) + ".rawimg");
-        return Paths[name] = File.Exists(original) ? original : drawn;
+        if (!UseMobileTextures) return Paths[name] = Path.Combine(PcRoot, name + ".rawimg");
+        // PE stores the pause screen, settings, and player/world cards in MobileMenu.
+        var key = name.StartsWith("MenuChrome/", StringComparison.Ordinal)
+            ? "MobileMenu/" + name["MenuChrome/".Length..] : name;
+        return Paths[name] = PeFiles.GetValueOrDefault(key);
     }
 
     internal static bool HasAsset(string path)
@@ -94,7 +87,7 @@ internal static class UiTextureAssets
 
     internal static Asset<Texture2D> Request(string path, AssetRequestMode mode = AssetRequestMode.ImmediateLoad)
     {
-        var name = Resolve(path);
+        var name = Resolve(path) ?? PeFiles["MobileMenu/Missing"];
         if (Textures.TryGetValue(name, out var asset)) return asset;
         using var stream = File.OpenRead(name);
         return Textures[name] = Main.Assets.CreateUntracked<Texture2D>(stream, ".rawimg", mode);

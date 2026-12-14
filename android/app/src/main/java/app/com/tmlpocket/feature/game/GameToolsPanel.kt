@@ -31,7 +31,6 @@ internal class GameToolsPanel(
         TITLE(R.string.game_tools_edit_title, R.drawable.game_tools_title),
         KEYBOARD(R.string.game_tools_keyboard, R.drawable.game_tools_keyboard),
         SHARE(R.string.game_tools_share, R.drawable.game_tools_share),
-        BACKUPS(R.string.game_tools_backups, R.drawable.game_tools_backups),
     }
 
     private companion object {
@@ -106,7 +105,7 @@ internal class GameToolsPanel(
         val tile = object : LinearLayout(context) {
             override fun getAccessibilityClassName(): CharSequence = Button::class.java.name
         }.apply {
-            orientation = if (action == Action.BACKUPS) HORIZONTAL else VERTICAL
+            orientation = VERTICAL
             gravity = Gravity.CENTER
             background = ripple(rounded(tileColor, 6, tileStrokeColor))
             setPadding(dp(2), 0, dp(2), 0)
@@ -118,8 +117,8 @@ internal class GameToolsPanel(
         tile.addView(label(action.label, 11f).apply {
             gravity = Gravity.CENTER
             importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO
-        }, LayoutParams(if (action == Action.BACKUPS) WRAP_CONTENT else MATCH_PARENT, WRAP_CONTENT).apply {
-            if (action == Action.BACKUPS) marginStart = dp(7) else topMargin = dp(2)
+        }, LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply {
+            topMargin = dp(2)
         })
         return tile
     }
@@ -156,7 +155,7 @@ internal class GameToolsPanel(
         // and tighter landscape bounds from the host still take precedence.
         val fontScale = resources.configuration.fontScale.coerceAtLeast(1f)
         val width = View.resolveSize(dp(288), widthMeasureSpec)
-        val height = View.resolveSize(dp(248 + (fontScale - 1) * 84), heightMeasureSpec)
+        val height = View.resolveSize(dp(196 + (fontScale - 1) * 56), heightMeasureSpec)
         super.onMeasure(
             MeasureSpec.makeMeasureSpec(width, MeasureSpec.EXACTLY),
             MeasureSpec.makeMeasureSpec(height, MeasureSpec.EXACTLY),

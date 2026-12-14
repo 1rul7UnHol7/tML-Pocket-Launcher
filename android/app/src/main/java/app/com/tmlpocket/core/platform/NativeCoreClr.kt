@@ -24,9 +24,6 @@ object NativeCoreClr {
     @JvmStatic
     external fun nativeRequestControlEditor(editor: Int, waitForScene: Boolean): Boolean
 
-    @JvmStatic
-    external fun nativeChangeBackupCommand(from: Int, to: Int): Boolean
-
     fun nativeEditorCommand(command: String): Boolean =
         nativePostEditorCommand(command.toByteArray(Charsets.UTF_8))
 

@@ -12,13 +12,14 @@ internal readonly struct MobileSelectionLayout
 	{
 		this.multiplayer = multiplayer;
 		this.world = world;
-		float s = Math.Min(width / 1280f, height / 576f);
+		float s = MobileMenuPanelGeometry.CanvasScale(width, height);
 		native = new((int)((width - 1280 * s) / 2 + 1100 * s), (int)((height - 576 * s) / 2 + 8 * s), (int)(168 * s), (int)(38 * s));
 		(Scale, x, y) = MobileMenuPanelGeometry.Canvas(world ? MobileInterfaceRegion.WorldSelect : MobileInterfaceRegion.CharacterSelect, width, height);
 	}
 	public Rectangle At(float left, float top, float width, float height) => new((int)(x + left * Scale), (int)(y + top * Scale),
 		Math.Max(1, (int)(width * Scale)), Math.Max(1, (int)(height * Scale)));
-	public Rectangle Panel => At(366, 54, 548, 488);
+	public Rectangle Panel => At(MobileMenuPanelGeometry.SelectionPanel);
+	private Rectangle At(Rectangle r) => At(r.X, r.Y, r.Width, r.Height);
 	public Rectangle Title => At(486, 24, 308, 44);
 	public Rectangle List => At(379, multiplayer ? 140 : 76, 522, multiplayer ? 333 : 397);
 	public Rectangle Back => At(379, 484, 184, 46);

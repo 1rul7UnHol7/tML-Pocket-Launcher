@@ -11,10 +11,10 @@ import org.json.JSONArray
 import org.json.JSONObject
 
 internal val gameActions =
-    """Jump Grapple Heal Mana Buff Mount SmartInteract SmartCursor AimModeToggle TargetLockToggle Interact UseItem Inventory Map MapStyle Settings Chat ZoomIn ZoomOut QuickPotions Zoom RadialMenu Unbound SwapUseInteract CycleUseProfile QuickMount AutoSelect Loadout1 Loadout2 Loadout3 SwitchLoadout ModKeybind LauncherControl KeyboardKey ToggleGameControls MapAlphaCycle TogglePointerMode PerformanceDisplay ShowKeyboard PreviousHotbarSlot NextHotbarSlot MouseMiddle MouseLeftAndRight MapAlphaDown MapAlphaUp Dash KeyboardPanel MousePanel"""
+    """Jump Grapple Heal Mana Buff Mount SmartInteract SmartCursor AimModeToggle TargetLockToggle Interact UseItem Inventory Map MapStyle Settings Chat ZoomIn ZoomOut QuickPotions Zoom RadialMenu Unbound SwapUseInteract CycleUseProfile QuickMount AutoSelect Loadout1 Loadout2 Loadout3 SwitchLoadout ModKeybind LauncherControl KeyboardKey ToggleGameControls MapAlphaCycle TogglePointerMode PerformanceDisplay ShowKeyboard PreviousHotbarSlot NextHotbarSlot MouseMiddle MouseLeftAndRight MapAlphaDown MapAlphaUp Dash KeyboardPanel MousePanel EditCurrentPage"""
         .split(" ")
 internal val actionLabels =
-    "跳跃|钩爪|治疗|魔力|增益|坐骑|智能互动|智能光标|瞄准模式|锁定|互动|使用物品|背包|地图|地图样式|设置|聊天|放大|缩小|药水|缩放|轮盘|无绑定|使用／互动|切换使用模式|快速坐骑|自动选择|装备配置 1|装备配置 2|装备配置 3|切换装备配置|模组按键|扩展控件|键盘按键|隐藏／显示游戏控制|循环地图透明度|切换触屏和鼠标|性能显示|弹出输入法|鼠标滚轮向上|鼠标滚轮向下|鼠标中键|鼠标左右键同按|降低地图透明度|提高地图透明度|冲刺|键盘面板|鼠标面板"
+    "跳跃|钩爪|治疗|魔力|增益|坐骑|智能互动|智能光标|瞄准模式|锁定|互动|使用物品|背包|地图|地图样式|设置|聊天|放大|缩小|药水|缩放|轮盘|无绑定|使用／互动|切换使用模式|快速坐骑|自动选择|装备配置 1|装备配置 2|装备配置 3|切换装备配置|模组按键|扩展控件|键盘按键|隐藏／显示游戏控制|循环地图透明度|切换触屏和鼠标|性能显示|弹出输入法|鼠标滚轮向上|鼠标滚轮向下|鼠标中键|鼠标左右键同按|降低地图透明度|提高地图透明度|冲刺|键盘面板|鼠标面板|编辑当前页面"
         .split('|')
 private val controlKinds = mapOf("Joystick" to 0, "Button" to 1, "RadialMenu" to 2, "Touchpad" to 4)
 internal val stickRoles = listOf("Move", "Aim", "Grapple", "Unbound")
@@ -67,7 +67,7 @@ internal fun JSONObject.controlName(ui: ControlUi): String =
 
 internal data class ControlBounds(val x: Float, val y: Float, val width: Float, val height: Float)
 
-private val toolbarActions = setOf("PerformanceDisplay", "Chat", "MapStyle", "Map")
+private val toolbarActions = setOf("PerformanceDisplay", "Chat", "MapStyle", "Map", "EditCurrentPage")
 private val hudActions = toolbarActions + setOf("Inventory", "Settings")
 
 private fun JSONObject.buttonBinding(): String? {
@@ -85,8 +85,8 @@ internal fun customSizeRatio(control: JSONObject, controlScale: Float, uiScale: 
     if (control.buttonBinding() in hudActions) uiScale.coerceIn(.5f, 2f) else controlScale / 1.8f
 
 internal fun controlBounds(control: JSONObject, profile: JSONObject, aspect: Float, uiScale: Float = 1f): ControlBounds {
-    val custom = profile.index("ControlLayout", listOf("Simple", "Advanced", "Custom"), 1) == 2 &&
-        profile.optJSONArray("CustomPresets")?.optJSONObject(profile.optInt("ActiveCustomPresetIndex"))?.optBoolean("UseMobileLayoutPositions") == false
+    val mode = profile.index("ControlLayout", listOf("Simple", "Advanced", "Custom"), 1)
+    val custom = profile.activeControls(mode)?.optBoolean("UseMobileLayoutPositions") == false
     return controlBounds(control, aspect, profile.num("ControlScale", 1.8f).coerceIn(.6f, 2.5f), uiScale, custom)
 }
 
@@ -142,12 +142,15 @@ internal fun customPreviewControls(saved: List<JSONObject>, builtIn: List<JSONOb
     return result
 }
 
+private fun JSONObject.activeControls(mode: Int) = when (mode) {
+    0 -> optJSONObject("EditedSimple")
+    1 -> optJSONObject("EditedAdvanced")
+    else -> optJSONArray("CustomPresets")?.optJSONObject(optInt("ActiveCustomPresetIndex"))
+}
+
 internal fun visibleControls(profile: JSONObject, aspect: Float = 16f / 9, uiScale: Float = 1f): List<JSONObject> {
     val mode = profile.index("ControlLayout", listOf("Simple", "Advanced", "Custom"), 1)
-    val preset =
-        profile
-            .optJSONArray("CustomPresets")
-            ?.optJSONObject(profile.optInt("ActiveCustomPresetIndex"))
+    val preset = profile.activeControls(mode)
     val saved = preset?.optJSONArray("Controls")
     val width = 1080f * aspect
     val height = 1080f
@@ -246,7 +249,7 @@ internal fun visibleControls(profile: JSONObject, aspect: Float = 16f / 9, uiSca
                 size / (48 * hudScale),
             )
     }
-    if (mode != 2 || saved == null) return controls
+    if (saved == null) return controls
     if (!preset.optBoolean("UseMobileLayoutPositions"))
         return customPreviewControls(saved.objects(), controls)
     val skins = saved.objects().associateBy { it.optString("Id") }

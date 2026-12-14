@@ -3,10 +3,7 @@ package app.com.tmlpocket.feature.launcher.ui
 import android.content.Context
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.Image
-import androidx.compose.foundation.background
 import androidx.compose.foundation.Canvas
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -17,19 +14,15 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.RoundRect
 import androidx.compose.ui.geometry.Rect
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ClipOp
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.clipPath
-import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.Layout
-import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.IntOffset
-import app.com.tmlpocket.R
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.layout.onGloballyPositioned
@@ -153,22 +146,15 @@ private fun TutorialOverlay(ui: LauncherUi, step: TutorialStep, bounds: Rect?, i
         }
         Layout(content = {
             Surface(
-                shape = RoundedCornerShape(14.dp), color = colors.surface,
-                border = BorderStroke(1.dp, colors.outline.copy(alpha = .45f)), shadowElevation = 8.dp,
+                shape = MaterialTheme.shapes.medium, color = colors.surface,
+                border = BorderStroke(1.dp, colors.outline.copy(alpha = .45f)), shadowElevation = 2.dp,
             ) {
                 Column(Modifier.verticalScroll(rememberScrollState())) {
-                    Box(Modifier.fillMaxWidth().heightIn(min = 54.dp)) {
-                        Image(painterResource(R.drawable.launcher_forest), null, Modifier.matchParentSize(),
-                            contentScale = ContentScale.Crop, alignment = Alignment.CenterEnd)
-                        Spacer(Modifier.matchParentSize().background(Brush.horizontalGradient(listOf(
-                            Color(0xff142a31), Color(0xe0243937), Color(0xaa182f39),
-                        ))))
-                        Row(Modifier.fillMaxWidth().align(Alignment.Center).padding(horizontal = 16.dp, vertical = 10.dp),
-                            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                            Text(title, Modifier.weight(1f), color = Color.White, style = MaterialTheme.typography.titleLarge,
-                                fontWeight = FontWeight.SemiBold)
-                            Text("${index + 1} / $count", color = Color.White, style = MaterialTheme.typography.labelMedium)
-                        }
+                    Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        Text(title, Modifier.weight(1f), color = colors.onSurface, style = MaterialTheme.typography.titleLarge,
+                            fontWeight = FontWeight.SemiBold)
+                        Text("${index + 1} / $count", color = colors.onSurfaceVariant, style = MaterialTheme.typography.labelMedium)
                     }
                     LinearProgressIndicator(progress = { (index + 1f) / count }, modifier = Modifier.fillMaxWidth().height(3.dp),
                         color = colors.primary, trackColor = colors.outline.copy(alpha = .18f), drawStopIndicator = {})
@@ -197,12 +183,9 @@ private fun TutorialOverlay(ui: LauncherUi, step: TutorialStep, bounds: Rect?, i
                                 finish()
                                 ui.chooseGuidedTml()
                             } else move(index + 1)
-                        }, shape = RoundedCornerShape(10.dp),
+                        }, shape = MaterialTheme.shapes.small,
                             contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)) {
                             Text(ui.t(if (step == TutorialStep.Versions) "前往下载" else "下一步"))
-                            Spacer(Modifier.width(4.dp))
-                            Icon(painterResource(R.drawable.launcher_chevron),
-                                null, Modifier.size(14.dp))
                         }
                     }
                 }

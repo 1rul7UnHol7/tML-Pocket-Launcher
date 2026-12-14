@@ -200,7 +200,7 @@ int extractControlArt(const UnityResources &unity, const Regions &regions, const
                 }
             }
             if (missingLayer) {
-                // The launcher can fill this recipe with its own drawing.
+                // Report missing layers to the PE interface resolver.
                 if (flags & 2) reader.take(8);
                 continue;
             }

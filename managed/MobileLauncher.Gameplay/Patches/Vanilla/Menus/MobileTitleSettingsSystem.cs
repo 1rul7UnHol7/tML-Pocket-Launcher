@@ -145,8 +145,7 @@ internal sealed class MobileTitleSettingsSystem : MobileSystem
 		Main.spriteBatch.Begin(SpriteSortMode.Deferred, BlendState.AlphaBlend, SamplerState.LinearClamp,
 			DepthStencilState.None, RasterizerState.CullCounterClockwise);
 		try {
-			Main.spriteBatch.Draw(TextureAssets.MagicPixel.Value, new Rectangle(0, 0, PlayerInput.RealScreenWidth, PlayerInput.RealScreenHeight), Color.Black * .42f);
-			Nine("Panel", layout.Panel, Color.White, 12);
+			MobileMenuFrame.DrawSettingsPanel(Main.spriteBatch, layout, .42f);
 			Heading(MobileSettingsCatalog.Heading(category));
 			DrawTabs();
 			DrawRows();
@@ -181,8 +180,8 @@ internal sealed class MobileTitleSettingsSystem : MobileSystem
 
 	private static void DrawRows()
 	{
-		Rectangle viewport = layout.Viewport;
-		float maximum = category == 9 ? 0 : Math.Max(0, items.Count * 52 - 326);
+		Rectangle viewport = category == 9 ? layout.Viewport : layout.ListViewport;
+		float maximum = category == 9 ? 0 : Math.Max(0, items.Count * 52 - layout.ListHeight);
 		if (viewport.Contains(pointer.ToPoint()) && slider == null && dropdown == null) {
 			scroll -= PlayerInput.ScrollWheelDelta / 120f * 40;
 			if (down && !pressed && viewport.Contains(pressPosition.ToPoint()) && Math.Abs(pointer.Y - pressPosition.Y) > 8 * layout.Scale) scrolling = true;
@@ -210,9 +209,9 @@ internal sealed class MobileTitleSettingsSystem : MobileSystem
 			Main.spriteBatch.Begin(SpriteSortMode.Deferred, BlendState.AlphaBlend, SamplerState.LinearClamp, DepthStencilState.None, RasterizerState.CullCounterClockwise);
 		}
 		if (maximum > 0) {
-			Rectangle track = layout.At(521, 84, 4, 326);
+			Rectangle track = layout.At(521, 84, 4, layout.ListHeight);
 			Main.spriteBatch.Draw(TextureAssets.MagicPixel.Value, track, Color.Black * .5f);
-			int thumb = Math.Max((int)(25 * layout.Scale), (int)(track.Height * 326f / (items.Count * 52)));
+			int thumb = Math.Max((int)(25 * layout.Scale), track.Height * layout.ListHeight / (items.Count * 52));
 			Main.spriteBatch.Draw(TextureAssets.MagicPixel.Value, new Rectangle(track.X, track.Y + (int)((track.Height - thumb) * scroll / maximum), track.Width, thumb), new Color(126, 151, 215));
 		}
 	}
@@ -220,8 +219,9 @@ internal sealed class MobileTitleSettingsSystem : MobileSystem
 	private static void DrawRow(MobileSetting item, Rectangle r)
 	{
 		float s = layout.Scale;
-		bool canInput = dropdown == null && layout.Viewport.Contains(pointer.ToPoint()) && layout.Viewport.Contains(pressPosition.ToPoint());
-		Nine("CreationRow", r, Color.White, 12);
+		var viewport = category == 9 ? layout.Viewport : layout.ListViewport;
+		bool canInput = dropdown == null && viewport.Contains(pointer.ToPoint()) && viewport.Contains(pressPosition.ToPoint());
+		MobileMenuFrame.DrawSettingsRow(Main.spriteBatch, r, s);
 		Label(item.Label, new Rectangle(r.X + (int)(11 * s), r.Y, (int)((item.Kind == MobileSettingKind.Slider ? 210 : 265) * s), r.Height), .9f, false);
 		Rectangle control = new(r.Right - (int)(208 * s), r.Y + (int)(7 * s), (int)(197 * s), r.Height - (int)(14 * s));
 		switch (item.Kind) {
@@ -259,7 +259,10 @@ internal sealed class MobileTitleSettingsSystem : MobileSystem
 
 	private static void DrawFooter()
 	{
-		ButtonText(T("Back"), layout.Back, .8f);
+		if (UiTextureAssets.UseMobileTextures) {
+			Nine("PauseButton", layout.Back, Color.White, 8);
+			Label(T("Back"), layout.Back, .9f);
+		} else ButtonText(T("Back"), layout.Back, .8f);
 		Main.spriteBatch.Draw(Texture("Back"), layout.At(22, 438, 25, 21), Color.White);
 		if (dropdown == null && Hit(layout.Back)) { if (category >= 8) SelectCategory(category == 8 ? 7 : 4); else Close(); return; }
 	}

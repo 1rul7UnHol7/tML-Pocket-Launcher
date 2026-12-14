@@ -16,9 +16,7 @@ internal object MobileControlArtPreview {
         val manifest = context.assets.open("mobile-controls/control-textures.json").bufferedReader().use {
             JSONObject(it.readText())
         }
-        val aliases = context.assets.open("mobile-controls/asset-aliases.json").bufferedReader().use {
-            JSONObject(it.readText())
-        }
+        val pe = root?.let { PeInterfaceArt.resolve(context, it) }
         val paths = mutableMapOf<String, String>()
         val textures = manifest.getJSONObject("textures")
         for (id in textures.keys()) {
@@ -36,19 +34,14 @@ internal object MobileControlArtPreview {
             val path = "MobileInventory/$name"
             paths[path] = "$path.rawimg"
         }
+        for (id in listOf(28, 110, 2349)) paths["Items/Item_$id"] = "Items/Item_$id.rawimg"
         val drawings by lazy { TouchDrawings.load(context) }
         val images = paths.values.toSet().associateWith { path ->
             val name = path.removeSuffix(".rawimg")
-            val original = root?.resolve(aliases.optString(name, name) + ".rawimg")
-            original?.takeIf { it.isFile }?.let { runCatching { encodePng(it) }.getOrNull() }
-                ?: name.takeIf { drawings.recipes.has(it) }?.let { encodePng(drawings.render(it)) }
+            if (pe != null) pe[name]?.let { runCatching { encodePng(it) }.getOrNull() }
+            else name.takeIf { drawings.recipes.has(it) }?.let { encodePng(drawings.render(it)) }
         }
         for ((name, path) in paths) images[path]?.let { result.put(name, it) }
-        // The launcher preview has no active Terraria player or asset repository.
-        for (id in listOf(28, 110, 2349)) {
-            val path = "Items/Item_$id"
-            result.put(path, encodePng(drawings.render(path)))
-        }
         return result
     }
 

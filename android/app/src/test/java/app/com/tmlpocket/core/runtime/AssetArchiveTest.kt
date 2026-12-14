@@ -1,6 +1,7 @@
 package app.com.tmlpocket.core.runtime
 
 import app.com.tmlpocket.feature.launcher.resolveLauncherThemeStyle
+import app.com.tmlpocket.feature.launcher.resolveLauncherThemeMode
 import java.io.BufferedInputStream
 import java.io.File
 import java.security.MessageDigest
@@ -107,10 +108,19 @@ class AssetArchiveTest {
     }
 
     @Test
-    fun defaultLauncherThemeStyleIsLiquidGlass() {
-        assertEquals("liquid", resolveLauncherThemeStyle(null))
-        assertEquals("liquid", resolveLauncherThemeStyle(""))
-        assertEquals("liquid", resolveLauncherThemeStyle("unknown"))
+    fun defaultLauncherThemeModeIsDark() {
+        for (mode in listOf(null, "", "unknown", "tml", "dark")) {
+            assertEquals("dark", resolveLauncherThemeMode(mode))
+        }
+        assertEquals("light", resolveLauncherThemeMode("light"))
+        assertEquals("system", resolveLauncherThemeMode("system"))
+    }
+
+    @Test
+    fun defaultLauncherThemeStyleIsTml() {
+        assertEquals("tml", resolveLauncherThemeStyle(null))
+        assertEquals("tml", resolveLauncherThemeStyle(""))
+        assertEquals("tml", resolveLauncherThemeStyle("unknown"))
         assertEquals("liquid", resolveLauncherThemeStyle("liquid"))
         assertEquals("tml", resolveLauncherThemeStyle("tml"))
         assertEquals("default", resolveLauncherThemeStyle("default"))

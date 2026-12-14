@@ -127,11 +127,24 @@ internal static class MobileCustomControls
 
 	public static List<MobileCustomPreset> CreateDefaults(MobileJoystickConfig config)
 	{
-		var layout = MobileJoystickLayout.CreateControlsLayout(config.ForDefaultLayout(), 1920, 1080, includeOverlayControls: false);
+		var controls = Snapshot(config.ForDefaultLayout(), 1920, 1080).Controls;
+		List<MobileCustomPreset> presets = new(PresetCount);
+		for (int i = 0; i < PresetCount; i++) {
+			presets.Add(new MobileCustomPreset {
+				Name = "Custom " + (i + 1),
+				Controls = controls.Select(CloneControl).ToList()
+			});
+		}
+		return presets;
+	}
+
+	internal static MobileCustomPreset Snapshot(MobileJoystickConfig config, int width, int height)
+	{
+		var layout = MobileJoystickLayout.CreateControlsLayout(config, width, height, includeOverlayControls: false);
 
 		List<MobileCustomControl> controls = new() {
-			CreateJoystick("move", MobileJoystickRole.Move, layout.JoystickCenter, layout.JoystickRadius, layout.Scale, 1920, 1080),
-			CreateJoystick("aim", MobileJoystickRole.Aim, layout.AttackCenter, layout.AttackRadius, layout.Scale, 1920, 1080)
+			CreateJoystick("move", MobileJoystickRole.Move, layout.JoystickCenter, layout.JoystickRadius, layout.Scale, width, height),
+			CreateJoystick("aim", MobileJoystickRole.Aim, layout.AttackCenter, layout.AttackRadius, layout.Scale, width, height)
 		};
 		foreach (MobileControlButton button in layout.Buttons) {
 			controls.Add(new MobileCustomControl {
@@ -141,21 +154,14 @@ internal static class MobileCustomControls
 				RadialActions = button.RadialActions?.ToList() ?? new(),
 				RadialModKeybinds = button.RadialModKeybinds?.ToList() ?? new(),
 				TextureName = button.TextureName,
-				X = button.Center.X / 1920f,
-				Y = button.Center.Y / 1080f,
+				X = button.Center.X / (float)width,
+				Y = button.Center.Y / (float)height,
 				Size = button.Radius / (24f * (MobileJoystickLayout.IsHudAction(button.Action)
-					? MobileJoystickLayout.GetHudScale(1920, 1080) : layout.Scale))
+					? MobileJoystickLayout.GetHudScale(width, height) : layout.Scale))
 			});
 		}
 
-		List<MobileCustomPreset> presets = new(PresetCount);
-		for (int i = 0; i < PresetCount; i++) {
-			presets.Add(new MobileCustomPreset {
-				Name = "Custom " + (i + 1),
-				Controls = controls.Select(CloneControl).ToList()
-			});
-		}
-		return presets;
+		return new MobileCustomPreset { Name = config.ControlLayout.ToString(), Controls = controls };
 	}
 
 	public static void EnsureInitialized(MobileJoystickConfig config)
@@ -285,7 +291,7 @@ internal static class MobileCustomControls
 	// Older preset templates saved the default shortcuts with fixed IDs.
 	private static bool IsLegacyDeviceShortcut(MobileCustomControl control)
 		=> control is { Kind: MobileCustomControlKind.Button, Launcher: null,
-			Action: MobileControlAction.KeyboardPanel or MobileControlAction.MousePanel }
+			Action: MobileControlAction.KeyboardPanel or MobileControlAction.MousePanel or MobileControlAction.EditCurrentPage }
 			&& control.Id == "button-" + control.Action;
 
 	private static List<string> CleanModKeys(List<string> keys)

@@ -1,6 +1,7 @@
 package app.com.tmlpocket.feature.launcher.ui
 
 import app.com.tmlpocket.feature.launcher.launcherThemeStyle
+import app.com.tmlpocket.feature.launcher.launcherThemeMode
 import android.app.ActivityManager
 import android.content.ClipData
 import android.content.ClipboardManager
@@ -139,6 +140,7 @@ private val settingDescriptions = mapOf(
     ".NET 堆内存上限" to "限制 .NET 托管堆最大内存，不含 GPU 纹理与原生内存。下次启动生效。",
     "ADPF 性能提示" to "向系统电源管理器报告帧耗时与游戏状态。部分新机型若出现帧率随时间衰减，可关闭此项以恢复系统默认调度。下次启动生效。",
     "Swappy 帧步调控制" to "使用 Android Game SDK 控制垂直同步与呈现节奏。若帧率异常偏低或卡顿，可关闭此项以直出渲染。下次启动生效。",
+    "后台加载模组" to "切到其他应用时继续加载模组。开启后，部分设备的系统帧率监测可能无法显示。下次启动游戏时生效。",
     "模组加速加载" to "加速模组预编译与资源加载，缩短启动时间并降低加载发热。排查模组崩溃时可关闭。下次启动生效。",
     "Discord 游戏状态" to "游玩时通过本机 Discord 应用显示正在游玩的模组状态。下次启动游戏时生效。",
     "纹理备份存到磁盘（实验）" to "将原版及模组纹理的无损备份写入临时缓存，减少常驻内存。读取原像素时会产生额外磁盘访问。",
@@ -1109,7 +1111,7 @@ private fun ThemeModeRow(ui: LauncherUi) = BoxWithConstraints(Modifier.fillMaxWi
     val options = listOf("light" to "浅色","dark" to "深色","system" to "跟随系统")
     val compact = maxWidth <= 480.dp
     val button: @Composable (Pair<String,String>,Modifier) -> Unit = { (id,label),modifier ->
-        LauncherButton(onClick = { ui.save("theme",id) },selected = id == ui.preferences.optString("theme","system"),modifier = modifier) {
+        LauncherButton(onClick = { ui.save("theme",id) },selected = id == ui.preferences.launcherThemeMode,modifier = modifier) {
             when (id) {
                 "system" -> Icon(androidx.compose.ui.res.painterResource(app.com.tmlpocket.R.drawable.launcher_settings),null,Modifier.size(13.dp))
                 "light" -> Text("☼",fontSize = 14.sp)
@@ -1678,6 +1680,8 @@ private fun RuntimeSettings(ui: LauncherUi) {
         SettingToggle(ui,"adpfEnabled","ADPF 性能提示",true)
         SettingToggle(ui,"swappyEnabled","Swappy 帧步调控制",true)
         SettingToggle(ui,"modLoadFastPath","模组加速加载",true)
+        if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.Q)
+            SettingToggle(ui, "backgroundModLoading", "后台加载模组")
         SettingsRow(ui,"启动前校验") { SettingsBadge(ui.t("始终启用")) }
         if (supported.length() == 1) SettingsRow(ui,".NET 运行时") { Text(".NET " + supported.getString(0)) }
         else if (supported.length() > 1) {

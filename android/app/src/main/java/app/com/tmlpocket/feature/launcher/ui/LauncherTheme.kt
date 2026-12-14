@@ -1,6 +1,7 @@
 package app.com.tmlpocket.feature.launcher.ui
 
 import app.com.tmlpocket.feature.launcher.LauncherFont
+import app.com.tmlpocket.feature.launcher.launcherThemeMode
 import app.com.tmlpocket.feature.launcher.launcherThemeStyle
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -43,7 +44,7 @@ internal fun launcherColors(skin: String, dark: Boolean): ColorScheme {
 @Composable
 internal fun LauncherTheme(preferences: JSONObject, fontVersion: Int = 0, content: @Composable () -> Unit) {
     val context = LocalContext.current
-    val dark = when (preferences.optString("theme")) { "dark","tml" -> true; "light" -> false; else -> isSystemInDarkTheme() }
+    val dark = when (preferences.launcherThemeMode) { "system" -> isSystemInDarkTheme(); "light" -> false; else -> true }
     val skin = preferences.launcherThemeStyle
     val colors = launcherColors(skin, dark)
     val fontStyle = preferences.optString("launcherFont", "system")

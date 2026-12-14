@@ -108,7 +108,8 @@ private fun ControlPackLibrary(ui: LauncherUi) {
     val canPe =
         ui.state.optJSONArray("installedTerraria").objects().any { it.optBoolean("hasPeTextures") }
     val textures by
-        produceState<JSONObject?>(null, textureSource, ui.state.optString("packageRevision")) {
+        produceState<JSONObject?>(null, textureSource, canPe, ui.state.optString("packageRevision")) {
+            value = null
             try {
                 value = ui.request("controls.art") as JSONObject
             } catch (e: CancellationException) {
@@ -236,9 +237,9 @@ private fun ControlPackLibrary(ui: LauncherUi) {
                                     Text(ui.t("版本") + " · " + version, fontSize=12.sp, color=colors.onSurfaceVariant)
                                 }
                                 FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                                    Text(ui.t("控件纹理"), fontSize=12.sp)
-                                    PackSelect(ui.t("控件纹理"), ui.t(if (canPe && textureSource == "pe") "PE 纹理" else "默认纹理"), !busy, Modifier.widthIn(max=198.dp).fillMaxWidth()) { close ->
-                                        listOf("drawn" to "默认纹理", "pe" to if (canPe) "PE 纹理" else "PE 纹理（需首次启动游戏）").forEach { (id,label) ->
+                                    Text(ui.t("界面与控件纹理"), fontSize=12.sp)
+                                    PackSelect(ui.t("界面与控件纹理"), ui.t(if (canPe && textureSource == "pe") "PE 纹理" else "PC 纹理"), !busy, Modifier.widthIn(max=198.dp).fillMaxWidth()) { close ->
+                                        listOf("drawn" to "PC 纹理", "pe" to if (canPe) "PE 纹理" else "PE 纹理（需先导入手机版资源）").forEach { (id,label) ->
                                             DropdownMenuItem(text={ Text(ui.t(label)) },enabled=id=="drawn" || canPe, onClick={ ui.save("controlTextureSource",id); close() })
                                         }
                                     }

@@ -7,7 +7,6 @@ using Microsoft.Xna.Framework;
 using MonoMod.RuntimeDetour;
 using Terraria;
 using Terraria.IO;
-using Terraria.ModLoader.IO;
 using static MobileJoystick.PlayerPreviewStorage;
 
 namespace MobileJoystick;
@@ -20,7 +19,7 @@ internal sealed class MobilePlayerPreviewSystem : MobileSystem
     private readonly object gate = new();
     private readonly Dictionary<string, Request> pending = new(StringComparer.Ordinal);
     private readonly Dictionary<string, Stamp> completed = new(StringComparer.Ordinal);
-    private sealed record Request(string Path, PlayerFileData File, bool Saved, long Modified, long TplrModified, string SetBonus);
+    private sealed record Request(string Path, PlayerFileData File, long Modified, long TplrModified);
     private Request request;
     private PlayerPreviewCapture capture;
     private Task<Stamp> stamp;
@@ -30,29 +29,12 @@ internal sealed class MobilePlayerPreviewSystem : MobileSystem
     private volatile bool hasWork;
     private bool reported;
     private int updatesWithoutDraw;
-    private bool showingProgress;
-    private void Progress(bool active)
-    {
-        if (active == showingProgress) return;
-        showingProgress = active;
-        try { MobileSaveBackupSystem.PreviewStatus(active); }
-        catch (Exception error) { Report(error); }
-    }
-    private sealed record WornSet(Player Owner, int Head, int Chest, int Legs, string Bonus)
-    {
-        internal bool Matches(Player player) => ReferenceEquals(Owner, player) && player.armor is { Length: >= 3 } armor &&
-            armor[0]?.type == Head && armor[1]?.type == Chest && armor[2]?.type == Legs;
-    }
-    private volatile WornSet lastSet;
-
     public override void Load()
     {
         if (Main.dedServ) return;
         observing = true;
         try {
             Bind(typeof(Main), "LoadPlayers", (Action<Action>)PlayersLoaded);
-            Bind(typeof(Player), "SavePlayerFile_Write", (Action<Action<PlayerFileData, byte[], TagCompound>, PlayerFileData, byte[], TagCompound>)Saved,
-                typeof(PlayerFileData), typeof(byte[]), typeof(TagCompound));
             Main.OnPreDraw += BeforeDraw;
         } catch (Exception e) {
             Unload();
@@ -75,7 +57,6 @@ internal sealed class MobilePlayerPreviewSystem : MobileSystem
         hooks.Clear();
         lock (gate) pending.Clear();
         completed.Clear();
-        lastSet = null;
         Reset();
     }
 
@@ -84,23 +65,11 @@ internal sealed class MobilePlayerPreviewSystem : MobileSystem
         next();
         try {
             if (Main.PlayerList != null)
-                foreach (PlayerFileData file in Main.PlayerList) Queue(file, false);
+                foreach (PlayerFileData file in Main.PlayerList) Queue(file);
         } catch (Exception e) { Report(e); }
     }
 
-    private void Saved(Action<PlayerFileData, byte[], TagCompound> next,
-        PlayerFileData data, byte[] bytes, TagCompound modData)
-    {
-        next(data, bytes, modData);
-        try {
-            if (modData != null)
-                foreach (var tag in modData.GetList<TagCompound>("modData"))
-                    if (tag.ContainsKey("error")) return;
-            Queue(data, true);
-        } catch (Exception e) { Report(e); }
-    }
-
-    private void Queue(PlayerFileData file, bool saved)
+    private void Queue(PlayerFileData file)
     {
         if (file is not { IsCloudSave: false, ServerSideCharacter: false, Player: not null } ||
             string.IsNullOrWhiteSpace(file.Path) || !file.Path.EndsWith(".plr", StringComparison.OrdinalIgnoreCase)) return;
@@ -109,48 +78,25 @@ internal sealed class MobilePlayerPreviewSystem : MobileSystem
         var companion = Path.ChangeExtension(path, ".tplr");
         var modified = new DateTimeOffset(File.GetLastWriteTimeUtc(path)).ToUnixTimeMilliseconds();
         var tplrModified = File.Exists(companion) ? new DateTimeOffset(File.GetLastWriteTimeUtc(companion)).ToUnixTimeMilliseconds() : 0L;
-        // setBonus is reset by character selection. Capture the already computed string at the
-        // completed write, before the menu reuses this Player. Never replay UpdateArmorSets.
-        string bonus = saved ? file.Player.setBonus ?? "" : "";
-        var observed = lastSet;
-        if (saved && string.IsNullOrWhiteSpace(bonus) && observed != null && observed.Matches(file.Player))
-            bonus = observed.Bonus;
         lock (gate) {
             if (!observing) return;
-            if (!saved && pending.TryGetValue(path, out var prior) && prior.Saved &&
-                prior.Modified == modified && prior.TplrModified == tplrModified) return;
-            pending[path] = new Request(path, file, saved, modified, tplrModified, bonus);
+            pending[path] = new Request(path, file, modified, tplrModified);
             hasWork = true;
         }
     }
 
     private void Reset()
     {
-        Progress(false);
         capture = null;
         request = null;
         stamp = null;
         publication = null;
     }
 
-    // Autosaves only replace a pending request: no GPU readback, polling or extra I/O in a world.
-    // Wait for the ordinary main/selection menu after quitting; never draw into an active scene.
+    // Only inspect characters that tModLoader has already loaded at the menu.
     public override void PostUpdateInput()
     {
-        if (!observing) return;
-        if (!Main.gameMenu) {
-            // Keep the previous simulated frame's bonus if saving clears transient effects.
-            // Only three functional armor slots participate; never inspect vanity here.
-            var player = Main.LocalPlayer;
-            if (player is { active: true, dead: false } && player.armor is { Length: >= 3 } armor) {
-                var previous = lastSet;
-                string value = player.setBonus;
-                if (string.IsNullOrWhiteSpace(value)) lastSet = null;
-                else if (previous == null || previous.Bonus != value || !previous.Matches(player))
-                    lastSet = new WornSet(player, armor[0]?.type ?? 0, armor[1]?.type ?? 0, armor[2]?.type ?? 0, value);
-            }
-            return;
-        }
+        if (!observing || !Main.gameMenu) return;
         // Some render paths omit OnPreDraw on the title screen. Keep the metadata pipeline
         // moving there too, on the main thread, without opening a draw pass during input.
         if (hasWork && (++updatesWithoutDraw >= 4 || (request == null && Main.menuMode == 0))) Process(null);
@@ -165,7 +111,7 @@ internal sealed class MobilePlayerPreviewSystem : MobileSystem
     private void Process(GameTime time)
     {
         if (!hasWork || !Program.IsMainThread) return;
-        if (!Main.gameMenu || Main.menuMode is not (0 or 888)) { Progress(false); return; }
+        if (!Main.gameMenu || Main.menuMode is not (0 or 888)) return;
         try {
             if (publication != null) {
                 if (!publication.IsCompleted) return;
@@ -176,36 +122,32 @@ internal sealed class MobilePlayerPreviewSystem : MobileSystem
             if (request == null) {
                 lock (gate) {
                     if (pending.Count == 0) { hasWork = false; return; }
-                    foreach (var candidate in pending.Values)
-                        if (request == null || candidate.Saved) { request = candidate; if (candidate.Saved) break; }
+                    foreach (var candidate in pending.Values) { request = candidate; break; }
                     pending.Remove(request.Path);
                 }
-                Progress(request.Saved);
                 string path = request.Path;
                 modStamp ??= Task.Run(() => ModStamp(path));
                 stamp = Task.Run(() => ReadStamp(path));
                 return;
             }
-            Progress(request.Saved);
             if (!stamp.IsCompleted || !modStamp.IsCompleted) return;
             var mods = modStamp.GetAwaiter().GetResult();
             var tag = stamp.GetAwaiter().GetResult();
             if (tag.Modified != request.Modified || tag.TplrModified != request.TplrModified) { Reset(); return; }
             lock (gate) {
                 if (pending.TryGetValue(request.Path, out var newer) &&
-                    (newer.Saved || !request.Saved || newer.Modified != tag.Modified || newer.TplrModified != tag.TplrModified)) {
+                    (newer.Modified != tag.Modified || newer.TplrModified != tag.TplrModified)) {
                     Reset(); return;
                 }
             }
-            if (!request.Saved && completed.TryGetValue(request.Path, out var last) && last == tag) { Reset(); return; }
+            if (completed.TryGetValue(request.Path, out var last) && last == tag) { Reset(); return; }
             if (request.File.Path == null || request.Path != Path.GetFullPath(request.File.Path)) { Reset(); return; }
-            capture ??= new PlayerPreviewCapture(request.File, tag, request.SetBonus);
+            capture ??= new PlayerPreviewCapture(request.File, tag, request.File.Player.setBonus ?? "");
             if (!capture.Step(time)) return;
             string destination = request.Path;
             var result = capture.Result with { modsHash = mods };
             var pictures = capture.Pictures;
-            bool fromSelection = !request.Saved;
-            publication = Task.Run(() => Publish(destination, tag, result, pictures, fromSelection));
+            publication = Task.Run(() => Publish(destination, tag, result, pictures, true));
         } catch (Exception e) { Reset(); Report(e); }
     }
 

@@ -80,9 +80,6 @@
             android:grantUriPermissions="true" android:permission="android.permission.MANAGE_DOCUMENTS">
             <intent-filter><action android:name="android.content.action.DOCUMENTS_PROVIDER" /></intent-filter>
         </provider>
-        <activity android:name=".feature.files.SaveFilePickerActivity" android:exported="false"
-            android:screenOrientation="behind" android:windowSoftInputMode="adjustResize"
-            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden|uiMode" />
         <activity android:name="app.com.tmlpocket.feature.stores.GogLoginActivity"
             android:exported="false" android:theme="@android:style/Theme.Material.Light.Dialog.NoActionBar"
             android:windowSoftInputMode="adjustResize"
