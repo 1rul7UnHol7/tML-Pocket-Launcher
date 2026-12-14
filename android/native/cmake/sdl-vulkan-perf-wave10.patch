@@ -1,0 +1,1027 @@
+--- a/src/gpu/vulkan/SDL_gpu_vulkan.c
++++ b/src/gpu/vulkan/SDL_gpu_vulkan.c
+@@ -137,6 +137,9 @@ typedef struct VulkanExtensions
+     Uint8 KHR_portability_subset;
+     // Only required for decoding HDR ASTC textures
+     Uint8 EXT_texture_compression_astc_hdr;
++    // Wave 10: VK_EXT_graphics_pipeline_library (+ VK_KHR_pipeline_library)
++    Uint8 KHR_pipeline_library;
++    Uint8 EXT_graphics_pipeline_library;
+ } VulkanExtensions;
+ 
+ // Defines
+@@ -721,6 +724,7 @@ typedef struct VulkanShader
+     Uint32 numStorageTextures;
+     Uint32 numStorageBuffers;
+     Uint32 numUniformBuffers;
++    Uint64 gplShaderId;
+     SDL_AtomicInt referenceCount;
+ } VulkanShader;
+ 
+@@ -1356,6 +1360,11 @@ struct VulkanRenderer
+     bool transientDepthEnabled;
+     bool hasLazyMemory;
+     bool loggedLazyDepth;
++    bool gplEnabled;
++    bool gplFastLinking;
++    bool gplFallbackLogged;
++    SDL_AtomicInt gplNextShaderId;
++    struct VulkanGplCache *gplCache;
+     Uint64 nextCommandBufferId;
+ #ifdef SDL_PLATFORM_ANDROID
+     Uint32 queueTimestampValidBits;
+@@ -1477,6 +1486,8 @@ static bool VULKAN_Wait(SDL_GPURenderer *driverData);
+ static bool VULKAN_WaitForFences(SDL_GPURenderer *driverData, bool waitAll, SDL_GPUFence *const *fences, Uint32 numFences);
+ static bool VULKAN_Submit(SDL_GPUCommandBuffer *commandBuffer);
+ static SDL_GPUCommandBuffer *VULKAN_AcquireCommandBuffer(SDL_GPURenderer *driverData);
++static void VULKAN_INTERNAL_InitGplCache(VulkanRenderer *renderer);
++static void VULKAN_INTERNAL_DestroyGplCache(VulkanRenderer *renderer);
+ 
+ // Error Handling
+ 
+@@ -4370,7 +4381,7 @@ static VulkanGraphicsPipelineResourceLayout *VULKAN_INTERNAL_FetchGraphicsPipeli
+ 
+     pipelineLayoutCreateInfo.sType = VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO;
+     pipelineLayoutCreateInfo.pNext = NULL;
+-    pipelineLayoutCreateInfo.flags = 0;
++    pipelineLayoutCreateInfo.flags = renderer->gplEnabled ? VK_PIPELINE_LAYOUT_CREATE_INDEPENDENT_SETS_BIT_EXT : 0;
+     pipelineLayoutCreateInfo.setLayoutCount = 4;
+     pipelineLayoutCreateInfo.pSetLayouts = descriptorSetLayouts;
+     pipelineLayoutCreateInfo.pushConstantRangeCount = 0;
+@@ -6153,6 +6164,7 @@ static void VULKAN_DestroyDevice(
+     SDL_free(renderer->framebuffersToDestroy);
+     SDL_free(renderer->allocationsToDefrag);
+ 
++    VULKAN_INTERNAL_DestroyGplCache(renderer);
+     VULKAN_INTERNAL_DestroyPipelineCache(renderer);
+ 
+     SDL_DestroyMutex(renderer->allocatorLock);
+@@ -7669,6 +7681,712 @@ static VkRenderPass VULKAN_INTERNAL_CreateTransientRenderPass(
+     return renderPass;
+ }
+ 
++// ============================================================================
++// Wave 10 #25: VK_EXT_graphics_pipeline_library (GPL) sub-library cache & fast link
++// ============================================================================
++
++#define TML_GPL_RP_CAP 64u
++#define TML_GPL_LAYOUT_CAP 64u
++#define TML_GPL_VI_CAP 128u
++#define TML_GPL_PR_CAP 256u
++#define TML_GPL_FS_CAP 2048u
++#define TML_GPL_FO_CAP 128u
++#define TML_GPL_MAX_VB 16u
++#define TML_GPL_MAX_ATTR 32u
++
++typedef struct GplRenderPassKey {
++    Uint32 numColorTargets;
++    Uint32 hasDepthStencil;
++    VkFormat depthStencilFormat;
++    VkSampleCountFlagBits sampleCount;
++    VkFormat colorFormats[MAX_COLOR_TARGET_BINDINGS];
++} GplRenderPassKey;
++
++typedef struct GplStageLayoutKey {
++    Uint32 numSamplers;
++    Uint32 numStorageTextures;
++    Uint32 numStorageBuffers;
++    Uint32 numUniformBuffers;
++} GplStageLayoutKey;
++
++typedef struct GplVertexInputKey {
++    VkPrimitiveTopology topology;
++    Uint32 numBindings;
++    Uint32 numAttributes;
++    VkVertexInputBindingDescription bindings[TML_GPL_MAX_VB];
++    VkVertexInputAttributeDescription attributes[TML_GPL_MAX_ATTR];
++} GplVertexInputKey;
++
++typedef struct GplPreRastKey {
++    Uint64 shaderId;
++    VkRenderPass renderPass;
++    VkPipelineLayout layout;
++    Uint32 depthClampEnable;
++    VkPolygonMode polygonMode;
++    VkCullModeFlags cullMode;
++    VkFrontFace frontFace;
++    Uint32 depthBiasEnable;
++    Uint32 depthBiasConstantBits;
++    Uint32 depthBiasClampBits;
++    Uint32 depthBiasSlopeBits;
++} GplPreRastKey;
++
++typedef struct GplFragShaderKey {
++    Uint64 shaderId;
++    VkRenderPass renderPass;
++    VkPipelineLayout layout;
++    VkSampleCountFlagBits sampleCount;
++    Uint32 hasDepthStencil;
++    Uint32 depthTestEnable;
++    Uint32 depthWriteEnable;
++    VkCompareOp depthCompareOp;
++    Uint32 stencilTestEnable;
++    VkStencilOpState frontStencil;
++    VkStencilOpState backStencil;
++} GplFragShaderKey;
++
++typedef struct GplFragOutputKey {
++    VkRenderPass renderPass;
++    VkSampleCountFlagBits sampleCount;
++    Uint32 numColorTargets;
++    VkPipelineColorBlendAttachmentState blends[MAX_COLOR_TARGET_BINDINGS];
++} GplFragOutputKey;
++
++typedef struct GplRenderPassEntry { bool used; Uint64 hash; GplRenderPassKey key; VkRenderPass value; } GplRenderPassEntry;
++typedef struct GplStageLayoutEntry { bool used; Uint64 hash; GplStageLayoutKey key; VkPipelineLayout value; } GplStageLayoutEntry;
++typedef struct GplViEntry { bool used; Uint64 hash; GplVertexInputKey key; VkPipeline value; } GplViEntry;
++typedef struct GplPrEntry { bool used; Uint64 hash; GplPreRastKey key; VkPipeline value; } GplPrEntry;
++typedef struct GplFsEntry { bool used; Uint64 hash; GplFragShaderKey key; VkPipeline value; } GplFsEntry;
++typedef struct GplFoEntry { bool used; Uint64 hash; GplFragOutputKey key; VkPipeline value; } GplFoEntry;
++
++typedef struct VulkanGplCache {
++    SDL_Mutex *lock;
++    GplRenderPassEntry renderPasses[TML_GPL_RP_CAP];
++    Uint32 renderPassCount;
++    GplStageLayoutEntry vsLayouts[TML_GPL_LAYOUT_CAP];
++    Uint32 vsLayoutCount;
++    GplStageLayoutEntry fsLayouts[TML_GPL_LAYOUT_CAP];
++    Uint32 fsLayoutCount;
++    GplViEntry viLibs[TML_GPL_VI_CAP];
++    Uint32 viCount;
++    GplPrEntry prLibs[TML_GPL_PR_CAP];
++    Uint32 prCount;
++    GplFsEntry fsLibs[TML_GPL_FS_CAP];
++    Uint32 fsCount;
++    GplFoEntry foLibs[TML_GPL_FO_CAP];
++    Uint32 foCount;
++    Uint32 linkCount;
++    Uint32 viHits;
++    Uint32 prHits;
++    Uint32 fsHits;
++    Uint32 foHits;
++} VulkanGplCache;
++
++static inline Uint64 VULKAN_INTERNAL_GplHashBytes(const void *data, size_t len)
++{
++    const Uint8 *p = (const Uint8 *)data;
++    Uint64 h = 14695981039346656037ULL;
++    for (size_t i = 0; i < len; i += 1) {
++        h ^= (Uint64)p[i];
++        h *= 1099511628211ULL;
++    }
++    return h ? h : 1ULL;
++}
++
++static void VULKAN_INTERNAL_InitGplCache(VulkanRenderer *renderer)
++{
++    if (!renderer->gplEnabled) {
++        renderer->gplCache = NULL;
++        return;
++    }
++    VulkanGplCache *cache = (VulkanGplCache *)SDL_calloc(1, sizeof(VulkanGplCache));
++    if (cache == NULL) {
++        renderer->gplEnabled = false;
++        return;
++    }
++    cache->lock = SDL_CreateMutex();
++    if (cache->lock == NULL) {
++        SDL_free(cache);
++        renderer->gplEnabled = false;
++        return;
++    }
++    renderer->gplCache = cache;
++}
++
++static void VULKAN_INTERNAL_DestroyGplCache(VulkanRenderer *renderer)
++{
++    VulkanGplCache *cache = renderer->gplCache;
++    if (cache == NULL) {
++        return;
++    }
++    renderer->gplCache = NULL;
++
++    SDL_LogInfo(
++        SDL_LOG_CATEGORY_GPU,
++        "[SDL_GPU_VK] Wave10 GPL summary: links=%u (vi=%u/%u pr=%u/%u fs=%u/%u fo=%u/%u rp=%u)",
++        (unsigned)cache->linkCount,
++        (unsigned)cache->viHits, (unsigned)cache->viCount,
++        (unsigned)cache->prHits, (unsigned)cache->prCount,
++        (unsigned)cache->fsHits, (unsigned)cache->fsCount,
++        (unsigned)cache->foHits, (unsigned)cache->foCount,
++        (unsigned)cache->renderPassCount);
++
++    for (Uint32 i = 0; i < TML_GPL_VI_CAP; i += 1) {
++        if (cache->viLibs[i].used && cache->viLibs[i].value != VK_NULL_HANDLE) {
++            renderer->vkDestroyPipeline(renderer->logicalDevice, cache->viLibs[i].value, NULL);
++        }
++    }
++    for (Uint32 i = 0; i < TML_GPL_PR_CAP; i += 1) {
++        if (cache->prLibs[i].used && cache->prLibs[i].value != VK_NULL_HANDLE) {
++            renderer->vkDestroyPipeline(renderer->logicalDevice, cache->prLibs[i].value, NULL);
++        }
++    }
++    for (Uint32 i = 0; i < TML_GPL_FS_CAP; i += 1) {
++        if (cache->fsLibs[i].used && cache->fsLibs[i].value != VK_NULL_HANDLE) {
++            renderer->vkDestroyPipeline(renderer->logicalDevice, cache->fsLibs[i].value, NULL);
++        }
++    }
++    for (Uint32 i = 0; i < TML_GPL_FO_CAP; i += 1) {
++        if (cache->foLibs[i].used && cache->foLibs[i].value != VK_NULL_HANDLE) {
++            renderer->vkDestroyPipeline(renderer->logicalDevice, cache->foLibs[i].value, NULL);
++        }
++    }
++    for (Uint32 i = 0; i < TML_GPL_LAYOUT_CAP; i += 1) {
++        if (cache->vsLayouts[i].used && cache->vsLayouts[i].value != VK_NULL_HANDLE) {
++            renderer->vkDestroyPipelineLayout(renderer->logicalDevice, cache->vsLayouts[i].value, NULL);
++        }
++        if (cache->fsLayouts[i].used && cache->fsLayouts[i].value != VK_NULL_HANDLE) {
++            renderer->vkDestroyPipelineLayout(renderer->logicalDevice, cache->fsLayouts[i].value, NULL);
++        }
++    }
++    for (Uint32 i = 0; i < TML_GPL_RP_CAP; i += 1) {
++        if (cache->renderPasses[i].used && cache->renderPasses[i].value != VK_NULL_HANDLE) {
++            renderer->vkDestroyRenderPass(renderer->logicalDevice, cache->renderPasses[i].value, NULL);
++        }
++    }
++
++    if (cache->lock != NULL) {
++        SDL_DestroyMutex(cache->lock);
++    }
++    SDL_free(cache);
++}
++
++static VkRenderPass VULKAN_INTERNAL_FetchGplRenderPassLocked(
++    VulkanRenderer *renderer,
++    VulkanGplCache *cache,
++    SDL_GPUGraphicsPipelineTargetInfo targetInfo,
++    VkSampleCountFlagBits sampleCount)
++{
++    if (targetInfo.num_color_targets > MAX_COLOR_TARGET_BINDINGS) {
++        return VK_NULL_HANDLE;
++    }
++
++    GplRenderPassKey key;
++    SDL_zero(key);
++    key.numColorTargets = targetInfo.num_color_targets;
++    key.hasDepthStencil = targetInfo.has_depth_stencil_target ? 1u : 0u;
++    key.depthStencilFormat = targetInfo.has_depth_stencil_target
++        ? SDLToVK_TextureFormat[targetInfo.depth_stencil_format]
++        : VK_FORMAT_UNDEFINED;
++    key.sampleCount = sampleCount;
++    for (Uint32 i = 0; i < targetInfo.num_color_targets; i += 1) {
++        key.colorFormats[i] = SDLToVK_TextureFormat[targetInfo.color_target_descriptions[i].format];
++    }
++
++    Uint64 h = VULKAN_INTERNAL_GplHashBytes(&key, sizeof(key));
++    Uint32 mask = TML_GPL_RP_CAP - 1u;
++    Uint32 slot = (Uint32)h & mask;
++    for (Uint32 probe = 0; probe < TML_GPL_RP_CAP; probe += 1) {
++        GplRenderPassEntry *e = &cache->renderPasses[slot];
++        if (!e->used) {
++            if (cache->renderPassCount >= (TML_GPL_RP_CAP * 3u) / 4u) {
++                return VK_NULL_HANDLE;
++            }
++            VkRenderPass rp = VULKAN_INTERNAL_CreateTransientRenderPass(renderer, targetInfo, sampleCount);
++            if (rp == VK_NULL_HANDLE) {
++                return VK_NULL_HANDLE;
++            }
++            e->used = true;
++            e->hash = h;
++            e->key = key;
++            e->value = rp;
++            cache->renderPassCount += 1;
++            return rp;
++        }
++        if (e->hash == h && SDL_memcmp(&e->key, &key, sizeof(key)) == 0) {
++            return e->value;
++        }
++        slot = (slot + 1u) & mask;
++    }
++    return VK_NULL_HANDLE;
++}
++
++static VkPipelineLayout VULKAN_INTERNAL_FetchGplStageLayoutLocked(
++    VulkanRenderer *renderer,
++    VulkanGplCache *cache,
++    bool isFragment,
++    const VulkanGraphicsPipelineResourceLayout *fullLayout)
++{
++    GplStageLayoutKey key;
++    SDL_zero(key);
++    if (!isFragment) {
++        key.numSamplers = fullLayout->vertexSamplerCount;
++        key.numStorageTextures = fullLayout->vertexStorageTextureCount;
++        key.numStorageBuffers = fullLayout->vertexStorageBufferCount;
++        key.numUniformBuffers = fullLayout->vertexUniformBufferCount;
++    } else {
++        key.numSamplers = fullLayout->fragmentSamplerCount;
++        key.numStorageTextures = fullLayout->fragmentStorageTextureCount;
++        key.numStorageBuffers = fullLayout->fragmentStorageBufferCount;
++        key.numUniformBuffers = fullLayout->fragmentUniformBufferCount;
++    }
++
++    GplStageLayoutEntry *entries = isFragment ? cache->fsLayouts : cache->vsLayouts;
++    Uint32 *countPtr = isFragment ? &cache->fsLayoutCount : &cache->vsLayoutCount;
++    Uint64 h = VULKAN_INTERNAL_GplHashBytes(&key, sizeof(key));
++    Uint32 mask = TML_GPL_LAYOUT_CAP - 1u;
++    Uint32 slot = (Uint32)h & mask;
++
++    for (Uint32 probe = 0; probe < TML_GPL_LAYOUT_CAP; probe += 1) {
++        GplStageLayoutEntry *e = &entries[slot];
++        if (!e->used) {
++            if (*countPtr >= (TML_GPL_LAYOUT_CAP * 3u) / 4u) {
++                return VK_NULL_HANDLE;
++            }
++            VkDescriptorSetLayout setLayouts[4];
++            if (!isFragment) {
++                setLayouts[0] = fullLayout->descriptorSetLayouts[0]->descriptorSetLayout;
++                setLayouts[1] = fullLayout->descriptorSetLayouts[1]->descriptorSetLayout;
++                setLayouts[2] = VK_NULL_HANDLE;
++                setLayouts[3] = VK_NULL_HANDLE;
++            } else {
++                setLayouts[0] = VK_NULL_HANDLE;
++                setLayouts[1] = VK_NULL_HANDLE;
++                setLayouts[2] = fullLayout->descriptorSetLayouts[2]->descriptorSetLayout;
++                setLayouts[3] = fullLayout->descriptorSetLayouts[3]->descriptorSetLayout;
++            }
++            VkPipelineLayoutCreateInfo ci;
++            SDL_zero(ci);
++            ci.sType = VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO;
++            ci.flags = VK_PIPELINE_LAYOUT_CREATE_INDEPENDENT_SETS_BIT_EXT;
++            ci.setLayoutCount = 4;
++            ci.pSetLayouts = setLayouts;
++
++            VkPipelineLayout layout = VK_NULL_HANDLE;
++            VkResult res = renderer->vkCreatePipelineLayout(renderer->logicalDevice, &ci, NULL, &layout);
++            if (res != VK_SUCCESS || layout == VK_NULL_HANDLE) {
++                return VK_NULL_HANDLE;
++            }
++            e->used = true;
++            e->hash = h;
++            e->key = key;
++            e->value = layout;
++            *countPtr += 1;
++            return layout;
++        }
++        if (e->hash == h && SDL_memcmp(&e->key, &key, sizeof(key)) == 0) {
++            return e->value;
++        }
++        slot = (slot + 1u) & mask;
++    }
++    return VK_NULL_HANDLE;
++}
++
++static bool VULKAN_INTERNAL_TryCreateGraphicsPipelineGpl(
++    VulkanRenderer *renderer,
++    const SDL_GPUGraphicsPipelineCreateInfo *createinfo,
++    const VulkanGraphicsPipeline *graphicsPipeline,
++    const VkPipelineShaderStageCreateInfo shaderStageCreateInfos[2],
++    const VkPipelineVertexInputStateCreateInfo *vertexInputStateCreateInfo,
++    const VkPipelineInputAssemblyStateCreateInfo *inputAssemblyStateCreateInfo,
++    const VkPipelineViewportStateCreateInfo *viewportStateCreateInfo,
++    const VkPipelineRasterizationStateCreateInfo *rasterizationStateCreateInfo,
++    const VkPipelineMultisampleStateCreateInfo *multisampleStateCreateInfo,
++    const VkPipelineDepthStencilStateCreateInfo *depthStencilStateCreateInfo,
++    const VkPipelineColorBlendStateCreateInfo *colorBlendStateCreateInfo,
++    VkPipeline *outPipeline)
++{
++    VulkanGplCache *cache = renderer->gplCache;
++    if (cache == NULL ||
++        createinfo->vertex_input_state.num_vertex_buffers > TML_GPL_MAX_VB ||
++        createinfo->vertex_input_state.num_vertex_attributes > TML_GPL_MAX_ATTR ||
++        createinfo->target_info.num_color_targets > MAX_COLOR_TARGET_BINDINGS) {
++        return false;
++    }
++
++    static const VkDynamicState prDynamicStates[] = {
++        VK_DYNAMIC_STATE_VIEWPORT,
++        VK_DYNAMIC_STATE_SCISSOR
++    };
++    static const VkDynamicState fsDynamicStates[] = {
++        VK_DYNAMIC_STATE_STENCIL_REFERENCE
++    };
++    static const VkDynamicState foDynamicStates[] = {
++        VK_DYNAMIC_STATE_BLEND_CONSTANTS
++    };
++
++    SDL_LockMutex(cache->lock);
++
++    VkSampleCountFlagBits sampleCount = multisampleStateCreateInfo->rasterizationSamples;
++    VkRenderPass compatRenderPass = VULKAN_INTERNAL_FetchGplRenderPassLocked(
++        renderer, cache, createinfo->target_info, sampleCount);
++    VkPipelineLayout vsLayout = VULKAN_INTERNAL_FetchGplStageLayoutLocked(
++        renderer, cache, false, graphicsPipeline->resourceLayout);
++    VkPipelineLayout fsLayout = VULKAN_INTERNAL_FetchGplStageLayoutLocked(
++        renderer, cache, true, graphicsPipeline->resourceLayout);
++    if (compatRenderPass == VK_NULL_HANDLE || vsLayout == VK_NULL_HANDLE || fsLayout == VK_NULL_HANDLE) {
++        SDL_UnlockMutex(cache->lock);
++        return false;
++    }
++
++    bool anyNewLibrary = false;
++
++    // 1. Vertex Input Interface library
++    VkPipeline viLib = VK_NULL_HANDLE;
++    {
++        GplVertexInputKey key;
++        SDL_zero(key);
++        key.topology = inputAssemblyStateCreateInfo->topology;
++        key.numBindings = vertexInputStateCreateInfo->vertexBindingDescriptionCount;
++        key.numAttributes = vertexInputStateCreateInfo->vertexAttributeDescriptionCount;
++        for (Uint32 i = 0; i < key.numBindings; i += 1) {
++            key.bindings[i].binding = vertexInputStateCreateInfo->pVertexBindingDescriptions[i].binding;
++            key.bindings[i].stride = vertexInputStateCreateInfo->pVertexBindingDescriptions[i].stride;
++            key.bindings[i].inputRate = vertexInputStateCreateInfo->pVertexBindingDescriptions[i].inputRate;
++        }
++        for (Uint32 i = 0; i < key.numAttributes; i += 1) {
++            key.attributes[i].location = vertexInputStateCreateInfo->pVertexAttributeDescriptions[i].location;
++            key.attributes[i].binding = vertexInputStateCreateInfo->pVertexAttributeDescriptions[i].binding;
++            key.attributes[i].format = vertexInputStateCreateInfo->pVertexAttributeDescriptions[i].format;
++            key.attributes[i].offset = vertexInputStateCreateInfo->pVertexAttributeDescriptions[i].offset;
++        }
++        Uint64 h = VULKAN_INTERNAL_GplHashBytes(&key, sizeof(key));
++        Uint32 mask = TML_GPL_VI_CAP - 1u;
++        Uint32 slot = (Uint32)h & mask;
++        for (Uint32 probe = 0; probe < TML_GPL_VI_CAP; probe += 1) {
++            GplViEntry *e = &cache->viLibs[slot];
++            if (!e->used) {
++                if (cache->viCount >= (TML_GPL_VI_CAP * 3u) / 4u) break;
++                VkGraphicsPipelineLibraryCreateInfoEXT gplInfo;
++                SDL_zero(gplInfo);
++                gplInfo.sType = VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_LIBRARY_CREATE_INFO_EXT;
++                gplInfo.flags = VK_GRAPHICS_PIPELINE_LIBRARY_VERTEX_INPUT_INTERFACE_BIT_EXT;
++
++                VkGraphicsPipelineCreateInfo ci;
++                SDL_zero(ci);
++                ci.sType = VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO;
++                ci.pNext = &gplInfo;
++                ci.flags = VK_PIPELINE_CREATE_LIBRARY_BIT_KHR;
++                ci.pVertexInputState = vertexInputStateCreateInfo;
++                ci.pInputAssemblyState = inputAssemblyStateCreateInfo;
++
++                VkResult r = renderer->vkCreateGraphicsPipelines(
++                    renderer->logicalDevice, renderer->pipelineCache, 1, &ci, NULL, &viLib);
++                if (r != VK_SUCCESS || viLib == VK_NULL_HANDLE) {
++                    viLib = VK_NULL_HANDLE;
++                    break;
++                }
++                e->used = true;
++                e->hash = h;
++                e->key = key;
++                e->value = viLib;
++                cache->viCount += 1;
++                anyNewLibrary = true;
++                break;
++            }
++            if (e->hash == h && SDL_memcmp(&e->key, &key, sizeof(key)) == 0) {
++                viLib = e->value;
++                cache->viHits += 1;
++                break;
++            }
++            slot = (slot + 1u) & mask;
++        }
++    }
++    if (viLib == VK_NULL_HANDLE) {
++        SDL_UnlockMutex(cache->lock);
++        return false;
++    }
++
++    // 2. Pre-Rasterization Shaders library
++    VkPipeline prLib = VK_NULL_HANDLE;
++    {
++        GplPreRastKey key;
++        SDL_zero(key);
++        key.shaderId = graphicsPipeline->vertexShader->gplShaderId;
++        key.renderPass = compatRenderPass;
++        key.layout = vsLayout;
++        key.depthClampEnable = rasterizationStateCreateInfo->depthClampEnable ? 1u : 0u;
++        key.polygonMode = rasterizationStateCreateInfo->polygonMode;
++        key.cullMode = rasterizationStateCreateInfo->cullMode;
++        key.frontFace = rasterizationStateCreateInfo->frontFace;
++        key.depthBiasEnable = rasterizationStateCreateInfo->depthBiasEnable ? 1u : 0u;
++        if (key.depthBiasEnable) {
++            SDL_memcpy(&key.depthBiasConstantBits, &rasterizationStateCreateInfo->depthBiasConstantFactor, sizeof(Uint32));
++            SDL_memcpy(&key.depthBiasClampBits, &rasterizationStateCreateInfo->depthBiasClamp, sizeof(Uint32));
++            SDL_memcpy(&key.depthBiasSlopeBits, &rasterizationStateCreateInfo->depthBiasSlopeFactor, sizeof(Uint32));
++        }
++
++        Uint64 h = VULKAN_INTERNAL_GplHashBytes(&key, sizeof(key));
++        Uint32 mask = TML_GPL_PR_CAP - 1u;
++        Uint32 slot = (Uint32)h & mask;
++        for (Uint32 probe = 0; probe < TML_GPL_PR_CAP; probe += 1) {
++            GplPrEntry *e = &cache->prLibs[slot];
++            if (!e->used) {
++                if (cache->prCount >= (TML_GPL_PR_CAP * 3u) / 4u) break;
++                VkGraphicsPipelineLibraryCreateInfoEXT gplInfo;
++                SDL_zero(gplInfo);
++                gplInfo.sType = VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_LIBRARY_CREATE_INFO_EXT;
++                gplInfo.flags = VK_GRAPHICS_PIPELINE_LIBRARY_PRE_RASTERIZATION_SHADERS_BIT_EXT;
++
++                VkPipelineDynamicStateCreateInfo prDyn;
++                SDL_zero(prDyn);
++                prDyn.sType = VK_STRUCTURE_TYPE_PIPELINE_DYNAMIC_STATE_CREATE_INFO;
++                prDyn.dynamicStateCount = SDL_arraysize(prDynamicStates);
++                prDyn.pDynamicStates = prDynamicStates;
++
++                VkGraphicsPipelineCreateInfo ci;
++                SDL_zero(ci);
++                ci.sType = VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO;
++                ci.pNext = &gplInfo;
++                ci.flags = VK_PIPELINE_CREATE_LIBRARY_BIT_KHR;
++                ci.stageCount = 1;
++                ci.pStages = &shaderStageCreateInfos[0];
++                ci.pViewportState = viewportStateCreateInfo;
++                ci.pRasterizationState = rasterizationStateCreateInfo;
++                ci.pDynamicState = &prDyn;
++                ci.layout = vsLayout;
++                ci.renderPass = compatRenderPass;
++                ci.subpass = 0;
++
++                VkResult r = renderer->vkCreateGraphicsPipelines(
++                    renderer->logicalDevice, renderer->pipelineCache, 1, &ci, NULL, &prLib);
++                if (r != VK_SUCCESS || prLib == VK_NULL_HANDLE) {
++                    prLib = VK_NULL_HANDLE;
++                    break;
++                }
++                e->used = true;
++                e->hash = h;
++                e->key = key;
++                e->value = prLib;
++                cache->prCount += 1;
++                anyNewLibrary = true;
++                break;
++            }
++            if (e->hash == h && SDL_memcmp(&e->key, &key, sizeof(key)) == 0) {
++                prLib = e->value;
++                cache->prHits += 1;
++                break;
++            }
++            slot = (slot + 1u) & mask;
++        }
++    }
++    if (prLib == VK_NULL_HANDLE) {
++        SDL_UnlockMutex(cache->lock);
++        return false;
++    }
++
++    // 3. Fragment Shader library
++    VkPipeline fsLib = VK_NULL_HANDLE;
++    {
++        GplFragShaderKey key;
++        SDL_zero(key);
++        key.shaderId = graphicsPipeline->fragmentShader->gplShaderId;
++        key.renderPass = compatRenderPass;
++        key.layout = fsLayout;
++        key.sampleCount = sampleCount;
++        key.hasDepthStencil = createinfo->target_info.has_depth_stencil_target ? 1u : 0u;
++        if (key.hasDepthStencil) {
++            key.depthTestEnable = depthStencilStateCreateInfo->depthTestEnable ? 1u : 0u;
++            key.depthWriteEnable = depthStencilStateCreateInfo->depthWriteEnable ? 1u : 0u;
++            key.depthCompareOp = depthStencilStateCreateInfo->depthCompareOp;
++            key.stencilTestEnable = depthStencilStateCreateInfo->stencilTestEnable ? 1u : 0u;
++            if (key.stencilTestEnable) {
++                key.frontStencil = depthStencilStateCreateInfo->front;
++                key.backStencil = depthStencilStateCreateInfo->back;
++            }
++        }
++
++        Uint64 h = VULKAN_INTERNAL_GplHashBytes(&key, sizeof(key));
++        Uint32 mask = TML_GPL_FS_CAP - 1u;
++        Uint32 slot = (Uint32)h & mask;
++        for (Uint32 probe = 0; probe < TML_GPL_FS_CAP; probe += 1) {
++            GplFsEntry *e = &cache->fsLibs[slot];
++            if (!e->used) {
++                if (cache->fsCount >= (TML_GPL_FS_CAP * 3u) / 4u) break;
++                VkGraphicsPipelineLibraryCreateInfoEXT gplInfo;
++                SDL_zero(gplInfo);
++                gplInfo.sType = VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_LIBRARY_CREATE_INFO_EXT;
++                gplInfo.flags = VK_GRAPHICS_PIPELINE_LIBRARY_FRAGMENT_SHADER_BIT_EXT;
++
++                VkPipelineDynamicStateCreateInfo fsDyn;
++                SDL_zero(fsDyn);
++                fsDyn.sType = VK_STRUCTURE_TYPE_PIPELINE_DYNAMIC_STATE_CREATE_INFO;
++                fsDyn.dynamicStateCount = SDL_arraysize(fsDynamicStates);
++                fsDyn.pDynamicStates = fsDynamicStates;
++
++                VkGraphicsPipelineCreateInfo ci;
++                SDL_zero(ci);
++                ci.sType = VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO;
++                ci.pNext = &gplInfo;
++                ci.flags = VK_PIPELINE_CREATE_LIBRARY_BIT_KHR;
++                ci.stageCount = 1;
++                ci.pStages = &shaderStageCreateInfos[1];
++                ci.pMultisampleState = multisampleStateCreateInfo;
++                ci.pDepthStencilState = depthStencilStateCreateInfo;
++                ci.pDynamicState = &fsDyn;
++                ci.layout = fsLayout;
++                ci.renderPass = compatRenderPass;
++                ci.subpass = 0;
++
++                VkResult r = renderer->vkCreateGraphicsPipelines(
++                    renderer->logicalDevice, renderer->pipelineCache, 1, &ci, NULL, &fsLib);
++                if (r != VK_SUCCESS || fsLib == VK_NULL_HANDLE) {
++                    fsLib = VK_NULL_HANDLE;
++                    break;
++                }
++                e->used = true;
++                e->hash = h;
++                e->key = key;
++                e->value = fsLib;
++                cache->fsCount += 1;
++                anyNewLibrary = true;
++                break;
++            }
++            if (e->hash == h && SDL_memcmp(&e->key, &key, sizeof(key)) == 0) {
++                fsLib = e->value;
++                cache->fsHits += 1;
++                break;
++            }
++            slot = (slot + 1u) & mask;
++        }
++    }
++    if (fsLib == VK_NULL_HANDLE) {
++        SDL_UnlockMutex(cache->lock);
++        return false;
++    }
++
++    // 4. Fragment Output Interface library
++    VkPipeline foLib = VK_NULL_HANDLE;
++    {
++        GplFragOutputKey key;
++        SDL_zero(key);
++        key.renderPass = compatRenderPass;
++        key.sampleCount = sampleCount;
++        key.numColorTargets = colorBlendStateCreateInfo->attachmentCount;
++        for (Uint32 i = 0; i < key.numColorTargets; i += 1) {
++            const VkPipelineColorBlendAttachmentState *src = &colorBlendStateCreateInfo->pAttachments[i];
++            key.blends[i].blendEnable = src->blendEnable ? VK_TRUE : VK_FALSE;
++            key.blends[i].srcColorBlendFactor = src->srcColorBlendFactor;
++            key.blends[i].dstColorBlendFactor = src->dstColorBlendFactor;
++            key.blends[i].colorBlendOp = src->colorBlendOp;
++            key.blends[i].srcAlphaBlendFactor = src->srcAlphaBlendFactor;
++            key.blends[i].dstAlphaBlendFactor = src->dstAlphaBlendFactor;
++            key.blends[i].alphaBlendOp = src->alphaBlendOp;
++            key.blends[i].colorWriteMask = src->colorWriteMask;
++        }
++
++        Uint64 h = VULKAN_INTERNAL_GplHashBytes(&key, sizeof(key));
++        Uint32 mask = TML_GPL_FO_CAP - 1u;
++        Uint32 slot = (Uint32)h & mask;
++        for (Uint32 probe = 0; probe < TML_GPL_FO_CAP; probe += 1) {
++            GplFoEntry *e = &cache->foLibs[slot];
++            if (!e->used) {
++                if (cache->foCount >= (TML_GPL_FO_CAP * 3u) / 4u) break;
++                VkGraphicsPipelineLibraryCreateInfoEXT gplInfo;
++                SDL_zero(gplInfo);
++                gplInfo.sType = VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_LIBRARY_CREATE_INFO_EXT;
++                gplInfo.flags = VK_GRAPHICS_PIPELINE_LIBRARY_FRAGMENT_OUTPUT_INTERFACE_BIT_EXT;
++
++                VkPipelineDynamicStateCreateInfo foDyn;
++                SDL_zero(foDyn);
++                foDyn.sType = VK_STRUCTURE_TYPE_PIPELINE_DYNAMIC_STATE_CREATE_INFO;
++                foDyn.dynamicStateCount = SDL_arraysize(foDynamicStates);
++                foDyn.pDynamicStates = foDynamicStates;
++
++                VkGraphicsPipelineCreateInfo ci;
++                SDL_zero(ci);
++                ci.sType = VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO;
++                ci.pNext = &gplInfo;
++                ci.flags = VK_PIPELINE_CREATE_LIBRARY_BIT_KHR;
++                ci.pMultisampleState = multisampleStateCreateInfo;
++                ci.pColorBlendState = colorBlendStateCreateInfo;
++                ci.pDynamicState = &foDyn;
++                ci.renderPass = compatRenderPass;
++                ci.subpass = 0;
++
++                VkResult r = renderer->vkCreateGraphicsPipelines(
++                    renderer->logicalDevice, renderer->pipelineCache, 1, &ci, NULL, &foLib);
++                if (r != VK_SUCCESS || foLib == VK_NULL_HANDLE) {
++                    foLib = VK_NULL_HANDLE;
++                    break;
++                }
++                e->used = true;
++                e->hash = h;
++                e->key = key;
++                e->value = foLib;
++                cache->foCount += 1;
++                anyNewLibrary = true;
++                break;
++            }
++            if (e->hash == h && SDL_memcmp(&e->key, &key, sizeof(key)) == 0) {
++                foLib = e->value;
++                cache->foHits += 1;
++                break;
++            }
++            slot = (slot + 1u) & mask;
++        }
++    }
++    if (foLib == VK_NULL_HANDLE) {
++        SDL_UnlockMutex(cache->lock);
++        return false;
++    }
++
++    // 5. Fast-link the 4 precompiled libraries into the final executable VkPipeline (<0.2 ms)
++    VkPipeline libs[4] = { viLib, prLib, fsLib, foLib };
++    VkPipelineLibraryCreateInfoKHR linkInfo;
++    SDL_zero(linkInfo);
++    linkInfo.sType = VK_STRUCTURE_TYPE_PIPELINE_LIBRARY_CREATE_INFO_KHR;
++    linkInfo.libraryCount = 4;
++    linkInfo.pLibraries = libs;
++
++    VkGraphicsPipelineCreateInfo linkCi;
++    SDL_zero(linkCi);
++    linkCi.sType = VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO;
++    linkCi.pNext = &linkInfo;
++    linkCi.flags = 0;
++    linkCi.layout = graphicsPipeline->resourceLayout->pipelineLayout;
++    linkCi.renderPass = compatRenderPass;
++    linkCi.subpass = 0;
++
++    VkResult linkRes = renderer->vkCreateGraphicsPipelines(
++        renderer->logicalDevice, renderer->pipelineCache, 1, &linkCi, NULL, outPipeline);
++    if (linkRes != VK_SUCCESS || *outPipeline == VK_NULL_HANDLE) {
++        if (!renderer->gplFallbackLogged) {
++            renderer->gplFallbackLogged = true;
++            SDL_LogWarn(SDL_LOG_CATEGORY_GPU, "[SDL_GPU_VK] Wave10 GPL fast-link failed (%d); falling back to monolithic pipeline", (int)linkRes);
++        }
++        SDL_UnlockMutex(cache->lock);
++        return false;
++    }
++
++    cache->linkCount += 1;
++    Uint32 links = cache->linkCount;
++    if (links == 1u || links == 32u || links == 128u) {
++        SDL_LogInfo(
++            SDL_LOG_CATEGORY_GPU,
++            "[SDL_GPU_VK] Wave10 GPL milestone: links=%u (vi=%u/%u pr=%u/%u fs=%u/%u fo=%u/%u)",
++            (unsigned)links,
++            (unsigned)cache->viHits, (unsigned)cache->viCount,
++            (unsigned)cache->prHits, (unsigned)cache->prCount,
++            (unsigned)cache->fsHits, (unsigned)cache->fsCount,
++            (unsigned)cache->foHits, (unsigned)cache->foCount);
++    }
++
++    SDL_UnlockMutex(cache->lock);
++    (void)anyNewLibrary;
++    return true;
++}
++
+ static SDL_GPUGraphicsPipeline *VULKAN_CreateGraphicsPipeline(
+     SDL_GPURenderer *driverData,
+     const SDL_GPUGraphicsPipelineCreateInfo *createinfo)
+@@ -7712,13 +8430,6 @@ static SDL_GPUGraphicsPipeline *VULKAN_CreateGraphicsPipeline(
+ 
+     VulkanRenderer *renderer = (VulkanRenderer *)driverData;
+ 
+-    // Create a "compatible" render pass
+-
+-    VkRenderPass transientRenderPass = VULKAN_INTERNAL_CreateTransientRenderPass(
+-        renderer,
+-        createinfo->target_info,
+-        SDLToVK_SampleCount[createinfo->multisample_state.sample_count]);
+-
+     // Dynamic state
+ 
+     dynamicStateCreateInfo.sType = VK_STRUCTURE_TYPE_PIPELINE_DYNAMIC_STATE_CREATE_INFO;
+@@ -7931,44 +8642,73 @@ static SDL_GPUGraphicsPipeline *VULKAN_CreateGraphicsPipeline(
+         SET_STRING_ERROR_AND_RETURN("Failed to initialize pipeline resource layout!", NULL);
+     }
+ 
+-    // Pipeline
+-
+-    vkPipelineCreateInfo.sType = VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO;
+-    vkPipelineCreateInfo.pNext = NULL;
+-    vkPipelineCreateInfo.flags = 0;
+-    vkPipelineCreateInfo.stageCount = 2;
+-    vkPipelineCreateInfo.pStages = shaderStageCreateInfos;
+-    vkPipelineCreateInfo.pVertexInputState = &vertexInputStateCreateInfo;
+-    vkPipelineCreateInfo.pInputAssemblyState = &inputAssemblyStateCreateInfo;
+-    vkPipelineCreateInfo.pTessellationState = VK_NULL_HANDLE;
+-    vkPipelineCreateInfo.pViewportState = &viewportStateCreateInfo;
+-    vkPipelineCreateInfo.pRasterizationState = &rasterizationStateCreateInfo;
+-    vkPipelineCreateInfo.pMultisampleState = &multisampleStateCreateInfo;
+-    vkPipelineCreateInfo.pDepthStencilState = &depthStencilStateCreateInfo;
+-    vkPipelineCreateInfo.pColorBlendState = &colorBlendStateCreateInfo;
+-    vkPipelineCreateInfo.pDynamicState = &dynamicStateCreateInfo;
+-    vkPipelineCreateInfo.layout = graphicsPipeline->resourceLayout->pipelineLayout;
+-    vkPipelineCreateInfo.renderPass = transientRenderPass;
+-    vkPipelineCreateInfo.subpass = 0;
+-    vkPipelineCreateInfo.basePipelineHandle = VK_NULL_HANDLE;
+-    vkPipelineCreateInfo.basePipelineIndex = 0;
+-
+-    vulkanResult = renderer->vkCreateGraphicsPipelines(
+-        renderer->logicalDevice,
+-        renderer->pipelineCache,
+-        1,
+-        &vkPipelineCreateInfo,
+-        NULL,
+-        &graphicsPipeline->pipeline);
++    // Pipeline (try Wave 10 VK_EXT_graphics_pipeline_library fast-link first; fall back cleanly to monolithic)
+ 
+-    SDL_stack_free(vertexInputBindingDescriptions);
+-    SDL_stack_free(vertexInputAttributeDescriptions);
+-    SDL_stack_free(colorBlendAttachmentStates);
++    bool createdViaGpl = false;
++    if (renderer->gplEnabled && renderer->gplCache != NULL) {
++        createdViaGpl = VULKAN_INTERNAL_TryCreateGraphicsPipelineGpl(
++            renderer,
++            createinfo,
++            graphicsPipeline,
++            shaderStageCreateInfos,
++            &vertexInputStateCreateInfo,
++            &inputAssemblyStateCreateInfo,
++            &viewportStateCreateInfo,
++            &rasterizationStateCreateInfo,
++            &multisampleStateCreateInfo,
++            &depthStencilStateCreateInfo,
++            &colorBlendStateCreateInfo,
++            &graphicsPipeline->pipeline);
++    }
++
++    if (createdViaGpl) {
++        vulkanResult = VK_SUCCESS;
++        SDL_stack_free(vertexInputBindingDescriptions);
++        SDL_stack_free(vertexInputAttributeDescriptions);
++        SDL_stack_free(colorBlendAttachmentStates);
++    } else {
++        VkRenderPass transientRenderPass = VULKAN_INTERNAL_CreateTransientRenderPass(
++            renderer,
++            createinfo->target_info,
++            SDLToVK_SampleCount[createinfo->multisample_state.sample_count]);
++
++        vkPipelineCreateInfo.sType = VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO;
++        vkPipelineCreateInfo.pNext = NULL;
++        vkPipelineCreateInfo.flags = 0;
++        vkPipelineCreateInfo.stageCount = 2;
++        vkPipelineCreateInfo.pStages = shaderStageCreateInfos;
++        vkPipelineCreateInfo.pVertexInputState = &vertexInputStateCreateInfo;
++        vkPipelineCreateInfo.pInputAssemblyState = &inputAssemblyStateCreateInfo;
++        vkPipelineCreateInfo.pTessellationState = VK_NULL_HANDLE;
++        vkPipelineCreateInfo.pViewportState = &viewportStateCreateInfo;
++        vkPipelineCreateInfo.pRasterizationState = &rasterizationStateCreateInfo;
++        vkPipelineCreateInfo.pMultisampleState = &multisampleStateCreateInfo;
++        vkPipelineCreateInfo.pDepthStencilState = &depthStencilStateCreateInfo;
++        vkPipelineCreateInfo.pColorBlendState = &colorBlendStateCreateInfo;
++        vkPipelineCreateInfo.pDynamicState = &dynamicStateCreateInfo;
++        vkPipelineCreateInfo.layout = graphicsPipeline->resourceLayout->pipelineLayout;
++        vkPipelineCreateInfo.renderPass = transientRenderPass;
++        vkPipelineCreateInfo.subpass = 0;
++        vkPipelineCreateInfo.basePipelineHandle = VK_NULL_HANDLE;
++        vkPipelineCreateInfo.basePipelineIndex = 0;
++
++        vulkanResult = renderer->vkCreateGraphicsPipelines(
++            renderer->logicalDevice,
++            renderer->pipelineCache,
++            1,
++            &vkPipelineCreateInfo,
++            NULL,
++            &graphicsPipeline->pipeline);
+ 
+-    renderer->vkDestroyRenderPass(
+-        renderer->logicalDevice,
+-        transientRenderPass,
+-        NULL);
++        SDL_stack_free(vertexInputBindingDescriptions);
++        SDL_stack_free(vertexInputAttributeDescriptions);
++        SDL_stack_free(colorBlendAttachmentStates);
++
++        renderer->vkDestroyRenderPass(
++            renderer->logicalDevice,
++            transientRenderPass,
++            NULL);
++    }
+ 
+     if (vulkanResult != VK_SUCCESS) {
+         SDL_free(graphicsPipeline);
+@@ -8203,6 +8943,7 @@ static SDL_GPUShader *VULKAN_CreateShader(
+     vulkanShader->numStorageTextures = createinfo->num_storage_textures;
+     vulkanShader->numStorageBuffers = createinfo->num_storage_buffers;
+     vulkanShader->numUniformBuffers = createinfo->num_uniform_buffers;
++    vulkanShader->gplShaderId = (Uint64)(Uint32)SDL_AddAtomicInt(&renderer->gplNextShaderId, 1) + 1ULL;
+ 
+     SDL_SetAtomicInt(&vulkanShader->referenceCount, 0);
+ 
+@@ -12932,7 +13673,7 @@ static inline Uint8 CheckDeviceExtensions(
+         supports->ext = 1;                   \
+     }
+         CHECK(KHR_swapchain)
+-        else CHECK(KHR_maintenance1) else CHECK(KHR_driver_properties) else CHECK(KHR_portability_subset) else CHECK(EXT_texture_compression_astc_hdr)
++        else CHECK(KHR_maintenance1) else CHECK(KHR_driver_properties) else CHECK(KHR_portability_subset) else CHECK(EXT_texture_compression_astc_hdr) else CHECK(KHR_pipeline_library) else CHECK(EXT_graphics_pipeline_library)
+ #undef CHECK
+     }
+ 
+@@ -12947,7 +13688,9 @@ static inline Uint32 GetDeviceExtensionCount(VulkanExtensions *supports)
+         supports->KHR_maintenance1 +
+         supports->KHR_driver_properties +
+         supports->KHR_portability_subset +
+-        supports->EXT_texture_compression_astc_hdr);
++        supports->EXT_texture_compression_astc_hdr +
++        supports->KHR_pipeline_library +
++        supports->EXT_graphics_pipeline_library);
+ }
+ 
+ static inline void CreateDeviceExtensionArray(
+@@ -12964,6 +13707,8 @@ static inline void CreateDeviceExtensionArray(
+     CHECK(KHR_driver_properties)
+     CHECK(KHR_portability_subset)
+     CHECK(EXT_texture_compression_astc_hdr)
++    CHECK(KHR_pipeline_library)
++    CHECK(EXT_graphics_pipeline_library)
+ #undef CHECK
+ }
+ 
+@@ -13488,6 +14233,64 @@ static Uint8 VULKAN_INTERNAL_DeterminePhysicalDevice(VulkanRenderer *renderer)
+         renderer->physicalDevice,
+         &renderer->memoryProperties);
+ 
++    // Wave 10 #25: Probe VK_EXT_graphics_pipeline_library feature + fastLinking property.
++    renderer->gplEnabled = false;
++    renderer->gplFastLinking = false;
++    {
++        const char *gplEnv = SDL_getenv("TML_VULKAN_GPL");
++        bool gplDisabled = (gplEnv != NULL && SDL_strcmp(gplEnv, "0") == 0);
++        bool gplForce = (gplEnv != NULL && SDL_strcmp(gplEnv, "force") == 0);
++        if (!gplDisabled &&
++            renderer->supports.KHR_pipeline_library &&
++            renderer->supports.EXT_graphics_pipeline_library &&
++            (renderer->supportsPhysicalDeviceProperties2 ||
++             renderer->physicalDeviceProperties.properties.apiVersion >= VK_API_VERSION_1_1)) {
++            PFN_vkGetPhysicalDeviceFeatures2KHR fnFeatures2 =
++                (PFN_vkGetPhysicalDeviceFeatures2KHR)vkGetInstanceProcAddr(renderer->instance, "vkGetPhysicalDeviceFeatures2");
++            if (fnFeatures2 == NULL) {
++                fnFeatures2 = (PFN_vkGetPhysicalDeviceFeatures2KHR)vkGetInstanceProcAddr(renderer->instance, "vkGetPhysicalDeviceFeatures2KHR");
++            }
++            PFN_vkGetPhysicalDeviceProperties2KHR fnProps2 =
++                (PFN_vkGetPhysicalDeviceProperties2KHR)vkGetInstanceProcAddr(renderer->instance, "vkGetPhysicalDeviceProperties2");
++            if (fnProps2 == NULL) {
++                fnProps2 = (PFN_vkGetPhysicalDeviceProperties2KHR)vkGetInstanceProcAddr(renderer->instance, "vkGetPhysicalDeviceProperties2KHR");
++            }
++            if (fnFeatures2 != NULL && fnProps2 != NULL) {
++                VkPhysicalDeviceGraphicsPipelineLibraryFeaturesEXT gplFeatures;
++                SDL_zero(gplFeatures);
++                gplFeatures.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_GRAPHICS_PIPELINE_LIBRARY_FEATURES_EXT;
++                VkPhysicalDeviceFeatures2 feats2;
++                SDL_zero(feats2);
++                feats2.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2;
++                feats2.pNext = &gplFeatures;
++                fnFeatures2(renderer->physicalDevice, &feats2);
++
++                VkPhysicalDeviceGraphicsPipelineLibraryPropertiesEXT gplProps;
++                SDL_zero(gplProps);
++                gplProps.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_GRAPHICS_PIPELINE_LIBRARY_PROPERTIES_EXT;
++                VkPhysicalDeviceProperties2 props2;
++                SDL_zero(props2);
++                props2.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2;
++                props2.pNext = &gplProps;
++                fnProps2(renderer->physicalDevice, &props2);
++
++                renderer->gplFastLinking = (gplProps.graphicsPipelineLibraryFastLinking == VK_TRUE);
++                renderer->gplEnabled = (gplFeatures.graphicsPipelineLibrary == VK_TRUE) &&
++                                       (renderer->gplFastLinking || gplForce);
++                SDL_LogInfo(
++                    SDL_LOG_CATEGORY_GPU,
++                    "[SDL_GPU_VK] Wave10 GPL probe: ext=1 feature=%u fastLinking=%u enabled=%u",
++                    (unsigned)gplFeatures.graphicsPipelineLibrary,
++                    (unsigned)gplProps.graphicsPipelineLibraryFastLinking,
++                    (unsigned)renderer->gplEnabled);
++            }
++        }
++        if (!renderer->gplEnabled) {
++            renderer->supports.KHR_pipeline_library = 0;
++            renderer->supports.EXT_graphics_pipeline_library = 0;
++        }
++    }
++
+     SDL_stack_free(physicalDevices);
+     SDL_stack_free(physicalDeviceExtensions);
+     return 1;
+@@ -13500,6 +14303,7 @@ static Uint8 VULKAN_INTERNAL_CreateLogicalDevice(
+     VkDeviceCreateInfo deviceCreateInfo;
+     VkPhysicalDeviceFeatures haveDeviceFeatures;
+     VkPhysicalDevicePortabilitySubsetFeaturesKHR portabilityFeatures;
++    VkPhysicalDeviceGraphicsPipelineLibraryFeaturesEXT gplDeviceFeatures;
+     const char **deviceExtensions;
+ 
+     VkDeviceQueueCreateInfo queueCreateInfo;
+@@ -13564,6 +14368,13 @@ static Uint8 VULKAN_INTERNAL_CreateLogicalDevice(
+     } else {
+         deviceCreateInfo.pNext = NULL;
+     }
++    if (renderer->gplEnabled) {
++        SDL_zero(gplDeviceFeatures);
++        gplDeviceFeatures.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_GRAPHICS_PIPELINE_LIBRARY_FEATURES_EXT;
++        gplDeviceFeatures.pNext = (void *)deviceCreateInfo.pNext;
++        gplDeviceFeatures.graphicsPipelineLibrary = VK_TRUE;
++        deviceCreateInfo.pNext = &gplDeviceFeatures;
++    }
+     deviceCreateInfo.flags = 0;
+     deviceCreateInfo.queueCreateInfoCount = 1;
+     deviceCreateInfo.pQueueCreateInfos = &queueCreateInfo;
+@@ -14137,6 +14948,7 @@ static SDL_GPUDevice *VULKAN_CreateDevice(bool debugMode, bool preferLowPower, S
+         renderer->allocationsToDefragCapacity * sizeof(VulkanMemoryAllocation *));
+ 
+     VULKAN_INTERNAL_InitPipelineCache(renderer);
++    VULKAN_INTERNAL_InitGplCache(renderer);
+ 
+     return result;
+ }
