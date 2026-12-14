@@ -53,6 +53,8 @@ class LauncherSettings(private val context: Context) {
                 result.put("fastModLoad", fasterModLoading)
                 result.remove("threadStackMiB")
                 result.remove("renderScale")
+                result.remove("decoupledWorldScale")
+                result.remove("dynamicResolutionScale")
                 result.remove("controlTextureSource")
                 val preferences = runCatching { GameStorage(context).instances().preferences(withControlTextureSource = true) }.getOrNull()
                 if (preferences != null) {
@@ -120,21 +122,24 @@ class LauncherSettings(private val context: Context) {
                 "liquidBlur" -> require(value is Int && value in 0..32)
                 "liquidHighlight", "liquidTransparency", "liquidRefraction", "liquidDispersion" -> require(value is Int && value in 0..100)
                 "orientation" -> require(value in listOf("landscape", "portrait"))
+                "launcherFont" -> require(value in listOf("system", "sans", "serif", "mono", "cursive", "custom"))
                 "loadingBarColor", "loadingBarColorEnd" -> require(value is String && (value.isEmpty() || Regex("^#[0-9a-fA-F]{6}$").matches(value)))
                 "loadingOrbitStyle" -> require(value in listOf("classic", "ophanim2", "ophanim3", "off"))
                 "loadingOrbitSpeed" -> require(value in listOf("slow", "normal", "fast"))
+                "worldUpscaleFilter" -> require(value in listOf("smooth", "crisp", "cas"))
                 "loadingOrbitIcons" -> require(value is Number && value.toInt() in 4..12)
                 "loadingOrbitScale" -> require(value is Number && value.toInt() in 75..135)
                 "loadingArtworkScale" -> require(value is Number && value.toInt() in 50..160)
                 "loadingMusicVolume" -> require(value is Number && value.toInt() in 0..100)
-                "motion",
-                "launcherIntro",
                 "loadingAnimationEnabled",
                 "loadingRingGlow",
                 "loadingShowStages",
                 "loadingShowTimer",
                 "loadingMuteGameMusic",
                 "loadingBackgroundVideoAudio",
+                "wallpaperVideoAudio",
+                "motion",
+                "launcherIntro",
                 "glassEffects",
                 "touchEnabled",
                 "wifiOnly",
@@ -143,6 +148,7 @@ class LauncherSettings(private val context: Context) {
                 "glesDiscardTargets",
                 "textureMemorySaving",
                 "textureOriginalsOnDisk",
+                "shaderLowPrecision",
                 "fixed1080p",
                 "customResolutionEnabled",
                 "adpfEnabled",
@@ -165,8 +171,6 @@ class LauncherSettings(private val context: Context) {
                     value is Number && (value.toInt() == 0 || value.toInt() in MIN_MANAGED_HEAP_LIMIT_MIB..MAX_MANAGED_HEAP_LIMIT_MIB),
                 )
                 "background" -> require(value in listOf("none", "diy", "custom", "video"))
-                "wallpaperVideoAudio" -> require(value is Boolean)
-                "launcherFont" -> require(value in listOf("system", "sans", "serif", "mono", "cursive", "custom"))
                 "launcherIcon" -> require(value in listOf(LauncherAppIcon.CLASSIC, LauncherAppIcon.PREVIEW))
                 "backgroundTint" ->
                     require(value is String && Regex("^#[0-9a-fA-F]{6}$").matches(value))
@@ -297,7 +301,7 @@ class LauncherSettings(private val context: Context) {
         val INSTANCE_FIELDS = RESOLUTION_FIELDS + setOf(
             "fna3dSdl", "fna3dVersion", "rendererPlugin", "vulkanDriver",
             "gameFrameRateCap", "highRefreshRate", "vulkanDiagnostics",
-            "glesDiscardTargets", "textureMemorySaving", "textureOriginalsOnDisk", "managedMemoryMode", "managedHeapLimitMiB",
+            "glesDiscardTargets", "textureMemorySaving", "textureOriginalsOnDisk", "worldUpscaleFilter", "shaderLowPrecision", "managedMemoryMode", "managedHeapLimitMiB",
             "gameCores", "steadyCores", "gpuHighClock", "turnipSysmem",
             "dotnetRuntime", "cpuScheduling", "performanceProfile", "adpfEnabled", "swappyEnabled", "fastModLoad", "modLoadFastPath",
             "launchArguments", "autoBackup", "controlTextureSource",
