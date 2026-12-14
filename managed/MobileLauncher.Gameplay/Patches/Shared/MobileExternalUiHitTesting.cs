@@ -374,7 +374,7 @@ public sealed partial class MobileExternalUiSystem
 			MobileInventorySystem.PlaceDrawnStats(element);
 			ObserveRoot(element, drawingUiLayer);
 		}
-		if (observedElements.TryGetValue(element, out var observed)) {
+		if (observedPanels.Count > 0 && observedElements.TryGetValue(element, out var observed)) {
 			if (drawingUiLayer != null && observed.LastDraw == observedFrame) observed.Apply();
 			else observed.Restore();
 		}
