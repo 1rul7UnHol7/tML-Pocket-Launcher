@@ -238,7 +238,7 @@ private fun ControlPackLibrary(ui: LauncherUi) {
                                 FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                                     Text(ui.t("控件纹理"), fontSize=12.sp)
                                     PackSelect(ui.t("控件纹理"), ui.t(if (canPe && textureSource == "pe") "PE 纹理" else "默认纹理"), !busy, Modifier.widthIn(max=198.dp).fillMaxWidth()) { close ->
-                                        listOf("drawn" to "默认纹理", "pe" to if (canPe) "PE 纹理" else "PE 纹理（需先转换）").forEach { (id,label) ->
+                                        listOf("drawn" to "默认纹理", "pe" to if (canPe) "PE 纹理" else "PE 纹理（需首次启动游戏）").forEach { (id,label) ->
                                             DropdownMenuItem(text={ Text(ui.t(label)) },enabled=id=="drawn" || canPe, onClick={ ui.save("controlTextureSource",id); close() })
                                         }
                                     }

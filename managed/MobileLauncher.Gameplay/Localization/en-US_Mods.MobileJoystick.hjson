@@ -630,7 +630,7 @@ UI: {
 	ControlTextureSource: Control textures
 	DefaultTextures: Default textures
 	MobileTextures: Mobile textures
-	MobileTexturesUnavailable: Mobile textures (convert PE assets first)
+	MobileTexturesUnavailable: Mobile textures (launch the game once first)
 	LauncherControlPacks: Launcher control packs
 	PackOpenFolder: Open control pack folder
 	PackRefresh: Refresh source list
@@ -700,6 +700,7 @@ UI: {
 	Chest: Chest
 	ChooseAction: Choose action
 	ChooseTexture: Choose texture
+	ChooseModIcon: Choose weapon or armor set icon
 	Classic: Classic
 	Close: Close
 	CloseShop: Close shop

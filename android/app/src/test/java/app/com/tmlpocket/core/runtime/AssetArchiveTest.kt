@@ -65,6 +65,29 @@ class AssetArchiveTest {
     }
 
     @Test
+    fun componentRuntimeFollowsGameUnlessPinned() {
+        val arm64 = listOf(DotnetRuntime.NET10, DotnetRuntime.NET11_ARM64)
+        val follow = DotnetRuntime.FOLLOW_GAME
+        assertEquals(DotnetRuntime.NET11_ARM64, DotnetRuntime.resolveComponent(follow, "11", arm64) { true })
+        assertEquals(DotnetRuntime.NET10, DotnetRuntime.resolveComponent(follow, "11", arm64) { it == DotnetRuntime.NET10 })
+        assertEquals(DotnetRuntime.NET11_ARM64, DotnetRuntime.resolveComponent("11", "10", arm64) { true })
+        assertEquals(DotnetRuntime.NET10, DotnetRuntime.resolveComponent("10", "11", arm64) { true })
+        assertNull(DotnetRuntime.resolveComponent("11", "10", arm64) { it == DotnetRuntime.NET10 })
+        assertNull(DotnetRuntime.resolveComponent("10", "11", arm64) { it == DotnetRuntime.NET11_ARM64 })
+        val arm32 = listOf(DotnetRuntime.NET11_ARM32)
+        assertEquals(DotnetRuntime.NET11_ARM32, DotnetRuntime.resolveComponent("10", "10", arm32) { true })
+    }
+
+    @Test
+    fun switchHintOnlyAppliesToNet10InitializationFailure() {
+        assertTrue(DotnetRuntime.NET10.needsNet11(-2147450743))
+        assertFalse(DotnetRuntime.NET10.needsNet11(-2))
+        assertFalse(DotnetRuntime.NET10.needsNet11(0))
+        assertFalse(DotnetRuntime.NET11_ARM64.needsNet11(-2147450743))
+        assertFalse(DotnetRuntime.NET11_ARM32.needsNet11(-2147450743))
+    }
+
+    @Test
     fun dotnetRuntimeResolutionFallbacksWork() {
         val arm64 = listOf(DotnetRuntime.NET10, DotnetRuntime.NET11_ARM64)
         val arm32 = listOf(DotnetRuntime.NET11_ARM32)

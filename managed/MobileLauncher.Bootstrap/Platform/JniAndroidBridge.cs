@@ -207,6 +207,12 @@ public sealed class JniAndroidBridge : IAndroidBridge
         }
     }
 
+    public void DrainLauncherActions()
+    {
+        PumpEvents();
+        while (_launcherActions.Reader.TryRead(out _)) { }
+    }
+
     public static bool TryMapLauncherAction(int value, out AndroidLauncherAction action)
     {
         switch (value)

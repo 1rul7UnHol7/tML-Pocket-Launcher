@@ -630,7 +630,7 @@ UI: {
 	ControlTextureSource: 材质切换
 	DefaultTextures: 默认材质
 	MobileTextures: 手机版材质
-	MobileTexturesUnavailable: 手机版材质（需先转换 PE 资源）
+	MobileTexturesUnavailable: 手机版材质（需首次启动一次游戏）
 	LauncherControlPacks: 启动器控件包
 	PackOpenFolder: 打开控件包文件夹
 	PackRefresh: 刷新来源列表
@@ -700,6 +700,7 @@ UI: {
 	Chest: 宝箱
 	ChooseAction: 选择操作
 	ChooseTexture: 选择纹理
+	ChooseModIcon: 选择武器或套装图标
 	Classic: 经典
 	Close: 关闭
 	CloseShop: 关闭商店

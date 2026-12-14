@@ -840,7 +840,7 @@ internal class LauncherController(private val context: Context) {
                     checkDownloadNetwork()
                     val hadAnyRuntime = AssetBootstrap.anyRuntimeAvailable(context)
                     AssetBootstrap.downloadNet10(context, cancelled, ::progress)
-                    if (!hadAnyRuntime || params.optBoolean("selectAfterInstall")) {
+                    if (params.optBoolean("selectAfterInstall", !hadAnyRuntime)) {
                         saveSelectedDotnetRuntime("10")
                     }
                     true
@@ -849,7 +849,7 @@ internal class LauncherController(private val context: Context) {
                     checkDownloadNetwork()
                     val hadAnyRuntime = AssetBootstrap.anyRuntimeAvailable(context)
                     AssetBootstrap.downloadNet11(context, cancelled, ::progress)
-                    if (!hadAnyRuntime || params.optBoolean("selectAfterInstall")) {
+                    if (params.optBoolean("selectAfterInstall", !hadAnyRuntime)) {
                         saveSelectedDotnetRuntime("11")
                     }
                     true

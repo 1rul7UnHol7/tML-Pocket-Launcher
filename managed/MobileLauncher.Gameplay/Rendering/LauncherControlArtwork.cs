@@ -221,6 +221,8 @@ internal static class LauncherControlArtwork
 			else NativeControlTheme.Legacy(batch, string.IsNullOrEmpty(button.TextureName) ? "ItemButtonFrame" : button.TextureName,
 				button.Center, button.Radius * 2f, pressed ? Color.White : color);
 		}
+		if (button.CustomControl != null)
+			ModKeybindArtwork.Draw(batch, button.CustomControl.ModIconItem, button.Center, size * .58f, Color.White * (color.A / 255f));
 		if (button.CustomControl?.HideModKeybindLabel == true) return true;
 		string label = string.IsNullOrWhiteSpace(button.Name) ? MobileModKeybinds.FunctionName(key) : button.Name.Trim();
 		var style = button.Launcher ?? button.Appearance;

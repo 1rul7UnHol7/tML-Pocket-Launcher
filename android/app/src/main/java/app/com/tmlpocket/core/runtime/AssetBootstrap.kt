@@ -3,6 +3,8 @@ package app.com.tmlpocket.core.runtime
 import android.content.Context
 import android.system.Os
 import android.system.OsConstants
+import app.com.tmlpocket.R
+import app.com.tmlpocket.feature.launcher.LauncherSettings
 import app.com.tmlpocket.feature.installation.GamePackageInstaller
 import app.com.tmlpocket.feature.installation.MobileTerrariaPackage
 import app.com.tmlpocket.feature.installation.MobileTerrariaConverter
@@ -70,6 +72,18 @@ object AssetBootstrap {
 
     fun requireInstalledRuntime(context: Context, preferredMajor: String = ""): DotnetRuntime =
         resolveInstalledRuntime(context, preferredMajor) ?: error(DOWNLOAD_REQUIRED_ANY)
+
+    internal fun requireComponentRuntime(context: Context): DotnetRuntime {
+        val settings = LauncherSettings(context)
+        val preferences = settings.read()
+        val choice = preferences.getString("componentRuntime")
+        return DotnetRuntime.resolveComponent(choice, preferences.getString("dotnetRuntime"), DotnetRuntime.supported) {
+            isRuntimeAvailable(context, it)
+        } ?: error(
+            if (choice == DotnetRuntime.FOLLOW_GAME) DOWNLOAD_REQUIRED_ANY
+            else settings.localizedContext(preferences).getString(R.string.component_runtime_download, choice)
+        )
+    }
 
     fun downloadNet10(context: Context, cancelled: () -> Boolean, progress: (String, Int) -> Unit) {
         downloadRuntime(context, DotnetRuntime.NET10, cancelled, progress)

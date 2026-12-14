@@ -37,6 +37,8 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import android.content.Context
 import app.com.tmlpocket.R
 import app.com.tmlpocket.feature.releases.ReleaseOrder
@@ -356,6 +358,31 @@ internal fun LibraryCatalog(ui: LauncherUi, onClose: (() -> Unit)? = null, back:
     val expansion = rememberSaveable { mutableStateOf(onClose != null || guidedChoose) }
     GameContentEntry(GameEntryEdge.Right, Modifier.fillMaxSize(), replayKey = expansion.value) {
         LibraryCatalogPane(ui, onClose, back, guidedChoose, expansion)
+    }
+}
+
+@Composable
+internal fun GuidedTmlDownloadDialog(ui: LauncherUi) {
+    if (!ui.showGuidedTmlDialog) return
+    val expansion = remember { mutableStateOf(true) }
+    Dialog(
+        onDismissRequest = ui::dismissGuidedTmlDialog,
+        properties = DialogProperties(usePlatformDefaultWidth = false),
+    ) {
+        Surface(
+            modifier = Modifier.fillMaxWidth(.96f).fillMaxHeight(.9f),
+            shape = RoundedCornerShape(24.dp),
+            color = MaterialTheme.colorScheme.background,
+            tonalElevation = 8.dp,
+        ) {
+            LibraryCatalogPane(
+                ui = ui,
+                onClose = ui::dismissGuidedTmlDialog,
+                back = ui::dismissGuidedTmlDialog,
+                guidedChoose = true,
+                expansion = expansion,
+            )
+        }
     }
 }
 

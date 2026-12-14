@@ -153,6 +153,23 @@ internal class GameInstances(private val root: File) {
         ModRepository.write(controlTextureSourceFile(userData()), source)
     }
 
+    fun initializeControlTextureSource(defaultSource: String): String {
+        require(defaultSource == "pe" || defaultSource == "drawn")
+        val item = activeEntry()
+        val file = controlTextureSourceFile(directory(item.getString("id")))
+        val saved = runCatching {
+            if (Files.isRegularFile(file.toPath(), java.nio.file.LinkOption.NOFOLLOW_LINKS) && file.length() <= 64)
+                file.readText().trim() else null
+        }.getOrNull()?.takeIf { it == "pe" || it == "drawn" }
+        if (saved != null) return saved
+
+        val legacy = item.optJSONObject("preferences")?.optString("controlTextureSource")
+            ?.takeIf { it == "pe" || it == "drawn" }
+        val source = legacy ?: defaultSource
+        ModRepository.write(file, source)
+        return source
+    }
+
     fun savePreferences(value: JSONObject) {
         val state = read()
         entry(state, state.getString("active")).put("preferences", value)

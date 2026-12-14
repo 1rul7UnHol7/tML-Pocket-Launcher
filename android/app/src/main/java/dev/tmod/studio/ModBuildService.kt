@@ -16,7 +16,6 @@ import app.com.tmlpocket.core.runtime.AssetBootstrap
 import app.com.tmlpocket.core.runtime.GameRuntime
 import app.com.tmlpocket.feature.installation.GamePackageInstaller
 import app.com.tmlpocket.feature.installation.GameStorage
-import app.com.tmlpocket.feature.launcher.LauncherSettings
 import app.com.tmlpocket.feature.mods.ModDevelopmentPack
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
@@ -62,8 +61,7 @@ class ModBuildService : Service() {
         val save = storage.userData()
         val pack = ModDevelopmentPack(filesDir)
         check(pack.installed) { "缺少 .NET 10 开发包" }
-        val preferredMajor = runCatching { LauncherSettings(this).read().optString("dotnetRuntime") }.getOrDefault("")
-        val runtime = AssetBootstrap.requireInstalledRuntime(this, preferredMajor)
+        val runtime = AssetBootstrap.requireComponentRuntime(this)
         val (dotnet, host) = AssetBootstrap.prepareLauncher(this, runtime)
         System.loadLibrary("main")
         GameRuntime.loadAndroidCryptoProvider(dotnet.absolutePath, runtime)
@@ -74,7 +72,9 @@ class ModBuildService : Service() {
         val exit = NativeCoreClr.nativeLaunch(File(host, "MobileLauncher.Host.dll").absolutePath,
             arrayOf(root.absolutePath, save.absolutePath, source.absolutePath, pack.references.absolutePath, log.absolutePath),
             dotnet.absolutePath)
-        check(exit == 0) { NativeCoreClr.nativeLastError().ifBlank { "编译器退出码 $exit" } }
+        check(exit == 0) {
+            GameRuntime.componentFailure(this, runtime, exit) { it.ifBlank { "编译器退出码 $exit" } }
+        }
         val artifact = File(save, "Mods/${source.name}.tmod")
         check(artifact.isFile && artifact.length() > 0) { "未找到输出文件 ${artifact.name}" }
     }

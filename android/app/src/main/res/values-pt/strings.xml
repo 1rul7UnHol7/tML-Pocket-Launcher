@@ -1,11 +1,11 @@
 <resources>
     <string name="app_name_antutu">tML Pocket Launcher (AnTuTu)</string>
-    <string name="xiaomi_compat_download">Baixe e instale a edição AnTuTu do tML Pocket Launcher na página de versões do GitHub.</string>
-    <string name="runtime_coreclr_failure">Falha ao iniciar o CoreCLR (código de saída %1$d): %2$s%3$s</string>
+    <string name="runtime_switch_game">Em Configurações → Desempenho e execução, altere o ambiente de execução .NET para .NET 11. Instale-o e reinicie o jogo.</string>
+    <string name="runtime_coreclr_failure">Falha ao iniciar o CoreCLR (código de saída %1$d): %2$s</string>
     <string name="runtime_no_diagnostic">Nenhum diagnóstico nativo disponível</string>
-    <string name="xiaomi_compat_failed">. O CoreCLR também falhou no modo de compatibilidade com Xiaomi. Exporte o registro desta sessão.</string>
-    <string name="xiaomi_compat_store">. Feche completamente o inicializador, abra-o novamente e volte à loja para usar o modo de compatibilidade com Xiaomi.</string>
-    <string name="xiaomi_compat_game">. O próximo início do jogo usará o modo de compatibilidade com Xiaomi.</string>
+    <string name="runtime_switch_component">Em Configurações → Desempenho e execução, altere o ambiente de execução de componentes C# para .NET 11. Instale-o, feche o inicializador completamente e abra-o novamente.</string>
+    <string name="component_runtime_download">Baixe o .NET %1$s em Configurações → Desempenho e execução → Ambiente de execução de componentes C#.</string>
+    <string name="component_runtime_restart">Feche o inicializador completamente e abra-o novamente para usar o novo ambiente de execução de componentes C#.</string>
     <string name="game_exit_before_first_frame">O jogo foi encerrado antes de exibir o primeiro quadro: %1$s</string>
     <string name="game_exit_to_switch_layout">Saia do jogo antes de trocar de instância ou pacote de controles.</string>
     <string name="app_name">tML Pocket Launcher</string>

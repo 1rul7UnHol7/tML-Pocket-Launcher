@@ -42,6 +42,7 @@ import androidx.lifecycle.repeatOnLifecycle
 import app.com.tmlpocket.BuildConfig
 import androidx.compose.ui.res.painterResource
 import app.com.tmlpocket.R
+import app.com.tmlpocket.core.runtime.DotnetRuntime
 import app.com.tmlpocket.core.runtime.GameRuntime
 import app.com.tmlpocket.feature.launcher.LoadingArtwork
 import app.com.tmlpocket.feature.launcher.LauncherSettings
@@ -111,6 +112,7 @@ private val settingDescriptions = mapOf(
     "界面动效" to "减少动态效果，保留操作反馈。",
     "启动前校验" to "检查实际资源、模组依赖和补丁目标版本。",
     ".NET 运行时" to "按实例保存，重启游戏后生效。",
+    "C# 组件运行时" to "所有实例共用，适用于 Steam、GOG、模组编译和 C# 分析。切换后请完全退出并重新打开启动器。",
     "模组开发环境" to "约 6.9 MiB，所有实例共用。在游戏内的「创意工坊 → 开发模组」创建或编译项目。用手机编辑器修改当前实例 ModSources 下的源码。",
     "CPU 调度" to "按实例保存，下次启动游戏时生效。无法识别性能核时沿用系统调度。",
     "启动参数" to "每行一个参数，在下一次启动生效。",
@@ -983,6 +985,27 @@ private fun recommendRamSettings(
     return RamRecommendation(memoryMode, heapLimitMiB)
 }
 
+@Composable
+private fun RuntimeChoice(ui: LauncherUi, key: String, label: String, choices: Map<String, String>) {
+    val selected = ui.preferences.optString(key, choices.keys.first())
+    Choice(ui, label, selected, choices, before = {
+        if (selected != DotnetRuntime.FOLLOW_GAME) {
+            if (ui.state.optBoolean("net${selected}Installed")) {
+                SettingsBadge(ui.t("已安装"))
+            } else if (ui.state.optBoolean("net${selected}DownloadSupported")) {
+                val busy = ui.state.optBoolean("busy")
+                val downloading = busy && ui.state.optString("operation") == "runtime.download$selected"
+                LauncherButton(
+                    onClick = { ui.startDotnetRuntimeDownload(selected, selectForGame = key == "dotnetRuntime") },
+                    enabled = !busy,
+                ) {
+                    Text(ui.t(if (downloading) "下载中" else "下载运行时"))
+                }
+            }
+        }
+    }) { ui.save(key, it) }
+}
+
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun RuntimeSettings(ui: LauncherUi) {
@@ -1131,21 +1154,9 @@ private fun RuntimeSettings(ui: LauncherUi) {
         SettingsRow(ui,"启动前校验") { SettingsBadge(ui.t("始终启用")) }
         if (supported.length() == 1) SettingsRow(ui,".NET 运行时") { Text(".NET " + supported.getString(0)) }
         else if (supported.length() > 1) {
-            val selected = p.optString("dotnetRuntime", "10")
             val choices = (0 until supported.length()).map(supported::getString).associateWith { ".NET $it" }
-            val selectedDownloadOp = if (selected == "11") "runtime.download11" else "runtime.download10"
-            val selectedDownloadable = if (selected == "11") ui.state.optBoolean("net11DownloadSupported") else ui.state.optBoolean("net10DownloadSupported")
-            val selectedInstalled = if (selected == "11") ui.state.optBoolean("net11Installed") else ui.state.optBoolean("net10Installed")
-            Choice(ui, ".NET 运行时", selected, choices, before = {
-                if (selectedDownloadable && !selectedInstalled) {
-                    val busy = ui.state.optBoolean("busy")
-                    LauncherButton(onClick = { ui.startDotnetRuntimeDownload(selected) }, enabled = !busy) {
-                        Text(ui.t(if (busy && ui.state.optString("operation") == selectedDownloadOp) "下载中" else "下载运行时"))
-                    }
-                } else if (selectedInstalled) {
-                    SettingsBadge(ui.t("已安装"))
-                }
-            }) { ui.save("dotnetRuntime", it) }
+            RuntimeChoice(ui, "dotnetRuntime", ".NET 运行时", choices)
+            RuntimeChoice(ui, "componentRuntime", "C# 组件运行时", mapOf(DotnetRuntime.FOLLOW_GAME to "跟随游戏") + choices)
         }
         SettingsRow(ui,"模组开发环境") {
             if (ui.state.optBoolean("modDevelopmentInstalled")) Text(ui.t("已安装"),style = MaterialTheme.typography.labelMedium)

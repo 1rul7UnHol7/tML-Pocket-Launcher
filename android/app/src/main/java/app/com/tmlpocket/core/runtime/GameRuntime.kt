@@ -8,6 +8,7 @@ import android.system.Os
 import android.util.Log
 import android.view.Display
 import app.com.tmlpocket.feature.installation.GameInstances
+import app.com.tmlpocket.feature.installation.GameStorage
 import app.com.tmlpocket.feature.installation.TouchDrawings
 import app.com.tmlpocket.R
 import app.com.tmlpocket.BuildConfig
@@ -63,6 +64,10 @@ object GameRuntime {
             }
             true
         }
+        val controlTextureSource = GameStorage(context).instances().initializeControlTextureSource(
+            if (prepared.terrariaSource.name == "ANDROID") "pe" else "drawn",
+        )
+        preferences.put("controlTextureSource", controlTextureSource)
         app.com.tmlpocket.feature.game.GameBackupRuntime.attach(context, File(prepared.userDataDirectory))
         loadAndroidCryptoProvider(prepared.runtimeRoot, runtime)
         AndroidBridge.setStartupStatus(
@@ -133,7 +138,7 @@ object GameRuntime {
         setEnvironment("TML_DESKTOP_SETTINGS_STYLE_PATH", settingsStylePath)
         setEnvironment("TML_MOBILE_CONTROL_ART", prepared.controlArtDirectory)
         setEnvironment("TML_LAYOUT_CONTROL_ART", prepared.layoutArtDirectory)
-        setEnvironment("TML_CONTROL_TEXTURE_SOURCE", preferences.optString("controlTextureSource", "drawn"))
+        setEnvironment("TML_CONTROL_TEXTURE_SOURCE", controlTextureSource)
         setEnvironment("TML_CONTROL_TEXTURE_SOURCE_PATH", GameInstances.controlTextureSourceFile(File(prepared.userDataDirectory)).absolutePath)
         setEnvironment("TML_DRAWN_CONTROL_ART", TouchDrawings.load(context).prepareGame(context, prepared.controlArtDirectory).absolutePath)
         setEnvironment("TML_ANDROID_CACHE", context.cacheDir.absolutePath)
@@ -179,7 +184,6 @@ object GameRuntime {
         setEnvironment("DOTNET_TieredCompilation", tiering)
         setEnvironment("DOTNET_TC_QuickJitForLoops", tiering)
         setEnvironment("DOTNET_TieredPGO", tiering)
-        configureXiaomiStartup(context, forStore = false)
         val frameRateCap = preferences.getInt("gameFrameRateCap")
         val hyperOs = isHyperOs()
         val useVulkanMailbox = frameRateCap == 0 || hyperOs
@@ -265,8 +269,11 @@ object GameRuntime {
             )
         if (result != 0) {
             val detail = NativeCoreClr.nativeLastError().ifBlank { strings.getString(R.string.runtime_no_diagnostic) }
-            val hint = recordStartupFailure(context, result, forStore = false)
-            error(strings.getString(R.string.runtime_coreclr_failure, result, detail, hint))
+            if (runtime.needsNet11(result)) {
+                Log.e(TAG, "Game CoreCLR initialization failed: $detail")
+                error(strings.getString(R.string.runtime_switch_game))
+            }
+            error(strings.getString(R.string.runtime_coreclr_failure, result, detail))
         }
     }
 
@@ -466,31 +473,16 @@ object GameRuntime {
         (get.invoke(null, key, "") as? String)?.trim().orEmpty()
     }.getOrDefault("")
 
-    private fun compatPrefs(context: Context, forStore: Boolean) =
-        context.getSharedPreferences(if (forStore) "coreclr-store-compat" else "coreclr-game-compat", Context.MODE_PRIVATE)
-
-    internal fun recordStartupFailure(context: Context, code: Int, forStore: Boolean): String {
-        if (code != -2147450743 || !isXiaomi()) return "" // hostfxr CoreClrInitFailure
-        val strings = LauncherSettings(context).localizedContext()
-        val prefs = compatPrefs(context, forStore)
-        val hint = if (prefs.getString("fingerprint", null) == Build.FINGERPRINT) {
-            R.string.xiaomi_compat_failed
-        } else {
-            if (!prefs.edit().putString("fingerprint", Build.FINGERPRINT).commit()) return ""
-            if (forStore) R.string.xiaomi_compat_store else R.string.xiaomi_compat_game
-        }
-        return if (BuildConfig.ANTUTU_COMPAT) strings.getString(hint)
-            else strings.getString(hint) + " " + strings.getString(R.string.xiaomi_compat_download)
-    }
-
-    internal fun configureXiaomiStartup(context: Context, forStore: Boolean) {
-        if (!isXiaomi() || compatPrefs(context, forStore).getString("fingerprint", null) != Build.FINGERPRINT) return
-        setEnvironment("DOTNET_EnableDiagnostics", "0")
-        setEnvironment("DOTNET_gcConcurrent", "0")
-        setEnvironment("DOTNET_TieredCompilation", "0")
-        setEnvironment("DOTNET_TC_QuickJitForLoops", "0")
-        setEnvironment("DOTNET_Thread_DefaultStackSize", "100000") // 1 MiB for CoreCLR-created threads
-        Log.i(TAG, "Xiaomi CoreCLR startup profile enabled (store=$forStore, model=${Build.MODEL}, SDK=${Build.VERSION.SDK_INT}, managed thread stack=1 MiB)")
+    internal fun componentFailure(
+        context: Context,
+        runtime: DotnetRuntime,
+        code: Int,
+        fallback: (String) -> String,
+    ): String {
+        val detail = NativeCoreClr.nativeLastError()
+        if (!runtime.needsNet11(code)) return fallback(detail)
+        Log.e(TAG, "Component CoreCLR initialization failed: $detail")
+        return LauncherSettings(context).localizedContext().getString(R.string.runtime_switch_component)
     }
 
     private fun configureTurnipEnvironment(context: Context, driverId: String) {

@@ -74,6 +74,7 @@ public partial class MobileJoystickSystem : MobileSystem
 		NativeControlTheme.Unload();
 		UiTextureAssets.Unload();
 		DefaultControlTextures.Unload();
+		ModKeybindArtwork.Unload();
 	}
 
 	public override void PostSetupContent()

@@ -143,7 +143,6 @@ android {
             inferTester -> "@string/app_name_infer"
             else -> "@string/app_name"
         }
-        buildConfigField("boolean", "ANTUTU_COMPAT", antutuCompat.toString())
         buildConfigField("long", "DISCORD_APP_ID", "${if (discordSdk.isFile) discordAppId else 0L}L")
         buildConfigField(
             "String",

@@ -11,7 +11,12 @@ enum class DotnetRuntime(val major: String, val version: String, val assets: Str
     val cryptoLibrary get() = "shared/Microsoft.NETCore.App/$version/libSystem.Security.Cryptography.Native.Android.so"
     val downloadable get() = this == NET10 || this == NET11_ARM64
 
+    internal fun needsNet11(exitCode: Int) = this == NET10 && exitCode == CORECLR_INIT_FAILURE
+
     companion object {
+        const val FOLLOW_GAME = "game"
+        private const val CORECLR_INIT_FAILURE = 0x80008089.toInt()
+
         val supported: List<DotnetRuntime> by lazy {
             if (Process.is64Bit()) listOf(NET10, NET11_ARM64) else listOf(NET11_ARM32)
         }
@@ -21,6 +26,17 @@ enum class DotnetRuntime(val major: String, val version: String, val assets: Str
 
         fun resolveInstalled(major: String, isInstalled: (DotnetRuntime) -> Boolean): DotnetRuntime? =
             resolveInstalled(major, supported, isInstalled)
+
+        internal fun resolveComponent(
+            choice: String,
+            gameMajor: String,
+            candidates: List<DotnetRuntime>,
+            isInstalled: (DotnetRuntime) -> Boolean,
+        ): DotnetRuntime? {
+            val explicit = candidates.firstOrNull { it.major == choice }
+            if (explicit != null) return explicit.takeIf(isInstalled)
+            return resolveInstalled(gameMajor, candidates, isInstalled)
+        }
 
         internal fun resolveInstalled(
             major: String,

@@ -38,6 +38,7 @@ private val hits = listOf(
     SettingHit("性能与运行","Swappy 帧步调控制","控制垂直同步与呈现节奏，关闭可直出渲染","swappy frame pacing vsync fps stutter"),
     SettingHit("性能与运行","模组加速加载","加速模组预编译与资源加载，缩短大型模组启动时间（默认开启）","faster mod loading fast mod load parallel lazy jit preload startup boot speed"),
     SettingHit("性能与运行",".NET 运行时","按实例选择 .NET 10 / .NET 11 运行时","dotnet runtime 10 11"),
+    SettingHit("性能与运行","C# 组件运行时","Steam、GOG、模组编译和 C# 分析","dotnet .net runtime 10 11 csharp"),
     SettingHit("性能与运行","停止限制子进程","Android 开发者选项子进程限制检查","child process phantom developer options"),
     SettingHit("性能与运行","Discord 游戏状态","游玩时在 Discord 显示当前生态、Boss 与联机状态","discord rpc rich presence"),
     SettingHit("性能与运行","启动参数","高级命令行启动参数","launch args arguments"),
@@ -170,6 +171,7 @@ internal fun SettingsWorkspace(ui: LauncherUi) =
 private fun SettingsSearchResults(ui: LauncherUi, keyword: String, compact: Boolean, onSelect: (String) -> Unit) {
     val colors = MaterialTheme.colorScheme
     val results = hits.filter { hit ->
+        if (hit.title == "C# 组件运行时" && (ui.state.optJSONArray("dotnetRuntimes")?.length() ?: 0) <= 1) return@filter false
         listOf(hit.title, hit.description, ui.t(hit.title), ui.t(hit.description), hit.keywords).any { it.contains(keyword, true) }
     }
     Column(if (compact) Modifier.fillMaxWidth() else Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {

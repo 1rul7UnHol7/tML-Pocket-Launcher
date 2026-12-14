@@ -64,6 +64,7 @@ private fun LauncherContent(ui: LauncherUi, accepted: Boolean, crash: GameCrashR
                         LaunchErrorDialog(ui)
                     } else if (!fading) {
                         if (ui.showRuntimeSetupDialog) DotnetRuntimeSetupDialog(ui)
+                        GuidedTmlDownloadDialog(ui)
                         LauncherUpdateDialog(ui)
                         if (crash != null) key(crash.session) { CrashReportDialog(ui, crash) }
                         ui.perfFixesConflict?.let { PerfFixesConflictDialog(ui, it) }

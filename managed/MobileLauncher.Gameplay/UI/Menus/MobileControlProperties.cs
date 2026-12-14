@@ -235,6 +235,17 @@ public partial class MobileMenuSystem
             }
             if (!string.IsNullOrEmpty(c.CustomTexture)) Choice("Texture", T("Defaults"), () => c.CustomTexture = null);
         }
+        void ModIconRow() {
+            if (titleBinding.Action != MobileControlAction.ModKeybind) return;
+            var items = ModKeybindArtwork.Candidates(titleBinding.Key);
+            if (items.Count == 0) return;
+            var selected = items.FirstOrDefault(item => item.FullName == c.ModIconItem);
+            string itemName = selected == null ? T("Defaults") : Lang.GetItemNameValue(selected.Item.type);
+            if (!Button(Row(), T("ChooseModIcon") + " · " + itemName)) return;
+            int index = selected == null ? -1 : Array.FindIndex(items.ToArray(), item => item.FullName == c.ModIconItem);
+            c.ModIconItem = items.ElementAtOrDefault(index + 1)?.FullName ?? string.Empty;
+            Changed();
+        }
         int pageId = available[propertyPage];
         switch (pageId) {
             case 1:
@@ -272,6 +283,7 @@ public partial class MobileMenuSystem
                 if (border && !stick && !wheel && shape == "RECTANGLE") PaintBar("PropertyCorner", "cornerRadius", 8, 0, 80);
                 break;
             case 3:
+                ModIconRow();
                 TextureRow();
                 if (c.Kind is MobileCustomControlKind.Button or MobileCustomControlKind.Touchpad) {
                     bool visible = c.Launcher?.Flag("isVisible", true) ?? true;

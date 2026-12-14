@@ -36,6 +36,7 @@ public sealed class MobileCustomControl
 	public MobileJoystickRole JoystickRole { get; set; }
 	public MobileControlAction Action { get; set; } = MobileControlAction.Unbound;
 	public string ModKeybind { get; set; } = string.Empty;
+	public string ModIconItem { get; set; } = string.Empty;
 	public List<string> RadialModKeybinds { get; set; } = new();
 	[Newtonsoft.Json.JsonProperty(NullValueHandling = Newtonsoft.Json.NullValueHandling.Ignore)]
 	public List<string> AdditionalModKeybinds { get; set; }
@@ -317,6 +318,7 @@ internal static class MobileCustomControls
 			JoystickRole = control.JoystickRole,
 			Action = control.Action,
 			ModKeybind = control.ModKeybind,
+			ModIconItem = control.ModIconItem,
 			AdditionalModKeybinds = control.AdditionalModKeybinds?.ToList(),
 			RadialAdditionalModKeybinds = control.RadialAdditionalModKeybinds?.Select(keys => keys?.ToList()).ToList(),
 			HideModKeybindLabel = control.HideModKeybindLabel,

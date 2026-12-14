@@ -8,8 +8,10 @@ import android.system.ErrnoException
 import android.system.Os
 import android.system.OsConstants
 import android.system.StructPollfd
+import app.com.tmlpocket.R
 import app.com.tmlpocket.core.platform.NativeCoreClr
 import app.com.tmlpocket.core.runtime.AssetBootstrap
+import app.com.tmlpocket.core.runtime.DotnetRuntime
 import app.com.tmlpocket.core.runtime.GameRuntime
 import app.com.tmlpocket.feature.launcher.LauncherSettings
 import java.io.File
@@ -21,26 +23,27 @@ import org.json.JSONObject
 internal object StoreRuntime {
     private val secret = UUID.randomUUID().toString() + UUID.randomUUID().toString()
     private var address: LocalSocketAddress? = null
-    private var started = false
+    private var startedRuntime: DotnetRuntime? = null
     @Volatile private var failure: String? = null
 
     @Synchronized
     private fun ensureStarted(context: Context): LocalSocketAddress {
         address?.let { return it }
-        check(!started) { failure ?: "商店运行时尚未就绪，请重新打开启动器" }
-        val preferredMajor = runCatching { LauncherSettings(context).read().optString("dotnetRuntime") }.getOrDefault("")
-        val storeRuntime = AssetBootstrap.requireInstalledRuntime(context, preferredMajor)
+        val storeRuntime = AssetBootstrap.requireComponentRuntime(context)
+        startedRuntime?.let { previous ->
+            if (previous == storeRuntime) failure?.let { throw IOException(it) }
+            throw IOException(LauncherSettings(context).localizedContext().getString(R.string.component_runtime_restart))
+        }
         val endpoint = File(context.filesDir, "stores.sock")
         val ready = File(endpoint.absolutePath + ".ready")
         java.nio.file.Files.deleteIfExists(ready.toPath())
-        started = true
+        startedRuntime = storeRuntime
         Thread(
                 {
                     try {
                         val (runtime, launcher) = AssetBootstrap.prepareLauncher(context, storeRuntime)
                         System.loadLibrary("main")
                         GameRuntime.loadAndroidCryptoProvider(runtime.absolutePath, storeRuntime)
-                        GameRuntime.configureXiaomiStartup(context, forStore = true)
                         for ((name, value) in
                             mapOf(
                                 "HOME" to context.filesDir.absolutePath,
@@ -56,8 +59,9 @@ internal object StoreRuntime {
                                 arrayOf(root.absolutePath, secret, endpoint.absolutePath),
                                 runtime.absolutePath,
                             )
-                        val hint = GameRuntime.recordStartupFailure(context, result, forStore = true)
-                        failure = "商店运行时已退出（$result）：${NativeCoreClr.nativeLastError()}$hint"
+                        failure = GameRuntime.componentFailure(context, storeRuntime, result) {
+                            "商店运行时已退出（$result）：$it"
+                        }
                     } catch (error: Throwable) {
                         failure = "商店运行时启动失败：${error.message}"
                     }

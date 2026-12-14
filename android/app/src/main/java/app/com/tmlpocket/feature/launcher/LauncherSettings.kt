@@ -74,6 +74,9 @@ class LauncherSettings(private val context: Context) {
                 val engine = Fna3dVersion.find(result.optString("fna3dVersion")) ?: Fna3dVersion.CURRENT
                 result.put("fna3dVersion", engine.id)
                 result.put("dotnetRuntime", DotnetRuntime.select(result.optString("dotnetRuntime")).major)
+                if (DotnetRuntime.supported.none { it.major == result.optString("componentRuntime") }) {
+                    result.put("componentRuntime", DotnetRuntime.FOLLOW_GAME)
+                }
                 if (!result.has("performanceProfile")) {
                     result.put("performanceProfile", legacyPerformanceProfile(result))
                 }
@@ -101,6 +104,7 @@ class LauncherSettings(private val context: Context) {
             when (key) {
                 "controlTextureSource" -> require(value in listOf("drawn", "pe"))
                 "dotnetRuntime" -> require(DotnetRuntime.supported.any { it.major == value })
+                "componentRuntime" -> require(value == DotnetRuntime.FOLLOW_GAME || DotnetRuntime.supported.any { it.major == value })
                 "cpuScheduling" -> require(value in listOf("system", "performance"))
                 "gameCores" -> require(value is String && (value in listOf("profile", "system") ||
                     (value.length <= 512 && value.split(',').all { it.toIntOrNull() in 0..1023 })))
