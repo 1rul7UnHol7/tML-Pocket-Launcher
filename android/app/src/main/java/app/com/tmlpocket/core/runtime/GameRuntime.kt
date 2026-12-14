@@ -49,7 +49,7 @@ object GameRuntime {
         AndroidBridge.setStartupStatus(
             strings.getString(R.string.launch_ready),
             strings.getString(R.string.launch_prepare),
-            52,
+            26,
         )
         val runtime = AssetBootstrap.requireInstalledRuntime(context, preferences.optString("dotnetRuntime"))
         var lastProgress = ""
@@ -58,7 +58,7 @@ object GameRuntime {
             val detail = if (stage == "assets") strings.getString(R.string.launch_pe_warm, pct)
                 else strings.getString(R.string.launch_pe_read)
             if (detail != lastProgress) {
-                AndroidBridge.setStartupStatus(strings.getString(R.string.launch_ready), detail, 52 + pct / 11)
+                AndroidBridge.setStartupStatus(strings.getString(R.string.launch_ready), detail, 26 + pct / 20)
                 lastProgress = detail
             }
             true
@@ -68,7 +68,7 @@ object GameRuntime {
         AndroidBridge.setStartupStatus(
             strings.getString(R.string.launch_ready),
             strings.getString(R.string.launch_prepare),
-            62,
+            31,
         )
         setEnvironment("DOTNET_ROOT", prepared.runtimeRoot)
         setEnvironment("HOME", prepared.userDataDirectory)
@@ -246,6 +246,8 @@ object GameRuntime {
         setEnvironment("SDL_MOUSE_TOUCH_EVENTS", "0")
         setEnvironment("SDL_AUDIODRIVER", if (Build.VERSION.SDK_INT >= 27) "aaudio" else "openslES")
         setEnvironment("TML_ANDROID_SDK_INT", Build.VERSION.SDK_INT.toString())
+        setEnvironment("TML_MODLOAD_UI_SYNC", "1")
+        setEnvironment("TML_MUTE_LOADING_MUSIC", if (preferences.optBoolean("loadingMuteGameMusic", true)) "1" else "0")
 
         check(NativeCoreClr.nativeChdir(prepared.workingDirectory) == 0) {
             "runtime: failed to change working directory to ${prepared.workingDirectory}"
@@ -255,7 +257,7 @@ object GameRuntime {
         AndroidBridge.setStartupStatus(
             strings.getString(R.string.launch_entering),
             strings.getString(R.string.launch_waiting_frame),
-            70,
+            33,
         )
         val result =
             NativeCoreClr.nativeLaunch(

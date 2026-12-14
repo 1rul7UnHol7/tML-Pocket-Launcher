@@ -11,6 +11,7 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.selection.toggleable
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
@@ -23,6 +24,7 @@ import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.graphics.asImageBitmap
@@ -48,6 +50,8 @@ import app.com.tmlpocket.core.runtime.GameRuntime
 import app.com.tmlpocket.feature.launcher.LauncherAppIcon
 import app.com.tmlpocket.feature.launcher.LauncherFont
 import app.com.tmlpocket.feature.launcher.LoadingArtwork
+import app.com.tmlpocket.feature.launcher.LoadingAudio
+import app.com.tmlpocket.feature.launcher.LoadingMusicPlayer
 import app.com.tmlpocket.feature.launcher.LauncherSettings
 import app.com.tmlpocket.feature.launcher.SpritesheetAnalyzer
 import app.com.tmlpocket.feature.launcher.SpritesheetDrawable
@@ -204,6 +208,8 @@ private fun AppearanceSettings(ui: LauncherUi) {
         AnimationSettings(ui)
         AnimationSettings(ui, background = true)
     }
+    Spacer(Modifier.height(8.dp))
+    SettingsPanel { LoadingCustomizationSettings(ui) }
     Spacer(Modifier.height(8.dp))
     SettingsPanel { WallpaperSettings(ui) }
     Spacer(Modifier.height(8.dp))
@@ -496,6 +502,9 @@ private fun AnimationSettings(ui: LauncherUi, background: Boolean = false) {
             }) { Text(ui.t(if (background) "恢复主题背景" else "恢复默认动画")) }
         }
     }
+    if (background && info.kind == LoadingArtwork.ArtworkKind.VIDEO) {
+        SettingToggle(ui, "loadingBackgroundVideoAudio", "播放加载背景视频音频", false)
+    }
     if (editSheet && info.kind == LoadingArtwork.ArtworkKind.STATIC_OR_SPRITESHEET) {
         SpritesheetSettingsDialog(
             ui = ui,
@@ -509,6 +518,357 @@ private fun AnimationSettings(ui: LauncherUi, background: Boolean = false) {
             },
         )
     }
+}
+
+@Composable
+private fun LoadingCustomizationSettings(ui: LauncherUi) {
+    val context = LocalContext.current
+    val p = ui.preferences
+    var audioBusy by remember { mutableStateOf(false) }
+    var previewPlayer by remember { mutableStateOf<LoadingMusicPlayer?>(null) }
+    val hasCustomAudio = remember(ui.loadingAudioVersion) { LoadingAudio.custom(context).isFile }
+    val hasBgVideoAudio = remember(ui.loadingBackgroundVersion, p) {
+        p.optBoolean("loadingBackgroundVideoAudio", false) && LoadingArtwork.isCustomVideo(context, background = true)
+    }
+
+    DisposableEffect(Unit) {
+        onDispose {
+            previewPlayer?.releaseNow()
+            previewPlayer = null
+        }
+    }
+
+    val audioPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) {
+            previewPlayer?.releaseNow()
+            previewPlayer = null
+            audioBusy = true
+            ui.run {
+                try {
+                    withContext(Dispatchers.IO) { LoadingAudio.import(context, uri) }
+                    ui.loadingAudioVersion++
+                    ui.notify(ui.t("已保存自定义加载音乐"))
+                } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                    throw cancelled
+                } catch (error: LoadingAudio.InvalidFile) {
+                    ui.notify(ui.t(error.messageKey))
+                } catch (_: Exception) {
+                    ui.notify(ui.t("加载音乐保存失败"))
+                } finally {
+                    audioBusy = false
+                }
+            }
+        }
+    }
+
+    val orbitStyle = p.optString("loadingOrbitStyle", "classic")
+    val orbitSpeed = p.optString("loadingOrbitSpeed", "normal")
+    val orbitIcons = p.optInt("loadingOrbitIcons", 8).coerceIn(4, 12)
+    val savedOrbitScale = p.optInt("loadingOrbitScale", 100).coerceIn(75, 135)
+    var dragOrbitScale by remember(savedOrbitScale) { mutableStateOf<Int?>(null) }
+    val effectiveOrbitScale = dragOrbitScale ?: savedOrbitScale
+
+    val savedArtworkScale = p.optInt("loadingArtworkScale", 100).coerceIn(50, 160)
+    var dragArtworkScale by remember(savedArtworkScale) { mutableStateOf<Int?>(null) }
+    val effectiveArtworkScale = dragArtworkScale ?: savedArtworkScale
+
+    val savedMusicVol = p.optInt("loadingMusicVolume", 75).coerceIn(0, 100)
+    var dragMusicVol by remember(savedMusicVol) { mutableStateOf<Int?>(null) }
+    val effectiveMusicVol = dragMusicVol ?: savedMusicVol
+
+    SettingsHeading(ui.t("加载界面自定义"))
+
+    // Custom loading background music (MP3 / MP4 / OGG / M4A / WAV)
+    SettingsRow(ui, "加载背景音乐", "自定义 MP3 / MP4 / OGG / M4A / WAV 音频，在启动与重载模组时循环播放。") {
+        TextButton(
+            enabled = !audioBusy,
+            onClick = { audioPicker.launch(arrayOf("audio/*", "video/mp4")) },
+        ) {
+            Text(ui.t("选择音乐/MP4"))
+        }
+        if (hasCustomAudio) {
+            TextButton(
+                enabled = !audioBusy,
+                onClick = {
+                    val active = previewPlayer
+                    if (active != null) {
+                        active.releaseNow()
+                        previewPlayer = null
+                    } else {
+                        previewPlayer = LoadingMusicPlayer(context, effectiveMusicVol / 100f)
+                    }
+                },
+            ) {
+                Text(ui.t(if (previewPlayer != null) "停止试听" else "试听"))
+            }
+            TextButton(
+                enabled = !audioBusy,
+                onClick = {
+                    previewPlayer?.releaseNow()
+                    previewPlayer = null
+                    if (LoadingAudio.custom(context).delete()) ui.loadingAudioVersion++
+                    else ui.notify(ui.t("无法清除加载音乐"))
+                },
+            ) {
+                Text(ui.t("清除音乐"))
+            }
+        }
+    }
+
+    if (hasCustomAudio || hasBgVideoAudio) {
+        Column(Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 6.dp)) {
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                Text(ui.t("加载音乐音量"), fontSize = 13.sp)
+                Text("$effectiveMusicVol%", fontSize = 12.sp, color = MaterialTheme.colorScheme.primary)
+            }
+            Slider(
+                value = effectiveMusicVol.toFloat(),
+                onValueChange = {
+                    val v = it.roundToInt().coerceIn(0, 100)
+                    dragMusicVol = v
+                    previewPlayer?.setVolume(v / 100f)
+                },
+                onValueChangeFinished = {
+                    dragMusicVol?.let { ui.save("loadingMusicVolume", it) }
+                    dragMusicVol = null
+                },
+                valueRange = 0f..100f,
+                modifier = Modifier.fillMaxWidth(),
+            )
+        }
+    }
+
+    SettingToggle(ui, "loadingMuteGameMusic", "加载时静音 tML 原生音乐", true)
+
+    if (p.optBoolean("loadingAnimationEnabled", true)) {
+        Column(Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 6.dp)) {
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                Text(ui.t("加载动画大小"), fontSize = 13.sp)
+                Text("$effectiveArtworkScale%", fontSize = 12.sp, color = MaterialTheme.colorScheme.primary)
+            }
+            Slider(
+                value = effectiveArtworkScale.toFloat(),
+                onValueChange = { dragArtworkScale = it.roundToInt().coerceIn(50, 160) },
+                onValueChangeFinished = {
+                    dragArtworkScale?.let { ui.save("loadingArtworkScale", it) }
+                    dragArtworkScale = null
+                },
+                valueRange = 50f..160f,
+                modifier = Modifier.fillMaxWidth(),
+            )
+        }
+    }
+
+    Choice(
+        ui,
+        "模组图标环绕样式",
+        orbitStyle,
+        mapOf(
+            "classic" to "经典环绕",
+            "ophanim2" to "3D 圣轮 (双环)",
+            "ophanim3" to "3D 圣轮 (三环)",
+            "off" to "不显示",
+        ),
+    ) { ui.save("loadingOrbitStyle", it) }
+
+    if (orbitStyle != "off") {
+        Choice(
+            ui,
+            "环绕旋转速度",
+            orbitSpeed,
+            mapOf("slow" to "舒缓", "normal" to "标准", "fast" to "疾速"),
+        ) { ui.save("loadingOrbitSpeed", it) }
+
+        Choice(
+            ui,
+            "环绕模组数量",
+            orbitIcons.toString(),
+            mapOf("4" to "4", "6" to "6", "8" to "8", "10" to "10", "12" to "12"),
+        ) { ui.save("loadingOrbitIcons", it.toIntOrNull() ?: 8) }
+
+        Column(Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 6.dp)) {
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                Text(ui.t("环绕轨道大小"), fontSize = 13.sp)
+                Text("$effectiveOrbitScale%", fontSize = 12.sp, color = MaterialTheme.colorScheme.primary)
+            }
+            Slider(
+                value = effectiveOrbitScale.toFloat(),
+                onValueChange = { dragOrbitScale = it.roundToInt().coerceIn(75, 135) },
+                onValueChangeFinished = {
+                    dragOrbitScale?.let { ui.save("loadingOrbitScale", it) }
+                    dragOrbitScale = null
+                },
+                valueRange = 75f..135f,
+                modifier = Modifier.fillMaxWidth(),
+            )
+        }
+
+        SettingToggle(ui, "loadingRingGlow", "轨道光效与星点", true)
+    }
+
+    SettingToggle(ui, "loadingShowStages", "五段式加载进度条", true)
+    SettingToggle(ui, "loadingShowTimer", "显示加载计时器", true)
+    LoadingBarColorSettings(ui)
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun LoadingBarColorSettings(ui: LauncherUi) {
+    val p = ui.preferences
+    val startHex = p.optString("loadingBarColor", "")
+    val endHex = p.optString("loadingBarColorEnd", "")
+    var pickerOpen by remember { mutableStateOf(false) }
+
+    val presets = listOf(
+        Triple("主题默认", "", ""),
+        Triple("樱粉", "#ff8ec7", "#60d5ff"),
+        Triple("深海蓝", "#3b82f6", "#22d3ee"),
+        Triple("翡翠绿", "#10b981", "#a3e635"),
+        Triple("耀阳金", "#f59e0b", "#fde047"),
+        Triple("绯红", "#ef4444", "#fb923c"),
+        Triple("星紫", "#8b5cf6", "#ec4899"),
+    )
+
+    val previewColors = run {
+        val c1 = LoadingUiConfig.parseHexColorOrNull(startHex)
+        val c2 = LoadingUiConfig.parseHexColorOrNull(endHex) ?: c1?.let { androidx.compose.ui.graphics.lerp(it, Color.White, 0.30f) }
+        if (c1 != null && c2 != null) listOf(c1, c2)
+        else listOf(Color(0xFFFF8EC7), Color(0xFFA78BFA), Color(0xFF60D5FF))
+    }
+
+    Column(Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Text(ui.t("加载进度条颜色"), fontSize = 13.sp)
+                Text(
+                    if (startHex.isEmpty()) ui.t("当前跟随主题默认渐变") else "$startHex → ${endHex.ifEmpty { ui.t("自动高光") }}",
+                    fontSize = 11.sp,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            Box(
+                Modifier
+                    .width(72.dp)
+                    .height(10.dp)
+                    .clip(RoundedCornerShape(999.dp))
+                    .background(Brush.horizontalGradient(previewColors))
+                    .border(1.dp, Color.White.copy(alpha = 0.25f), RoundedCornerShape(999.dp)),
+            )
+        }
+
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            presets.forEach { (label, sHex, eHex) ->
+                val selected = startHex.equals(sHex, ignoreCase = true) && endHex.equals(eHex, ignoreCase = true)
+                val dotColor = LoadingUiConfig.parseHexColorOrNull(sHex) ?: MaterialTheme.colorScheme.primary
+                LauncherButton(
+                    selected = selected,
+                    onClick = {
+                        ui.run {
+                            ui.request(
+                                "settings.save",
+                                params("preferences" to params("loadingBarColor" to sHex, "loadingBarColorEnd" to eHex)),
+                            )
+                        }
+                    },
+                ) {
+                    if (sHex.isNotEmpty()) {
+                        Box(Modifier.size(10.dp).clip(CircleShape).background(dotColor))
+                    }
+                    Text(ui.t(label), fontSize = 12.sp)
+                }
+            }
+            LauncherButton(onClick = { pickerOpen = true }) {
+                Text(ui.t("自定义 RGB"), fontSize = 12.sp)
+            }
+        }
+    }
+
+    if (pickerOpen) {
+        LoadingBarColorDialog(
+            ui = ui,
+            initialStartHex = startHex.ifEmpty { "#ff8ec7" },
+            initialEndHex = endHex.ifEmpty { "#60d5ff" },
+            onDismiss = { pickerOpen = false },
+            onConfirm = { sHex, eHex ->
+                pickerOpen = false
+                ui.run {
+                    ui.request(
+                        "settings.save",
+                        params("preferences" to params("loadingBarColor" to sHex, "loadingBarColorEnd" to eHex)),
+                    )
+                }
+            },
+        )
+    }
+}
+
+@Composable
+private fun LoadingBarColorDialog(
+    ui: LauncherUi,
+    initialStartHex: String,
+    initialEndHex: String,
+    onDismiss: () -> Unit,
+    onConfirm: (String, String) -> Unit,
+) {
+    fun hexToRgb(hex: String, fallback: Int): Int =
+        hex.removePrefix("#").toIntOrNull(16)?.and(0xFFFFFF) ?: fallback
+
+    var editingEnd by remember { mutableStateOf(false) }
+    var startRgb by rememberSaveable { mutableIntStateOf(hexToRgb(initialStartHex, 0xFF8EC7)) }
+    var endRgb by rememberSaveable { mutableIntStateOf(hexToRgb(initialEndHex, 0x60D5FF)) }
+    val activeRgb = if (editingEnd) endRgb else startRgb
+    val startHex = "#%06x".format(startRgb)
+    val endHex = "#%06x".format(endRgb)
+
+    LauncherAlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(ui.t("自定义进度条渐变色")) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Box(
+                    Modifier
+                        .fillMaxWidth()
+                        .height(18.dp)
+                        .clip(RoundedCornerShape(999.dp))
+                        .background(
+                            Brush.horizontalGradient(
+                                listOf(
+                                    Color(0xFF000000.toInt() or startRgb),
+                                    Color(0xFF000000.toInt() or endRgb),
+                                )
+                            )
+                        )
+                )
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    LauncherButton(selected = !editingEnd, onClick = { editingEnd = false }, modifier = Modifier.weight(1f)) {
+                        Text("${ui.t("起点")} $startHex", fontSize = 12.sp)
+                    }
+                    LauncherButton(selected = editingEnd, onClick = { editingEnd = true }, modifier = Modifier.weight(1f)) {
+                        Text("${ui.t("终点")} $endHex", fontSize = 12.sp)
+                    }
+                }
+                listOf("R", "G", "B").forEachIndexed { index, label ->
+                    val shift = 16 - index * 8
+                    val channel = (activeRgb shr shift) and 255
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text(label, fontSize = 12.sp, modifier = Modifier.width(16.dp))
+                        Slider(
+                            value = channel.toFloat(),
+                            onValueChange = { v ->
+                                val next = (activeRgb and (255 shl shift).inv()) or (v.roundToInt().coerceIn(0, 255) shl shift)
+                                if (editingEnd) endRgb = next else startRgb = next
+                            },
+                            valueRange = 0f..255f,
+                            modifier = Modifier.weight(1f),
+                        )
+                        Text("$channel", fontSize = 11.sp, modifier = Modifier.width(28.dp))
+                    }
+                }
+            }
+        },
+        dismissButton = { LauncherButton(onClick = onDismiss) { Text(ui.t("取消")) } },
+        confirmButton = { LauncherButton(onClick = { onConfirm(startHex, endHex) }) { Text(ui.t("确定")) } },
+    )
 }
 
 @Composable
