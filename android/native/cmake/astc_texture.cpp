@@ -19,6 +19,7 @@
 #include <thread>
 #include <unistd.h>
 #ifdef __ANDROID__
+#include <dlfcn.h>
 #include <pthread.h>
 #include <sys/resource.h>
 #endif
@@ -522,7 +523,12 @@ TmlAstcEncoder *TmlAstc_CreateEncoder(const char *cacheDirectory, int originalsO
             encoder->writeWorker = std::thread([queueRef]() {
 #ifdef __ANDROID__
                 pthread_setname_np(pthread_self(), "tml-astc-io");
-                setpriority(PRIO_PROCESS, 0, 10);
+                using PinLittleFn = int (*)(const char*, int);
+                auto pin_little = reinterpret_cast<PinLittleFn>(
+                    dlsym(RTLD_DEFAULT, "tml_pin_background_thread_little"));
+                if (!pin_little || !pin_little("tml-astc-io", 10)) {
+                    setpriority(PRIO_PROCESS, 0, 10);
+                }
 #endif
                 while (true)
                 {

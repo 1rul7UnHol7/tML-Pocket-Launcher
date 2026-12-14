@@ -35,6 +35,7 @@ set(SDL_VULKAN_PERF_WAVE4_PATCH "${CMAKE_CURRENT_SOURCE_DIR}/cmake/sdl-vulkan-pe
 set(SDL_AAUDIO_RECOVERY_FIX_PATCH "${CMAKE_CURRENT_SOURCE_DIR}/cmake/sdl-aaudio-recovery-fix.patch")
 set(SDL_ANDROID_EGL_BLOB_CACHE_PATCH "${CMAKE_CURRENT_SOURCE_DIR}/cmake/sdl-android-egl-blob-cache.patch")
 set(SDL_VULKAN_PRESENT_CAS_PATCH "${CMAKE_CURRENT_SOURCE_DIR}/cmake/sdl-vulkan-present-cas.patch")
+set(SDL_VULKAN_PERF_WAVE7_PATCH "${CMAKE_CURRENT_SOURCE_DIR}/cmake/sdl-vulkan-perf-wave7.patch")
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
     "${SDL_MOBILEGL_PATCH}"
     "${SDL_PATCH_SCRIPT}"
@@ -53,6 +54,7 @@ set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
     "${SDL_AAUDIO_RECOVERY_FIX_PATCH}"
     "${SDL_ANDROID_EGL_BLOB_CACHE_PATCH}"
     "${SDL_VULKAN_PRESENT_CAS_PATCH}"
+    "${SDL_VULKAN_PERF_WAVE7_PATCH}"
 )
 FetchContent_Declare(
     SDL3
@@ -171,6 +173,12 @@ execute_process(
     COMMAND_ERROR_IS_FATAL ANY
 )
 
+execute_process(
+    COMMAND "${CMAKE_COMMAND}" "-DGIT_EXECUTABLE=${GIT_EXECUTABLE}" "-DPATCH_FILE=${SDL_VULKAN_PERF_WAVE7_PATCH}" -P "${SDL_PATCH_SCRIPT}"
+    WORKING_DIRECTORY "${SDL3_SOURCE_DIR}"
+    COMMAND_ERROR_IS_FATAL ANY
+)
+
 file(GLOB ndk_shader_tool_dirs "${CMAKE_ANDROID_NDK}/shader-tools/*")
 find_program(TML_GLSLC glslc PATHS ${ndk_shader_tool_dirs} NO_DEFAULT_PATH NO_CMAKE_FIND_ROOT_PATH REQUIRED)
 set(present_shader_dir "${CMAKE_CURRENT_BINARY_DIR}/present-shaders")
@@ -240,12 +248,12 @@ include(cmake/Fna3dLegacy.cmake)
 set(fna3d_targets FNA3D FNA3D_017 FNA3D_016)
 include(cmake/Theorafile.cmake)
 
-# Use -O3 + ThinLTO on hot rendering/audio/ASTC paths, and -Os/-Oz on cold glue/compat layers.
+# Use -O3 + ThinLTO + IEEE-safe math flags on hot rendering/audio/ASTC paths, and -Os/-Oz on cold glue/compat layers.
 foreach(hot_target ${fna3d_targets} mojoshader FAudio-shared astcenc-neon-static astcenc-none-static tml_astc_texture)
     if(TARGET ${hot_target})
         target_compile_options(${hot_target} PRIVATE
             "$<$<CONFIG:Debug>:-O2>"
-            "$<$<NOT:$<CONFIG:Debug>>:-O3;-flto=thin;-ffunction-sections;-fdata-sections>"
+            "$<$<NOT:$<CONFIG:Debug>>:-O3;-flto=thin;-ffunction-sections;-fdata-sections;-fno-math-errno;-fno-trapping-math>"
         )
     endif()
 endforeach()
@@ -263,9 +271,26 @@ if(TARGET SDL2)
         "$<$<NOT:$<CONFIG:Debug>>:-Oz;-flto=thin;-ffunction-sections;-fdata-sections>"
     )
 endif()
-# Keep -O3 on SDL3 hot Vulkan/audio paths while building the rest of SDL3 with -Os.
+# Keep -O3 + IEEE-safe math flags on SDL3 hot Vulkan/audio paths while building the rest of SDL3 with -Os.
 file(GLOB SDL3_HOT_SOURCES "${SDL3_SOURCE_DIR}/src/gpu/vulkan/*.c" "${SDL3_SOURCE_DIR}/src/audio/*.c")
-set_source_files_properties(${SDL3_HOT_SOURCES} PROPERTIES COMPILE_OPTIONS "$<$<NOT:$<CONFIG:Debug>>:-O3>")
+set_source_files_properties(${SDL3_HOT_SOURCES} PROPERTIES COMPILE_OPTIONS "$<$<NOT:$<CONFIG:Debug>>:-O3;-fno-math-errno;-fno-trapping-math>")
+# Optional Clang PGO for hot native render/audio paths (zero overhead when unset).
+option(TML_PGO_GENERATE "Instrument hot native libraries for Clang PGO collection" OFF)
+set(TML_PGO_USE "" CACHE FILEPATH "Merged Clang .profdata profile for PGO builds")
+if(TML_PGO_GENERATE AND TML_PGO_USE)
+    message(FATAL_ERROR "TML_PGO_GENERATE and TML_PGO_USE are mutually exclusive")
+endif()
+foreach(pgo_target SDL3-shared ${fna3d_targets} mojoshader FAudio-shared)
+    if(TARGET ${pgo_target})
+        if(TML_PGO_GENERATE)
+            target_compile_options(${pgo_target} PRIVATE "$<$<NOT:$<CONFIG:Debug>>:-fprofile-instr-generate>")
+            target_link_options(${pgo_target} PRIVATE "$<$<NOT:$<CONFIG:Debug>>:-fprofile-instr-generate>")
+        elseif(TML_PGO_USE AND EXISTS "${TML_PGO_USE}")
+            target_compile_options(${pgo_target} PRIVATE "$<$<NOT:$<CONFIG:Debug>>:-fprofile-instr-use=${TML_PGO_USE};-Wno-profile-instr-unprofiled;-Wno-profile-instr-out-of-date>")
+            target_link_options(${pgo_target} PRIVATE "$<$<NOT:$<CONFIG:Debug>>:-fprofile-instr-use=${TML_PGO_USE}>")
+        endif()
+    endif()
+endforeach()
 # Cold image decoding & shader profile tables in FNA3D/MojoShader compile smaller with -Os.
 set_source_files_properties("${LIBS_DIR}/FNA3D/src/FNA3D_Image.c" PROPERTIES COMPILE_OPTIONS "$<$<NOT:$<CONFIG:Debug>>:-Os>")
 file(GLOB MOJOSHADER_PROFILE_SOURCES "${LIBS_DIR}/FNA3D/MojoShader/profiles/*.c")

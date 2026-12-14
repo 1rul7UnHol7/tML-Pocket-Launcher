@@ -51,6 +51,8 @@ public interface IAndroidBridge
 
     int ConsumeMemoryTrimLevel() => 0;
 
+    void PurgeNativeMemory(bool aggressive = false) { }
+
     bool IsFramePacingActive => false;
 
     void SetTargetFrameRate(int fps) { }

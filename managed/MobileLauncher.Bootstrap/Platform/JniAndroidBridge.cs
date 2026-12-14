@@ -135,6 +135,9 @@ public sealed class JniAndroidBridge : IAndroidBridge
 
     public int ConsumeMemoryTrimLevel() => NativeMethods.ConsumeMemoryTrimLevel();
 
+    public void PurgeNativeMemory(bool aggressive = false) =>
+        _ = NativeMethods.PurgeNativeMemory(aggressive ? 1 : 0);
+
     public bool IsFramePacingActive => NativeMethods.IsFramePacingActive() != 0;
 
     public void SetTargetFrameRate(int fps) => NativeMethods.SetTargetFrameRate(fps);
@@ -370,6 +373,9 @@ public sealed class JniAndroidBridge : IAndroidBridge
 
         [DllImport("main", EntryPoint = "tml_pocket_bridge_consume_memory_trim")]
         public static extern int ConsumeMemoryTrimLevel();
+
+        [DllImport("main", EntryPoint = "tml_pocket_bridge_purge_native_memory")]
+        public static extern int PurgeNativeMemory(int aggressive);
 
         [DllImport("main", EntryPoint = "tml_pocket_bridge_is_frame_pacing_active")]
         public static extern int IsFramePacingActive();

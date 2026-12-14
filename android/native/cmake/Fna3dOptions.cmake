@@ -52,7 +52,8 @@ set(dxvk_patch "${CMAKE_CURRENT_LIST_DIR}/fna3d-android-dxvk.patch")
 set(renderer_rework_patch "${CMAKE_CURRENT_LIST_DIR}/fna3d-android-renderer-rework.patch")
 set(fna_perf_wave3_patch "${CMAKE_CURRENT_LIST_DIR}/fna3d-android-perf-wave3.patch")
 set(fna_vulkan_perf_wave4_patch "${CMAKE_CURRENT_LIST_DIR}/fna3d-vulkan-perf-wave4.patch")
-set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${dxvk_patch}" "${renderer_rework_patch}" "${fna_perf_wave3_patch}" "${fna_vulkan_perf_wave4_patch}")
+set(fna_vulkan_perf_wave7_patch "${CMAKE_CURRENT_LIST_DIR}/fna3d-vulkan-perf-wave7.patch")
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${dxvk_patch}" "${renderer_rework_patch}" "${fna_perf_wave3_patch}" "${fna_vulkan_perf_wave4_patch}" "${fna_vulkan_perf_wave7_patch}")
 foreach(source src/FNA3D_Driver_D3D11.c src/FNA3D.c src/FNA3D_Driver_SDL.c src/FNA3D_Driver_OpenGL.c)
     configure_file("${LIBS_DIR}/FNA3D/${source}" "${fna_overlay}/${source}" COPYONLY)
     list(REMOVE_ITEM fna_sources "${source}")
@@ -97,7 +98,7 @@ execute_process(
     COMMAND_ERROR_IS_FATAL ANY
 )
 execute_process(
-    COMMAND "${GIT_EXECUTABLE}" --git-dir=.unused-git-dir apply --ignore-space-change "${gles_texture_sampler_patch}" "${gles_tbdr_discard_patch}" "${gles_shader_state_fastpath_patch}" "${gles_stream_discard_patch}" "${prerotation_patch}" "${fna_vulkan_perf_wave4_patch}" "${renderer_rework_patch}" "${fna_perf_wave3_patch}"
+    COMMAND "${GIT_EXECUTABLE}" --git-dir=.unused-git-dir apply --ignore-space-change "${gles_texture_sampler_patch}" "${gles_tbdr_discard_patch}" "${gles_shader_state_fastpath_patch}" "${gles_stream_discard_patch}" "${prerotation_patch}" "${fna_vulkan_perf_wave4_patch}" "${renderer_rework_patch}" "${fna_perf_wave3_patch}" "${fna_vulkan_perf_wave7_patch}"
     WORKING_DIRECTORY "${fna_overlay}"
     COMMAND_ERROR_IS_FATAL ANY
 )

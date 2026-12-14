@@ -1,0 +1,405 @@
+--- a/src/gpu/vulkan/SDL_gpu_vulkan.c
++++ b/src/gpu/vulkan/SDL_gpu_vulkan.c
+@@ -45,6 +45,8 @@
+ typedef int (*TmlSwappyVkQueuePresentFn)(void *, const void *);
+ typedef void (*TmlSwappyVkDestroySwapchainFn)(void *, Uint64);
+ typedef void (*TmlSwappyVkDestroyDeviceFn)(void *);
++typedef void (*TmlAdpfRecordGpuDurationFn)(Sint64);
++typedef int (*TmlPinBackgroundThreadLittleFn)(const char *, int);
+ 
+ typedef struct VulkanSwappyBridge
+ {
+@@ -1161,6 +1163,10 @@
+     VkIndexType currentIndexType;
+     bool indexBufferBound;
+     Uint64 cmdBufId;
++#ifdef SDL_PLATFORM_ANDROID
++    Sint8 gpuTsSlot;
++    bool gpuTsHasEnd;
++#endif
+ 
+     // Resource bind state
+ 
+@@ -1347,7 +1353,23 @@
+     bool singleSubmitEnabled;
+     bool umaBuffersEnabled;
+     bool hasUmaCoherentMemory;
++    bool transientDepthEnabled;
++    bool hasLazyMemory;
++    bool loggedLazyDepth;
+     Uint64 nextCommandBufferId;
++#ifdef SDL_PLATFORM_ANDROID
++    Uint32 queueTimestampValidBits;
++    VkQueryPool gpuTsQueryPool;
++    float gpuTsPeriodNs;
++    Uint64 gpuTsValidMask;
++    bool gpuTsSlotBusy[4];
++    PFN_vkCreateQueryPool tmlVkCreateQueryPool;
++    PFN_vkDestroyQueryPool tmlVkDestroyQueryPool;
++    PFN_vkCmdResetQueryPool tmlVkCmdResetQueryPool;
++    PFN_vkCmdWriteTimestamp tmlVkCmdWriteTimestamp;
++    PFN_vkGetQueryPoolResults tmlVkGetQueryPoolResults;
++    TmlAdpfRecordGpuDurationFn adpfRecordGpuDurationFn;
++#endif
+ 
+     Uint32 queueFamilyIndex;
+     VkQueue unifiedQueue;
+@@ -2384,6 +2406,7 @@
+ static Uint8 VULKAN_INTERNAL_BindMemoryForImage(
+     VulkanRenderer *renderer,
+     VkImage image,
++    bool isTransientDepth,
+     VulkanMemoryUsedRegion **usedRegion)
+ {
+     Uint8 bindResult = 0;
+@@ -2393,6 +2416,50 @@
+     Uint32 i;
+     VkMemoryPropertyFlags preferredMemoryPropertyFlags;
+     VkMemoryRequirements memoryRequirements;
++
++#ifdef SDL_PLATFORM_ANDROID
++    if (isTransientDepth && renderer->hasLazyMemory) {
++        renderer->vkGetImageMemoryRequirements(
++            renderer->logicalDevice,
++            image,
++            &memoryRequirements);
++
++        memoryTypesToTry = VULKAN_INTERNAL_FindBestMemoryTypes(
++            renderer,
++            memoryRequirements.memoryTypeBits,
++            VK_MEMORY_PROPERTY_LAZILY_ALLOCATED_BIT,
++            VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT,
++            0,
++            &memoryTypeCount);
++
++        for (i = 0; i < memoryTypeCount; i += 1) {
++            bindResult = VULKAN_INTERNAL_BindResourceMemory(
++                renderer,
++                memoryTypesToTry[i],
++                &memoryRequirements,
++                memoryRequirements.size,
++                true,
++                VK_NULL_HANDLE,
++                image,
++                usedRegion);
++
++            if (bindResult == 1) {
++                selectedMemoryTypeIndex = memoryTypesToTry[i];
++                break;
++            }
++        }
++        SDL_free(memoryTypesToTry);
++        if (bindResult == 1) {
++            if (!renderer->loggedLazyDepth) {
++                renderer->loggedLazyDepth = true;
++                SDL_LogInfo(SDL_LOG_CATEGORY_GPU, "Vulkan transient LAZILY_ALLOCATED depth/stencil active (on-chip GMEM)");
++            }
++            return 1;
++        }
++        memoryTypeCount = 0;
++        memoryTypesToTry = NULL;
++    }
++#endif
+ 
+     /* Vulkan memory types have several memory properties.
+      *
+@@ -2417,7 +2484,7 @@
+             memoryTypesToTry[i],
+             &memoryRequirements,
+             memoryRequirements.size,
+-            false,
++            isTransientDepth,
+             VK_NULL_HANDLE,
+             image,
+             usedRegion);
+@@ -5704,6 +5771,16 @@
+ static int SDLCALL VULKAN_INTERNAL_PipelineCacheSaveThread(void *userdata)
+ {
+     VulkanRenderer *renderer = (VulkanRenderer *)userdata;
++#ifdef SDL_PLATFORM_ANDROID
++    {
++        TmlPinBackgroundThreadLittleFn pinLittle = (TmlPinBackgroundThreadLittleFn)dlsym(
++            RTLD_DEFAULT,
++            "tml_pin_background_thread_little");
++        if (pinLittle != NULL) {
++            (void)pinLittle("vk-pipe-cache", 10);
++        }
++    }
++#endif
+     VULKAN_INTERNAL_SavePipelineCacheNow(renderer);
+     SDL_SetAtomicInt(&renderer->pipelineCacheSaveActive, 0);
+     return 0;
+@@ -5999,6 +6076,13 @@
+ 
+     VULKAN_Wait(device->driverData);
+ 
++#ifdef SDL_PLATFORM_ANDROID
++    if (renderer->gpuTsQueryPool != VK_NULL_HANDLE && renderer->tmlVkDestroyQueryPool != NULL) {
++        renderer->tmlVkDestroyQueryPool(renderer->logicalDevice, renderer->gpuTsQueryPool, NULL);
++        renderer->gpuTsQueryPool = VK_NULL_HANDLE;
++    }
++#endif
++
+     SDL_free(renderer->submittedCommandBuffers);
+ 
+     for (Uint32 i = 0; i < renderer->uniformBufferPoolCount; i += 1) {
+@@ -6974,6 +7058,16 @@
+         vkUsageFlags |= VK_IMAGE_USAGE_STORAGE_BIT;
+     }
+ 
++    bool isTransientDepth = false;
++#ifdef SDL_PLATFORM_ANDROID
++    if (renderer->transientDepthEnabled &&
++        createinfo->usage == SDL_GPU_TEXTUREUSAGE_DEPTH_STENCIL_TARGET) {
++        isTransientDepth = true;
++        // Vulkan spec forbids TRANSFER_* usage with TRANSIENT_ATTACHMENT_BIT.
++        vkUsageFlags = VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT | VK_IMAGE_USAGE_TRANSIENT_ATTACHMENT_BIT;
++    }
++#endif
++
+     imageCreateInfo.sType = VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO;
+     imageCreateInfo.pNext = NULL;
+     imageCreateInfo.flags = imageCreateFlags;
+@@ -7006,6 +7100,7 @@
+     bindResult = VULKAN_INTERNAL_BindMemoryForImage(
+         renderer,
+         texture->image,
++        isTransientDepth,
+         &texture->usedRegion);
+ 
+     if (bindResult != 1) {
+@@ -10959,6 +11054,10 @@
+         commandBuffer->usedUniformBufferCapacity * sizeof(VulkanUniformBuffer *));
+ 
+     commandBuffer->swapchainRequested = false;
++#ifdef SDL_PLATFORM_ANDROID
++    commandBuffer->gpuTsSlot = -1;
++    commandBuffer->gpuTsHasEnd = false;
++#endif
+ 
+     // Pool it!
+ 
+@@ -11078,6 +11177,21 @@
+         cmdBufId = ++renderer->nextCommandBufferId;
+     }
+ 
++#ifdef SDL_PLATFORM_ANDROID
++    Sint8 acquiredTsSlot = -1;
++    if (commandBuffer != NULL &&
++        renderer->gpuTsQueryPool != VK_NULL_HANDLE &&
++        threadID == renderer->createDeviceThreadId) {
++        for (Uint32 s = 0; s < 4; s += 1) {
++            if (!renderer->gpuTsSlotBusy[s]) {
++                renderer->gpuTsSlotBusy[s] = true;
++                acquiredTsSlot = (Sint8)s;
++                break;
++            }
++        }
++    }
++#endif
++
+     SDL_UnlockMutex(renderer->acquireCommandBufferLock);
+ 
+     if (commandBuffer == NULL) {
+@@ -11085,6 +11199,10 @@
+     }
+ 
+     commandBuffer->cmdBufId = cmdBufId;
++#ifdef SDL_PLATFORM_ANDROID
++    commandBuffer->gpuTsSlot = acquiredTsSlot;
++    commandBuffer->gpuTsHasEnd = false;
++#endif
+     commandBuffer->descriptorSetCache = descriptorSetCache;
+     // Pool slots can be reused from here on. No cached set survives a recording.
+     commandBuffer->fragmentSamplerCacheGen += 1;
+@@ -11200,8 +11318,29 @@
+     CHECK_VULKAN_ERROR_AND_RETURN(result, vkResetCommandBuffer, NULL);
+ 
+     if (!VULKAN_INTERNAL_BeginCommandBuffer(renderer, commandBuffer)) {
++#ifdef SDL_PLATFORM_ANDROID
++        if (commandBuffer->gpuTsSlot >= 0) {
++            SDL_LockMutex(renderer->acquireCommandBufferLock);
++            renderer->gpuTsSlotBusy[commandBuffer->gpuTsSlot] = false;
++            SDL_UnlockMutex(renderer->acquireCommandBufferLock);
++            commandBuffer->gpuTsSlot = -1;
++            commandBuffer->gpuTsHasEnd = false;
++        }
++#endif
+         return NULL;
+     }
++
++#ifdef SDL_PLATFORM_ANDROID
++    if (commandBuffer->gpuTsSlot >= 0 && renderer->gpuTsQueryPool != VK_NULL_HANDLE) {
++        const Uint32 qBase = (Uint32)commandBuffer->gpuTsSlot * 2u;
++        renderer->tmlVkCmdResetQueryPool(commandBuffer->commandBuffer, renderer->gpuTsQueryPool, qBase, 2);
++        renderer->tmlVkCmdWriteTimestamp(
++            commandBuffer->commandBuffer,
++            VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT,
++            renderer->gpuTsQueryPool,
++            qBase);
++    }
++#endif
+ 
+     return (SDL_GPUCommandBuffer *)commandBuffer;
+ }
+@@ -12021,6 +12160,42 @@
+         renderer->defragInProgress = 0;
+     }
+ 
++#ifdef SDL_PLATFORM_ANDROID
++    if (commandBuffer->gpuTsSlot >= 0) {
++        const Sint8 slot = commandBuffer->gpuTsSlot;
++        const bool hasEnd = commandBuffer->gpuTsHasEnd;
++        if (!cancel && hasEnd &&
++            renderer->gpuTsQueryPool != VK_NULL_HANDLE &&
++            renderer->tmlVkGetQueryPoolResults != NULL &&
++            renderer->adpfRecordGpuDurationFn != NULL) {
++            Uint64 ts[2] = { 0, 0 };
++            const VkResult qRes = renderer->tmlVkGetQueryPoolResults(
++                renderer->logicalDevice,
++                renderer->gpuTsQueryPool,
++                (Uint32)slot * 2u,
++                2,
++                sizeof(ts),
++                ts,
++                sizeof(Uint64),
++                VK_QUERY_RESULT_64_BIT);
++            if (qRes == VK_SUCCESS) {
++                const Uint64 deltaTicks = (ts[1] - ts[0]) & renderer->gpuTsValidMask;
++                if (deltaTicks > 0) {
++                    const double gpuNanos = (double)deltaTicks * (double)renderer->gpuTsPeriodNs;
++                    if (gpuNanos > 0.0 && gpuNanos < 2000000000.0) {
++                        renderer->adpfRecordGpuDurationFn((Sint64)gpuNanos);
++                    }
++                }
++            }
++        }
++        SDL_LockMutex(renderer->acquireCommandBufferLock);
++        renderer->gpuTsSlotBusy[slot] = false;
++        commandBuffer->gpuTsSlot = -1;
++        commandBuffer->gpuTsHasEnd = false;
++        SDL_UnlockMutex(renderer->acquireCommandBufferLock);
++    }
++#endif
++
+     // Return command buffer to pool
+ 
+     SDL_LockMutex(renderer->acquireCommandBufferLock);
+@@ -12274,6 +12449,20 @@
+             SDL_LogError(SDL_LOG_CATEGORY_GPU, "%s", "Failed to defragment memory, likely OOM!");
+         }
+     }
++
++#ifdef SDL_PLATFORM_ANDROID
++    if (vulkanCommandBuffer->gpuTsSlot >= 0 &&
++        vulkanCommandBuffer->presentDataCount > 0 &&
++        renderer->gpuTsQueryPool != VK_NULL_HANDLE) {
++        const Uint32 qEnd = (Uint32)vulkanCommandBuffer->gpuTsSlot * 2u + 1u;
++        renderer->tmlVkCmdWriteTimestamp(
++            vulkanCommandBuffer->commandBuffer,
++            VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT,
++            renderer->gpuTsQueryPool,
++            qEnd);
++        vulkanCommandBuffer->gpuTsHasEnd = true;
++    }
++#endif
+ 
+     if (!VULKAN_INTERNAL_EndCommandBuffer(renderer, vulkanCommandBuffer)) {
+         SDL_UnlockMutex(renderer->submitLock);
+@@ -13254,6 +13443,20 @@
+         renderer->supports = physicalDeviceExtensions[suitableIndex];
+         renderer->physicalDevice = physicalDevices[suitableIndex];
+         renderer->queueFamilyIndex = suitableQueueFamilyIndex;
++#ifdef SDL_PLATFORM_ANDROID
++        {
++            Uint32 qCount = 0;
++            renderer->vkGetPhysicalDeviceQueueFamilyProperties(renderer->physicalDevice, &qCount, NULL);
++            if (qCount > renderer->queueFamilyIndex) {
++                VkQueueFamilyProperties *qProps = SDL_stack_alloc(VkQueueFamilyProperties, qCount);
++                if (qProps != NULL) {
++                    renderer->vkGetPhysicalDeviceQueueFamilyProperties(renderer->physicalDevice, &qCount, qProps);
++                    renderer->queueTimestampValidBits = qProps[renderer->queueFamilyIndex].timestampValidBits;
++                    SDL_stack_free(qProps);
++                }
++            }
++        }
++#endif
+     } else {
+         SDL_stack_free(physicalDevices);
+         SDL_stack_free(physicalDeviceExtensions);
+@@ -13487,6 +13690,14 @@
+         &renderer->unifiedQueue);
+ 
+ #ifdef SDL_PLATFORM_ANDROID
++    renderer->tmlVkCreateQueryPool = (PFN_vkCreateQueryPool)renderer->vkGetDeviceProcAddr(renderer->logicalDevice, "vkCreateQueryPool");
++    renderer->tmlVkDestroyQueryPool = (PFN_vkDestroyQueryPool)renderer->vkGetDeviceProcAddr(renderer->logicalDevice, "vkDestroyQueryPool");
++    renderer->tmlVkCmdResetQueryPool = (PFN_vkCmdResetQueryPool)renderer->vkGetDeviceProcAddr(renderer->logicalDevice, "vkCmdResetQueryPool");
++    renderer->tmlVkCmdWriteTimestamp = (PFN_vkCmdWriteTimestamp)renderer->vkGetDeviceProcAddr(renderer->logicalDevice, "vkCmdWriteTimestamp");
++    renderer->tmlVkGetQueryPoolResults = (PFN_vkGetQueryPoolResults)renderer->vkGetDeviceProcAddr(renderer->logicalDevice, "vkGetQueryPoolResults");
++#endif
++
++#ifdef SDL_PLATFORM_ANDROID
+     {
+         const VulkanSwappyBridge *swappy = VULKAN_INTERNAL_GetSwappyBridge();
+         if (swappy != NULL && swappy->isEnabledConfig()) {
+@@ -13671,20 +13882,56 @@
+     renderer->batchInitBarriersEnabled = SDL_GetHintBoolean("TML_VULKAN_BATCH_INIT_BARRIERS", true);
+     renderer->singleSubmitEnabled = SDL_GetHintBoolean("TML_VULKAN_SINGLE_SUBMIT", true);
+     renderer->umaBuffersEnabled = SDL_GetHintBoolean("TML_VULKAN_UMA_BUFFERS", true);
++    renderer->transientDepthEnabled = SDL_GetHintBoolean("TML_VULKAN_TRANSIENT_DEPTH", true);
+     renderer->nextCommandBufferId = 0;
+     renderer->hasUmaCoherentMemory = false;
++    renderer->hasLazyMemory = false;
+     {
+         const VkMemoryPropertyFlags umaMask =
+             VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT |
+             VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT |
+             VK_MEMORY_PROPERTY_HOST_COHERENT_BIT;
+         for (i = 0; i < renderer->memoryProperties.memoryTypeCount; i += 1) {
+-            if ((renderer->memoryProperties.memoryTypes[i].propertyFlags & umaMask) == umaMask) {
++            const VkMemoryPropertyFlags flags = renderer->memoryProperties.memoryTypes[i].propertyFlags;
++            if ((flags & umaMask) == umaMask) {
+                 renderer->hasUmaCoherentMemory = true;
+-                break;
+             }
+-        }
+-    }
++            if ((flags & VK_MEMORY_PROPERTY_LAZILY_ALLOCATED_BIT) != 0) {
++                renderer->hasLazyMemory = true;
++            }
++        }
++    }
++#ifdef SDL_PLATFORM_ANDROID
++    if (SDL_GetHintBoolean("TML_VULKAN_GPU_TIMESTAMPS", true) &&
++        renderer->physicalDeviceProperties.properties.limits.timestampPeriod > 0.0f &&
++        renderer->queueTimestampValidBits > 0 &&
++        renderer->tmlVkCreateQueryPool != NULL &&
++        renderer->tmlVkDestroyQueryPool != NULL &&
++        renderer->tmlVkCmdResetQueryPool != NULL &&
++        renderer->tmlVkCmdWriteTimestamp != NULL &&
++        renderer->tmlVkGetQueryPoolResults != NULL) {
++        VkQueryPoolCreateInfo qpInfo;
++        SDL_zero(qpInfo);
++        qpInfo.sType = VK_STRUCTURE_TYPE_QUERY_POOL_CREATE_INFO;
++        qpInfo.queryType = VK_QUERY_TYPE_TIMESTAMP;
++        qpInfo.queryCount = 8;
++        if (renderer->tmlVkCreateQueryPool(renderer->logicalDevice, &qpInfo, NULL, &renderer->gpuTsQueryPool) == VK_SUCCESS) {
++            renderer->gpuTsPeriodNs = renderer->physicalDeviceProperties.properties.limits.timestampPeriod;
++            renderer->gpuTsValidMask = renderer->queueTimestampValidBits >= 64
++                ? ~0ULL
++                : ((1ULL << renderer->queueTimestampValidBits) - 1ULL);
++            renderer->adpfRecordGpuDurationFn = (TmlAdpfRecordGpuDurationFn)dlsym(
++                RTLD_DEFAULT,
++                "tml_adpf_record_gpu_duration");
++            SDL_LogInfo(
++                SDL_LOG_CATEGORY_GPU,
++                "Vulkan GPU timestamps active for ADPF v2 (period=%.2fns, validBits=%u, hook=%d)",
++                renderer->gpuTsPeriodNs,
++                renderer->queueTimestampValidBits,
++                renderer->adpfRecordGpuDurationFn != NULL ? 1 : 0);
++        }
++    }
++#endif
+ #ifdef SDL_PLATFORM_ANDROID
+     {
+         SDL_PropertiesID globalProps = SDL_GetGlobalProperties();
