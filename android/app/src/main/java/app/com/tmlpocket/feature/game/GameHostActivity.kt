@@ -58,6 +58,7 @@ abstract class GameHostActivity : Activity(), InputManager.InputDeviceListener {
     private external fun nativeSetHardwareInput(active: Boolean)
     private external fun nativeSurfaceMouse(x: Float, y: Float, buttons: Int)
     private var hardwareDeviceId: Int? = null
+    private var ignoringEdgeTouch = false
 
     private fun selectHardwareDevice(id: Int?) {
         if (!bridgeAttached || id == hardwareDeviceId) return
@@ -70,19 +71,58 @@ abstract class GameHostActivity : Activity(), InputManager.InputDeviceListener {
         if (hardwareDeviceId == id) selectHardwareDevice(null)
     }
     override fun onInputDeviceChanged(id: Int) {
-        if (hardwareDeviceId == id) selectHardwareDevice(null)
+        if (hardwareDeviceId == id && InputDevice.getDevice(id) == null) selectHardwareDevice(null)
+    }
+
+    private fun isSystemEdgeGestureStart(event: MotionEvent): Boolean {
+        val edgeSlopPx = 32f * resources.displayMetrics.density
+        val width = window?.decorView?.width?.toFloat()?.takeIf { it > 0f } ?: resources.displayMetrics.widthPixels.toFloat()
+        val height = window?.decorView?.height?.toFloat()?.takeIf { it > 0f } ?: resources.displayMetrics.heightPixels.toFloat()
+        val x = event.rawX.takeIf { it > 0f || event.x == 0f } ?: event.x
+        val y = event.rawY.takeIf { it > 0f || event.y == 0f } ?: event.y
+        return y < edgeSlopPx || y > height - edgeSlopPx || x < edgeSlopPx || x > width - edgeSlopPx
     }
 
     private fun observePointer(event: MotionEvent) {
-        if (!activityResumed || !hasWindowFocus() || event.pointerCount == 0) return
+        if (!activityResumed || !hasWindowFocus() || event.pointerCount == 0) {
+            if (event.actionMasked == MotionEvent.ACTION_UP || event.actionMasked == MotionEvent.ACTION_CANCEL) {
+                ignoringEdgeTouch = false
+            }
+            return
+        }
         val tool = event.getToolType(0)
         if (tool == MotionEvent.TOOL_TYPE_FINGER && event.isFromSource(InputDevice.SOURCE_TOUCHSCREEN)) {
+            when (event.actionMasked) {
+                MotionEvent.ACTION_CANCEL -> {
+                    ignoringEdgeTouch = false
+                    return
+                }
+                MotionEvent.ACTION_DOWN -> {
+                    // Track system-edge gesture swipes (e.g. pulling down the notification shade or
+                    // edge-back swipes) across the entire gesture so ACTION_MOVE never drops KBM mode.
+                    if (hardwareDeviceId != null && isSystemEdgeGestureStart(event)) {
+                        ignoringEdgeTouch = true
+                        return
+                    }
+                    ignoringEdgeTouch = false
+                }
+                MotionEvent.ACTION_UP -> {
+                    if (ignoringEdgeTouch) {
+                        ignoringEdgeTouch = false
+                        return
+                    }
+                }
+                else -> {
+                    if (ignoringEdgeTouch) return
+                }
+            }
             selectHardwareDevice(null)
         }
     }
 
     fun recordSurfaceMouse(view: View, event: MotionEvent, index: Int, relative: Boolean) {
         if (!bridgeAttached || !activityResumed || !hasWindowFocus() || view.width <= 0 || view.height <= 0) return
+        ignoringEdgeTouch = false
         selectHardwareDevice(event.deviceId)
         if (relative) {
             nativeSurfaceMouse(0f, 0f, -1)

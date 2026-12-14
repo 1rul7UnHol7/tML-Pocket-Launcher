@@ -330,6 +330,33 @@ internal static class MobileTouchInput
         scratchResult.Add(new TouchLocation(id, touch.State, touch.Position));
     }
 
+    private static Func<long> hardwareMouseSeqReader;
+    private static long lastHardwareMouseSeq;
+    private static bool fallbackKeyboardMouse;
+
+    private static bool ReadFallbackKeyboardMouse()
+    {
+        if (HasRawContacts) {
+            fallbackKeyboardMouse = false;
+            return false;
+        }
+
+        hardwareMouseSeqReader ??= AppContext.GetData("MobileLauncher.HardwareMouseSeq") as Func<long>;
+        if (hardwareMouseSeqReader != null) {
+            long seq = hardwareMouseSeqReader();
+            if (seq != lastHardwareMouseSeq) {
+                lastHardwareMouseSeq = seq;
+                fallbackKeyboardMouse = true;
+            }
+        }
+
+        if (MobileKeyboardBindings.HasPhysicalKeyDown()) {
+            fallbackKeyboardMouse = true;
+        }
+
+        return fallbackKeyboardMouse;
+    }
+
     private static TouchCollection FinalizeNormalizedContacts()
     {
         HasRawContacts = scratchPresent.Count > 0;
@@ -342,7 +369,7 @@ internal static class MobileTouchInput
                 if (!scratchPresent.Contains(id)) scratchStaleIds.Add(id);
             for (int i = 0; i < scratchStaleIds.Count; i++) contactIds.Remove(scratchStaleIds[i]);
         }
-        bool keyboardMouse = !PlayerInput.UsingGamepad && Main.hasFocus && HardwareInputActive() != 0;
+        bool keyboardMouse = !PlayerInput.UsingGamepad && Main.hasFocus && (HardwareInputActive() != 0 || ReadFallbackKeyboardMouse());
         UsingTouch = !keyboardMouse && !PlayerInput.UsingGamepad;
         SetKeyboardMouseActive(keyboardMouse);
         int count = scratchResult.Count;
