@@ -149,9 +149,12 @@ public sealed class ImportedGameCompatibility : IDisposable
             _ = int.TryParse(Environment.GetEnvironmentVariable("TML_CUSTOM_RESOLUTION_HEIGHT"), out int customHeight);
             bool hasCustomResolution = customWidth > 0 && customHeight > 0;
             bool hasExplicitResolution = hasCustomResolution || fixed1080p;
-            int backBufferPercent = (decoupledWorldScale && !hasExplicitResolution && renderPercent is >= 25 and < 50)
-                ? 50
-                : renderPercent;
+            // Decoupled World Scale promises a native-resolution UI, so the BackBuffer ignores the
+            // render-percent slider completely: the slider only reaches DecoupledWorldScalePatch,
+            // which scales the *world* render target. Applying the percent to the BackBuffer shrank
+            // the UI at e.g. 25% (800x534 on a 3200x2136 panel, stretched 4x) and made menus and
+            // chat unreadable even with the toggle on.
+            int backBufferPercent = decoupledWorldScale ? 100 : renderPercent;
             // True decoupling: keep the BackBuffer/Main.screenWidth at native size so the UI stays
             // 1:1 crisp, and let DecoupledWorldScalePatch render the world into the requested
             // (W x H) off-screen target. Without this, a custom 240x160 backbuffer zooms the UI ~10x.
@@ -171,9 +174,9 @@ public sealed class ImportedGameCompatibility : IDisposable
             {
                 resolutionModeLabel = "fixed(2400x1080)";
             }
-            else if (decoupledWorldScale && renderPercent is >= 25 and < 50)
+            else if (decoupledWorldScale && renderPercent is >= 25 and < 100)
             {
-                resolutionModeLabel = $"decoupled-ui50/world({renderPercent}%)";
+                resolutionModeLabel = $"decoupled-ui-native/world({renderPercent}%)";
             }
             else if (renderPercent is >= 25 and < 100)
             {
