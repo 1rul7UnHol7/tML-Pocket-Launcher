@@ -25,14 +25,10 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
@@ -49,19 +45,27 @@ internal fun LoadingAnimation(
     background: Boolean = false,
     cropFill: Boolean = false,
     animate: Boolean = true,
+    playAudio: Boolean = false,
 ) {
     val theme = ui.preferences.launcherThemeStyle
     val motion = ui.preferences.optBoolean("motion", true) && animate
-    val context = androidx.compose.ui.platform.LocalContext.current
     val version = if (background) ui.loadingBackgroundVersion else ui.loadingArtworkVersion
-    val hasCustom = remember(version, background) { LoadingArtwork.custom(context, background).isFile }
-    val glow = if (!background && theme == "liquid" && !hasCustom) Modifier.background(
-        Brush.radialGradient(listOf(Color(0x44FF9AD5), Color(0x227C9CFF), Color.Transparent))
-    ) else Modifier
-    key(theme, motion, version, background, cropFill) {
+    val audioEnabled = background && playAudio && ui.preferences.optBoolean("loadingBackgroundVideoAudio", false)
+    val audioVolume = ui.preferences.optInt("loadingMusicVolume", 75).coerceIn(0, 100) / 100f
+    key(theme, motion, version, background, cropFill, audioEnabled) {
         AndroidView(
-            modifier = modifier.then(glow),
-            factory = { LoadingArtwork.view(it, theme, motion, background, cropFill = cropFill) },
+            modifier = modifier,
+            factory = {
+                LoadingArtwork.view(
+                    it,
+                    theme,
+                    motion,
+                    background,
+                    cropFill = cropFill,
+                    playAudio = audioEnabled,
+                    volume = audioVolume,
+                )
+            },
             onRelease = { view ->
                 if (view is android.webkit.WebView) view.destroy()
                 (view as? android.widget.ImageView)?.let { image ->
@@ -78,28 +82,45 @@ internal fun GameLoadingScreen(ui: LauncherUi) {
     BackHandler {
         if (!ui.handoff) ui.action("cancel", params("operation" to "launch.check"))
     }
+    val context = androidx.compose.ui.platform.LocalContext.current
     val description = ui.t(ui.launchDetail)
+    val modLoad = ui.modLoad
+    val isModLoading = modLoad?.active == true
+    val motion = ui.preferences.optBoolean("motion", true)
+    val skin = ui.preferences.launcherThemeStyle
+    val liquid = skin == "liquid"
+    val colors = MaterialTheme.colorScheme
+    val config = remember(ui.preferences) { LoadingUiConfig.fromPreferences(ui.preferences) }
 
-    // Combine real startup milestones with a gentle creep between updates.
+    // Combine real startup milestones with a gentle creep only before live mod progress arrives.
     var creepPercent by remember { mutableFloatStateOf(0f) }
+    var elapsedSeconds by remember { mutableIntStateOf(0) }
     LaunchedEffect(ui.launching) {
+        elapsedSeconds = 0
         creepPercent = ui.launchProgressPercent.toFloat().coerceAtLeast(5f)
+        var ticks = 0
         while (ui.launching) {
             delay(180L)
+            ticks++
+            if (ticks % 5 == 0) elapsedSeconds++
+            if (ui.modLoad?.active == true) {
+                creepPercent = ui.launchProgressPercent.toFloat()
+                continue
+            }
             val floor = maxOf(
                 ui.launchProgressPercent,
                 when (ui.launchStage.coerceIn(0, 3)) {
-                    0 -> 15
-                    1 -> 28
-                    2 -> 35
-                    else -> 45
+                    0 -> 10
+                    1 -> 18
+                    2 -> 24
+                    else -> 32
                 }
             ).toFloat()
-            val ceiling = (floor + 8f).coerceAtMost(97f)
+            val ceiling = (floor + 6f).coerceAtMost(44f)
             if (creepPercent < floor) {
                 creepPercent = floor
             } else if (creepPercent < ceiling) {
-                creepPercent = (creepPercent + ((ceiling - creepPercent) * 0.08f).coerceAtLeast(0.3f))
+                creepPercent = (creepPercent + ((ceiling - creepPercent) * 0.08f).coerceAtLeast(0.25f))
                     .coerceAtMost(ceiling)
             }
         }
@@ -111,12 +132,38 @@ internal fun GameLoadingScreen(ui: LauncherUi) {
         animationSpec = tween(durationMillis = 220, easing = FastOutSlowInEasing),
         label = "launchProgress",
     )
-    val skin = ui.preferences.launcherThemeStyle
-    val loadingAnimationEnabled = ui.preferences.optBoolean("loadingAnimationEnabled", true)
-    val liquid = skin == "liquid"
-    val colors = MaterialTheme.colorScheme
-    val trackShape = RoundedCornerShape(if (skin == "tml") 2.dp else 999.dp)
     val displayPercent = (animatedFraction * 100f).roundToInt().coerceIn(0, 100)
+
+    val hasCustomArtwork = remember(ui.loadingArtworkVersion) {
+        LoadingArtwork.custom(context, background = false).isFile
+    }
+    val aspectRatio = remember(ui.loadingArtworkVersion) {
+        LoadingArtwork.aspectRatio(context, background = false)
+    }
+    val modsDir = ui.launchModsDir
+    val seenModIds = remember(ui.launching) { mutableStateListOf<String>() }
+    LaunchedEffect(modLoad?.modId) {
+        val id = modLoad?.modId.orEmpty()
+        if (id.isNotBlank() && seenModIds.none { it.equals(id, ignoreCase = true) }) {
+            seenModIds.add(id)
+        }
+    }
+    val iconIndex = rememberModIconIndex(modsDir, modLoad?.modId.orEmpty())
+    val orbitItems = remember(iconIndex, modLoad?.modId, seenModIds.size, config.orbitIcons) {
+        ModLoadIconLoader.buildOrbitWindow(iconIndex, modLoad?.modId.orEmpty(), seenModIds, config.orbitIcons)
+    }
+
+    val titleText = if (isModLoading) modLoad.displayTitle() else "TML Pocket Loading..."
+    val counterText = if (isModLoading && modLoad.index > 0 && modLoad.total > 0) {
+        "${modLoad.index}/${modLoad.total}"
+    } else ""
+    val subDetailText = if (isModLoading) {
+        listOf(modLoad.stageLabel, modLoad.sub).filter { it.isNotBlank() }.joinToString(" · ")
+            .ifBlank { description }
+    } else description
+    val accentColor = config.customBarStart ?: if (isModLoading && modLoad.modId.isNotBlank()) {
+        Color(0xFF60D5FF)
+    } else if (liquid) Color(0xFFFF8EC7) else colors.primary
 
     Box(
         Modifier
@@ -124,66 +171,57 @@ internal fun GameLoadingScreen(ui: LauncherUi) {
             .semantics { contentDescription = description },
         contentAlignment = Alignment.Center,
     ) {
-        LoadingAnimation(ui, Modifier.fillMaxSize(), background = true)
-        Spacer(Modifier.fillMaxSize().background(if (liquid) Color.Black.copy(alpha = .22f)
-            else colors.background.copy(alpha = if (colors.background.luminance() > .5f) .78f else .28f)))
+        LoadingAnimation(ui, Modifier.fillMaxSize(), background = true, playAudio = true)
+        Spacer(Modifier.fillMaxSize().background(if (liquid) Color.Black.copy(alpha = .28f)
+            else colors.background.copy(alpha = if (colors.background.luminance() > .5f) .78f else .34f)))
+
+        // Subtle elapsed timer top-left (optional)
+        if (config.showTimer) {
+            val mm = elapsedSeconds / 60
+            val ss = (elapsedSeconds % 60).toString().padStart(2, '0')
+            Text(
+                text = "$mm:$ss",
+                color = (if (liquid) Color.White else colors.onSurface).copy(alpha = 0.58f),
+                fontSize = 12.sp,
+                fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace,
+                modifier = Modifier
+                    .align(Alignment.TopStart)
+                    .padding(horizontal = 18.dp, vertical = 14.dp),
+            )
+        }
+
+        val showOrbitStage = config.showAnimation || (config.orbitStyle != "off" && isModLoading && orbitItems.isNotEmpty())
         Column(
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.Center,
-            modifier = Modifier.padding(horizontal = 32.dp),
+            modifier = Modifier.padding(horizontal = 28.dp),
         ) {
-            if (loadingAnimationEnabled) {
-                LoadingAnimation(ui, Modifier.size(width = 186.dp, height = 164.dp), cropFill = true)
-            } else {
-                Spacer(Modifier.size(width = 186.dp, height = 164.dp))
-            }
-            Spacer(Modifier.height(20.dp))
-            Column(Modifier.width(320.dp)) {
-                Box(
-                    Modifier
-                        .fillMaxWidth()
-                        .height(11.dp)
-                        .clip(trackShape)
-                        .background(if (liquid) Color(0xFF232A42) else colors.surfaceVariant)
+            if (showOrbitStage) {
+                AdaptiveOrbitStage(
+                    aspectRatio = aspectRatio,
+                    hasCustomArtwork = hasCustomArtwork,
+                    orbitActive = isModLoading,
+                    orbitItems = orbitItems,
+                    motion = motion,
+                    liquid = liquid,
+                    accentColor = accentColor,
+                    config = config,
                 ) {
-                    Box(
-                        Modifier
-                            .fillMaxHeight()
-                            .fillMaxWidth(animatedFraction.coerceAtLeast(0.02f))
-                            .clip(trackShape)
-                            .background(
-                                Brush.horizontalGradient(
-                                    colors = if (liquid) listOf(
-                                        Color(0xFFFF8EC7),
-                                        Color(0xFFA78BFA),
-                                        Color(0xFF60D5FF),
-                                    ) else listOf(colors.outline, colors.primary)
-                                )
-                            )
-                    )
+                    LoadingAnimation(ui, Modifier.fillMaxSize(), cropFill = true)
                 }
-                Spacer(Modifier.height(8.dp))
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Text(
-                        text = description.ifBlank { "Preparing game..." },
-                        color = if (liquid) Color(0xFFA6B2D1) else colors.onSurfaceVariant,
-                        fontSize = 12.sp,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f).padding(end = 12.dp),
-                    )
-                    Text(
-                        text = "$displayPercent%",
-                        color = if (liquid) Color(0xFFFFCBE5) else colors.primary,
-                        fontSize = 13.sp,
-                        fontWeight = FontWeight.Bold,
-                    )
-                }
+                Spacer(Modifier.height(10.dp))
             }
+            SegmentedModProgressBlock(
+                title = titleText,
+                counterText = counterText,
+                subDetail = subDetailText,
+                percent = displayPercent,
+                fraction = animatedFraction,
+                modLoad = modLoad,
+                skin = skin,
+                showStages = config.showStages,
+                config = config,
+            )
         }
     }
 }

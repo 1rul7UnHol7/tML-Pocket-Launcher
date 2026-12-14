@@ -1314,6 +1314,7 @@ internal class LauncherController(private val context: Context) {
         return JSONObject().put("arguments", JSONArray(args)).put("version", installed.version)
             .put("rendererPlugin", renderer).put("fna3dVersion", engine.id)
             .put("instance", instance).put("packId", pack.ifEmpty { active })
+            .put("modsDir", File(gameStorage.userData(), "Mods").absolutePath)
     }
 
     fun controlPackShare(id: String, reply: (Result<Uri>) -> Unit) {

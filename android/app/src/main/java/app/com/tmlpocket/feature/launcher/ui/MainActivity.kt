@@ -37,6 +37,9 @@ import app.com.tmlpocket.feature.installation.GameStorage
 import app.com.tmlpocket.feature.installation.MobileTerrariaChannel
 import app.com.tmlpocket.feature.launcher.LauncherController
 import app.com.tmlpocket.feature.launcher.LauncherDiagnostics
+import app.com.tmlpocket.feature.launcher.LoadingArtwork
+import app.com.tmlpocket.feature.launcher.LoadingAudio
+import app.com.tmlpocket.feature.launcher.LoadingMusicPlayer
 import app.com.tmlpocket.feature.mods.ModRepository.Companion.strings
 import app.com.tmlpocket.feature.stores.GogLoginActivity
 import app.com.tmlpocket.feature.releases.LauncherRelease
@@ -88,6 +91,7 @@ class MainActivity : ComponentActivity() {
     private var hadFileAccess = false
     private var launchPending = false
     private var returningFromGame = false
+    private var launchMusicPlayer: LoadingMusicPlayer? = null
     private val crashWorker = java.util.concurrent.Executors.newSingleThreadExecutor()
     private val updateWorker = java.util.concurrent.Executors.newSingleThreadExecutor()
     private var crashCheckPending = false
@@ -183,9 +187,35 @@ class MainActivity : ComponentActivity() {
         outState.putStringArrayList("pages", ArrayList(ui.pages))
     }
 
+    private fun startLaunchMusicIfNeeded() {
+        if (launchMusicPlayer != null) return
+        val prefs = controller.settings.read()
+        val bgVideoAudio = prefs.optBoolean("loadingBackgroundVideoAudio", false) &&
+            LoadingArtwork.isCustomVideo(this, background = true)
+        if (bgVideoAudio) return
+        val vol = prefs.optInt("loadingMusicVolume", 75).coerceIn(0, 100) / 100f
+        if (vol > 0.001f && LoadingAudio.custom(this).isFile) {
+            launchMusicPlayer = LoadingMusicPlayer(this, vol)
+        }
+    }
+
+    private fun fadeOutLaunchMusic(fast: Boolean) {
+        val current = launchMusicPlayer ?: return
+        launchMusicPlayer = null
+        current.fadeOutAndRelease(if (fast) 140L else 360L)
+    }
+
+    private fun stopLaunchMusicNow() {
+        launchMusicPlayer?.releaseNow()
+        launchMusicPlayer = null
+    }
+
     override fun onStart() {
         super.onStart()
-        if (::ui.isInitialized) session.attach(ui)
+        if (::ui.isInitialized) {
+            session.attach(ui)
+            if (ui.launching) launchMusicPlayer?.resume()
+        }
     }
 
     override fun onResume() {
@@ -202,7 +232,12 @@ class MainActivity : ComponentActivity() {
         controller.resumeStores()
         controller.refreshRendererCatalog()
         checkGameCrash()
-        if (returningFromGame) ui.finishLaunch()
+        if (returningFromGame) {
+            stopLaunchMusicNow()
+            ui.finishLaunch()
+        } else if (!ui.launching) {
+            stopLaunchMusicNow()
+        }
         returningFromGame = false
         refreshFileAccess()
         if (controller.settings.takeInitialFileAccessPrompt()) {
@@ -257,11 +292,19 @@ class MainActivity : ComponentActivity() {
 
     private fun launchProgressReceiver() = object : ResultReceiver(Handler(Looper.getMainLooper())) {
         override fun onReceiveResult(resultCode: Int, resultData: Bundle?) {
+            if (resultCode == GameHostActivity.RESULT_FADE_MUSIC) {
+                fadeOutLaunchMusic(fast = resultData?.getBoolean("fast", false) == true)
+                return
+            }
             if (returningFromGame && resultCode == GameHostActivity.RESULT_FIRST_FRAME) {
+                fadeOutLaunchMusic(fast = resultData?.getBoolean("fast", false) == true)
                 ui.launchProgressPercent = 100
                 ui.finishLaunch()
             }
             if (returningFromGame) {
+                ModLoadSnapshot.fromBundle(resultData)?.let { snap ->
+                    ui.modLoad = if (snap.active) snap else null
+                }
                 resultData?.getString("detail")?.let { ui.launchDetail = it }
                 val progress = resultData?.getInt("progress", -1) ?: -1
                 if (progress in 0..100) {
@@ -273,7 +316,15 @@ class MainActivity : ComponentActivity() {
 
     private fun enterImmersiveMode() = applyLauncherImmersiveMode(window)
 
+    override fun onStop() {
+        if (launchMusicPlayer?.isFading != true) {
+            launchMusicPlayer?.pause()
+        }
+        super.onStop()
+    }
+
     override fun onDestroy() {
+        stopLaunchMusicNow()
         requests.values.toList().forEach { it.cancel() }
         requests.clear()
         wallpaperWorker.shutdown()
@@ -438,12 +489,19 @@ class MainActivity : ComponentActivity() {
                 }
                 launchPending = true
                 fun launchChecked() {
+                  startLaunchMusicIfNeeded()
                   controller.request("launch.check", params) { result ->
-                    if (isDestroyed || isFinishing) return@request
+                    if (isDestroyed || isFinishing) {
+                        stopLaunchMusicNow()
+                        return@request
+                    }
                     val launched =
                         result.mapCatching {
                             val plan = it as JSONObject
-                            if (plan.optBoolean("missingTerrariaPe")) return@mapCatching plan
+                            if (plan.optBoolean("missingTerrariaPe")) {
+                                stopLaunchMusicNow()
+                                return@mapCatching plan
+                            }
                             val args =
                                 plan.getJSONArray("arguments")
                                     .strings()
@@ -454,6 +512,13 @@ class MainActivity : ComponentActivity() {
                                 plan.getString("rendererPlugin"),
                                 plan.getString("fna3dVersion"),
                             )
+                            val modsDir = plan.optString("modsDir")
+                            ui.launchModsDir = modsDir
+                            val musicStartMs = if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) {
+                                val pos = launchMusicPlayer?.currentPositionMs() ?: 0
+                                stopLaunchMusicNow()
+                                pos
+                            } else 0
                             try {
                                 startActivity(
                                     Intent(this, GameActivity::class.java)
@@ -465,10 +530,13 @@ class MainActivity : ComponentActivity() {
                                         .putExtra("layoutEditor", editor?.code ?: 0)
                                         .putExtra("instance", plan.getString("instance"))
                                         .putExtra("packId", plan.getString("packId"))
-                                        .putExtra("tmlVersion", it.optString("version")),
+                                        .putExtra("modsDir", modsDir)
+                                        .putExtra("tmlVersion", it.optString("version"))
+                                        .putExtra("musicStartMs", musicStartMs),
                                     ActivityOptions.makeCustomAnimation(this, 0, 0).toBundle(),
                                 )
                             } catch (failure: RuntimeException) {
+                                stopLaunchMusicNow()
                                 GameCrashReports.failed(applicationContext, crashSession, failure)
                                 throw failure
                             }
@@ -477,6 +545,7 @@ class MainActivity : ComponentActivity() {
                             Log.i("tMLPocketLauncher", "Game handed off to ${packageName}:game")
                             JSONObject().put("handedOff", true)
                         }
+                    if (launched.isFailure) stopLaunchMusicNow()
                     launchPending = false
                     respond(id, launched)
                   }
