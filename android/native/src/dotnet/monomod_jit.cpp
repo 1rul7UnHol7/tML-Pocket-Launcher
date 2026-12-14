@@ -1,45 +1,9 @@
-#include <atomic>
 #include <cerrno>
 #include <cstdint>
-#include <cstring>
 
 // MonoMod.Core's Core60Runtime.NativeJitHookConfig ABI (also used by .NET 10).
 // Keep the JIT call on the native stack so CoreCLR can unwind through it.
-// Wave 9 #19: Post-load fast path caches known-unhooked CORINFO_METHOD_HANDLEs by epoch so
-// Tier-1 PGO re-JITs skip redundant native->managed notify() transitions once mod load settles.
 namespace {
-constexpr size_t kUnhookedCacheMask = 4095u;
-struct UnhookedSlot {
-    std::atomic<uintptr_t> method{0};
-    std::atomic<uint32_t> epoch{0};
-};
-UnhookedSlot g_unhooked_cache[kUnhookedCacheMask + 1];
-std::atomic<uint32_t> g_detour_epoch{1};
-std::atomic<bool> g_fast_path_enabled{false};
-
-inline size_t hash_method_ptr(void* method) {
-    uintptr_t v = reinterpret_cast<uintptr_t>(method);
-    return static_cast<size_t>(((v >> 4) ^ (v >> 13) ^ (v >> 22)) & kUnhookedCacheMask);
-}
-
-inline bool is_cached_unhooked(void* method, uint32_t epoch) {
-    if (!g_fast_path_enabled.load(std::memory_order_acquire) || method == nullptr) {
-        return false;
-    }
-    const UnhookedSlot& slot = g_unhooked_cache[hash_method_ptr(method)];
-    return slot.epoch.load(std::memory_order_acquire) == epoch &&
-           slot.method.load(std::memory_order_relaxed) == reinterpret_cast<uintptr_t>(method);
-}
-
-inline void record_unhooked(void* method, uint32_t epoch) {
-    if (!g_fast_path_enabled.load(std::memory_order_relaxed) || method == nullptr) {
-        return;
-    }
-    UnhookedSlot& slot = g_unhooked_cache[hash_method_ptr(method)];
-    slot.method.store(reinterpret_cast<uintptr_t>(method), std::memory_order_relaxed);
-    slot.epoch.store(epoch, std::memory_order_release);
-}
-
 struct AllocMemArgs {
     uint32_t hotSize, coldSize, roSize, exceptionCount, flags;
     void *hot, *hotRW, *cold, *coldRW, *ro, *roRW;
@@ -73,30 +37,8 @@ HookConfig config{nullptr, compile, nullptr, nullptr, allocate};
 int compile(void* jit, void* info, void* method, unsigned flags, uint8_t** entry, uint32_t* size) {
     Compilation call;
     int result = config.original(jit, info, method, flags, entry, size);
-    if (result == 0 && !call.parent) {
-        if (!g_fast_path_enabled.load(std::memory_order_relaxed)) {
-            return config.notify(jit, info, method, flags, entry, size, result, &call.allocation);
-        }
-        const uint32_t epoch = g_detour_epoch.load(std::memory_order_acquire);
-        if (is_cached_unhooked(method, epoch)) {
-            return result;
-        }
-        uint8_t* beforeEntry = entry ? *entry : nullptr;
-        uint8_t prologueBefore[16]{};
-        const size_t probeLen = (call.allocation.hotRW && call.allocation.hotSize > 0)
-            ? (call.allocation.hotSize < sizeof(prologueBefore) ? call.allocation.hotSize : sizeof(prologueBefore))
-            : 0;
-        if (probeLen > 0) {
-            std::memcpy(prologueBefore, call.allocation.hotRW, probeLen);
-        }
+    if (result == 0 && !call.parent)
         result = config.notify(jit, info, method, flags, entry, size, result, &call.allocation);
-        if (result == 0 &&
-            (entry ? *entry : nullptr) == beforeEntry &&
-            (probeLen == 0 || std::memcmp(prologueBefore, call.allocation.hotRW, probeLen) == 0) &&
-            g_detour_epoch.load(std::memory_order_acquire) == epoch) {
-            record_unhooked(method, epoch);
-        }
-    }
     return result;
 }
 
@@ -143,30 +85,8 @@ HookConfig11 config11{nullptr, compile11, nullptr, nullptr, allocate11};
 int compile11(void* jit, void* info, void* method, unsigned flags, uint8_t** entry, uint32_t* size) {
     CompileScope11 call;
     int result = config11.original(jit, info, method, flags, entry, size);
-    if (result == 0 && !call.parent) {
-        if (!g_fast_path_enabled.load(std::memory_order_relaxed)) {
-            return config11.notify(jit, info, method, flags, entry, size, result, call.writable);
-        }
-        const uint32_t epoch = g_detour_epoch.load(std::memory_order_acquire);
-        if (is_cached_unhooked(method, epoch)) {
-            return result;
-        }
-        uint8_t* beforeEntry = entry ? *entry : nullptr;
-        uint8_t prologueBefore[16]{};
-        const size_t probeLen = (call.writable && size && *size > 0)
-            ? (*size < sizeof(prologueBefore) ? *size : sizeof(prologueBefore))
-            : 0;
-        if (probeLen > 0) {
-            std::memcpy(prologueBefore, call.writable, probeLen);
-        }
+    if (result == 0 && !call.parent)
         result = config11.notify(jit, info, method, flags, entry, size, result, call.writable);
-        if (result == 0 &&
-            (entry ? *entry : nullptr) == beforeEntry &&
-            (probeLen == 0 || std::memcmp(prologueBefore, call.writable, probeLen) == 0) &&
-            g_detour_epoch.load(std::memory_order_acquire) == epoch) {
-            record_unhooked(method, epoch);
-        }
-    }
     return result;
 }
 void allocate11(void* info, ChunkList* args) {
@@ -182,15 +102,6 @@ void allocate11(void* info, ChunkList* args) {
 }
 extern "C" __attribute__((visibility("default"))) void* tml_monomod_jit_config11(int abi) {
     return abi == 110 ? &config11 : nullptr;
-}
-
-extern "C" __attribute__((visibility("default"))) void tml_monomod_jit_set_fast_path(int enabled) {
-    g_detour_epoch.fetch_add(1, std::memory_order_acq_rel);
-    g_fast_path_enabled.store(enabled != 0, std::memory_order_release);
-}
-
-extern "C" __attribute__((visibility("default"))) void tml_monomod_jit_bump_epoch() {
-    g_detour_epoch.fetch_add(1, std::memory_order_acq_rel);
 }
 
 #if defined(__aarch64__)

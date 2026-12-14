@@ -41,7 +41,6 @@ inline constexpr std::int32_t adpf_clamp_thermal_pressure(std::int32_t pressure_
 }
 
 void adpf_set_paused(bool paused);
-void adpf_record_gpu_duration(std::int64_t gpu_duration_nanos);
 void adpf_report_frame_work(std::int64_t target_duration_nanos, std::int64_t actual_duration_nanos);
 void adpf_update_thermal_state(std::int32_t pressure_level, float headroom);
 std::int32_t adpf_get_thermal_pressure();

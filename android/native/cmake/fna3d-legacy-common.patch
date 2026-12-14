@@ -1,7 +1,8 @@
 diff --git a/astc_texture.cpp b/astc_texture.cpp
+index 0b12ae4..85a007b 100644
 --- a/astc_texture.cpp
 +++ b/astc_texture.cpp
-@@ -3,27 +3,16 @@
+@@ -3,26 +3,16 @@
  #include <astcenc.h>
  #include <zlib.h>
  
@@ -21,7 +22,6 @@ diff --git a/astc_texture.cpp b/astc_texture.cpp
 -#include <thread>
  #include <unistd.h>
 -#ifdef __ANDROID__
--#include <dlfcn.h>
 -#include <pthread.h>
 -#include <sys/resource.h>
 -#endif
@@ -29,7 +29,7 @@ diff --git a/astc_texture.cpp b/astc_texture.cpp
  
  struct TmlAstcSpool
  {
-@@ -35,121 +24,13 @@
+@@ -34,110 +24,13 @@ struct TmlAstcSpool
      ~TmlAstcSpool() { std::fclose(file); }
  };
  
@@ -54,7 +54,6 @@ diff --git a/astc_texture.cpp b/astc_texture.cpp
 -    std::unique_ptr<uint8_t[]> rawRgba;
 -    size_t rawRgbaSize = 0;
 -    size_t reservedBytes = 0;
--    int blockDim = 6;
 -
 -    TmlAstcWriteJob() = default;
 -    TmlAstcWriteJob(const TmlAstcWriteJob &) = delete;
@@ -68,8 +67,7 @@ diff --git a/astc_texture.cpp b/astc_texture.cpp
 -          compressedSize(other.compressedSize),
 -          rawRgba(std::move(other.rawRgba)),
 -          rawRgbaSize(other.rawRgbaSize),
--          reservedBytes(other.reservedBytes),
--          blockDim(other.blockDim)
+-          reservedBytes(other.reservedBytes)
 -    {
 -        other.zipped = nullptr;
 -        other.blockSize = 0;
@@ -92,7 +90,6 @@ diff --git a/astc_texture.cpp b/astc_texture.cpp
 -            rawRgba = std::move(other.rawRgba);
 -            rawRgbaSize = other.rawRgbaSize;
 -            reservedBytes = other.reservedBytes;
--            blockDim = other.blockDim;
 -            other.zipped = nullptr;
 -            other.blockSize = 0;
 -            other.compressedSize = 0;
@@ -105,9 +102,8 @@ diff --git a/astc_texture.cpp b/astc_texture.cpp
 -};
 -
 -struct TmlAstcWriteQueue
-+struct TmlAstcEncoder
- {
-     std::mutex mutex;
+-{
+-    std::mutex mutex;
 -    std::condition_variable cv;
 -    std::condition_variable drainedCv;
 -    std::deque<TmlAstcWriteJob> jobs;
@@ -122,18 +118,11 @@ diff --git a/astc_texture.cpp b/astc_texture.cpp
 -    }
 -};
 -
--struct TmlAstcBlockContexts
--{
--    astcenc_context *single = nullptr;
--    astcenc_context *multi = nullptr;
--};
--
--struct TmlAstcEncoder
--{
--    std::mutex mutex;
+ struct TmlAstcEncoder
+ {
+     std::mutex mutex;
 -    astcenc_context *context = nullptr;
 -    astcenc_context *multiContext = nullptr;
--    TmlAstcBlockContexts blockContexts[3]; // 0=4x4, 1=6x6, 2=8x8
 -    unsigned int multiThreads = 1;
 -    std::mutex poolMutex;
 -    std::condition_variable poolCv;
@@ -143,7 +132,6 @@ diff --git a/astc_texture.cpp b/astc_texture.cpp
 -    uint64_t jobGeneration = 0;
 -    unsigned int remainingWorkers = 0;
 -    bool shutdownPool = false;
--    bool adaptiveEnabled = true;
 +    astcenc_context *context;
      char directory[1024];
      size_t cacheBytes = 0;
@@ -153,7 +141,7 @@ diff --git a/astc_texture.cpp b/astc_texture.cpp
  };
  
  struct TmlAstcOriginal
-@@ -159,103 +40,17 @@
+@@ -147,19 +40,14 @@ struct TmlAstcOriginal
      uLong compressedSize;
      uint8_t *zipped;
      std::shared_ptr<TmlAstcSpool> spool;
@@ -162,7 +150,6 @@ diff --git a/astc_texture.cpp b/astc_texture.cpp
      long offset = 0;
 -    long cacheOffset = 0;
 -    uint64_t contentHash[2] = { 0, 0 };
--    int blockDim = 6;
  };
  
  namespace
@@ -175,90 +162,7 @@ diff --git a/astc_texture.cpp b/astc_texture.cpp
  constexpr long kSpoolBudget = 384 * 1024 * 1024;
  constexpr std::array<char, 4> kMagic = { 'T', 'A', '6', '2' };
  constexpr size_t kHeaderSize = kMagic.size() + sizeof(uint64_t) * 2 + sizeof(uint32_t) * 2;
--
--inline std::array<char, 4> magicForBlockDim(int blockDim)
--{
--    if (blockDim == 4) return { 'T', 'A', '4', '2' };
--    if (blockDim == 8) return { 'T', 'A', '8', '2' };
--    return kMagic;
--}
--
--inline const char *extForBlockDim(int blockDim)
--{
--    if (blockDim == 4) return "ta4";
--    if (blockDim == 8) return "ta8";
--    return "ta6";
--}
--
--inline int slotForBlockDim(int blockDim)
--{
--    if (blockDim == 4) return 0;
--    if (blockDim == 8) return 2;
--    return 1;
--}
--
--inline int chooseAdaptiveBlockDim(int width, int height, uint32_t allowedMask, bool adaptiveEnabled)
--{
--    if (allowedMask == 0) return 0;
--    if (!adaptiveEnabled)
--    {
--        if (allowedMask & TML_ASTC_BLOCK_6x6) return 6;
--        if (allowedMask & TML_ASTC_BLOCK_4x4) return 4;
--        if (allowedMask & TML_ASTC_BLOCK_8x8) return 8;
--        return 0;
--    }
--
--    const size_t pixels = static_cast<size_t>(width) * static_cast<size_t>(height);
--    const int maxDim = std::max(width, height);
--
--    // Crisp pixel-art sprites & UI: 4x4 (8 bpp, 4x VRAM & texture-cache reduction, virtually lossless).
--    if ((allowedMask & TML_ASTC_BLOCK_4x4) && (pixels <= 16384u || maxDim <= 128))
--        return 4;
--
--    // Large backdrops/parallax/sky sheets: 8x8 (2 bpp, 16x VRAM reduction).
--    if ((allowedMask & TML_ASTC_BLOCK_8x8) && pixels >= 524288u && maxDim >= 1024)
--        return 8;
--
--    // Medium sprite sheets, tilesets, bosses & effects: 6x6 (3.56 bpp, 9x VRAM reduction).
--    if (allowedMask & TML_ASTC_BLOCK_6x6)
--        return 6;
--    if (allowedMask & TML_ASTC_BLOCK_4x4)
--        return 4;
--    if (allowedMask & TML_ASTC_BLOCK_8x8)
--        return 8;
--    return 0;
--}
--
--bool ensureBlockContexts(TmlAstcEncoder &encoder, int blockDim, astcenc_context **singleOut, astcenc_context **multiOut)
--{
--    const int slot = slotForBlockDim(blockDim);
--    auto &entry = encoder.blockContexts[slot];
--    if (!entry.single)
--    {
--        astcenc_config cfg;
--        if (astcenc_config_init(ASTCENC_PRF_LDR, blockDim, blockDim, 1, ASTCENC_PRE_FASTEST, 0, &cfg) != ASTCENC_SUCCESS)
--            return false;
--        if (astcenc_context_alloc(&cfg, 1, &entry.single, nullptr) != ASTCENC_SUCCESS)
--        {
--            entry.single = nullptr;
--            return false;
--        }
--        if (encoder.multiThreads >= 2u && !encoder.workers.empty())
--        {
--            if (astcenc_context_alloc(&cfg, encoder.multiThreads, &entry.multi, nullptr) != ASTCENC_SUCCESS)
--            {
--                entry.multi = nullptr;
--            }
--        }
--    }
--    *singleOut = entry.single;
--    *multiOut = entry.multi;
--    return entry.single != nullptr;
--}
- 
- inline uint64_t mix64(uint64_t x)
- {
-@@ -297,44 +92,15 @@
+@@ -204,34 +92,6 @@ void computeContentHash(const uint8_t *data, size_t size, int width, int height,
      out[1] = mix64(h2 ^ (h1 >> 17));
  }
  
@@ -288,23 +192,12 @@ diff --git a/astc_texture.cpp b/astc_texture.cpp
 -    return false;
 -}
 -
--bool loadBlocks(const char *path, int blockDim, const uint64_t expectedHash[2], uint8_t *blocks, size_t blockSize,
+-bool loadBlocks(const char *path, const uint64_t expectedHash[2], uint8_t *blocks, size_t blockSize,
 -    uLong *compressedSizeOut, std::unique_ptr<uint8_t[]> *zippedOut)
  {
      FILE *file = std::fopen(path, "rb");
      if (!file) return false;
- 
--    const std::array<char, 4> expectedMagic = magicForBlockDim(blockDim);
-     std::array<char, 4> magic;
-     uint64_t storedHash[2];
-     uint32_t checksum = 0;
-     uint32_t storedCompressedSize = 0;
--    bool valid = std::fread(magic.data(), 1, magic.size(), file) == magic.size() && magic == expectedMagic &&
-+    bool valid = std::fread(magic.data(), 1, magic.size(), file) == magic.size() && magic == kMagic &&
-         std::fread(storedHash, sizeof(uint64_t), 2, file) == 2 &&
-         storedHash[0] == expectedHash[0] && storedHash[1] == expectedHash[1] &&
-         std::fread(&checksum, sizeof(checksum), 1, file) == 1 &&
-@@ -342,17 +108,8 @@
+@@ -248,17 +108,8 @@ bool loadBlocks(const char *path, const uint64_t expectedHash[2], uint8_t *block
          storedCompressedSize > 0 &&
          std::fread(blocks, 1, blockSize, file) == blockSize && !std::ferror(file) &&
          checksum == crc32(0, blocks, static_cast<uInt>(blockSize));
@@ -322,7 +215,7 @@ diff --git a/astc_texture.cpp b/astc_texture.cpp
          {
              valid = false;
          }
-@@ -364,48 +121,10 @@
+@@ -270,170 +121,42 @@ bool loadBlocks(const char *path, const uint64_t expectedHash[2], uint8_t *block
          }
      }
      std::fclose(file);
@@ -334,9 +227,11 @@ diff --git a/astc_texture.cpp b/astc_texture.cpp
      return valid;
  }
  
--bool writeBlocksFile(const char *path, int blockDim, const uint64_t contentHash[2],
+-bool writeBlocksFile(const char *path, const uint64_t contentHash[2],
 -    const uint8_t *blocks, size_t blockSize, const uint8_t *zipped, uLong compressedSize)
--{
++bool saveBlocks(TmlAstcEncoder &encoder, const char *path, const uint64_t contentHash[2],
++    const TmlAstcOriginal &original, const uint8_t *blocks, size_t blockSize)
+ {
 -    // Publish complete files atomically so a killed process leaves a usable cache on the next launch.
 -    // Use an atomic per-write sequence so async writeWorker and synchronous fallback never collide.
 -    static std::atomic<uint64_t> tmpSeq{ 0 };
@@ -347,19 +242,31 @@ diff --git a/astc_texture.cpp b/astc_texture.cpp
 -        "%s.%llu.tmp",
 -        path,
 -        static_cast<unsigned long long>(tmpSeq.fetch_add(1, std::memory_order_relaxed) + 1));
--    if (len < 0 || static_cast<size_t>(len) >= sizeof(temporary)) return false;
--    FILE *file = std::fopen(temporary, "wb");
--    if (!file) return false;
--    const std::array<char, 4> fileMagic = magicForBlockDim(blockDim);
--    uint32_t checksum = crc32(0, blocks, static_cast<uInt>(blockSize));
++    size_t total = kHeaderSize + blockSize + original.compressedSize;
++    std::error_code error;
++    auto previous = std::filesystem::file_size(path, error);
++    size_t existing = error ? 0 : static_cast<size_t>(previous);
++    const size_t otherFiles = encoder.cacheBytes - (existing < encoder.cacheBytes ? existing : encoder.cacheBytes);
++    if (otherFiles >= kCacheBudget || total > kCacheBudget - otherFiles) return false;
++
++    // The game owns one device on one render thread. Publish complete files
++    // atomically so a killed process leaves a usable cache on the next launch.
++    char temporary[1152];
++    int len = std::snprintf(temporary, sizeof(temporary), "%s.tmp", path);
+     if (len < 0 || static_cast<size_t>(len) >= sizeof(temporary)) return false;
+     FILE *file = std::fopen(temporary, "wb");
+     if (!file) return false;
+     uint32_t checksum = crc32(0, blocks, static_cast<uInt>(blockSize));
 -    uint32_t compressedSize32 = static_cast<uint32_t>(compressedSize);
--    bool ok = std::fwrite(fileMagic.data(), 1, fileMagic.size(), file) == fileMagic.size() &&
--        std::fwrite(contentHash, sizeof(uint64_t), 2, file) == 2 &&
--        std::fwrite(&checksum, sizeof(checksum), 1, file) == 1 &&
--        std::fwrite(&compressedSize32, sizeof(compressedSize32), 1, file) == 1 &&
--        std::fwrite(blocks, 1, blockSize, file) == blockSize &&
++    uint32_t compressedSize32 = static_cast<uint32_t>(original.compressedSize);
+     bool ok = std::fwrite(kMagic.data(), 1, kMagic.size(), file) == kMagic.size() &&
+         std::fwrite(contentHash, sizeof(uint64_t), 2, file) == 2 &&
+         std::fwrite(&checksum, sizeof(checksum), 1, file) == 1 &&
+         std::fwrite(&compressedSize32, sizeof(compressedSize32), 1, file) == 1 &&
+         std::fwrite(blocks, 1, blockSize, file) == blockSize &&
 -        std::fwrite(zipped, 1, compressedSize, file) == compressedSize;
--    if (std::fclose(file) == 0 && ok && std::rename(temporary, path) == 0)
++        std::fwrite(original.zipped, 1, original.compressedSize, file) == original.compressedSize;
+     if (std::fclose(file) == 0 && ok && std::rename(temporary, path) == 0)
 -    {
 -        return true;
 -    }
@@ -367,41 +274,26 @@ diff --git a/astc_texture.cpp b/astc_texture.cpp
 -    return false;
 -}
 -
--bool saveBlocks(TmlAstcEncoder &encoder, const char *path, int blockDim, const uint64_t contentHash[2],
-+bool saveBlocks(TmlAstcEncoder &encoder, const char *path, const uint64_t contentHash[2],
-     const TmlAstcOriginal &original, const uint8_t *blocks, size_t blockSize)
- {
-     size_t total = kHeaderSize + blockSize + original.compressedSize;
-@@ -415,121 +134,28 @@
-     const size_t otherFiles = encoder.cacheBytes - (existing < encoder.cacheBytes ? existing : encoder.cacheBytes);
-     if (otherFiles >= kCacheBudget || total > kCacheBudget - otherFiles) return false;
- 
--    if (writeBlocksFile(path, blockDim, contentHash, blocks, blockSize, original.zipped, original.compressedSize))
-+    // The game owns one device on one render thread. Publish complete files
-+    // atomically so a killed process leaves a usable cache on the next launch.
-+    char temporary[1152];
-+    int len = std::snprintf(temporary, sizeof(temporary), "%s.tmp", path);
-+    if (len < 0 || static_cast<size_t>(len) >= sizeof(temporary)) return false;
-+    FILE *file = std::fopen(temporary, "wb");
-+    if (!file) return false;
-+    uint32_t checksum = crc32(0, blocks, static_cast<uInt>(blockSize));
-+    uint32_t compressedSize32 = static_cast<uint32_t>(original.compressedSize);
-+    bool ok = std::fwrite(kMagic.data(), 1, kMagic.size(), file) == kMagic.size() &&
-+        std::fwrite(contentHash, sizeof(uint64_t), 2, file) == 2 &&
-+        std::fwrite(&checksum, sizeof(checksum), 1, file) == 1 &&
-+        std::fwrite(&compressedSize32, sizeof(compressedSize32), 1, file) == 1 &&
-+        std::fwrite(blocks, 1, blockSize, file) == blockSize &&
-+        std::fwrite(original.zipped, 1, original.compressedSize, file) == original.compressedSize;
-+    if (std::fclose(file) == 0 && ok && std::rename(temporary, path) == 0)
+-bool saveBlocks(TmlAstcEncoder &encoder, const char *path, const uint64_t contentHash[2],
+-    const TmlAstcOriginal &original, const uint8_t *blocks, size_t blockSize)
+-{
+-    size_t total = kHeaderSize + blockSize + original.compressedSize;
+-    std::error_code error;
+-    auto previous = std::filesystem::file_size(path, error);
+-    size_t existing = error ? 0 : static_cast<size_t>(previous);
+-    const size_t otherFiles = encoder.cacheBytes - (existing < encoder.cacheBytes ? existing : encoder.cacheBytes);
+-    if (otherFiles >= kCacheBudget || total > kCacheBudget - otherFiles) return false;
+-
+-    if (writeBlocksFile(path, contentHash, blocks, blockSize, original.zipped, original.compressedSize))
      {
          encoder.cacheBytes = otherFiles + total;
          return true;
      }
 +    std::remove(temporary);
      return false;
--}
+ }
 -
--bool enqueueSaveBlocks(TmlAstcEncoder &encoder, const char *path, int blockDim, const uint64_t contentHash[2],
+-bool enqueueSaveBlocks(TmlAstcEncoder &encoder, const char *path, const uint64_t contentHash[2],
 -    TmlAstcOriginal &original, const uint8_t *blocks, size_t blockSize)
 -{
 -    if (!encoder.writeQueue || !original.zipped || original.compressedSize == 0) return false;
@@ -437,7 +329,6 @@ diff --git a/astc_texture.cpp b/astc_texture.cpp
 -    job.zipped = original.zipped;
 -    job.compressedSize = original.compressedSize;
 -    job.reservedBytes = total > existing ? (total - existing) : 0;
--    job.blockDim = blockDim;
 -
 -    {
 -        std::lock_guard<std::mutex> qlk(queue.mutex);
@@ -456,7 +347,7 @@ diff --git a/astc_texture.cpp b/astc_texture.cpp
 -    return true;
 -}
 -
--bool enqueueSaveBlocksRaw(TmlAstcEncoder &encoder, const char *path, int blockDim, const uint64_t contentHash[2],
+-bool enqueueSaveBlocksRaw(TmlAstcEncoder &encoder, const char *path, const uint64_t contentHash[2],
 -    const uint8_t *blocks, size_t blockSize, const void *rgba, size_t rgbaSize)
 -{
 -    if (!encoder.writeQueue || !rgba || rgbaSize == 0 || rgbaSize > UINT32_MAX) return false;
@@ -494,7 +385,6 @@ diff --git a/astc_texture.cpp b/astc_texture.cpp
 -    job.rawRgba = std::move(rawCopy);
 -    job.rawRgbaSize = rgbaSize;
 -    job.reservedBytes = estTotal > existing ? (estTotal - existing) : 0;
--    job.blockDim = blockDim;
 -
 -    {
 -        std::lock_guard<std::mutex> qlk(queue.mutex);
@@ -508,22 +398,19 @@ diff --git a/astc_texture.cpp b/astc_texture.cpp
 -    encoder.cacheBytes = otherFiles + estTotal;
 -    queue.cv.notify_one();
 -    return true;
- }
+-}
  }
  
-@@ -545,158 +171,18 @@
+ TmlAstcEncoder *TmlAstc_CreateEncoder(const char *cacheDirectory, int originalsOnDisk)
+@@ -448,146 +171,18 @@ TmlAstcEncoder *TmlAstc_CreateEncoder(const char *cacheDirectory, int originalsO
          delete encoder;
          return nullptr;
      }
--    encoder->blockContexts[1].single = encoder->context;
--    const char *adaptiveEnv = std::getenv("TML_ASTC_ADAPTIVE");
--    encoder->adaptiveEnabled = !(adaptiveEnv && std::strcmp(adaptiveEnv, "0") == 0);
 -    const unsigned int hwThreads = std::thread::hardware_concurrency();
 -    const unsigned int multiThreads = std::clamp(hwThreads / 2u, 1u, 4u);
 -    if (multiThreads >= 2u &&
 -        astcenc_context_alloc(&config, multiThreads, &encoder->multiContext, nullptr) == ASTCENC_SUCCESS)
 -    {
--        encoder->blockContexts[1].multi = encoder->multiContext;
 -        encoder->multiThreads = multiThreads;
 -        encoder->workers.reserve(multiThreads - 1u);
 -        for (unsigned int tid = 1u; tid < multiThreads; ++tid)
@@ -570,14 +457,12 @@ diff --git a/astc_texture.cpp b/astc_texture.cpp
          const std::filesystem::directory_iterator end;
          for (std::filesystem::directory_iterator entry(cacheDirectory, error); !error && entry != end; entry.increment(error))
          {
--            const auto ext = entry->path().extension();
--            if (ext != ".ta6" && ext != ".ta4" && ext != ".ta8") continue;
+             if (entry->path().extension() != ".ta6") continue;
 -            if (!isFullHashCacheStem(entry->path().stem().string()))
 -            {
 -                legacyFiles.push_back(entry->path());
 -                continue;
 -            }
-+            if (entry->path().extension() != ".ta6") continue;
              std::error_code sizeError;
              auto size = entry->file_size(sizeError);
              if (!sizeError) encoder->cacheBytes += static_cast<size_t>(size);
@@ -595,12 +480,7 @@ diff --git a/astc_texture.cpp b/astc_texture.cpp
 -            encoder->writeWorker = std::thread([queueRef]() {
 -#ifdef __ANDROID__
 -                pthread_setname_np(pthread_self(), "tml-astc-io");
--                using PinLittleFn = int (*)(const char*, int);
--                auto pin_little = reinterpret_cast<PinLittleFn>(
--                    dlsym(RTLD_DEFAULT, "tml_pin_background_thread_little"));
--                if (!pin_little || !pin_little("tml-astc-io", 10)) {
--                    setpriority(PRIO_PROCESS, 0, 10);
--                }
+-                setpriority(PRIO_PROCESS, 0, 10);
 -#endif
 -                while (true)
 -                {
@@ -634,7 +514,6 @@ diff --git a/astc_texture.cpp b/astc_texture.cpp
 -                        {
 -                            writeBlocksFile(
 -                                job.path.c_str(),
--                                job.blockDim,
 -                                job.contentHash,
 -                                job.blocks.get(),
 -                                job.blockSize,
@@ -646,7 +525,6 @@ diff --git a/astc_texture.cpp b/astc_texture.cpp
 -                    {
 -                        writeBlocksFile(
 -                            job.path.c_str(),
--                            job.blockDim,
 -                            job.contentHash,
 -                            job.blocks.get(),
 -                            job.blockSize,
@@ -672,7 +550,7 @@ diff --git a/astc_texture.cpp b/astc_texture.cpp
      }
      if (originalsOnDisk && encoder->directory[0])
      {
-@@ -724,66 +210,22 @@
+@@ -615,32 +210,6 @@ TmlAstcEncoder *TmlAstc_CreateEncoder(const char *cacheDirectory, int originalsO
  void TmlAstc_DestroyEncoder(TmlAstcEncoder *encoder)
  {
      if (!encoder) return;
@@ -701,49 +579,19 @@ diff --git a/astc_texture.cpp b/astc_texture.cpp
 -        }
 -        encoder->workers.clear();
 -    }
--    for (int slot = 0; slot < 3; ++slot)
--    {
--        if (encoder->blockContexts[slot].multi) astcenc_context_free(encoder->blockContexts[slot].multi);
--        if (encoder->blockContexts[slot].single) astcenc_context_free(encoder->blockContexts[slot].single);
--    }
-+    astcenc_context_free(encoder->context);
+-    if (encoder->multiContext) astcenc_context_free(encoder->multiContext);
+     astcenc_context_free(encoder->context);
      delete encoder;
  }
- 
- TmlAstcOriginal *TmlAstc_Encode(TmlAstcEncoder *encoder, int width, int height,
-     const void *rgba, size_t rgbaSize, uint8_t **blocks, size_t *blockSize)
- {
--    return TmlAstc_EncodeAdaptive(
--        encoder, width, height, rgba, rgbaSize, TML_ASTC_BLOCK_6x6, blocks, blockSize, nullptr);
--}
--
--TmlAstcOriginal *TmlAstc_EncodeAdaptive(TmlAstcEncoder *encoder, int width, int height,
--    const void *rgba, size_t rgbaSize, uint32_t allowedBlocksMask,
--    uint8_t **blocks, size_t *blockSize, int *outBlockDim)
--{
-     *blocks = nullptr;
-     *blockSize = 0;
--    if (outBlockDim) *outBlockDim = 0;
--    if (!encoder || width <= 0 || height <= 0 || !rgba ||
--        static_cast<uint64_t>(width) * height != rgbaSize / 4 ||
-+    if (width <= 0 || height <= 0 || !rgba || static_cast<uint64_t>(width) * height != rgbaSize / 4 ||
-         rgbaSize % 4 != 0 || rgbaSize > UINT32_MAX) return nullptr;
--
--    const int blockDim = chooseAdaptiveBlockDim(width, height, allowedBlocksMask, encoder->adaptiveEnabled);
--    if (blockDim == 0) return nullptr;
--
--    size_t tileCount = ((static_cast<size_t>(width) + static_cast<size_t>(blockDim) - 1) / static_cast<size_t>(blockDim)) *
--        ((static_cast<size_t>(height) + static_cast<size_t>(blockDim) - 1) / static_cast<size_t>(blockDim));
-+    size_t tileCount = ((static_cast<size_t>(width) + kBlock - 1) / kBlock) *
-+        ((static_cast<size_t>(height) + kBlock - 1) / kBlock);
+@@ -657,7 +226,6 @@ TmlAstcOriginal *TmlAstc_Encode(TmlAstcEncoder *encoder, int width, int height,
      *blockSize = tileCount * 16;
      if (*blockSize + sizeof(TmlAstcOriginal) >= rgbaSize) return nullptr;
  
--    auto *original = new (std::nothrow) TmlAstcOriginal{width, height, 0, nullptr, {}, {}, {}, 0, 0, { 0, 0 }, blockDim};
+-    auto *original = new (std::nothrow) TmlAstcOriginal{width, height, 0, nullptr, {}, {}, {}, 0, 0, { 0, 0 }};
      if (!original) return nullptr;
  
      *blocks = static_cast<uint8_t *>(std::malloc(*blockSize));
-@@ -794,161 +236,71 @@
+@@ -668,67 +236,46 @@ TmlAstcOriginal *TmlAstc_Encode(TmlAstcEncoder *encoder, int width, int height,
      }
  
      uint64_t contentHash[2] = { 0, 0 };
@@ -752,27 +600,24 @@ diff --git a/astc_texture.cpp b/astc_texture.cpp
      if (cache)
      {
          computeContentHash(static_cast<const uint8_t *>(rgba), rgbaSize, width, height, contentHash);
--        int len = std::snprintf(path, sizeof(path), "%s/%dx%d-%016llx%016llx.%s",
+-        int len = std::snprintf(path, sizeof(path), "%s/%dx%d-%016llx%016llx.ta6",
 -            encoder->directory, width, height,
 -            static_cast<unsigned long long>(contentHash[0]),
--            static_cast<unsigned long long>(contentHash[1]),
--            extForBlockDim(blockDim));
+-            static_cast<unsigned long long>(contentHash[1]));
          cache = len > 0 && static_cast<size_t>(len) < sizeof(path);
      }
  
      uLong cachedCompressedSize = 0;
--    if (cache && loadBlocks(path, blockDim, contentHash, *blocks, *blockSize, &cachedCompressedSize, nullptr))
--    {
--        // Fast warm-cache hit: read directly from the .ta4/.ta6/.ta8 file on rare GetData
+-    if (cache && loadBlocks(path, contentHash, *blocks, *blockSize, &cachedCompressedSize, nullptr))
+     {
+-        // Fast warm-cache hit: read directly from the .ta6 file on rare GetData
 -        // calls instead of re-reading and re-writing the compressed payload to spool.
-+    {
          original->compressedSize = cachedCompressedSize;
 -        original->contentHash[0] = contentHash[0];
 -        original->contentHash[1] = contentHash[1];
          original->cachePath = path;
 -        original->cacheOffset = static_cast<long>(kHeaderSize + *blockSize);
 -        original->writeQueue = encoder->writeQueue;
--        if (outBlockDim) *outBlockDim = blockDim;
          return original;
      }
  
@@ -780,7 +625,6 @@ diff --git a/astc_texture.cpp b/astc_texture.cpp
 +    // textures still save ~4.5x VRAM; enforce the RAM budget only if kept in RAM.
      const uLong ramBudget = static_cast<uLong>(rgbaSize - *blockSize - sizeof(TmlAstcOriginal));
      const bool canOffload = cache || encoder->spool != nullptr;
--
 +    const uLong maxCompressed = canOffload ? compressBound(static_cast<uLong>(rgbaSize)) : ramBudget;
 +    original->compressedSize = maxCompressed;
 +    original->zipped = static_cast<uint8_t *>(std::malloc(original->compressedSize));
@@ -793,41 +637,26 @@ diff --git a/astc_texture.cpp b/astc_texture.cpp
 +        TmlAstc_FreeOriginal(original);
 +        return nullptr;
 +    }
-+
+ 
 +    {
 +    }
      {
          std::lock_guard<std::mutex> lock(encoder->mutex);
--        astcenc_context *singleCtx = nullptr;
--        astcenc_context *multiCtx = nullptr;
--        if (!ensureBlockContexts(*encoder, blockDim, &singleCtx, &multiCtx))
-+        void *planes[] = { const_cast<void *>(rgba) };
-+        astcenc_image image = { static_cast<unsigned>(width), static_cast<unsigned>(height), 1, ASTCENC_TYPE_U8, planes };
-+        const astcenc_swizzle swizzle = { ASTCENC_SWZ_R, ASTCENC_SWZ_G, ASTCENC_SWZ_B, ASTCENC_SWZ_A };
-+        astcenc_error result = astcenc_compress_image(encoder->context, &image, &swizzle, *blocks, *blockSize, 0);
-+        astcenc_compress_reset(encoder->context);
-+        if (result != ASTCENC_SUCCESS)
-         {
-             TmlAstc_FreeBlocks(*blocks);
-             *blocks = nullptr;
-             TmlAstc_FreeOriginal(original);
-             return nullptr;
-         }
--        void *planes[] = { const_cast<void *>(rgba) };
--        astcenc_image image = { static_cast<unsigned>(width), static_cast<unsigned>(height), 1, ASTCENC_TYPE_U8, planes };
--        const astcenc_swizzle swizzle = { ASTCENC_SWZ_R, ASTCENC_SWZ_G, ASTCENC_SWZ_B, ASTCENC_SWZ_A };
+         void *planes[] = { const_cast<void *>(rgba) };
+         astcenc_image image = { static_cast<unsigned>(width), static_cast<unsigned>(height), 1, ASTCENC_TYPE_U8, planes };
+         const astcenc_swizzle swizzle = { ASTCENC_SWZ_R, ASTCENC_SWZ_G, ASTCENC_SWZ_B, ASTCENC_SWZ_A };
 -        astcenc_error result = ASTCENC_SUCCESS;
 -        const size_t pixelCount = static_cast<size_t>(width) * static_cast<size_t>(height);
--        if (multiCtx && !encoder->workers.empty() && pixelCount >= kMultiThreadPixelThreshold)
+-        if (encoder->multiContext && !encoder->workers.empty() && pixelCount >= kMultiThreadPixelThreshold)
 -        {
 -            {
 -                std::lock_guard<std::mutex> lk(encoder->poolMutex);
--                encoder->activeJob = { multiCtx, &image, &swizzle, *blocks, *blockSize, ASTCENC_SUCCESS };
+-                encoder->activeJob = { encoder->multiContext, &image, &swizzle, *blocks, *blockSize, ASTCENC_SUCCESS };
 -                encoder->remainingWorkers = static_cast<unsigned int>(encoder->workers.size());
 -                ++encoder->jobGeneration;
 -            }
 -            encoder->poolCv.notify_all();
--            result = astcenc_compress_image(multiCtx, &image, &swizzle, *blocks, *blockSize, 0);
+-            result = astcenc_compress_image(encoder->multiContext, &image, &swizzle, *blocks, *blockSize, 0);
 -            {
 -                std::unique_lock<std::mutex> lk(encoder->poolMutex);
 -                encoder->doneCv.wait(lk, [&]() { return encoder->remainingWorkers == 0; });
@@ -836,34 +665,32 @@ diff --git a/astc_texture.cpp b/astc_texture.cpp
 -                    result = encoder->activeJob.result;
 -                }
 -            }
--            astcenc_compress_reset(multiCtx);
+-            astcenc_compress_reset(encoder->multiContext);
 -        }
 -        else
 -        {
--            result = astcenc_compress_image(singleCtx, &image, &swizzle, *blocks, *blockSize, 0);
--            astcenc_compress_reset(singleCtx);
+-            result = astcenc_compress_image(encoder->context, &image, &swizzle, *blocks, *blockSize, 0);
+-            astcenc_compress_reset(encoder->context);
 -        }
--        if (result != ASTCENC_SUCCESS)
--        {
--            TmlAstc_FreeBlocks(*blocks);
--            *blocks = nullptr;
--            TmlAstc_FreeOriginal(original);
--            return nullptr;
--        }
--
--        // Fast async path: offload both zlib compress2() and .ta4/.ta6/.ta8 disk write to tml-astc-io.
--        if (cache && enqueueSaveBlocksRaw(*encoder, path, blockDim, contentHash, *blocks, *blockSize, rgba, rgbaSize))
--        {
--            original->compressedSize = 0;
-+
++        astcenc_error result = astcenc_compress_image(encoder->context, &image, &swizzle, *blocks, *blockSize, 0);
++        astcenc_compress_reset(encoder->context);
+         if (result != ASTCENC_SUCCESS)
+         {
+             TmlAstc_FreeBlocks(*blocks);
+@@ -737,77 +284,22 @@ TmlAstcOriginal *TmlAstc_Encode(TmlAstcEncoder *encoder, int width, int height,
+             return nullptr;
+         }
+ 
+-        // Fast async path: offload both zlib compress2() and .ta6 disk write to tml-astc-io.
+-        if (cache && enqueueSaveBlocksRaw(*encoder, path, contentHash, *blocks, *blockSize, rgba, rgbaSize))
 +        if (cache && saveBlocks(*encoder, path, contentHash, *original, *blocks, *blockSize))
-+        {
+         {
+-            original->compressedSize = 0;
              original->cachePath = path;
 -            original->cacheOffset = static_cast<long>(kHeaderSize + *blockSize);
 -            original->contentHash[0] = contentHash[0];
 -            original->contentHash[1] = contentHash[1];
 -            original->writeQueue = encoder->writeQueue;
--            if (outBlockDim) *outBlockDim = blockDim;
 -            return original;
 -        }
 -
@@ -883,7 +710,7 @@ diff --git a/astc_texture.cpp b/astc_texture.cpp
 -        bool offloaded = false;
 -        if (cache)
 -        {
--            if (enqueueSaveBlocks(*encoder, path, blockDim, contentHash, *original, *blocks, *blockSize))
+-            if (enqueueSaveBlocks(*encoder, path, contentHash, *original, *blocks, *blockSize))
 -            {
 -                original->cachePath = path;
 -                original->cacheOffset = static_cast<long>(kHeaderSize + *blockSize);
@@ -892,7 +719,7 @@ diff --git a/astc_texture.cpp b/astc_texture.cpp
 -                original->writeQueue = encoder->writeQueue;
 -                offloaded = true;
 -            }
--            else if (saveBlocks(*encoder, path, blockDim, contentHash, *original, *blocks, *blockSize))
+-            else if (saveBlocks(*encoder, path, contentHash, *original, *blocks, *blockSize))
 -            {
 -                original->cachePath = path;
 -                original->cacheOffset = static_cast<long>(kHeaderSize + *blockSize);
@@ -911,10 +738,10 @@ diff --git a/astc_texture.cpp b/astc_texture.cpp
          {
              std::free(original->zipped);
              original->zipped = nullptr;
--            if (outBlockDim) *outBlockDim = blockDim;
              return original;
          }
--
++    }
+ 
 -        if (original->compressedSize > ramBudget)
 -        {
 -            TmlAstc_FreeBlocks(*blocks);
@@ -927,21 +754,16 @@ diff --git a/astc_texture.cpp b/astc_texture.cpp
 -            auto *shrunk = static_cast<uint8_t *>(std::realloc(original->zipped, original->compressedSize));
 -            if (shrunk) original->zipped = shrunk;
 -        }
--    }
--    if (outBlockDim) *outBlockDim = blockDim;
-+    }
-+
 +    if (original->compressedSize > ramBudget)
 +    {
 +        TmlAstc_FreeBlocks(*blocks);
 +        *blocks = nullptr;
 +        TmlAstc_FreeOriginal(original);
 +        return nullptr;
-+    }
+     }
      return original;
  }
- 
-@@ -967,77 +319,39 @@
+@@ -827,76 +319,39 @@ void TmlAstc_FreeBlocks(uint8_t *blocks)
  int TmlAstc_Read(const TmlAstcOriginal *original, int x, int y, int width, int height,
      void *destination, size_t destinationSize)
  {
@@ -954,7 +776,8 @@ diff --git a/astc_texture.cpp b/astc_texture.cpp
      uint8_t *zipped = original->zipped;
 -    uLong compressedSize = original->compressedSize;
 -    if (!zipped && original->spool && compressedSize > 0)
--    {
++    if (!zipped && original->spool)
+     {
 -        stored.reset(new (std::nothrow) uint8_t[compressedSize]);
 -        if (stored)
 -        {
@@ -967,32 +790,26 @@ diff --git a/astc_texture.cpp b/astc_texture.cpp
 -                zipped = stored.get();
 -            }
 -        }
--    }
++        stored.reset(new (std::nothrow) uint8_t[original->compressedSize]);
+     }
 -    if (!zipped && !original->cachePath.empty())
--    {
+     {
 -        if (auto queue = original->writeQueue.lock())
 -        {
 -            queue->waitUntilDrained();
 -        }
-+    if (!zipped && original->spool)
-+    {
-+        stored.reset(new (std::nothrow) uint8_t[original->compressedSize]);
-+    }
-+    {
          FILE *file = std::fopen(original->cachePath.c_str(), "rb");
 -        if (!file)
--        {
 +        if (!stored || !file)
-+        {
+         {
 +            if (file) std::fclose(file);
              return 0;
--        }
--        const std::array<char, 4> expectedMagic = magicForBlockDim(original->blockDim);
+         }
 -        std::array<char, 4> magic;
 -        uint64_t storedHash[2] = { 0, 0 };
 -        uint32_t checksum = 0;
 -        uint32_t storedCompressedSize = 0;
--        bool readOk = std::fread(magic.data(), 1, magic.size(), file) == magic.size() && magic == expectedMagic &&
+-        bool readOk = std::fread(magic.data(), 1, magic.size(), file) == magic.size() && magic == kMagic &&
 -            std::fread(storedHash, sizeof(uint64_t), 2, file) == 2 &&
 -            storedHash[0] == original->contentHash[0] && storedHash[1] == original->contentHash[1] &&
 -            std::fread(&checksum, sizeof(checksum), 1, file) == 1 &&
@@ -1006,7 +823,7 @@ diff --git a/astc_texture.cpp b/astc_texture.cpp
 -            readOk = stored != nullptr &&
 -                std::fread(stored.get(), 1, storedCompressedSize, file) == storedCompressedSize &&
 -                !std::ferror(file);
-         }
+-        }
          std::fclose(file);
          if (!readOk) return 0;
 -        compressedSize = storedCompressedSize;

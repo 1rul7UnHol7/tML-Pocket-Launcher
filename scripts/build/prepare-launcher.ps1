@@ -52,31 +52,14 @@ if (-not $Arm32) {
 python (Join-Path $PSScriptRoot 'draw-control-art.py') (Join-Path $assetRoot 'touch-drawings.json')
 if ($LASTEXITCODE -ne 0) { throw 'Touch drawing compilation failed' }
 & (Join-Path $PSScriptRoot 'prepare-game-references.ps1')
-# Default to pure TieredPGO JIT (opt-in via TML_ENABLE_R2R=1): ARMv8.0 R2R slows splash startup
-# and inserts cross-assembly stubs on MobileLauncher.Patches calls into tModLoader/FNA.
-$useArm64R2R = (-not $Arm32) -and ($env:TML_ENABLE_R2R -eq '1')
-if ($useArm64R2R) {
-    $r2rGameplayOut = Join-Path $publishRoot 'r2r-gameplay'
-    dotnet publish (Join-Path $repoRoot 'managed/MobileLauncher.Gameplay/MobileLauncher.Gameplay.csproj') -c Release -r linux-bionic-arm64 -p:UseAppHost=false -p:PublishReadyToRun=true -p:PublishReadyToRunComposite=false "-p:PublishReadyToRunCrossgen2ExtraArgs=--instruction-set:base" --self-contained false -o $r2rGameplayOut --nologo
-    if ($LASTEXITCODE -ne 0) { throw 'Built-in gameplay R2R publish failed' }
-    Copy-Item -LiteralPath (Join-Path $r2rGameplayOut 'MobileLauncher.Gameplay.dll') -Destination $assetRoot -Force
-
-    $r2rPatchesOut = Join-Path $publishRoot 'r2r-patches'
-    dotnet publish (Join-Path $repoRoot 'external/tML-Pocket-Patches/MobileLauncher.Patches.csproj') -c Release -r linux-bionic-arm64 -p:UseAppHost=false -p:PublishReadyToRun=true -p:PublishReadyToRunComposite=false "-p:PublishReadyToRunCrossgen2ExtraArgs=--instruction-set:base" --self-contained false `
-        "-p:LauncherRoot=$repoRoot" "-p:DirectoryBuildPropsPath=$(Join-Path $repoRoot 'managed/Directory.Build.props')" -o $r2rPatchesOut --nologo
-    if ($LASTEXITCODE -ne 0) { throw 'Built-in patches R2R publish failed' }
-    Copy-Item -LiteralPath (Join-Path $r2rPatchesOut 'MobileLauncher.Patches.dll') -Destination $assetRoot -Force
-    Copy-Item -LiteralPath (Join-Path $r2rPatchesOut 'Pocket.Patches.Abstractions.dll') -Destination $assetRoot -Force
-} else {
-    dotnet build (Join-Path $repoRoot 'managed/MobileLauncher.Gameplay/MobileLauncher.Gameplay.csproj') -c Release --nologo
-    if ($LASTEXITCODE -ne 0) { throw 'Built-in gameplay patch build failed' }
-    Copy-Item -LiteralPath (Join-Path $repoRoot 'managed/MobileLauncher.Gameplay/bin/Release/net10.0/MobileLauncher.Gameplay.dll') -Destination $assetRoot -Force
-    dotnet build (Join-Path $repoRoot 'external/tML-Pocket-Patches/MobileLauncher.Patches.csproj') -c Release --nologo `
-        "-p:LauncherRoot=$repoRoot" "-p:DirectoryBuildPropsPath=$(Join-Path $repoRoot 'managed/Directory.Build.props')"
-    if ($LASTEXITCODE -ne 0) { throw 'Built-in patches build failed' }
-    Copy-Item -LiteralPath (Join-Path $repoRoot 'external/tML-Pocket-Patches/bin/Release/net10.0/MobileLauncher.Patches.dll') -Destination $assetRoot -Force
-    Copy-Item -LiteralPath (Join-Path $repoRoot 'external/tML-Pocket-Patches/bin/Release/net10.0/Pocket.Patches.Abstractions.dll') -Destination $assetRoot -Force
-}
+dotnet build (Join-Path $repoRoot 'managed/MobileLauncher.Gameplay/MobileLauncher.Gameplay.csproj') -c Release --nologo
+if ($LASTEXITCODE -ne 0) { throw 'Built-in gameplay patch build failed' }
+Copy-Item -LiteralPath (Join-Path $repoRoot 'managed/MobileLauncher.Gameplay/bin/Release/net10.0/MobileLauncher.Gameplay.dll') -Destination $assetRoot -Force
+dotnet build (Join-Path $repoRoot 'external/tML-Pocket-Patches/MobileLauncher.Patches.csproj') -c Release --nologo `
+    "-p:LauncherRoot=$repoRoot" "-p:DirectoryBuildPropsPath=$(Join-Path $repoRoot 'managed/Directory.Build.props')"
+if ($LASTEXITCODE -ne 0) { throw 'Built-in patches build failed' }
+Copy-Item -LiteralPath (Join-Path $repoRoot 'external/tML-Pocket-Patches/bin/Release/net10.0/MobileLauncher.Patches.dll') -Destination $assetRoot -Force
+Copy-Item -LiteralPath (Join-Path $repoRoot 'external/tML-Pocket-Patches/bin/Release/net10.0/Pocket.Patches.Abstractions.dll') -Destination $assetRoot -Force
 Copy-Item -LiteralPath (Join-Path $repoRoot 'external/tML-Pocket-Patches/LICENSE') -Destination (Join-Path $assetRoot 'RotatingartLauncher-LICENSE.txt') -Force
 $hashes = [ordered]@{}
 Get-ChildItem -LiteralPath $assetRoot -Recurse -File | Where-Object { $_.Name -ne 'touch-drawings.json' } | ForEach-Object {

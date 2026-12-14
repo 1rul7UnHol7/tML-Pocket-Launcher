@@ -10,23 +10,11 @@
 #include <mutex>
 #include <string>
 
-#include <dlfcn.h>
-#include <sys/mman.h>
-#include <unistd.h>
 #include <jni.h>
-#include <malloc.h>
-#include <time.h>
 
 #include "adpf_manager.hpp"
 #include "jni_entry.hpp"
 #include "swappy_manager.hpp"
-
-#ifndef M_PURGE
-#define M_PURGE (-101)
-#endif
-#ifndef M_PURGE_ALL
-#define M_PURGE_ALL (-104)
-#endif
 
 namespace {
 
@@ -428,48 +416,6 @@ Java_app_com_tmlpocket_core_platform_NativeCoreClr_nativeUpdateThermalState(
         static_cast<float>(headroom));
 }
 
-static std::atomic<std::int64_t> g_last_native_purge_ms{0};
-
-static std::int64_t bridge_monotonic_ms() {
-    timespec ts{};
-    if (clock_gettime(CLOCK_MONOTONIC, &ts) != 0) {
-        return 0;
-    }
-    return static_cast<std::int64_t>(ts.tv_sec) * 1000LL +
-        static_cast<std::int64_t>(ts.tv_nsec) / 1'000'000LL;
-}
-
-static int purge_native_heap_throttled(bool aggressive) {
-    const std::int64_t now_ms = bridge_monotonic_ms();
-    const std::int64_t min_interval_ms = aggressive ? 1000LL : 3000LL;
-    std::int64_t last_ms = g_last_native_purge_ms.load(std::memory_order_relaxed);
-    if (now_ms > 0 && last_ms > 0 && (now_ms - last_ms) < min_interval_ms) {
-        return 0;
-    }
-    if (!g_last_native_purge_ms.compare_exchange_strong(
-            last_ms, now_ms, std::memory_order_acq_rel, std::memory_order_relaxed)) {
-        return 0;
-    }
-#ifdef __ANDROID__
-    using MalloptFn = int (*)(int, int);
-    static MalloptFn const mallopt_fn = reinterpret_cast<MalloptFn>(dlsym(RTLD_DEFAULT, "mallopt"));
-    if (mallopt_fn == nullptr) {
-        return 0;
-    }
-    int ok = 0;
-    if (aggressive) {
-        ok = mallopt_fn(M_PURGE_ALL, 0);
-    }
-    if (ok == 0) {
-        ok = mallopt_fn(M_PURGE, 0);
-    }
-    return ok != 0 ? 1 : 0;
-#else
-    (void)aggressive;
-    return 0;
-#endif
-}
-
 extern "C" JNIEXPORT void JNICALL
 Java_app_com_tmlpocket_core_platform_NativeCoreClr_nativeReportMemoryTrim(
     JNIEnv*,
@@ -480,10 +426,6 @@ Java_app_com_tmlpocket_core_platform_NativeCoreClr_nativeReportMemoryTrim(
     while (incoming > current &&
            !g_pending_memory_trim_level.compare_exchange_weak(
                current, incoming, std::memory_order_release, std::memory_order_relaxed)) {
-    }
-    // Reclaim fragmented Scudo allocator pages immediately on trim pressure before lmkd escalates.
-    if (incoming >= 10 && incoming != 20) {
-        (void)purge_native_heap_throttled(incoming >= 15);
     }
 }
 
@@ -728,10 +670,6 @@ extern "C" float tml_pocket_bridge_get_thermal_headroom() {
 
 extern "C" int tml_pocket_bridge_consume_memory_trim() {
     return static_cast<int>(g_pending_memory_trim_level.exchange(0, std::memory_order_acq_rel));
-}
-
-extern "C" int tml_pocket_bridge_purge_native_memory(int aggressive) {
-    return purge_native_heap_throttled(aggressive != 0);
 }
 
 extern "C" int tml_pocket_bridge_is_frame_pacing_active() {
@@ -1054,30 +992,4 @@ extern "C" void tml_pocket_name_close(int id) {
     jvalue args[1]{}; args[0].i = id;
     call_int(env, &BridgeMethods::close_control_name, "closeControlName", "(I)I", args);
     mobile_launcher_detach_current_thread();
-}
-
-extern "C" int tml_madvise_dontneed(const void* addr, size_t length) {
-    if (addr == nullptr || length == 0) {
-        return 0;
-    }
-    long page_size = sysconf(_SC_PAGESIZE);
-    if (page_size <= 0) {
-        page_size = 4096;
-    }
-    const uintptr_t page_mask = static_cast<uintptr_t>(page_size - 1);
-    const uintptr_t raw_start = reinterpret_cast<uintptr_t>(addr);
-    const uintptr_t raw_end = raw_start + length;
-    if (raw_end <= raw_start) {
-        return 0;
-    }
-    // Round start up and end down so we never advise memory outside [addr, addr + length).
-    const uintptr_t aligned_start = (raw_start + page_mask) & ~page_mask;
-    const uintptr_t aligned_end = raw_end & ~page_mask;
-    if (aligned_end <= aligned_start) {
-        return 0;
-    }
-    return madvise(
-        reinterpret_cast<void*>(aligned_start),
-        static_cast<size_t>(aligned_end - aligned_start),
-        MADV_DONTNEED) == 0 ? 1 : 0;
 }
