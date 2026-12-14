@@ -406,7 +406,7 @@ public sealed class ImportedGameCompatibility : IDisposable
                     fast = patchType.GetProperty("FastPathFrames", StaticAny)?.GetValue(null) is int fastFrames ? fastFrames : 0;
                     native = patchType.GetProperty("NativePathFrames", StaticAny)?.GetValue(null) is int nativeFrames ? nativeFrames : 0;
                     string fullReason = patchType.GetProperty("LastNativeReason", StaticAny)?.GetValue(null) as string ?? "?";
-                    reason = fullReason.Length > 60 ? fullReason[..60] + "..." : fullReason;
+                    reason = fullReason.Length > 90 ? fullReason[..90] + "..." : fullReason;
                     return path;
                 }
                 catch
