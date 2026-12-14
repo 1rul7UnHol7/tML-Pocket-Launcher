@@ -113,6 +113,7 @@ object GameRuntime {
             totalRamMiB = totalRamMiB,
             is64Bit = android.os.Process.is64Bit(),
         )
+        setEnvironment("TML_PERF_RECOMMENDED_TIER", recommendedTier)
         val enabledBuiltinPatches = patchRepository.enabledBuiltinIds()
         if ("mobile-perf" in enabledBuiltinPatches) {
             EngineEffectsConfig.ensureDefaultOnLaunch(File(prepared.userDataDirectory), recommendedTier)
@@ -177,7 +178,8 @@ object GameRuntime {
         // Recompiling a hooked method on ARMv7 can leave its Thumb entry invalid.
         val tiering = if (android.os.Process.is64Bit()) "1" else "0"
         setEnvironment("DOTNET_TieredCompilation", tiering)
-        setEnvironment("DOTNET_TC_QuickJitForLoops", tiering)
+        // Keep QuickJitForLoops disabled so hot game/mod loops compile straight to optimized Tier 1.
+        setEnvironment("DOTNET_TC_QuickJitForLoops", "0")
         setEnvironment("DOTNET_TieredPGO", tiering)
         configureXiaomiStartup(context, forStore = false)
         val frameRateCap = preferences.getInt("gameFrameRateCap")
@@ -202,6 +204,10 @@ object GameRuntime {
         setEnvironment("TML_FIXED_2400_1080", if (fixed1080p) "1" else "0")
         setEnvironment("TML_CUSTOM_RESOLUTION_WIDTH", if (useCustomResolution) customWidth.toString() else "0")
         setEnvironment("TML_CUSTOM_RESOLUTION_HEIGHT", if (useCustomResolution) customHeight.toString() else "0")
+        val requestedUpscaleFilter = when (preferences.optString("worldUpscaleFilter", "smooth").lowercase()) {
+            "crisp", "cas" -> preferences.optString("worldUpscaleFilter").lowercase()
+            else -> "smooth"
+        }
         Log.i(
             TAG,
             "Render resolution config: ${
@@ -221,6 +227,16 @@ object GameRuntime {
         // A renderer can fall back to GLES after selection. The driver checks ES3 support.
         setEnvironment("TML_RENDER_DIAGNOSTICS", if (diagnose) "1" else "0")
         val supportsAstc = applyRendererSelection(context, preferences, performanceProfile, diagnose, engine)
+        val supportsCas = engine == Fna3dVersion.CURRENT && supportsAstc
+        val worldUpscaleFilter = if (requestedUpscaleFilter == "cas" && !supportsCas) "smooth" else requestedUpscaleFilter
+        setEnvironment("TML_WORLD_UPSCALE_FILTER", worldUpscaleFilter)
+        setEnvironment("FNA3D_BACKBUFFER_SCALE_NEAREST", if (worldUpscaleFilter == "crisp") "1" else "0")
+        setEnvironment("FNA3D_BACKBUFFER_CAS", if (worldUpscaleFilter == "cas") "1" else "0")
+        val isVulkanDirect = preferences.optString("rendererPlugin", "native") == RendererSelection.VULKAN
+        setEnvironment(
+            "FNA3D_SHADER_LOW_PRECISION",
+            if (engine == Fna3dVersion.CURRENT && supportsAstc && !isVulkanDirect && preferences.optBoolean("shaderLowPrecision", false)) "1" else "0",
+        )
         val glesDiscardTargets = supportsAstc && preferences.optBoolean("glesDiscardTargets", true)
         setEnvironment("TML_GLES_DISCARD_TARGETS", if (glesDiscardTargets) "1" else "0")
         setEnvironment("TML_GLES_DISCARD_DEPTH", if (supportsAstc) "1" else "0")
@@ -231,7 +247,7 @@ object GameRuntime {
         }
         val autoTextureMemorySaving = explicitTextureMemorySaving == null &&
             supportsAstc &&
-            (recommendedTier == "low" || totalRamMiB in 1L..6144L || !android.os.Process.is64Bit())
+            (recommendedTier == "low" || totalRamMiB in 1L..8192L || !android.os.Process.is64Bit())
         val textureMemorySaving = supportsAstc && (explicitTextureMemorySaving ?: autoTextureMemorySaving)
         if (autoTextureMemorySaving) {
             Log.i(TAG, "Auto-enabled ASTC texture memory saving (tier=$recommendedTier, ram=${totalRamMiB}MiB, 64bit=${android.os.Process.is64Bit()})")
@@ -277,20 +293,16 @@ object GameRuntime {
         val mib = 1024L * 1024L
         val gib = 1024L * mib
         // Marketed 4 GB / 6 GB phones report ~3.5-3.85 GiB / ~5.4-5.85 GiB in MemTotal.
+        // Size from totalMem (like v0.1.17) instead of transient availMem, which excludes cached
+        // background apps that Android reclaims on demand and otherwise halves the GC heap cap.
         val fourGbClass = 3328L * mib
         val totalCapMiB = if (totalMemBytes >= fourGbClass) {
             (minOf(totalMemBytes * 60L / 100L, totalMemBytes - 2L * gib, 12L * gib).coerceAtLeast(1536L * mib) / mib).toInt()
         } else {
             ((totalMemBytes * 50L / 100L).coerceAtLeast(512L * mib) / mib).toInt()
         }
-        val availMiB = if (availMemBytes > 0L) (availMemBytes / mib).toInt() else Int.MAX_VALUE
-        val targetMiB = minOf(totalCapMiB, availMiB)
-        val capped = targetMiB.coerceIn(LauncherSettings.MIN_MANAGED_HEAP_LIMIT_MIB, safeMaxManagedHeapLimitMiB(totalMemBytes))
-        return if (capped >= 2048) {
-            (capped / 1024) * 1024
-        } else {
-            ((capped / 512) * 512).coerceAtLeast(LauncherSettings.MIN_MANAGED_HEAP_LIMIT_MIB)
-        }
+        val capped = totalCapMiB.coerceIn(LauncherSettings.MIN_MANAGED_HEAP_LIMIT_MIB, safeMaxManagedHeapLimitMiB(totalMemBytes))
+        return ((capped / 256) * 256).coerceAtLeast(LauncherSettings.MIN_MANAGED_HEAP_LIMIT_MIB)
     }
 
     internal fun safeMaxManagedHeapLimitMiB(totalMemBytes: Long): Int {
@@ -429,12 +441,17 @@ object GameRuntime {
         for (name in listOf(
             "DXVK_DXGI_PATH",
             "DXVK_D3D11_PATH",
+            "DXVK_STATE_CACHE_PATH",
             "DXVK_CONFIG",
             "DXVK_LOG_LEVEL",
             "DXVK_LOG_PATH",
             "TML_VULKAN_GLES_FALLBACK",
+            "TML_VULKAN_DRIVER_ID",
             "FNA3D_VULKAN_FORCE_MAILBOX_VSYNC",
+            "TML_EGL_BLOB_CACHE_DIR",
             "SDL_GPU_DRIVER",
+            "SDL_VIDEO_GL_DRIVER",
+            "LD_PRELOAD",
             "FNA3D_OPENGL_DRIVER",
             "FNA3D_OPENGL_LIBRARY",
             "FNA3D_OPENGL_FORCE_CORE_PROFILE",
@@ -521,7 +538,7 @@ object GameRuntime {
     ): Boolean {
         configureTurnipEnvironment(context, selectedDriver)
         val options = System.getenv("TU_DEBUG").orEmpty().split(',').filterTo(linkedSetOf()) { it.isNotBlank() }
-        // Preserve the Adreno DXVK tiled-frame workaround alongside the sysmem option.
+        // Keep noubwc for DXVK's tiled-frame workaround; Vulkan/ANGLE keep full UBWC speed.
         if (dxvk) options.add("noubwc")
         if (preferences.optBoolean("turnipSysmem")) options.add("sysmem")
         if (options.isNotEmpty()) setEnvironment("TU_DEBUG", options.joinToString(","))
@@ -547,19 +564,26 @@ object GameRuntime {
     ): Boolean {
         unsetEnvironment("DXVK_CONFIG")
         val identity = preferences.optString("rendererPlugin", "native")
+        setEnvironment("TML_VULKAN_DRIVER_ID", "system")
         if (identity == "native") {
+            val nativeBlobDir = File(File(context.cacheDir, "egl-blob-cache"), "native")
+            if (nativeBlobDir.isDirectory || nativeBlobDir.mkdirs()) {
+                setEnvironment("TML_EGL_BLOB_CACHE_DIR", nativeBlobDir.absolutePath)
+            }
             return true
         }
         val selectedDriver = preferences.optString("vulkanDriver", "system")
+        val safeDriverId = selectedDriver.ifBlank { "system" }.replace(Regex("[^A-Za-z0-9._-]"), "_")
         // adrenotools_set_turbo uses KGSL_PROP_PWRCTRL (distinct from gpu_clock_pin's PWR_CONSTRAINT).
         val wantTurbo = preferences.optBoolean("gpuHighClock") ||
             performanceProfile == "high" || performanceProfile == "max"
         if (identity == RendererSelection.VULKAN) {
             if (selectedDriver != "system") {
                 if (enableTurnip(context, preferences, selectedDriver, dxvk = false)) {
+                    setEnvironment("TML_VULKAN_DRIVER_ID", safeDriverId)
                     // SwappyVk resolves device functions from Android's system Vulkan loader.
                     // Disable SwappyVk only so a runtime fallback to GLES3 still preserves SwappyGL,
-                    // and prefer triple-buffered MAILBOX presentation to avoid hard-FIFO frame drops.
+                    // and prefer triple-buffered MAILBOX presentation to avoid hard-FIFO 16.8ms->33.3ms drop cliffs.
                     setEnvironment("TML_PERF_SWAPPY_VK", "0")
                     setEnvironment("TML_VULKAN_MAILBOX", "1")
                     setEnvironment("FNA3D_VULKAN_FORCE_MAILBOX_VSYNC", "1")
@@ -588,14 +612,35 @@ object GameRuntime {
             RendererLaunchEnvironment.forRenderer(staged, cacheRoot = context.cacheDir, diagnostics = diagnose).forEach { (name, value) ->
                 setEnvironment(name, value)
             }
-            if (staged.backend == RendererBackend.DXVK) {
+            if (staged.backend == RendererBackend.ANGLE) {
+                var effectiveDriver = "system"
+                if (selectedDriver != "system") {
+                    if (enableTurnip(context, preferences, selectedDriver, dxvk = false)) {
+                        effectiveDriver = safeDriverId
+                        if (wantTurbo) TurnipDriver.setGpuTurbo(true)
+                        Log.i(TAG, "ANGLE Vulkan driver: $selectedDriver (VULKAN_PTR exported, gpuTurbo=$wantTurbo)")
+                    } else Log.w(TAG, "ANGLE Vulkan driver '$selectedDriver' unavailable; using system Vulkan")
+                }
+                setEnvironment("TML_VULKAN_DRIVER_ID", effectiveDriver)
+                val blobCacheDir = File(File(context.cacheDir, "angle-blob-cache"), effectiveDriver)
+                if (blobCacheDir.isDirectory || blobCacheDir.mkdirs()) {
+                    setEnvironment("TML_EGL_BLOB_CACHE_DIR", blobCacheDir.absolutePath)
+                }
+            } else if (staged.backend == RendererBackend.DXVK) {
+                var effectiveDriver = "system"
                 if (selectedDriver != "system") {
                     if (enableTurnip(context, preferences, selectedDriver, dxvk = true)) {
+                        effectiveDriver = safeDriverId
                         setEnvironment("TML_PERF_SWAPPY_VK", "0")
                         setEnvironment("DXVK_CONFIG", RendererLaunchEnvironment.dxvkTurnipConfig())
                         if (wantTurbo) TurnipDriver.setGpuTurbo(true)
                         Log.i(TAG, "DXVK Vulkan driver: $selectedDriver (tilerMode=false, shaderCache=foz, gpuTurbo=$wantTurbo)")
                     } else Log.w(TAG, "DXVK Vulkan driver '$selectedDriver' unavailable; requesting system Vulkan")
+                }
+                setEnvironment("TML_VULKAN_DRIVER_ID", effectiveDriver)
+                val dxvkCacheDir = File(File(context.cacheDir, "dxvk-state-cache"), effectiveDriver)
+                if (dxvkCacheDir.isDirectory || dxvkCacheDir.mkdirs()) {
+                    setEnvironment("DXVK_STATE_CACHE_PATH", dxvkCacheDir.absolutePath)
                 }
                 // Load in SONAME dependency order from the verified staging directory
                 // after renderer environment variables and custom Vulkan loader are configured.
@@ -612,6 +657,10 @@ object GameRuntime {
             setEnvironment("FNA3D_OPENGL_FORCE_ES3", "1")
             setEnvironment("FNA3D_MOJOSHADER_PROFILE", "glsles3")
             setEnvironment("TML_PERF_SWAPPY_VK", "1")
+            val nativeBlobDir = File(File(context.cacheDir, "egl-blob-cache"), "native")
+            if (nativeBlobDir.isDirectory || nativeBlobDir.mkdirs()) {
+                setEnvironment("TML_EGL_BLOB_CACHE_DIR", nativeBlobDir.absolutePath)
+            }
             AndroidBridge.setStartupStatus(
                 "使用系统渲染器",
                 "所选渲染器不可用，已回退到 OpenGL ES 3：${failure.message ?: "未知错误"}",

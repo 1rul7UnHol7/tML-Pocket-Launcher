@@ -1,0 +1,681 @@
+diff --git a/src/FNA3D_Driver_OpenGL.c b/src/FNA3D_Driver_OpenGL.c
+index 58503e4..7f4de58 100644
+--- a/src/FNA3D_Driver_OpenGL.c
++++ b/src/FNA3D_Driver_OpenGL.c
+@@ -52,8 +52,28 @@ static inline SDL_threadID SDL_GetCurrentThreadID()
+ #include "astc_texture.h"
+ 
+ #define TML_GL_COMPRESSED_RGBA_ASTC_6x6 0x93B4
++#define TML_GL_FRAGMENT_SHADER 0x8B30
++#define TML_GL_VERTEX_SHADER 0x8B31
++#define TML_GL_COMPILE_STATUS 0x8B81
++#define TML_GL_LINK_STATUS 0x8B82
++#define TML_GL_CURRENT_PROGRAM 0x8B8D
++#define TML_GL_ACTIVE_TEXTURE 0x84E0
+ 
+ typedef GLenum (GLAPIENTRY *TmlGetGlError)(void);
++typedef GLuint (GLAPIENTRY *TmlGlCreateShaderFn)(GLenum type);
++typedef void (GLAPIENTRY *TmlGlShaderSourceFn)(GLuint shader, GLsizei count, const GLchar *const *string, const GLint *length);
++typedef void (GLAPIENTRY *TmlGlCompileShaderFn)(GLuint shader);
++typedef void (GLAPIENTRY *TmlGlGetShaderivFn)(GLuint shader, GLenum pname, GLint *params);
++typedef void (GLAPIENTRY *TmlGlDeleteShaderFn)(GLuint shader);
++typedef GLuint (GLAPIENTRY *TmlGlCreateProgramFn)(void);
++typedef void (GLAPIENTRY *TmlGlAttachShaderFn)(GLuint program, GLuint shader);
++typedef void (GLAPIENTRY *TmlGlLinkProgramFn)(GLuint program);
++typedef void (GLAPIENTRY *TmlGlGetProgramivFn)(GLuint program, GLenum pname, GLint *params);
++typedef void (GLAPIENTRY *TmlGlUseProgramFn)(GLuint program);
++typedef void (GLAPIENTRY *TmlGlDeleteProgramFn)(GLuint program);
++typedef GLint (GLAPIENTRY *TmlGlGetUniformLocationFn)(GLuint program, const GLchar *name);
++typedef void (GLAPIENTRY *TmlGlUniform1iFn)(GLint location, GLint v0);
++typedef void (GLAPIENTRY *TmlGlUniform4fFn)(GLint location, GLfloat v0, GLfloat v1, GLfloat v2, GLfloat v3);
+ 
+ /* Internal Structures */
+ 
+@@ -208,6 +228,16 @@ typedef struct OpenGLRenderer /* Cast from FNA3D_Renderer* */
+ 	OpenGLBackbuffer *backbuffer;
+ 	FNA3D_DepthFormat windowDepthFormat;
+ 	GLenum backbufferScaleMode;
++	uint8_t backbufferCasEnabled;
++	uint8_t backbufferCasFailed;
++	GLuint casProgram;
++	GLint casUniformTex;
++	GLint casUniformSrcRect;
++	GLint casUniformInvTexSize;
++	TmlGlUseProgramFn tmlGlUseProgram;
++	TmlGlUniform1iFn tmlGlUniform1i;
++	TmlGlUniform4fFn tmlGlUniform4f;
++	TmlGlDeleteProgramFn tmlGlDeleteProgram;
+ 	GLuint realBackbufferFBO;
+ 	GLuint realBackbufferRBO;
+ 	uint8_t srgbEnabled;
+@@ -1350,6 +1380,12 @@ static void OPENGL_DestroyDevice(FNA3D_Device *device)
+ 	renderer->glDeleteFramebuffers(1, &renderer->targetFramebuffer);
+ 	renderer->targetFramebuffer = 0;
+ 
++	if (renderer->casProgram != 0 && renderer->tmlGlDeleteProgram != NULL)
++	{
++		renderer->tmlGlDeleteProgram(renderer->casProgram);
++		renderer->casProgram = 0;
++	}
++
+ 	if (renderer->backbuffer->type == BACKBUFFER_TYPE_OPENGL)
+ 	{
+ 		OPENGL_INTERNAL_DisposeBackbuffer(renderer);
+@@ -1661,6 +1697,242 @@ static void OPENGL_PublishPerfDiagnostics(OpenGLRenderer *renderer)
+ 	renderer->perfPublishTimestamp = now;
+ }
+ 
++static uint8_t TmlOpenGL_EnsureCasProgram(OpenGLRenderer *renderer)
++{
++	if (renderer->casProgram != 0)
++	{
++		return 1;
++	}
++	if (renderer->backbufferCasFailed)
++	{
++		return 0;
++	}
++
++	TmlGlCreateShaderFn createShader = (TmlGlCreateShaderFn) SDL_GL_GetProcAddress("glCreateShader");
++	TmlGlShaderSourceFn shaderSource = (TmlGlShaderSourceFn) SDL_GL_GetProcAddress("glShaderSource");
++	TmlGlCompileShaderFn compileShader = (TmlGlCompileShaderFn) SDL_GL_GetProcAddress("glCompileShader");
++	TmlGlGetShaderivFn getShaderiv = (TmlGlGetShaderivFn) SDL_GL_GetProcAddress("glGetShaderiv");
++	TmlGlDeleteShaderFn deleteShader = (TmlGlDeleteShaderFn) SDL_GL_GetProcAddress("glDeleteShader");
++	TmlGlCreateProgramFn createProgram = (TmlGlCreateProgramFn) SDL_GL_GetProcAddress("glCreateProgram");
++	TmlGlAttachShaderFn attachShader = (TmlGlAttachShaderFn) SDL_GL_GetProcAddress("glAttachShader");
++	TmlGlLinkProgramFn linkProgram = (TmlGlLinkProgramFn) SDL_GL_GetProcAddress("glLinkProgram");
++	TmlGlGetProgramivFn getProgramiv = (TmlGlGetProgramivFn) SDL_GL_GetProcAddress("glGetProgramiv");
++	TmlGlUseProgramFn useProgram = (TmlGlUseProgramFn) SDL_GL_GetProcAddress("glUseProgram");
++	TmlGlDeleteProgramFn deleteProgram = (TmlGlDeleteProgramFn) SDL_GL_GetProcAddress("glDeleteProgram");
++	TmlGlGetUniformLocationFn getUniformLocation = (TmlGlGetUniformLocationFn) SDL_GL_GetProcAddress("glGetUniformLocation");
++	TmlGlUniform1iFn uniform1i = (TmlGlUniform1iFn) SDL_GL_GetProcAddress("glUniform1i");
++	TmlGlUniform4fFn uniform4f = (TmlGlUniform4fFn) SDL_GL_GetProcAddress("glUniform4f");
++
++	if (!createShader || !shaderSource || !compileShader || !getShaderiv || !deleteShader ||
++		!createProgram || !attachShader || !linkProgram || !getProgramiv || !useProgram ||
++		!deleteProgram || !getUniformLocation || !uniform1i || !uniform4f)
++	{
++		renderer->backbufferCasFailed = 1;
++		return 0;
++	}
++
++	static const char *vsSrc =
++		"#version 300 es\n"
++		"uniform vec4 uSrcRect;\n"
++		"out vec2 vUv;\n"
++		"void main() {\n"
++		"  vec2 pos = vec2((gl_VertexID == 1) ? 3.0 : -1.0, (gl_VertexID == 2) ? 3.0 : -1.0);\n"
++		"  vec2 uv = pos * 0.5 + 0.5;\n"
++		"  vUv = uSrcRect.xy + uv * uSrcRect.zw;\n"
++		"  gl_Position = vec4(pos, 0.0, 1.0);\n"
++		"}\n";
++	static const char *fsSrc =
++		"#version 300 es\n"
++		"precision highp float;\n"
++		"uniform sampler2D uTex;\n"
++		"uniform vec4 uSrcRect;\n"
++		"uniform vec4 uInvTexSize;\n"
++		"in vec2 vUv;\n"
++		"out vec4 oColor;\n"
++		"void main() {\n"
++		"  vec2 inv = uInvTexSize.xy;\n"
++		"  vec2 lo = uSrcRect.xy + inv * 0.5;\n"
++		"  vec2 hi = uSrcRect.xy + uSrcRect.zw - inv * 0.5;\n"
++		"  vec2 uv = clamp(vUv, lo, hi);\n"
++		"  vec3 e = texture(uTex, uv).rgb;\n"
++		"  vec3 b = texture(uTex, clamp(uv + vec2(0.0, -inv.y), lo, hi)).rgb;\n"
++		"  vec3 d = texture(uTex, clamp(uv + vec2(-inv.x, 0.0), lo, hi)).rgb;\n"
++		"  vec3 f = texture(uTex, clamp(uv + vec2(inv.x, 0.0), lo, hi)).rgb;\n"
++		"  vec3 h = texture(uTex, clamp(uv + vec2(0.0, inv.y), lo, hi)).rgb;\n"
++		"  vec3 mn = min(min(min(b, d), min(f, h)), e);\n"
++		"  vec3 mx = max(max(max(b, d), max(f, h)), e);\n"
++		"  vec3 amp = sqrt(clamp(min(mn, 2.0 - mx) / max(mx, vec3(1e-4)), 0.0, 1.0));\n"
++		"  vec3 w = amp * (-0.165);\n"
++		"  vec3 rgb = clamp((e + (b + d + f + h) * w) / (1.0 + 4.0 * w), 0.0, 1.0);\n"
++		"  oColor = vec4(rgb, 1.0);\n"
++		"}\n";
++
++	GLuint vs = createShader(TML_GL_VERTEX_SHADER);
++	GLuint fs = createShader(TML_GL_FRAGMENT_SHADER);
++	GLint ok = 0;
++	shaderSource(vs, 1, &vsSrc, NULL);
++	compileShader(vs);
++	getShaderiv(vs, TML_GL_COMPILE_STATUS, &ok);
++	if (!ok)
++	{
++		deleteShader(vs);
++		deleteShader(fs);
++		renderer->backbufferCasFailed = 1;
++		return 0;
++	}
++	shaderSource(fs, 1, &fsSrc, NULL);
++	compileShader(fs);
++	getShaderiv(fs, TML_GL_COMPILE_STATUS, &ok);
++	if (!ok)
++	{
++		deleteShader(vs);
++		deleteShader(fs);
++		renderer->backbufferCasFailed = 1;
++		return 0;
++	}
++
++	GLuint prog = createProgram();
++	attachShader(prog, vs);
++	attachShader(prog, fs);
++	linkProgram(prog);
++	getProgramiv(prog, TML_GL_LINK_STATUS, &ok);
++	deleteShader(vs);
++	deleteShader(fs);
++	if (!ok)
++	{
++		deleteProgram(prog);
++		renderer->backbufferCasFailed = 1;
++		return 0;
++	}
++
++	renderer->casProgram = prog;
++	renderer->casUniformTex = getUniformLocation(prog, "uTex");
++	renderer->casUniformSrcRect = getUniformLocation(prog, "uSrcRect");
++	renderer->casUniformInvTexSize = getUniformLocation(prog, "uInvTexSize");
++	renderer->tmlGlUseProgram = useProgram;
++	renderer->tmlGlUniform1i = uniform1i;
++	renderer->tmlGlUniform4f = uniform4f;
++	renderer->tmlGlDeleteProgram = deleteProgram;
++	FNA3D_LogInfo("OpenGL ES CAS sharpen present shader compiled");
++	return 1;
++}
++
++static uint8_t TmlOpenGL_PresentCas(
++	OpenGLRenderer *renderer,
++	int32_t srcX, int32_t srcY, int32_t srcX1, int32_t srcY1,
++	int32_t dstX, int32_t dstY, int32_t dstX1, int32_t dstY1
++) {
++	const int32_t srcW = srcX1 - srcX;
++	const int32_t srcH = srcY1 - srcY;
++	const int32_t dstW = dstX1 - dstX;
++	const int32_t dstH = dstY1 - dstY;
++	if (!renderer->backbufferCasEnabled ||
++		renderer->backbuffer->multiSampleCount != 0 ||
++		renderer->backbuffer->opengl.texture == 0 ||
++		srcW <= 0 || srcH <= 0 || dstW <= 0 || dstH <= 0 ||
++		(srcW == dstW && srcH == dstH) ||
++		renderer->backbuffer->width <= 0 ||
++		renderer->backbuffer->height <= 0)
++	{
++		return 0;
++	}
++	if (!TmlOpenGL_EnsureCasProgram(renderer))
++	{
++		return 0;
++	}
++
++	GLint prevProgram = 0;
++	GLint prevActiveTex = GL_TEXTURE0;
++	renderer->glGetIntegerv(TML_GL_CURRENT_PROGRAM, &prevProgram);
++	renderer->glGetIntegerv(TML_GL_ACTIVE_TEXTURE, &prevActiveTex);
++
++	if (renderer->alphaBlendEnable) renderer->glDisable(GL_BLEND);
++	if (renderer->zEnable) renderer->glDisable(GL_DEPTH_TEST);
++	if (renderer->stencilEnable) renderer->glDisable(GL_STENCIL_TEST);
++	if (renderer->cullFrontFace != FNA3D_CULLMODE_NONE) renderer->glDisable(GL_CULL_FACE);
++	if (renderer->colorWriteEnable != FNA3D_COLORWRITECHANNELS_ALL) renderer->glColorMask(1, 1, 1, 1);
++
++	renderer->glViewport(dstX, dstY, dstW, dstH);
++	renderer->glActiveTexture(GL_TEXTURE0);
++	if (renderer->supports_SamplerObjects)
++	{
++		renderer->glBindSampler(0, 0);
++	}
++	renderer->glBindTexture(GL_TEXTURE_2D, renderer->backbuffer->opengl.texture);
++
++	renderer->tmlGlUseProgram(renderer->casProgram);
++	renderer->tmlGlUniform1i(renderer->casUniformTex, 0);
++	const float invW = 1.0f / (float) renderer->backbuffer->width;
++	const float invH = 1.0f / (float) renderer->backbuffer->height;
++	renderer->tmlGlUniform4f(
++		renderer->casUniformSrcRect,
++		(float) srcX * invW,
++		(float) srcY * invH,
++		(float) srcW * invW,
++		(float) srcH * invH
++	);
++	renderer->tmlGlUniform4f(renderer->casUniformInvTexSize, invW, invH, 0.0f, 0.0f);
++	if (renderer->numVertexAttributes <= 32)
++	{
++		uint32_t mask = renderer->previousAttributeEnabledMask;
++		while (mask != 0)
++		{
++			const int32_t i = __builtin_ctz(mask);
++			renderer->glDisableVertexAttribArray(i);
++			mask &= (mask - 1);
++		}
++		renderer->previousAttributeEnabledMask = 0;
++	}
++	else
++	{
++		for (int32_t i = 0; i < renderer->numVertexAttributes; i += 1)
++		{
++			if (renderer->previousAttributeEnabled[i])
++			{
++				renderer->glDisableVertexAttribArray(i);
++				renderer->previousAttributeEnabled[i] = 0;
++			}
++		}
++	}
++	renderer->glDrawArrays(GL_TRIANGLES, 0, 3);
++
++	/* Restore GL state cleanly so MojoShader and FNA state caches stay exact */
++	renderer->tmlGlUseProgram((GLuint) prevProgram);
++	if (renderer->textures[0] != NULL)
++	{
++		renderer->glBindTexture(renderer->textures[0]->target, renderer->textures[0]->handle);
++	}
++	else
++	{
++		renderer->glBindTexture(GL_TEXTURE_2D, 0);
++	}
++	if (renderer->supports_SamplerObjects && renderer->boundSamplers[0] != NULL)
++	{
++		renderer->glBindSampler(0, renderer->boundSamplers[0]->handle);
++	}
++	renderer->glActiveTexture((GLenum) prevActiveTex);
++	renderer->glViewport(
++		renderer->viewport.x,
++		renderer->viewport.y,
++		renderer->viewport.w,
++		renderer->viewport.h
++	);
++	if (renderer->colorWriteEnable != FNA3D_COLORWRITECHANNELS_ALL)
++	{
++		renderer->glColorMask(
++			(renderer->colorWriteEnable & FNA3D_COLORWRITECHANNELS_RED) != 0,
++			(renderer->colorWriteEnable & FNA3D_COLORWRITECHANNELS_GREEN) != 0,
++			(renderer->colorWriteEnable & FNA3D_COLORWRITECHANNELS_BLUE) != 0,
++			(renderer->colorWriteEnable & FNA3D_COLORWRITECHANNELS_ALPHA) != 0
++		);
++	}
++	if (renderer->alphaBlendEnable) renderer->glEnable(GL_BLEND);
++	if (renderer->zEnable) renderer->glEnable(GL_DEPTH_TEST);
++	if (renderer->stencilEnable) renderer->glEnable(GL_STENCIL_TEST);
++	if (renderer->cullFrontFace != FNA3D_CULLMODE_NONE) renderer->glEnable(GL_CULL_FACE);
++	return 1;
++}
++
+ static void OPENGL_SwapBuffers(
+ 	FNA3D_Renderer *driverData,
+ 	FNA3D_Rect *sourceRectangle,
+@@ -1784,12 +2056,15 @@ static void OPENGL_SwapBuffers(
+ 		}
+ 		BindDrawFramebuffer(renderer, renderer->realBackbufferFBO);
+ 
+-		renderer->glBlitFramebuffer(
+-			srcX, srcY, srcW, srcH,
+-			dstX, dstY, dstW, dstH,
+-			GL_COLOR_BUFFER_BIT,
+-			renderer->backbufferScaleMode
+-		);
++		if (!TmlOpenGL_PresentCas(renderer, srcX, srcY, srcW, srcH, dstX, dstY, dstW, dstH))
++		{
++			renderer->glBlitFramebuffer(
++				srcX, srcY, srcW, srcH,
++				dstX, dstY, dstW, dstH,
++				GL_COLOR_BUFFER_BIT,
++				renderer->backbufferScaleMode
++			);
++		}
+ 		/* Invalidate the faux-backbuffer (single color + depth/stencil only) */
+ 		if (renderer->supports_ARB_invalidate_subdata)
+ 		{
+@@ -3096,6 +3371,92 @@ static void OPENGL_ApplyVertexBufferBindings(
+ 		baseVertex != renderer->ldBaseVertex ||
+ 		renderer->effectApplied	)
+ 	{
++		/* Fast path for standard 2D single-stream SpriteBatch/TileBatch layouts (<=4 unique index-0 elements, non-instanced). */
++		uint8_t fastHandled = 0;
++		if (numBindings == 1 &&
++			bindings[0].instanceFrequency == 0 &&
++			bindings[0].vertexDeclaration.elementCount > 0 &&
++			bindings[0].vertexDeclaration.elementCount <= 4)
++		{
++			uint32_t seenMask = 0;
++			uint8_t allUniqueZero = 1;
++			vertexDeclaration = &bindings[0].vertexDeclaration;
++			for (j = 0; j < vertexDeclaration->elementCount; j += 1)
++			{
++				element = &vertexDeclaration->elements[j];
++				usage = element->vertexElementUsage;
++				if (element->usageIndex != 0 || usage < 0 || usage >= 16 || (seenMask & (1u << usage)) != 0)
++				{
++					allUniqueZero = 0;
++					break;
++				}
++				seenMask |= (1u << usage);
++			}
++			if (allUniqueZero)
++			{
++				buffer = (OpenGLBuffer*) bindings[0].vertexBuffer;
++				BindVertexBuffer(renderer, buffer->handle);
++				basePtr = (uint8_t*) (size_t) (buffer->streamOffset +
++					vertexDeclaration->vertexStride *
++					(bindings[0].vertexOffset + baseVertex)
++				);
++				for (j = 0; j < vertexDeclaration->elementCount; j += 1)
++				{
++					element = &vertexDeclaration->elements[j];
++					attribLoc = MOJOSHADER_glGetVertexAttribLocation(
++						VertexAttribUsage(element->vertexElementUsage),
++						0
++					);
++					if (attribLoc == -1)
++					{
++						continue;
++					}
++					if (renderer->numVertexAttributes <= 32)
++					{
++						renderer->attributeEnabledMask |= (1u << attribLoc);
++					}
++					else
++					{
++						renderer->attributeEnabled[attribLoc] = 1;
++					}
++					attr = &renderer->attributes[attribLoc];
++					ptr = basePtr + element->offset;
++					normalized = XNAToGL_VertexAttribNormalized(element);
++					if (	attr->currentBuffer != buffer->handle ||
++						attr->currentPointer != ptr ||
++						attr->currentFormat != element->vertexElementFormat ||
++						attr->currentNormalized != normalized ||
++						attr->currentStride != vertexDeclaration->vertexStride	)
++					{
++						renderer->glVertexAttribPointer(
++							attribLoc,
++							XNAToGL_VertexAttribSize[element->vertexElementFormat],
++							XNAToGL_VertexAttribType[element->vertexElementFormat],
++							normalized,
++							vertexDeclaration->vertexStride,
++							ptr
++						);
++						attr->currentBuffer = buffer->handle;
++						attr->currentPointer = ptr;
++						attr->currentFormat = element->vertexElementFormat;
++						attr->currentNormalized = normalized;
++						attr->currentStride = vertexDeclaration->vertexStride;
++					}
++					if (renderer->supports_ARB_instanced_arrays && renderer->attributeDivisor[attribLoc] != 0)
++					{
++						renderer->attributeDivisor[attribLoc] = 0;
++						if (attribLoc < 32)
++						{
++							renderer->divisorDirtyMask |= (1u << attribLoc);
++						}
++					}
++				}
++				fastHandled = 1;
++			}
++		}
++
++		if (!fastHandled)
++		{
+ 		/* There's this weird case where you can have overlapping
+ 		 * vertex usage/index combinations. It seems like the first
+ 		 * attrib gets priority, so whenever a duplicate attribute
+@@ -3191,6 +3552,7 @@ static void OPENGL_ApplyVertexBufferBindings(
+ 				}
+ 			}
+ 		}
++		}
+ 		OPENGL_INTERNAL_FlushGLVertexAttributes(renderer);
+ 
+ 		renderer->ldBaseVertex = baseVertex;
+@@ -3646,40 +4008,77 @@ static void OPENGL_INTERNAL_CreateBackbuffer(
+ 				renderer->backbuffer->opengl.handle
+ 			);
+ 
+-			/* Create and attach the color buffer */
+-			renderer->glGenRenderbuffers(
+-				1,
+-				&renderer->backbuffer->opengl.colorAttachment
+-			);
+-			renderer->glBindRenderbuffer(
+-				GL_RENDERBUFFER,
+-				renderer->backbuffer->opengl.colorAttachment
+-			);
+-			if (renderer->backbuffer->multiSampleCount > 0)
++			/* Create and attach the color buffer (sampleable GL_TEXTURE_2D when CAS sharpen is active) */
++			if (renderer->backbufferCasEnabled && renderer->backbuffer->multiSampleCount == 0)
+ 			{
+-				renderer->glRenderbufferStorageMultisample(
+-					GL_RENDERBUFFER,
+-					renderer->backbuffer->multiSampleCount,
+-					GL_RGBA8,
+-					renderer->backbuffer->width,
+-					renderer->backbuffer->height
++				GLint prevActiveTex = GL_TEXTURE0;
++				renderer->glGetIntegerv(TML_GL_ACTIVE_TEXTURE, &prevActiveTex);
++				renderer->glActiveTexture(GL_TEXTURE0);
++				renderer->backbuffer->opengl.colorAttachment = 0;
++				renderer->glGenTextures(1, &renderer->backbuffer->opengl.texture);
++				renderer->glBindTexture(GL_TEXTURE_2D, renderer->backbuffer->opengl.texture);
++				renderer->glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
++				renderer->glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
++				renderer->glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
++				renderer->glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
++				renderer->glTexImage2D(
++					GL_TEXTURE_2D, 0, GL_RGBA8,
++					renderer->backbuffer->width, renderer->backbuffer->height,
++					0, GL_RGBA, GL_UNSIGNED_BYTE, NULL
++				);
++				renderer->glFramebufferTexture2D(
++					GL_FRAMEBUFFER,
++					GL_COLOR_ATTACHMENT0,
++					GL_TEXTURE_2D,
++					renderer->backbuffer->opengl.texture,
++					0
+ 				);
++				if (renderer->textures[0] != NULL)
++				{
++					renderer->glBindTexture(renderer->textures[0]->target, renderer->textures[0]->handle);
++				}
++				else
++				{
++					renderer->glBindTexture(GL_TEXTURE_2D, 0);
++				}
++				renderer->glActiveTexture((GLenum) prevActiveTex);
+ 			}
+ 			else
+ 			{
+-				renderer->glRenderbufferStorage(
++				renderer->glGenRenderbuffers(
++					1,
++					&renderer->backbuffer->opengl.colorAttachment
++				);
++				renderer->glBindRenderbuffer(
+ 					GL_RENDERBUFFER,
+-					GL_RGBA8,
+-					renderer->backbuffer->width,
+-					renderer->backbuffer->height
++					renderer->backbuffer->opengl.colorAttachment
++				);
++				if (renderer->backbuffer->multiSampleCount > 0)
++				{
++					renderer->glRenderbufferStorageMultisample(
++						GL_RENDERBUFFER,
++						renderer->backbuffer->multiSampleCount,
++						GL_RGBA8,
++						renderer->backbuffer->width,
++						renderer->backbuffer->height
++					);
++				}
++				else
++				{
++					renderer->glRenderbufferStorage(
++						GL_RENDERBUFFER,
++						GL_RGBA8,
++						renderer->backbuffer->width,
++						renderer->backbuffer->height
++					);
++				}
++				renderer->glFramebufferRenderbuffer(
++					GL_FRAMEBUFFER,
++					GL_COLOR_ATTACHMENT0,
++					GL_RENDERBUFFER,
++					renderer->backbuffer->opengl.colorAttachment
+ 				);
+ 			}
+-			renderer->glFramebufferRenderbuffer(
+-				GL_FRAMEBUFFER,
+-				GL_COLOR_ATTACHMENT0,
+-				GL_RENDERBUFFER,
+-				renderer->backbuffer->opengl.colorAttachment
+-			);
+ 
+ 			if (renderer->backbuffer->depthFormat == FNA3D_DEPTHFORMAT_NONE)
+ 			{
+@@ -3800,35 +4199,88 @@ static void OPENGL_INTERNAL_CreateBackbuffer(
+ 			}
+ 
+ 			/* Update our color attachment to the new resolution. */
+-			renderer->glBindRenderbuffer(
+-				GL_RENDERBUFFER,
+-				renderer->backbuffer->opengl.colorAttachment
+-			);
+-			if (renderer->backbuffer->multiSampleCount > 0)
++			if (renderer->backbufferCasEnabled && renderer->backbuffer->multiSampleCount == 0)
+ 			{
+-				renderer->glRenderbufferStorageMultisample(
+-					GL_RENDERBUFFER,
+-					renderer->backbuffer->multiSampleCount,
+-					GL_RGBA8,
+-					renderer->backbuffer->width,
+-					renderer->backbuffer->height
++				GLint prevActiveTex = GL_TEXTURE0;
++				renderer->glGetIntegerv(TML_GL_ACTIVE_TEXTURE, &prevActiveTex);
++				renderer->glActiveTexture(GL_TEXTURE0);
++				if (renderer->backbuffer->opengl.colorAttachment != 0)
++				{
++					renderer->glDeleteRenderbuffers(1, &renderer->backbuffer->opengl.colorAttachment);
++					renderer->backbuffer->opengl.colorAttachment = 0;
++				}
++				if (renderer->backbuffer->opengl.texture == 0)
++				{
++					renderer->glGenTextures(1, &renderer->backbuffer->opengl.texture);
++				}
++				renderer->glBindTexture(GL_TEXTURE_2D, renderer->backbuffer->opengl.texture);
++				renderer->glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
++				renderer->glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
++				renderer->glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
++				renderer->glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
++				renderer->glTexImage2D(
++					GL_TEXTURE_2D, 0, GL_RGBA8,
++					renderer->backbuffer->width, renderer->backbuffer->height,
++					0, GL_RGBA, GL_UNSIGNED_BYTE, NULL
++				);
++				renderer->glFramebufferTexture2D(
++					GL_FRAMEBUFFER,
++					GL_COLOR_ATTACHMENT0,
++					GL_TEXTURE_2D,
++					renderer->backbuffer->opengl.texture,
++					0
+ 				);
++				if (renderer->textures[0] != NULL)
++				{
++					renderer->glBindTexture(renderer->textures[0]->target, renderer->textures[0]->handle);
++				}
++				else
++				{
++					renderer->glBindTexture(GL_TEXTURE_2D, 0);
++				}
++				renderer->glActiveTexture((GLenum) prevActiveTex);
+ 			}
+ 			else
+ 			{
+-				renderer->glRenderbufferStorage(
++				if (renderer->backbuffer->opengl.texture != 0)
++				{
++					renderer->glDeleteTextures(1, &renderer->backbuffer->opengl.texture);
++					renderer->backbuffer->opengl.texture = 0;
++				}
++				if (renderer->backbuffer->opengl.colorAttachment == 0)
++				{
++					renderer->glGenRenderbuffers(1, &renderer->backbuffer->opengl.colorAttachment);
++				}
++				renderer->glBindRenderbuffer(
+ 					GL_RENDERBUFFER,
+-					GL_RGBA8,
+-					renderer->backbuffer->width,
+-					renderer->backbuffer->height
++					renderer->backbuffer->opengl.colorAttachment
++				);
++				if (renderer->backbuffer->multiSampleCount > 0)
++				{
++					renderer->glRenderbufferStorageMultisample(
++						GL_RENDERBUFFER,
++						renderer->backbuffer->multiSampleCount,
++						GL_RGBA8,
++						renderer->backbuffer->width,
++						renderer->backbuffer->height
++					);
++				}
++				else
++				{
++					renderer->glRenderbufferStorage(
++						GL_RENDERBUFFER,
++						GL_RGBA8,
++						renderer->backbuffer->width,
++						renderer->backbuffer->height
++					);
++				}
++				renderer->glFramebufferRenderbuffer(
++					GL_FRAMEBUFFER,
++					GL_COLOR_ATTACHMENT0,
++					GL_RENDERBUFFER,
++					renderer->backbuffer->opengl.colorAttachment
+ 				);
+ 			}
+-			renderer->glFramebufferRenderbuffer(
+-				GL_FRAMEBUFFER,
+-				GL_COLOR_ATTACHMENT0,
+-				GL_RENDERBUFFER,
+-				renderer->backbuffer->opengl.colorAttachment
+-			);
+ 
+ 			/* Generate/Delete depth/stencil attachment, if needed */
+ 			if (parameters->depthStencilFormat == FNA3D_DEPTHFORMAT_NONE)
+@@ -3943,14 +4395,20 @@ static void OPENGL_INTERNAL_DisposeBackbuffer(OpenGLRenderer *renderer)
+ 
+ 	BindFramebuffer(renderer, renderer->realBackbufferFBO);
+ 	renderer->glDeleteFramebuffers(1, &GLBACKBUFFER.handle);
+-	renderer->glDeleteRenderbuffers(1, &GLBACKBUFFER.colorAttachment);
++	if (GLBACKBUFFER.colorAttachment != 0)
++	{
++		renderer->glDeleteRenderbuffers(1, &GLBACKBUFFER.colorAttachment);
++		GLBACKBUFFER.colorAttachment = 0;
++	}
+ 	if (GLBACKBUFFER.depthStencilAttachment != 0)
+ 	{
+ 		renderer->glDeleteRenderbuffers(1, &GLBACKBUFFER.depthStencilAttachment);
++		GLBACKBUFFER.depthStencilAttachment = 0;
+ 	}
+ 	if (GLBACKBUFFER.texture != 0)
+ 	{
+ 		renderer->glDeleteTextures(1, &GLBACKBUFFER.texture);
++		GLBACKBUFFER.texture = 0;
+ 	}
+ 	GLBACKBUFFER.handle = 0;
+ 
+@@ -7538,10 +7996,14 @@ FNA3D_Device* OPENGL_CreateDevice(
+ 	MOJOSHADER_glMakeContextCurrent(renderer->shaderContext);
+ 	FNA3D_LogInfo("MojoShader Profile: %s", renderer->shaderProfile);
+ 
+-	/* Some users might want pixely upscaling... */
++	/* Some users might want pixely upscaling or CAS sharpening... */
+ 	renderer->backbufferScaleMode = SDL_GetHintBoolean(
+ 		"FNA3D_BACKBUFFER_SCALE_NEAREST", 0
+ 	) ? GL_NEAREST : GL_LINEAR;
++	renderer->backbufferCasEnabled = (
++		renderer->useES3 &&
++		SDL_GetHintBoolean("FNA3D_BACKBUFFER_CAS", 0)
++	) ? 1 : 0;
+ 
+ 	/* Load the extension list, initialize extension-dependent components */
+ 	renderer->supports_s3tc = 0;

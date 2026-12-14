@@ -38,7 +38,9 @@ internal object GameCrashReports {
         return File(root(context), session)
     }
 
-    private fun write(file: File, text: String) {
+    private val writeLock = Any()
+
+    private fun write(file: File, text: String) = synchronized(writeLock) {
         file.parentFile?.mkdirs()
         val atomic = AtomicFile(file)
         val stream = atomic.startWrite()
@@ -122,6 +124,8 @@ internal object GameCrashReports {
                     .put("fastModLoad", prefs.optBoolean("fastModLoad", false))
                     .put("modLoadFastPath", prefs.optBoolean("modLoadFastPath", true))
                     .put("resolution", resolution)
+                    .put("worldUpscaleFilter", prefs.optString("worldUpscaleFilter", "smooth"))
+                    .put("shaderLowPrecision", prefs.optBoolean("shaderLowPrecision", false))
                     .put("highRefreshRate", prefs.optBoolean("highRefreshRate", true))
                     .put("astc", prefs.optBoolean("textureMemorySaving", false))
                     .put("managedMemoryMode", prefs.optString("managedMemoryMode", "default"))

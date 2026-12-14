@@ -164,7 +164,7 @@ internal fun EngineEffectsSettings(ui: LauncherUi) {
     val mobilePerfEnabled = ui.state.optJSONArray("patches").objects()
         .any { it.optString("id") == "mobile-perf" && it.optBoolean("enabled") }
     val perfFixesConflict = evaluatePerfFixesConflict(ui.state)
-    val knownOptMods = setOf("toptimization", "highfpssupport")
+    val knownOptMods = setOf("toptimization", "highfpssupport", "ultraoptimizer", "lagremover")
     val detectedOptMods = ui.state.optJSONArray("mods").objects()
         .filter { it.optBoolean("enabled") && !it.optBoolean("builtin") }
         .filter { mod ->
@@ -287,9 +287,14 @@ internal fun EngineEffectsSettings(ui: LauncherUi) {
                         }
                     }
                 }
-                if (mobilePerfEnabled && activeTier != recommendedTier) {
-                    LauncherButton(onClick = { saveTier(recommendedTier) }) {
-                        Text(ui.t("恢复推荐"), fontSize = 11.sp)
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    LauncherButton(onClick = { ui.action("engineEffects.applyRecommended") }) {
+                        Text(ui.t("一键应用本机推荐配置"), fontSize = 11.sp)
+                    }
+                    if (mobilePerfEnabled && activeTier != recommendedTier) {
+                        LauncherButton(onClick = { saveTier(recommendedTier) }) {
+                            Text(ui.t("恢复推荐"), fontSize = 11.sp)
+                        }
                     }
                 }
             }

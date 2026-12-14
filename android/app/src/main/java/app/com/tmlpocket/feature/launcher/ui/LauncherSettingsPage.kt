@@ -124,6 +124,9 @@ private val settingDescriptions = mapOf(
     "启动参数" to "每行一个参数，在下一次启动生效。",
     "FNA3D 渲染引擎版本" to "按实例保存，重启游戏后生效。版本号对应启动器版本。",
     "GLES 离屏渲染优化（实验）" to "允许 GPU 跳过读取即将重绘的临时画面。下次启动游戏时生效。",
+    "低精度着色器 mediump（实验，省 GPU）" to "将片元着色器降为 mediump 以减轻 Mali 等中低端 GPU 负载（顶点着色器保持 highp）。若部分模组特效异常可关闭，下次启动生效。",
+    "画面放大滤镜" to "控制低分辨率放大到屏幕时的滤镜：平滑柔和、锐利像素（点采样）或 CAS 锐化（0 额外世界 RT）。下次启动生效。",
+    "获取 AdrenoTools 驱动" to "从开源社区发布页下载适用于 Adreno GPU 的 Turnip 驱动 ZIP 包。",
     "节省纹理内存（实验）" to "支持 ASTC 的设备可压缩游戏和模组纹理。首次启动可能较慢，贴图细节可能略有变化。重启游戏后生效。",
     "Vulkan 性能日志" to "每 120 帧记录上传量、跳过的空提交和等待耗时。下次启动游戏时生效。",
     "渲染模式" to RENDERER_GUIDE,
@@ -1738,6 +1741,30 @@ private fun RendererSettings(ui: LauncherUi) {
     val rendererPlugins = ui.state.optJSONArray("rendererPlugins").objects()
     SettingsPanel {
         SettingsHeading(ui.t("游戏渲染"))
+        val gpuName = ui.state.optJSONObject("deviceInfo")?.optString("gpu").orEmpty()
+        val gpuAdviceKey = remember(gpuName) {
+            val g = gpuName.lowercase()
+            when {
+                "adreno" in g && (Regex("""adreno\D*8\d\d""").containsMatchIn(g)) ->
+                    "本机 GPU（{gpu}）推荐使用：SDL GPU Vulkan（系统驱动）或 ANGLE"
+                "adreno" in g ->
+                    "本机 GPU（{gpu}）推荐使用：ANGLE / SDL GPU Vulkan（可配合 Turnip）"
+                "mali" in g || "immortalis" in g ->
+                    "本机 GPU（{gpu}）推荐使用：系统原生 OpenGL ES 3（或 SDL GPU Vulkan）"
+                "powervr" in g || "xclipse" in g || "maleoon" in g ->
+                    "本机 GPU（{gpu}）推荐使用：系统原生 OpenGL ES 3"
+                else -> ""
+            }
+        }
+        if (gpuAdviceKey.isNotEmpty()) {
+            Text(
+                ui.t(gpuAdviceKey).replace("{gpu}", gpuName),
+                Modifier.padding(horizontal = 18.dp, vertical = 2.dp),
+                fontSize = 11.sp,
+                lineHeight = 15.sp,
+                color = MaterialTheme.colorScheme.primary,
+            )
+        }
         Choice(ui,"渲染模式",renderer,renderers) { ui.save("rendererPlugin",it) }
         if (dxvk) {
             SettingsRow(ui, "FNA3D 渲染引擎版本", "DXVK 仅支持当前版 FNA3D。切换渲染模式后可选择旧版。") {
@@ -1751,13 +1778,16 @@ private fun RendererSettings(ui: LauncherUi) {
         }
         RendererPluginsRow(ui, rendererPlugins) { managePlugins = true }
         if (renderer == "native" || isAngle) SettingToggle(ui,"glesDiscardTargets","GLES 离屏渲染优化（实验）")
-        if (supportsAstc) SettingToggle(ui,"textureMemorySaving","节省纹理内存（实验）")
-        if (renderer == "vulkan" || dxvk) {
+        if (engine == Fna3dVersion.CURRENT && (renderer == "native" || isAngle)) SettingToggle(ui,"shaderLowPrecision","低精度着色器 mediump（实验，省 GPU）")
+        if (supportsAstc || isAngle) SettingToggle(ui,"textureMemorySaving","节省纹理内存（实验）")
+        if (renderer == "vulkan" || dxvk || isAngle) {
             val compatible = ui.state.optBoolean("customVulkanSupported")
             val drivers = linkedMapOf("system" to "系统驱动（默认）")
-            if (compatible) drivers["turnip"] = "Turnip（实验性，仅兼容 Adreno）"
-            if (compatible) ui.state.optJSONArray("customVulkanDrivers").objects().forEach {
-                drivers[it.getString("id")] = it.getString("name")
+            if (compatible) {
+                drivers["turnip"] = "Turnip 26.3.1（内置，仅 Adreno）"
+                ui.state.optJSONArray("customVulkanDrivers").objects().forEach {
+                    drivers[it.getString("id")] = it.getString("name")
+                }
             }
             val selectedDriver = p.optString("vulkanDriver", "system").takeIf { it in drivers } ?: "system"
             Choice(ui, "Vulkan 驱动", selectedDriver, drivers) {
@@ -1765,16 +1795,25 @@ private fun RendererSettings(ui: LauncherUi) {
             }
             if (compatible && selectedDriver != "system")
                 SettingToggle(ui, "turnipSysmem", "Turnip 系统内存渲染（实验）")
-            if (compatible) SettingsRow(ui, "自定义 Vulkan 驱动") {
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                    LibraryImportButton(ui, "vulkan-driver", "导入驱动 ZIP")
-                    if (selectedDriver != "system" && selectedDriver != "turnip") {
-                        SettingAction(ui, "删除") {
-                            ui.run {
-                                ui.request("turnip.delete", params("key" to selectedDriver))
-                                ui.notify("已删除自定义驱动。")
+            if (compatible) {
+                SettingsRow(ui, "自定义 Vulkan 驱动") {
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                        LibraryImportButton(ui, "vulkan-driver", "导入驱动 ZIP")
+                        if (selectedDriver != "system" && selectedDriver != "turnip") {
+                            SettingAction(ui, "删除") {
+                                ui.run {
+                                    ui.request("turnip.delete", params("key" to selectedDriver))
+                                    ui.notify("已删除自定义驱动。")
+                                }
                             }
                         }
+                    }
+                }
+                SettingsRow(ui, "获取 AdrenoTools 驱动") {
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        SettingAction(ui, "Mr. Purple") { ui.open("https://github.com/MrPurple666/purple-turnip/releases") }
+                        SettingAction(ui, "StevenMXZ") { ui.open("https://github.com/StevenMXZ/Adreno-Tools-Drivers/releases") }
+                        SettingAction(ui, "K11MCH1") { ui.open("https://github.com/K11MCH1/AdrenoToolsDrivers/releases") }
                     }
                 }
             }
@@ -1821,6 +1860,23 @@ private fun RendererSettings(ui: LauncherUi) {
                 editCustomResolution = true
             },
         )
+        val supportsCas = engine == Fna3dVersion.CURRENT && (renderer == "native" || renderer == "vulkan" || isAngle)
+        val upscaleOptions = linkedMapOf(
+            "smooth" to "平滑（柔和）",
+            "crisp" to "锐利像素（点采样）",
+        ).apply {
+            if (supportsCas) put("cas", "CAS 锐化（清晰边缘）")
+        }
+        val activeUpscale = p.optString("worldUpscaleFilter", "smooth").ifBlank { "smooth" }
+            .let { if (it in upscaleOptions) it else "smooth" }
+        Choice(
+            ui,
+            "画面放大滤镜",
+            activeUpscale,
+            upscaleOptions,
+        ) {
+            ui.save("worldUpscaleFilter", it)
+        }
         Choice(ui, "游戏帧率上限", p.optString("gameFrameRateCap", "60"),
             linkedMapOf("60" to "60 FPS", "120" to "120 FPS", "0" to "无限制")) {
             ui.save("gameFrameRateCap", it.toInt())
