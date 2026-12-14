@@ -209,18 +209,6 @@ object GameRuntime {
             "crisp", "cas" -> preferences.optString("worldUpscaleFilter").lowercase()
             else -> "smooth"
         }
-        val worldUpscaleFilter = if (requestedUpscaleFilter == "cas" && engine != Fna3dVersion.CURRENT) {
-            "smooth"
-        } else {
-            requestedUpscaleFilter
-        }
-        setEnvironment("TML_WORLD_UPSCALE_FILTER", worldUpscaleFilter)
-        setEnvironment("FNA3D_BACKBUFFER_SCALE_NEAREST", if (worldUpscaleFilter == "crisp") "1" else "0")
-        setEnvironment("FNA3D_BACKBUFFER_CAS", if (worldUpscaleFilter == "cas") "1" else "0")
-        setEnvironment(
-            "FNA3D_SHADER_LOW_PRECISION",
-            if (engine == Fna3dVersion.CURRENT && preferences.optBoolean("shaderLowPrecision", false)) "1" else "0",
-        )
         Log.i(
             TAG,
             "Render resolution config: ${
@@ -240,6 +228,16 @@ object GameRuntime {
         // A renderer can fall back to GLES after selection. The driver checks ES3 support.
         setEnvironment("TML_RENDER_DIAGNOSTICS", if (diagnose) "1" else "0")
         val supportsAstc = applyRendererSelection(context, preferences, performanceProfile, diagnose, engine)
+        val supportsCas = engine == Fna3dVersion.CURRENT && supportsAstc
+        val worldUpscaleFilter = if (requestedUpscaleFilter == "cas" && !supportsCas) "smooth" else requestedUpscaleFilter
+        setEnvironment("TML_WORLD_UPSCALE_FILTER", worldUpscaleFilter)
+        setEnvironment("FNA3D_BACKBUFFER_SCALE_NEAREST", if (worldUpscaleFilter == "crisp") "1" else "0")
+        setEnvironment("FNA3D_BACKBUFFER_CAS", if (worldUpscaleFilter == "cas") "1" else "0")
+        val isVulkanDirect = preferences.optString("rendererPlugin", "native") == RendererSelection.VULKAN
+        setEnvironment(
+            "FNA3D_SHADER_LOW_PRECISION",
+            if (engine == Fna3dVersion.CURRENT && supportsAstc && !isVulkanDirect && preferences.optBoolean("shaderLowPrecision", false)) "1" else "0",
+        )
         val glesDiscardTargets = supportsAstc && preferences.optBoolean("glesDiscardTargets", true)
         setEnvironment("TML_GLES_DISCARD_TARGETS", if (glesDiscardTargets) "1" else "0")
         setEnvironment("TML_GLES_DISCARD_DEPTH", if (supportsAstc) "1" else "0")

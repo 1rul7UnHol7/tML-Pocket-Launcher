@@ -73,6 +73,7 @@ internal class ModReloadOverlay(
     private val motion = preferences.optBoolean("motion", true)
     private val config = LoadingUiConfig.fromPreferences(preferences)
     private var reloadMusicPlayer: LoadingMusicPlayer? = null
+    private var fadingMusicPlayer: LoadingMusicPlayer? = null
 
     fun pauseMusic() {
         reloadMusicPlayer?.pause()
@@ -125,6 +126,8 @@ internal class ModReloadOverlay(
     fun updateReload(next: ModLoadSnapshot) {
         if (disposed) return
         if (mode != Mode.RELOAD) {
+            fadingMusicPlayer?.releaseNow()
+            fadingMusicPlayer = null
             lastDisplayPercent = 0
             cancellingLocal = false
             if (reloadMusicPlayer == null && config.musicVolume > 0.001f) {
@@ -144,8 +147,10 @@ internal class ModReloadOverlay(
 
     fun startReloadExit(fast: Boolean) {
         if (disposed) return
-        reloadMusicPlayer?.fadeOutAndRelease(if (fast) 140L else 360L)
+        fadingMusicPlayer?.releaseNow()
+        fadingMusicPlayer = reloadMusicPlayer
         reloadMusicPlayer = null
+        fadingMusicPlayer?.fadeOutAndRelease(if (fast) 140L else 360L)
         if (mode != Mode.RELOAD) {
             onFinished()
             return
@@ -171,6 +176,8 @@ internal class ModReloadOverlay(
         disposed = true
         reloadMusicPlayer?.releaseNow()
         reloadMusicPlayer = null
+        fadingMusicPlayer?.releaseNow()
+        fadingMusicPlayer = null
         disposeComposition()
         (parent as? ViewGroup)?.removeView(this)
     }
@@ -178,9 +185,9 @@ internal class ModReloadOverlay(
     @Composable
     override fun Content() {
         LauncherTheme(preferences) {
-            when (mode) {
-                Mode.IDLE -> Unit
-                Mode.BOOT_CANCEL_ONLY -> BootCancelPill(
+            when {
+                mode == Mode.IDLE -> Unit
+                mode == Mode.BOOT_CANCEL_ONLY -> BootCancelPill(
                     cancelling = cancellingLocal,
                     skippable = bootSkippable,
                     skin = skin,
@@ -191,42 +198,30 @@ internal class ModReloadOverlay(
                         }
                     },
                 )
-                Mode.RELOAD -> ReloadOverlayContent(
+                mode == Mode.REVEAL_EXIT && exitIsColdBoot -> ColdBootRevealVeil(
+                    skin = skin,
+                    motion = motion,
+                    fast = exitFast,
+                    nonce = exitNonce,
+                    onDone = {
+                        mode = Mode.IDLE
+                        visibility = GONE
+                        onFinished()
+                    },
+                )
+                else -> ReloadOverlayContent(
                     snap = snapshot,
                     percent = lastDisplayPercent,
                     cancelling = cancellingLocal || snapshot.cancelling,
-                    exiting = false,
-                    exitFast = false,
+                    exiting = mode == Mode.REVEAL_EXIT,
+                    exitFast = exitFast,
                     exitNonce = exitNonce,
-                    onExitDone = {},
+                    onExitDone = {
+                        mode = Mode.IDLE
+                        visibility = GONE
+                        onFinished()
+                    },
                 )
-                Mode.REVEAL_EXIT -> if (exitIsColdBoot) {
-                    ColdBootRevealVeil(
-                        skin = skin,
-                        motion = motion,
-                        fast = exitFast,
-                        nonce = exitNonce,
-                        onDone = {
-                            mode = Mode.IDLE
-                            visibility = GONE
-                            onFinished()
-                        },
-                    )
-                } else {
-                    ReloadOverlayContent(
-                        snap = snapshot,
-                        percent = lastDisplayPercent,
-                        cancelling = cancellingLocal || snapshot.cancelling,
-                        exiting = true,
-                        exitFast = exitFast,
-                        exitNonce = exitNonce,
-                        onExitDone = {
-                            mode = Mode.IDLE
-                            visibility = GONE
-                            onFinished()
-                        },
-                    )
-                }
             }
         }
     }

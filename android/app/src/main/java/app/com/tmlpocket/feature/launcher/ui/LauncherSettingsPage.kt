@@ -1861,7 +1861,7 @@ private fun RendererSettings(ui: LauncherUi) {
                 editCustomResolution = true
             },
         )
-        val supportsCas = engine == Fna3dVersion.CURRENT && !dxvk
+        val supportsCas = engine == Fna3dVersion.CURRENT && (renderer == "native" || renderer == "vulkan" || isAngle)
         val upscaleOptions = linkedMapOf(
             "smooth" to "平滑（柔和）",
             "crisp" to "锐利像素（点采样）",

@@ -1059,6 +1059,8 @@ internal fun SegmentedModProgressBlock(
                         fontWeight = if (i == modLoad.stage) FontWeight.SemiBold else FontWeight.Normal,
                         textAlign = TextAlign.Center,
                         maxLines = 1,
+                        softWrap = false,
+                        overflow = TextOverflow.Clip,
                         modifier = Modifier.weight(1f),
                     )
                 }

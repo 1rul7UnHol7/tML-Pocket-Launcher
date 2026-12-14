@@ -61,7 +61,7 @@ index 58503e4..7f4de58 100644
  	if (renderer->backbuffer->type == BACKBUFFER_TYPE_OPENGL)
  	{
  		OPENGL_INTERNAL_DisposeBackbuffer(renderer);
-@@ -1661,6 +1697,216 @@ static void OPENGL_PublishPerfDiagnostics(OpenGLRenderer *renderer)
+@@ -1661,6 +1697,224 @@ static void OPENGL_PublishPerfDiagnostics(OpenGLRenderer *renderer)
  	renderer->perfPublishTimestamp = now;
  }
  
@@ -240,6 +240,14 @@ index 58503e4..7f4de58 100644
 +		(float) srcH * invH
 +	);
 +	renderer->tmlGlUniform4f(renderer->casUniformInvTexSize, invW, invH, 0.0f, 0.0f);
++	for (int32_t i = 0; i < renderer->numVertexAttributes; i += 1)
++	{
++		if (renderer->previousAttributeEnabled[i])
++		{
++			renderer->glDisableVertexAttribArray(i);
++			renderer->previousAttributeEnabled[i] = 0;
++		}
++	}
 +	renderer->glDrawArrays(GL_TRIANGLES, 0, 3);
 +
 +	/* Restore GL state cleanly so MojoShader and FNA state caches stay exact */
@@ -278,7 +286,7 @@ index 58503e4..7f4de58 100644
  static void OPENGL_SwapBuffers(
  	FNA3D_Renderer *driverData,
  	FNA3D_Rect *sourceRectangle,
-@@ -1784,12 +2030,15 @@ static void OPENGL_SwapBuffers(
+@@ -1784,12 +2038,15 @@ static void OPENGL_SwapBuffers(
  		}
  		BindDrawFramebuffer(renderer, renderer->realBackbufferFBO);
  
@@ -300,7 +308,7 @@ index 58503e4..7f4de58 100644
  		/* Invalidate the faux-backbuffer (single color + depth/stencil only) */
  		if (renderer->supports_ARB_invalidate_subdata)
  		{
-@@ -3096,6 +3345,92 @@ static void OPENGL_ApplyVertexBufferBindings(
+@@ -3096,6 +3353,92 @@ static void OPENGL_ApplyVertexBufferBindings(
  		baseVertex != renderer->ldBaseVertex ||
  		renderer->effectApplied	)
  	{
@@ -393,7 +401,7 @@ index 58503e4..7f4de58 100644
  		/* There's this weird case where you can have overlapping
  		 * vertex usage/index combinations. It seems like the first
  		 * attrib gets priority, so whenever a duplicate attribute
-@@ -3191,6 +3526,7 @@ static void OPENGL_ApplyVertexBufferBindings(
+@@ -3191,6 +3534,7 @@ static void OPENGL_ApplyVertexBufferBindings(
  				}
  			}
  		}
@@ -401,7 +409,7 @@ index 58503e4..7f4de58 100644
  		OPENGL_INTERNAL_FlushGLVertexAttributes(renderer);
  
  		renderer->ldBaseVertex = baseVertex;
-@@ -3646,40 +3982,69 @@ static void OPENGL_INTERNAL_CreateBackbuffer(
+@@ -3646,40 +3990,69 @@ static void OPENGL_INTERNAL_CreateBackbuffer(
  				renderer->backbuffer->opengl.handle
  			);
  
@@ -497,7 +505,7 @@ index 58503e4..7f4de58 100644
  
  			if (renderer->backbuffer->depthFormat == FNA3D_DEPTHFORMAT_NONE)
  			{
-@@ -3800,35 +4165,80 @@ static void OPENGL_INTERNAL_CreateBackbuffer(
+@@ -3800,35 +4173,80 @@ static void OPENGL_INTERNAL_CreateBackbuffer(
  			}
  
  			/* Update our color attachment to the new resolution. */
@@ -599,7 +607,7 @@ index 58503e4..7f4de58 100644
  
  			/* Generate/Delete depth/stencil attachment, if needed */
  			if (parameters->depthStencilFormat == FNA3D_DEPTHFORMAT_NONE)
-@@ -3943,14 +4353,20 @@ static void OPENGL_INTERNAL_DisposeBackbuffer(OpenGLRenderer *renderer)
+@@ -3943,14 +4361,20 @@ static void OPENGL_INTERNAL_DisposeBackbuffer(OpenGLRenderer *renderer)
  
  	BindFramebuffer(renderer, renderer->realBackbufferFBO);
  	renderer->glDeleteFramebuffers(1, &GLBACKBUFFER.handle);
@@ -621,7 +629,7 @@ index 58503e4..7f4de58 100644
  	}
  	GLBACKBUFFER.handle = 0;
  
-@@ -7538,10 +7954,14 @@ FNA3D_Device* OPENGL_CreateDevice(
+@@ -7538,10 +7962,14 @@ FNA3D_Device* OPENGL_CreateDevice(
  	MOJOSHADER_glMakeContextCurrent(renderer->shaderContext);
  	FNA3D_LogInfo("MojoShader Profile: %s", renderer->shaderProfile);
  
