@@ -1,0 +1,749 @@
+diff --git a/src/FNA3D_Driver_OpenGL.c b/src/FNA3D_Driver_OpenGL.c
+--- a/src/FNA3D_Driver_OpenGL.c
++++ b/src/FNA3D_Driver_OpenGL.c
+@@ -5946,11 +5946,11 @@
+ 	if (options == FNA3D_SETDATAOPTIONS_DISCARD)
+ 	{
+ 		intptr_t oldOffset = buffer->streamOffset;
+-		if (buffer->streamSpace == 0 && end > 0 && end <= buffer->size / 8)
+-		{
+-			/* Limit padding to one extra buffer or 64 KiB, whichever is smaller.
+-			 * The fresh store has no pending draws, so the first write is safe too. */
+-			buffer->streamSpace = SDL_min(buffer->size, 64 * 1024);
++		if (buffer->streamSpace == 0 && end > 0 && end <= buffer->size / 2)
++		{
++			/* Quad-buffered ring (up to 3x extra buffer or 256 KiB) keeps dynamic
++			 * SpriteBatch/TileBatch writes on GL_MAP_UNSYNCHRONIZED_BIT across Mali & Adreno. */
++			buffer->streamSpace = SDL_min(buffer->size * 3, 256 * 1024);
+ 			renderer->glBufferData(target, buffer->size + buffer->streamSpace, NULL, buffer->dynamic);
+ 			options = FNA3D_SETDATAOPTIONS_NOOVERWRITE;
+ 		}
+@@ -7805,9 +7805,9 @@
+ 			renderer->supports_SamplerObjects ? "enabled" : "disabled");
+ 	}
+ 
+-	/* Adreno can stall on repeated invalidation of large buffers for tiny draws. */
+-	renderer->streamDiscardWrites = es3 && rendererStr &&
+-		SDL_strncmp(rendererStr, "Adreno", 6) == 0;
++	/* Ring-pack dynamic DISCARD writes across all ES 3.0+ mobile GPUs (Mali, Adreno, PowerVR, Xclipse)
++	 * to eliminate glBufferData(NULL) buffer-orphaning stalls. */
++	renderer->streamDiscardWrites = es3 && SDL_GetHintBoolean("TML_GLES_RING_BUFFER", 1);
+ 
+ 	/* Check environment variable to disable glMapBufferRange optimization */
+ 	/* This is needed for Vulkan-translated renderers (zink, angle, gl4es+angle) */
+diff --git a/MojoShader/mojoshader_sdlgpu.c b/MojoShader/mojoshader_sdlgpu.c
+--- a/MojoShader/mojoshader_sdlgpu.c
++++ b/MojoShader/mojoshader_sdlgpu.c
+@@ -395,6 +395,598 @@
+     ctx->free_fn(ctx, ctx->malloc_data);
+ } // MOJOSHADER_sdlDestroyContext
+ 
++
++/* Wave 9 #17: Disk-cached DXBC -> SPIR-V translation + selective FP16 (RelaxedPrecision)
++ * on fragment color/lighting ALU only (never touching UVs, positions, or transcendentals). */
++#include <stdio.h>
++
++static uint64_t tml_mix64(uint64_t x)
++{
++    x ^= x >> 30;
++    x *= 0xbf58476d1ce4e5b9ULL;
++    x ^= x >> 27;
++    x *= 0x94d049bb133111ebULL;
++    return x ^ (x >> 31);
++}
++
++static void tml_hash_bytes128(const void *data, size_t len, uint64_t seed0, uint64_t seed1, uint64_t out[2])
++{
++    const uint8_t *p = (const uint8_t *) data;
++    uint64_t h1 = seed0 ^ (uint64_t) len;
++    uint64_t h2 = seed1 ^ ((uint64_t) len * 0x9e3779b97f4a7c15ULL);
++    size_t i = 0;
++    for (; i + 16 <= len; i += 16)
++    {
++        uint64_t a, b;
++        memcpy(&a, p + i, 8);
++        memcpy(&b, p + i + 8, 8);
++        h1 = tml_mix64(h1 ^ a) + (b * 0x9e3779b185ebca87ULL);
++        h2 = tml_mix64(h2 ^ b) + (a * 0xc2b2ae3d27d4eb4fULL);
++    }
++    for (; i + 8 <= len; i += 8)
++    {
++        uint64_t a;
++        memcpy(&a, p + i, 8);
++        h1 = tml_mix64(h1 ^ a);
++        h2 = tml_mix64(h2 + a);
++    }
++    if (i < len)
++    {
++        uint64_t tail = 0;
++        memcpy(&tail, p + i, len - i);
++        h1 = tml_mix64(h1 ^ tail);
++        h2 = tml_mix64(h2 ^ (tail * 0x94d049bb133111ebULL));
++    }
++    out[0] = tml_mix64(h1);
++    out[1] = tml_mix64(h2 ^ (h1 >> 17));
++}
++
++static int tml_spirv_fp16_enabled(void)
++{
++    static int cached = -1;
++    if (cached < 0)
++    {
++        const char *env = SDL_getenv("TML_SPIRV_FP16");
++        cached = (env != NULL && SDL_strcmp(env, "0") == 0) ? 0 : 1;
++    }
++    return cached;
++}
++
++static const char *tml_spirv_cache_dir(void)
++{
++    static int checked = 0;
++    static const char *dir = NULL;
++    if (!checked)
++    {
++        checked = 1;
++        const char *env = SDL_getenv("TML_SPIRV_CACHE");
++        if (env != NULL && env[0] != '\0')
++        {
++            dir = env;
++        }
++    }
++    return dir;
++}
++
++static int tml_spirv_is_ext_color_op(uint32_t extOp)
++{
++    /* GLSL.std.450: FAbs=4, FMin=37, FMax=40, FClamp=43, FMix=46 */
++    return extOp == 4 || extOp == 37 || extOp == 40 || extOp == 43 || extOp == 46;
++}
++
++static int tml_spirv_is_ext_sensitive_op(uint32_t extOp)
++{
++    /* Transcendentals, rounding, and non-linear ops stay full FP32 */
++    return (extOp >= 13 && extOp <= 36) || extOp == 1 || extOp == 2 ||
++           extOp == 8 || extOp == 9 || extOp == 10 || extOp == 11;
++}
++
++/* Inserts OpDecorate <id> RelaxedPrecision ONLY for untainted fragment color/lighting ALU.
++ * Returns newly malloc'd SPIR-V buffer (caller frees via ctx->free_fn), or NULL if unchanged. */
++static uint8_t *tml_spirv_apply_selective_fp16(
++    MOJOSHADER_sdlContext *ctx,
++    const uint8_t *srcBytes,
++    size_t srcSize,
++    size_t *outSize
++) {
++    if (!tml_spirv_fp16_enabled() || srcBytes == NULL || srcSize < 64 || (srcSize & 3) != 0)
++        return NULL;
++
++    const uint32_t *words = (const uint32_t *) srcBytes;
++    const size_t wordCount = srcSize / 4;
++    if (words[0] != 0x07230203u)
++        return NULL;
++
++    const uint32_t bound = words[3];
++    if (bound < 8 || bound > 16384)
++        return NULL;
++
++    uint8_t *flags = (uint8_t *) SDL_calloc(bound, 1);
++    if (flags == NULL)
++        return NULL;
++
++    /* Bit flags per SPIR-V ID */
++    enum {
++        F_FLOAT_TYPE  = 1 << 0,
++        F_RELAXED     = 1 << 1,
++        F_TAINTED     = 1 << 2,
++        F_CANDIDATE   = 1 << 3
++    };
++
++    uint32_t glslExtId = 0;
++    size_t insertPos = 0;
++    size_t funcStart = 0;
++
++    /* Pass 1: locate annotation insertion boundary, float/vec types, and existing decorations. */
++    size_t pos = 5;
++    while (pos < wordCount)
++    {
++        uint32_t w0 = words[pos];
++        uint32_t wc = w0 >> 16;
++        uint32_t op = w0 & 0xFFFFu;
++        if (wc == 0 || pos + wc > wordCount)
++        {
++            SDL_free(flags);
++            return NULL;
++        }
++        if (insertPos == 0 && op >= 19 && op <= 39)
++        {
++            insertPos = pos;
++        }
++        if (funcStart == 0 && op == 54) /* OpFunction */
++        {
++            funcStart = pos;
++        }
++
++        if (op == 11 && wc >= 5) /* OpExtInstImport */
++        {
++            uint32_t id = words[pos + 1];
++            const char *name = (const char *) &words[pos + 2];
++            if (SDL_strncmp(name, "GLSL.std.450", 12) == 0)
++            {
++                glslExtId = id;
++            }
++        }
++        else if (op == 71 && wc >= 3) /* OpDecorate */
++        {
++            uint32_t target = words[pos + 1];
++            uint32_t dec = words[pos + 2];
++            if (target < bound)
++            {
++                if (dec == 0) flags[target] |= F_RELAXED; /* RelaxedPrecision */
++                else if (dec == 11) flags[target] |= F_TAINTED; /* BuiltIn (FragCoord etc.) */
++            }
++        }
++        else if (op == 22 && wc >= 3) /* OpTypeFloat */
++        {
++            uint32_t id = words[pos + 1];
++            uint32_t width = words[pos + 2];
++            if (id < bound && width == 32)
++            {
++                flags[id] |= F_FLOAT_TYPE;
++            }
++        }
++        else if (op == 23 && wc >= 4) /* OpTypeVector */
++        {
++            uint32_t id = words[pos + 1];
++            uint32_t compType = words[pos + 2];
++            if (id < bound && compType < bound && (flags[compType] & F_FLOAT_TYPE))
++            {
++                flags[id] |= F_FLOAT_TYPE;
++            }
++        }
++        pos += wc;
++    }
++
++    if (insertPos == 0 || funcStart == 0)
++    {
++        SDL_free(flags);
++        return NULL;
++    }
++
++    /* Pass 2: mark safe fragment color/lighting ALU candidates and direct precision-sensitive taint. */
++    pos = funcStart;
++    while (pos < wordCount)
++    {
++        uint32_t w0 = words[pos];
++        uint32_t wc = w0 >> 16;
++        uint32_t op = w0 & 0xFFFFu;
++
++        if ((op == 127 || op == 129 || op == 131 || op == 133 ||
++             op == 142 || op == 148 || op == 169) && wc >= 4)
++        {
++            /* OpFNegate, OpFAdd, OpFSub, OpFMul, OpVectorTimesScalar, OpDot, OpSelect */
++            uint32_t typeId = words[pos + 1];
++            uint32_t resId = words[pos + 2];
++            if (typeId < bound && resId < bound && (flags[typeId] & F_FLOAT_TYPE))
++            {
++                flags[resId] |= F_CANDIDATE;
++            }
++        }
++        else if (op == 12 && wc >= 5 && words[pos + 3] == glslExtId) /* OpExtInst GLSL.std.450 */
++        {
++            uint32_t typeId = words[pos + 1];
++            uint32_t resId = words[pos + 2];
++            uint32_t extOp = words[pos + 4];
++            if (tml_spirv_is_ext_color_op(extOp))
++            {
++                if (typeId < bound && resId < bound && (flags[typeId] & F_FLOAT_TYPE))
++                    flags[resId] |= F_CANDIDATE;
++            }
++            else if (tml_spirv_is_ext_sensitive_op(extOp))
++            {
++                if (resId < bound) flags[resId] |= F_TAINTED;
++                for (uint32_t k = 5; k < wc; k++)
++                {
++                    if (words[pos + k] < bound) flags[words[pos + k]] |= F_TAINTED;
++                }
++            }
++        }
++        else if ((op >= 87 && op <= 92) || op == 95 || op == 96)
++        {
++            /* OpImageSample* / OpImageFetch / OpImageGather: taint coordinate operand (word 4) */
++            if (wc >= 5 && words[pos + 4] < bound)
++            {
++                flags[words[pos + 4]] |= F_TAINTED;
++            }
++        }
++        else if (op == 136 || op == 139 || op == 141 || op == 144 || op == 145 ||
++                 op == 207 || op == 208 || op == 209 || (op >= 180 && op <= 191))
++        {
++            /* Div/Mod/Matrix/Derivatives/Float comparisons: keep full FP32 */
++            if (wc >= 3 && words[pos + 2] < bound) flags[words[pos + 2]] |= F_TAINTED;
++            for (uint32_t k = 3; k < wc; k++)
++            {
++                if (words[pos + k] < bound) flags[words[pos + k]] |= F_TAINTED;
++            }
++        }
++        pos += wc;
++    }
++
++    /* Pass 3: propagate coordinate/precision taint backwards up to 4 iterations. */
++    for (int iter = 0; iter < 4; iter++)
++    {
++        int changed = 0;
++        pos = funcStart;
++        while (pos < wordCount)
++        {
++            uint32_t w0 = words[pos];
++            uint32_t wc = w0 >> 16;
++            uint32_t op = w0 & 0xFFFFu;
++            /* Instructions with (typeId, resId, operands...) */
++            if (wc >= 4 && (op == 61 || op == 65 || op == 79 || op == 80 || op == 81 ||
++                op == 12 || (op >= 127 && op <= 148) || op == 169))
++            {
++                uint32_t resId = words[pos + 2];
++                if (resId < bound && (flags[resId] & F_TAINTED))
++                {
++                    uint32_t firstArg = (op == 12) ? 5u : 3u;
++                    uint32_t argEnd = (op == 79) ? 5u : ((op == 81) ? 4u : wc);
++                    if (argEnd > wc) argEnd = wc;
++                    for (uint32_t k = firstArg; k < argEnd; k++)
++                    {
++                        uint32_t argId = words[pos + k];
++                        if (argId < bound && !(flags[argId] & F_TAINTED))
++                        {
++                            flags[argId] |= F_TAINTED;
++                            changed = 1;
++                        }
++                    }
++                }
++            }
++            pos += wc;
++        }
++        if (!changed) break;
++    }
++
++    uint32_t emitCount = 0;
++    for (uint32_t id = 1; id < bound; id++)
++    {
++        if ((flags[id] & F_CANDIDATE) && !(flags[id] & (F_TAINTED | F_RELAXED)))
++        {
++            emitCount++;
++        }
++    }
++    if (emitCount == 0)
++    {
++        SDL_free(flags);
++        return NULL;
++    }
++
++    const size_t newWordCount = wordCount + (size_t) emitCount * 3u;
++    uint32_t *outWords = (uint32_t *) ctx->malloc_fn(newWordCount * 4u, ctx->malloc_data);
++    if (outWords == NULL)
++    {
++        SDL_free(flags);
++        return NULL;
++    }
++
++    memcpy(outWords, words, insertPos * 4u);
++    size_t dst = insertPos;
++    for (uint32_t id = 1; id < bound; id++)
++    {
++        if ((flags[id] & F_CANDIDATE) && !(flags[id] & (F_TAINTED | F_RELAXED)))
++        {
++            outWords[dst++] = (3u << 16) | 71u; /* OpDecorate */
++            outWords[dst++] = id;
++            outWords[dst++] = 0u; /* RelaxedPrecision */
++        }
++    }
++    memcpy(outWords + dst, words + insertPos, (wordCount - insertPos) * 4u);
++    SDL_free(flags);
++    *outSize = newWordCount * 4u;
++    return (uint8_t *) outWords;
++}
++
++/* Disk cache for MOJOSHADER_parse("spirv", ...) output when parseData has no symbols/preshader/load_offsets. */
++static const char TML_MSD_MAGIC[4] = { 'M', 'S', 'D', '2' };
++
++typedef struct TmlMsdHeader
++{
++    char magic[4];
++    uint32_t shader_type;
++    uint32_t major_ver;
++    uint32_t minor_ver;
++    uint32_t output_len;
++    uint32_t instruction_count;
++    uint32_t uniform_count;
++    uint32_t constant_count;
++    uint32_t sampler_count;
++    uint32_t attribute_count;
++    uint32_t output_count;
++    uint32_t swizzle_count;
++    uint32_t mainfn_len;
++} TmlMsdHeader;
++
++static int tml_msd_is_cacheable(const MOJOSHADER_parseData *pd)
++{
++    if (pd == NULL || pd->error_count != 0 || pd->symbol_count != 0 ||
++        pd->preshader != NULL || pd->output == NULL ||
++        pd->output_len <= (int) sizeof(SpirvPatchTable))
++    {
++        return 0;
++    }
++    const SpirvPatchTable *tbl = (const SpirvPatchTable *) (pd->output + pd->output_len - sizeof(SpirvPatchTable));
++    for (int u = 0; u < MOJOSHADER_USAGE_TOTAL; u++)
++    {
++        for (int i = 0; i < 16; i++)
++        {
++            if (tbl->attrib_type_load_offsets[u][i].num_loads != 0)
++                return 0;
++        }
++    }
++    return 1;
++}
++
++static char *tml_read_str_alloc(FILE *f, MOJOSHADER_malloc m, void *d)
++{
++    uint32_t len = 0;
++    if (fread(&len, 4, 1, f) != 1 || len > 4096) return NULL;
++    if (len == 0) return NULL;
++    char *s = (char *) m(len + 1, d);
++    if (!s) return NULL;
++    if (fread(s, 1, len, f) != len) return NULL;
++    s[len] = '\0';
++    return s;
++}
++
++static int tml_write_str(FILE *f, const char *s)
++{
++    uint32_t len = (s != NULL) ? (uint32_t) strlen(s) : 0u;
++    if (len > 4096) return 0;
++    if (fwrite(&len, 4, 1, f) != 1) return 0;
++    if (len > 0 && fwrite(s, 1, len, f) != len) return 0;
++    return 1;
++}
++
++static const MOJOSHADER_parseData *tml_load_msd_cache(
++    MOJOSHADER_sdlContext *ctx,
++    const char *path
++) {
++    FILE *f = fopen(path, "rb");
++    if (!f) return NULL;
++
++    TmlMsdHeader hdr;
++    if (fread(&hdr, sizeof(hdr), 1, f) != 1 ||
++        memcmp(hdr.magic, TML_MSD_MAGIC, 4) != 0 ||
++        hdr.output_len <= sizeof(SpirvPatchTable) || hdr.output_len > (8u * 1024u * 1024u) ||
++        hdr.uniform_count > 1024 || hdr.constant_count > 1024 ||
++        hdr.sampler_count > 64 || hdr.attribute_count > 64 ||
++        hdr.output_count > 64 || hdr.swizzle_count > 64 ||
++        hdr.mainfn_len == 0 || hdr.mainfn_len > 256)
++    {
++        fclose(f);
++        return NULL;
++    }
++
++    MOJOSHADER_malloc m = ctx->malloc_fn;
++    MOJOSHADER_free fr = ctx->free_fn;
++    void *md = ctx->malloc_data;
++    MOJOSHADER_parseData *pd = (MOJOSHADER_parseData *) m(sizeof(MOJOSHADER_parseData), md);
++    if (!pd) { fclose(f); return NULL; }
++    memset(pd, 0, sizeof(MOJOSHADER_parseData));
++    pd->profile = ctx->profile;
++    pd->shader_type = (MOJOSHADER_shaderType) hdr.shader_type;
++    pd->major_ver = (int) hdr.major_ver;
++    pd->minor_ver = (int) hdr.minor_ver;
++    pd->output_len = (int) hdr.output_len;
++    pd->instruction_count = (int) hdr.instruction_count;
++    pd->uniform_count = (int) hdr.uniform_count;
++    pd->constant_count = (int) hdr.constant_count;
++    pd->sampler_count = (int) hdr.sampler_count;
++    pd->attribute_count = (int) hdr.attribute_count;
++    pd->output_count = (int) hdr.output_count;
++    pd->swizzle_count = (int) hdr.swizzle_count;
++    pd->malloc = m;
++    pd->free = fr;
++    pd->malloc_data = md;
++
++    char *mainfn = (char *) m(hdr.mainfn_len + 1, md);
++    char *output = (char *) m(hdr.output_len, md);
++    if (!mainfn || !output ||
++        fread(mainfn, 1, hdr.mainfn_len, f) != hdr.mainfn_len ||
++        fread(output, 1, hdr.output_len, f) != hdr.output_len)
++    {
++        if (mainfn) fr(mainfn, md);
++        if (output) fr(output, md);
++        fr(pd, md);
++        fclose(f);
++        return NULL;
++    }
++    mainfn[hdr.mainfn_len] = '\0';
++    pd->mainfn = mainfn;
++    pd->output = output;
++
++    if (hdr.uniform_count > 0)
++    {
++        MOJOSHADER_uniform *u = (MOJOSHADER_uniform *) m(sizeof(MOJOSHADER_uniform) * hdr.uniform_count, md);
++        if (!u) goto fail;
++        memset(u, 0, sizeof(MOJOSHADER_uniform) * hdr.uniform_count);
++        pd->uniforms = u;
++        for (uint32_t i = 0; i < hdr.uniform_count; i++)
++        {
++            if (fread(&u[i], sizeof(MOJOSHADER_uniform), 1, f) != 1) goto fail;
++            u[i].name = tml_read_str_alloc(f, m, md);
++        }
++    }
++    if (hdr.constant_count > 0)
++    {
++        MOJOSHADER_constant *c = (MOJOSHADER_constant *) m(sizeof(MOJOSHADER_constant) * hdr.constant_count, md);
++        if (!c || fread(c, sizeof(MOJOSHADER_constant), hdr.constant_count, f) != hdr.constant_count)
++        {
++            if (c) fr(c, md);
++            goto fail;
++        }
++        pd->constants = c;
++    }
++    if (hdr.sampler_count > 0)
++    {
++        MOJOSHADER_sampler *s = (MOJOSHADER_sampler *) m(sizeof(MOJOSHADER_sampler) * hdr.sampler_count, md);
++        if (!s) goto fail;
++        memset(s, 0, sizeof(MOJOSHADER_sampler) * hdr.sampler_count);
++        pd->samplers = s;
++        for (uint32_t i = 0; i < hdr.sampler_count; i++)
++        {
++            if (fread(&s[i], sizeof(MOJOSHADER_sampler), 1, f) != 1) goto fail;
++            s[i].name = tml_read_str_alloc(f, m, md);
++        }
++    }
++    if (hdr.attribute_count > 0)
++    {
++        MOJOSHADER_attribute *a = (MOJOSHADER_attribute *) m(sizeof(MOJOSHADER_attribute) * hdr.attribute_count, md);
++        if (!a) goto fail;
++        memset(a, 0, sizeof(MOJOSHADER_attribute) * hdr.attribute_count);
++        pd->attributes = a;
++        for (uint32_t i = 0; i < hdr.attribute_count; i++)
++        {
++            if (fread(&a[i], sizeof(MOJOSHADER_attribute), 1, f) != 1) goto fail;
++            a[i].name = tml_read_str_alloc(f, m, md);
++        }
++    }
++    if (hdr.output_count > 0)
++    {
++        MOJOSHADER_attribute *o = (MOJOSHADER_attribute *) m(sizeof(MOJOSHADER_attribute) * hdr.output_count, md);
++        if (!o) goto fail;
++        memset(o, 0, sizeof(MOJOSHADER_attribute) * hdr.output_count);
++        pd->outputs = o;
++        for (uint32_t i = 0; i < hdr.output_count; i++)
++        {
++            if (fread(&o[i], sizeof(MOJOSHADER_attribute), 1, f) != 1) goto fail;
++            o[i].name = tml_read_str_alloc(f, m, md);
++        }
++    }
++    if (hdr.swizzle_count > 0)
++    {
++        MOJOSHADER_swizzle *sw = (MOJOSHADER_swizzle *) m(sizeof(MOJOSHADER_swizzle) * hdr.swizzle_count, md);
++        if (!sw || fread(sw, sizeof(MOJOSHADER_swizzle), hdr.swizzle_count, f) != hdr.swizzle_count)
++        {
++            if (sw) fr(sw, md);
++            goto fail;
++        }
++        pd->swizzles = sw;
++    }
++
++    if (fgetc(f) != EOF || ferror(f))
++        goto fail;
++
++    fclose(f);
++    return pd;
++
++fail:
++    fclose(f);
++    MOJOSHADER_freeParseData(pd);
++    return NULL;
++}
++
++static void tml_save_msd_cache(const char *path, const MOJOSHADER_parseData *pd)
++{
++    if (!tml_msd_is_cacheable(pd) || pd->mainfn == NULL) return;
++    char tmpPath[1152];
++    int n = snprintf(tmpPath, sizeof(tmpPath), "%s.tmp", path);
++    if (n <= 0 || (size_t) n >= sizeof(tmpPath)) return;
++
++    FILE *f = fopen(tmpPath, "wb");
++    if (!f) return;
++
++    TmlMsdHeader hdr;
++    memcpy(hdr.magic, TML_MSD_MAGIC, 4);
++    hdr.shader_type = (uint32_t) pd->shader_type;
++    hdr.major_ver = (uint32_t) pd->major_ver;
++    hdr.minor_ver = (uint32_t) pd->minor_ver;
++    hdr.output_len = (uint32_t) pd->output_len;
++    hdr.instruction_count = (uint32_t) pd->instruction_count;
++    hdr.uniform_count = (uint32_t) pd->uniform_count;
++    hdr.constant_count = (uint32_t) pd->constant_count;
++    hdr.sampler_count = (uint32_t) pd->sampler_count;
++    hdr.attribute_count = (uint32_t) pd->attribute_count;
++    hdr.output_count = (uint32_t) pd->output_count;
++    hdr.swizzle_count = (uint32_t) pd->swizzle_count;
++    hdr.mainfn_len = (uint32_t) strlen(pd->mainfn);
++
++    int ok = fwrite(&hdr, sizeof(hdr), 1, f) == 1 &&
++        fwrite(pd->mainfn, 1, hdr.mainfn_len, f) == hdr.mainfn_len &&
++        fwrite(pd->output, 1, hdr.output_len, f) == hdr.output_len;
++
++    for (int i = 0; ok && i < pd->uniform_count; i++)
++    {
++        MOJOSHADER_uniform u = pd->uniforms[i];
++        u.name = NULL;
++        ok = fwrite(&u, sizeof(u), 1, f) == 1 && tml_write_str(f, pd->uniforms[i].name);
++    }
++    if (ok && pd->constant_count > 0)
++        ok = fwrite(pd->constants, sizeof(MOJOSHADER_constant), pd->constant_count, f) == (size_t) pd->constant_count;
++    for (int i = 0; ok && i < pd->sampler_count; i++)
++    {
++        MOJOSHADER_sampler s = pd->samplers[i];
++        s.name = NULL;
++        ok = fwrite(&s, sizeof(s), 1, f) == 1 && tml_write_str(f, pd->samplers[i].name);
++    }
++    for (int i = 0; ok && i < pd->attribute_count; i++)
++    {
++        MOJOSHADER_attribute a = pd->attributes[i];
++        a.name = NULL;
++        ok = fwrite(&a, sizeof(a), 1, f) == 1 && tml_write_str(f, pd->attributes[i].name);
++    }
++    for (int i = 0; ok && i < pd->output_count; i++)
++    {
++        MOJOSHADER_attribute o = pd->outputs[i];
++        o.name = NULL;
++        ok = fwrite(&o, sizeof(o), 1, f) == 1 && tml_write_str(f, pd->outputs[i].name);
++    }
++    if (ok && pd->swizzle_count > 0)
++        ok = fwrite(pd->swizzles, sizeof(MOJOSHADER_swizzle), pd->swizzle_count, f) == (size_t) pd->swizzle_count;
++
++    if (fclose(f) == 0 && ok)
++    {
++        if (rename(tmpPath, path) != 0)
++            remove(tmpPath);
++    }
++    else
++    {
++        remove(tmpPath);
++    }
++}
++
+ static uint16_t shaderTagCounter = 1;
+ 
+ MOJOSHADER_sdlShaderData *MOJOSHADER_sdlCompileShader(
+@@ -411,15 +1003,49 @@
+     int maxSamplerIndex = 0;
+     int i;
+ 
+-    const MOJOSHADER_parseData *pd = MOJOSHADER_parse(
+-        ctx->profile, mainfn,
+-        tokenbuf, bufsize,
+-        swiz, swizcount,
+-        smap, smapcount,
+-        ctx->malloc_fn,
+-        ctx->free_fn,
+-        ctx->malloc_data
+-    );
++    const MOJOSHADER_parseData *pd = NULL;
++    char cachePath[1088];
++    int useDiskCache = 0;
++    const char *cacheDir = tml_spirv_cache_dir();
++    if (cacheDir != NULL && shader_format == SDL_GPU_SHADERFORMAT_SPIRV &&
++        tokenbuf != NULL && bufsize > 0 && swizcount == 0 && smapcount == 0)
++    {
++        uint64_t h[2];
++        uint64_t seed0 = 0x535056324d534432ULL;
++        uint64_t seed1 = mainfn ? tml_mix64((uint64_t) strlen(mainfn)) : 0ULL;
++        if (mainfn)
++        {
++            uint64_t mh[2];
++            tml_hash_bytes128(mainfn, strlen(mainfn), seed0, seed1, mh);
++            seed0 ^= mh[0];
++            seed1 ^= mh[1];
++        }
++        tml_hash_bytes128(tokenbuf, bufsize, seed0, seed1, h);
++        int plen = snprintf(cachePath, sizeof(cachePath), "%s/%016llx%016llx.msd2",
++            cacheDir, (unsigned long long) h[0], (unsigned long long) h[1]);
++        if (plen > 0 && (size_t) plen < sizeof(cachePath))
++        {
++            useDiskCache = 1;
++            pd = tml_load_msd_cache(ctx, cachePath);
++        }
++    }
++
++    if (pd == NULL)
++    {
++        pd = MOJOSHADER_parse(
++            ctx->profile, mainfn,
++            tokenbuf, bufsize,
++            swiz, swizcount,
++            smap, smapcount,
++            ctx->malloc_fn,
++            ctx->free_fn,
++            ctx->malloc_data
++        );
++        if (useDiskCache && pd != NULL && pd->error_count == 0)
++        {
++            tml_save_msd_cache(cachePath, pd);
++        }
++    }
+ 
+     if (pd->error_count > 0)
+     {
+@@ -491,6 +1117,16 @@
+     {
+         vshaderCodeSize -= sizeof(SpirvPatchTable);
+         pshaderCodeSize -= sizeof(SpirvPatchTable);
++        {
++            size_t optSize = 0;
++            uint8_t *optPs = tml_spirv_apply_selective_fp16(
++                ctx, (const uint8_t *) pshaderSource, pshaderCodeSize, &optSize);
++            if (optPs != NULL)
++            {
++                pshaderSource = (char *) optPs;
++                pshaderCodeSize = optSize;
++            }
++        }
+     } // if
+     else if (shader_format == SDL_GPU_SHADERFORMAT_MSL)
+     {
+@@ -608,9 +1244,37 @@
+         );
+     } // else
+ 
++    if (program->pixelShader == NULL &&
++        shader_format == SDL_GPU_SHADERFORMAT_SPIRV &&
++        pshaderSource != pshader->parseData->output)
++    {
++        /* Driver rejected RelaxedPrecision SPIR-V; retry cleanly with original FP32 SPIR-V. */
++        ctx->free_fn(pshaderSource, ctx->malloc_data);
++        pshaderSource = (char *) pshader->parseData->output;
++        pshaderCodeSize = pshader->parseData->output_len - sizeof(SpirvPatchTable);
++        if (SDL_ShaderCross_CompileGraphicsShaderFromSPIRV != NULL)
++        {
++            crossCreateInfo.bytecode = (const Uint8*) pshaderSource;
++            crossCreateInfo.bytecode_size = pshaderCodeSize;
++            whoCares = SDL_ShaderCross_ReflectGraphicsSPIRV(
++                crossCreateInfo.bytecode, crossCreateInfo.bytecode_size, 0);
++            program->pixelShader = SDL_ShaderCross_CompileGraphicsShaderFromSPIRV(
++                ctx->device, &crossCreateInfo, whoCares, 0);
++            SDL_free(whoCares);
++        }
++        else
++        {
++            createInfo.code = (const Uint8*) pshaderSource;
++            createInfo.code_size = pshaderCodeSize;
++            program->pixelShader = SDL_CreateGPUShader(ctx->device, &createInfo);
++        }
++    } // if
++
+     if (program->pixelShader == NULL)
+     {
+         set_error(SDL_GetError());
++        if (pshaderSource != pshader->parseData->output)
++            ctx->free_fn(pshaderSource, ctx->malloc_data);
+         SDL_ReleaseGPUShader(ctx->device, program->vertexShader);
+         ctx->free_fn(program, ctx->malloc_data);
+         return NULL;

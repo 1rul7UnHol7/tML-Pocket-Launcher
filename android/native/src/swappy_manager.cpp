@@ -12,6 +12,7 @@
 
 #include <EGL/egl.h>
 #include <android/native_window.h>
+#include <dlfcn.h>
 #include <jni.h>
 #include <swappy/swappyGL.h>
 #include <swappy/swappyGL_extra.h>
@@ -40,6 +41,7 @@ std::atomic<bool> g_gl_reset_requested{false};
 bool g_vk_active = false;
 VkDevice g_vk_device = VK_NULL_HANDLE;
 VkSwapchainKHR g_vk_swapchain = VK_NULL_HANDLE;
+ANativeWindow* g_vk_window = nullptr;
 std::uint64_t g_vk_refresh_ns = 0;
 std::vector<std::uint64_t> g_vk_supported_refresh_ns;
 std::uint64_t g_vk_applied_swap_ns = 0;
@@ -75,6 +77,58 @@ void log_error_fmt(const char* fmt, ...) {
     log_error(buffer);
 }
 
+// Wave 9 #20: Seamless Android VRR frame-rate hinting (API 30+ / 31+ FIXED_SOURCE).
+// Hints exact target FPS to LTPO / 90 / 120 / 144 Hz panels to eliminate 3:2 judder and
+// reduce display controller heat without jarring mode switches.
+void apply_vrr_frame_rate_hint(ANativeWindow* window, std::int32_t fps) {
+    if (window == nullptr) {
+        return;
+    }
+    static int vrr_enabled = -1;
+    if (vrr_enabled < 0) {
+        const char* env = std::getenv("TML_VRR_HINT");
+        vrr_enabled = (env != nullptr && std::strcmp(env, "0") == 0) ? 0 : 1;
+    }
+    if (!vrr_enabled) {
+        return;
+    }
+
+    using SetFrameRateWithStrategyFn = int32_t (*)(ANativeWindow*, float, int8_t, int8_t);
+    using SetFrameRateFn = int32_t (*)(ANativeWindow*, float, int8_t);
+    static SetFrameRateWithStrategyFn pfn_v31 = nullptr;
+    static SetFrameRateFn pfn_v30 = nullptr;
+    static bool resolved = false;
+    if (!resolved) {
+        resolved = true;
+        pfn_v31 = reinterpret_cast<SetFrameRateWithStrategyFn>(
+            dlsym(RTLD_DEFAULT, "ANativeWindow_setFrameRateWithChangeStrategy"));
+        pfn_v30 = reinterpret_cast<SetFrameRateFn>(
+            dlsym(RTLD_DEFAULT, "ANativeWindow_setFrameRate"));
+    }
+    if (pfn_v31 == nullptr && pfn_v30 == nullptr) {
+        return;
+    }
+
+    // 0 = uncapped (let panel choose max native Hz); otherwise hint exact target with FIXED_SOURCE.
+    const char* cap_env = std::getenv("TML_GAME_FRAME_RATE_CAP");
+    const bool uncapped = (cap_env != nullptr && std::strcmp(cap_env, "0") == 0);
+    const float rate = uncapped ? 0.0f : static_cast<float>(swappy_clamp_target_fps(fps));
+    constexpr int8_t kCompatDefault = 0;       // ANATIVEWINDOW_FRAME_RATE_COMPATIBILITY_DEFAULT
+    constexpr int8_t kCompatFixedSource = 1;   // ANATIVEWINDOW_FRAME_RATE_COMPATIBILITY_FIXED_SOURCE
+    constexpr int8_t kChangeOnlyIfSeamless = 0; // ANATIVEWINDOW_CHANGE_FRAME_RATE_ONLY_IF_SEAMLESS
+    const int8_t compat = uncapped ? kCompatDefault : kCompatFixedSource;
+
+    int32_t rc = 0;
+    if (pfn_v31 != nullptr) {
+        rc = pfn_v31(window, rate, compat, kChangeOnlyIfSeamless);
+    } else {
+        rc = pfn_v30(window, rate, compat);
+    }
+    if (rc == 0) {
+        log_info_fmt("VRR frame rate hint applied: %.1f Hz (compat=%d, seamless=1)", rate, static_cast<int>(compat));
+    }
+}
+
 bool is_enabled_by_env() {
     const char* frame_cap = std::getenv("TML_GAME_FRAME_RATE_CAP");
     return (frame_cap == nullptr || std::strcmp(frame_cap, "0") != 0) &&
@@ -108,6 +162,7 @@ void apply_vk_swap_interval_locked() {
     if (swap_ns != g_vk_applied_swap_ns) {
         SwappyVk_setSwapIntervalNS(g_vk_device, g_vk_swapchain, swap_ns);
         g_vk_applied_swap_ns = swap_ns;
+        apply_vrr_frame_rate_hint(g_vk_window, fps);
         log_info_fmt(
             "SwappyVk swap interval set: target=%d fps, swap=%llu ns (refresh=%llu ns)",
             static_cast<int>(fps),
@@ -129,6 +184,7 @@ void apply_gl_swap_interval_locked() {
     if (swap_ns != g_gl_applied_swap_ns) {
         SwappyGL_setSwapIntervalNS(swap_ns);
         g_gl_applied_swap_ns = swap_ns;
+        apply_vrr_frame_rate_hint(g_gl_window, fps);
         log_info_fmt(
             "SwappyGL swap interval set: target=%d fps, swap=%llu ns (refresh=%llu ns)",
             static_cast<int>(fps),
@@ -142,6 +198,7 @@ bool ensure_gl_initialized_locked(ANativeWindow* native_window) {
         if (native_window != nullptr && native_window != g_gl_window) {
             SwappyGL_setWindow(native_window);
             g_gl_window = native_window;
+            apply_vrr_frame_rate_hint(native_window, g_target_fps.load(std::memory_order_acquire));
             g_gl_swap_failed = false;
             g_gl_consecutive_failures.store(0, std::memory_order_release);
             update_any_active_locked();
@@ -364,6 +421,9 @@ extern "C" int tml_swappy_vk_init_swapchain(
     SwappyVk_setMaxAutoSwapIntervalNS(mobile_launcher::kSwappyMaxAutoSwapIntervalNs);
     if (native_window != nullptr) {
         SwappyVk_setWindow(vk_device, vk_swapchain, static_cast<ANativeWindow*>(native_window));
+        mobile_launcher::apply_vrr_frame_rate_hint(
+            static_cast<ANativeWindow*>(native_window),
+            mobile_launcher::g_target_fps.load(std::memory_order_acquire));
     }
 
     std::vector<std::uint64_t> supported_periods;
@@ -381,6 +441,7 @@ extern "C" int tml_swappy_vk_init_swapchain(
     std::lock_guard lock(mobile_launcher::g_swappy_mutex);
     mobile_launcher::g_vk_device = vk_device;
     mobile_launcher::g_vk_swapchain = vk_swapchain;
+    mobile_launcher::g_vk_window = static_cast<ANativeWindow*>(native_window);
     mobile_launcher::g_vk_refresh_ns = refresh_ns;
     mobile_launcher::g_vk_supported_refresh_ns = std::move(supported_periods);
     mobile_launcher::g_vk_active = true;
@@ -435,6 +496,7 @@ extern "C" void tml_swappy_vk_destroy_swapchain(void* device, std::uint64_t swap
     std::lock_guard lock(mobile_launcher::g_swappy_mutex);
     if (mobile_launcher::g_vk_swapchain == vk_swapchain) {
         mobile_launcher::g_vk_swapchain = VK_NULL_HANDLE;
+        mobile_launcher::g_vk_window = nullptr;
         mobile_launcher::g_vk_active = false;
         mobile_launcher::g_vk_applied_swap_ns = 0;
         mobile_launcher::update_any_active_locked();
@@ -452,6 +514,7 @@ extern "C" void tml_swappy_vk_destroy_device(void* device) {
     if (mobile_launcher::g_vk_device == vk_device) {
         mobile_launcher::g_vk_device = VK_NULL_HANDLE;
         mobile_launcher::g_vk_swapchain = VK_NULL_HANDLE;
+        mobile_launcher::g_vk_window = nullptr;
         mobile_launcher::g_vk_active = false;
         mobile_launcher::g_vk_applied_swap_ns = 0;
         mobile_launcher::update_any_active_locked();

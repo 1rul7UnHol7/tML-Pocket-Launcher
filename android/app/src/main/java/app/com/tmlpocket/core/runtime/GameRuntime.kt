@@ -2,6 +2,7 @@ package app.com.tmlpocket.core.runtime
 
 import android.app.ActivityManager
 import android.content.Context
+import android.media.AudioManager
 import android.hardware.display.DisplayManager
 import android.os.Build
 import android.system.Os
@@ -258,9 +259,24 @@ object GameRuntime {
             val textureCache = File(context.cacheDir, "astc-6x6-v1")
             setEnvironment("TML_ASTC_CACHE", if (textureCache.isDirectory || textureCache.mkdirs()) textureCache.absolutePath else "")
         }
+        val spirvCache = File(context.cacheDir, "spirv-v1")
+        setEnvironment("TML_SPIRV_CACHE", if (spirvCache.isDirectory || spirvCache.mkdirs()) spirvCache.absolutePath else "")
         setEnvironment("SDL_TOUCH_MOUSE_EVENTS", "0")
         setEnvironment("SDL_MOUSE_TOUCH_EVENTS", "0")
         setEnvironment("SDL_AUDIODRIVER", if (Build.VERSION.SDK_INT >= 27) "aaudio" else "openslES")
+        val audioManager = context.getSystemService(AudioManager::class.java)
+        val nativeSampleRate = audioManager
+            ?.getProperty(AudioManager.PROPERTY_OUTPUT_SAMPLE_RATE)
+            ?.toIntOrNull()
+            ?.takeIf { it in 22050..192000 }
+            ?: 48000
+        setEnvironment("SDL_AUDIO_FREQUENCY", nativeSampleRate.toString())
+        setEnvironment("SDL_AUDIO_CHANNELS", "2")
+        val lowRamDevice = totalRamMiB in 1L..5120L || !android.os.Process.is64Bit()
+        if (lowRamDevice) {
+            setEnvironment("TML_LOW_RAM_THREADPOOL", "1")
+            setEnvironment("DOTNET_ThreadPool_UnfairSemaphoreSpinLimit", "0")
+        }
         setEnvironment("TML_ANDROID_SDK_INT", Build.VERSION.SDK_INT.toString())
         setEnvironment("TML_MODLOAD_UI_SYNC", "1")
         setEnvironment("TML_MUTE_LOADING_MUSIC", if (preferences.optBoolean("loadingMuteGameMusic", true)) "1" else "0")
