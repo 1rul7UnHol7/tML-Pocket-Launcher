@@ -484,7 +484,9 @@ internal static partial class MobileWorldInteraction
 	internal static Vector2 ToWorld(Vector2 screen)
 	{
 		Vector2 size = new(PlayerInput.RealScreenWidth, PlayerInput.RealScreenHeight);
-		Vector2 local = size * .5f + (screen - size * .5f) / Main.GameViewMatrix.Zoom;
+		// PlayerInput.SetZoom_MouseInWorld applies Zoom.X to both mouse axes.
+		float zoom = Main.GameViewMatrix.Zoom.X;
+		Vector2 local = size * .5f + (screen - size * .5f) / zoom;
 		if (Main.LocalPlayer.gravDir == -1) local.Y = size.Y - local.Y;
 		return Main.screenPosition + local;
 	}
@@ -493,7 +495,8 @@ internal static partial class MobileWorldInteraction
 		Vector2 size = new(PlayerInput.RealScreenWidth, PlayerInput.RealScreenHeight);
 		Vector2 local = world - Main.screenPosition;
 		if (Main.LocalPlayer.gravDir == -1) local.Y = size.Y - local.Y;
-		return size * .5f + (local - size * .5f) * Main.GameViewMatrix.Zoom;
+		float zoom = Main.GameViewMatrix.Zoom.X;
+		return size * .5f + (local - size * .5f) * zoom;
 	}
 	internal static void SetPointer(Vector2 screen)
 	{

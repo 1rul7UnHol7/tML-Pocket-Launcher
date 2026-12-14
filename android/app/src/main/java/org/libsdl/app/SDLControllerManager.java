@@ -680,7 +680,12 @@ class SDLGenericMotionListener_API14 implements View.OnGenericMotionListener {
         for (int i = 0; i < pointerCount; i++) {
             int toolType = event.getToolType(i);
 
-            if (toolType == MotionEvent.TOOL_TYPE_MOUSE) {
+            if (SDLSurface.isMousePointer(event, i)) {
+                if (v instanceof SDLSurface && (action == MotionEvent.ACTION_SCROLL ||
+                    action == MotionEvent.ACTION_HOVER_MOVE || action == MotionEvent.ACTION_BUTTON_PRESS ||
+                    action == MotionEvent.ACTION_BUTTON_RELEASE)) {
+                    ((SDLSurface)v).recordMouse(event, i, checkRelativeEvent(event));
+                }
                 switch (action) {
                     case MotionEvent.ACTION_SCROLL:
                         x = event.getAxisValue(MotionEvent.AXIS_HSCROLL, i);

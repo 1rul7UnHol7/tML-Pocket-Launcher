@@ -13,6 +13,7 @@ internal sealed class GogSession
     private readonly HttpClient http = new(new HttpClientHandler { AllowAutoRedirect = false }) { Timeout = TimeSpan.FromSeconds(60) };
     private readonly SemaphoreSlim sessionGate = new(1, 1);
     private string accessToken = "", refreshToken = "", account = "", product = "";
+    private string userId = "", avatarUrl = "";
     private DateTimeOffset expires;
     private string Text(string key) => Client[key]!.GetValue<string>();
     public string AuthorizationUrl(string state) => "https://auth.gog.com/auth?client_id=" + Uri.EscapeDataString(Text("clientId")) +
@@ -31,6 +32,8 @@ internal sealed class GogSession
         {
             ["phase"] = accessToken.Length == 0 ? "signedOut" : "ready",
             ["account"] = account,
+            ["userId"] = userId,
+            ["avatarUrl"] = avatarUrl,
             ["owned"] = product.Length > 0,
             ["message"] = accessToken.Length == 0 ? "尚未登录" : product.Length > 0 ? "已拥有 Terraria，可以下载资源" : "登录成功，游戏库中没有 Terraria"
         };
@@ -70,6 +73,8 @@ internal sealed class GogSession
             expires = newExpiry;
             var user = await JsonAsync("https://embed.gog.com/userData.json", true, ct);
             account = user["username"]?.GetValue<string>() ?? "GOG";
+            userId = (user["userId"] ?? user["userIdString"] ?? token["user_id"])?.ToString() ?? "";
+            avatarUrl = AvatarAddress(user["avatar"] ?? user["avatarUrl"]);
             await CheckOwnedAsync(ct);
         }
         catch { ClearSessionLocked(); throw; }
@@ -305,5 +310,18 @@ internal sealed class GogSession
         finally { sessionGate.Release(); }
     }
 
-    private void ClearSessionLocked() { accessToken = ""; refreshToken = ""; account = ""; product = ""; }
+    internal static string AvatarAddress(JsonNode? avatar)
+    {
+        if (avatar is JsonObject images) avatar = images["medium"] ?? images["small"] ?? images["large"];
+        if (avatar is not JsonValue value || !value.TryGetValue<string>(out var raw) || string.IsNullOrWhiteSpace(raw)) return "";
+        var address = raw.Replace("{formatter}", "avm2");
+        if (address.StartsWith("//")) address = "https:" + address;
+        if (address.Length is 32 or 40 or 64 && address.All(Uri.IsHexDigit))
+            return $"https://images.gog-statics.com/{address}_avm2.jpg";
+        if (!Uri.TryCreate(address, UriKind.Absolute, out var uri) || uri.Scheme != "https" || !uri.IsDefaultPort ||
+            uri.UserInfo.Length != 0 || uri.Host is not ("images.gog-statics.com" or "images.gog.com")) return "";
+        return uri.AbsoluteUri;
+    }
+
+    private void ClearSessionLocked() { accessToken = ""; refreshToken = ""; account = ""; product = ""; userId = ""; avatarUrl = ""; }
 }

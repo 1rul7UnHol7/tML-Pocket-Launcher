@@ -1,0 +1,247 @@
+--- a/src/FNA3D_Driver_OpenGL.c
++++ b/src/FNA3D_Driver_OpenGL.c
+@@ -135,6 +135,9 @@
+ {
+ 	GLuint handle;
+ 	intptr_t size;
++	intptr_t streamOffset; /* Physical start of the current logical buffer */
++	intptr_t streamEnd;    /* First byte past all writes since the last DISCARD */
++	intptr_t streamSpace;  /* Extra capacity reserved for advancing streamOffset */
+ 	GLenum dynamic;
+ 	OpenGLBuffer *next; /* linked list */
+ };
+@@ -298,6 +301,7 @@
+ 	uint8_t loggedAstcUpload;
+ 	uint8_t discardTargetOnBind;
+ 	uint8_t loggedTargetDiscard;
++	uint8_t streamDiscardWrites;
+ 	uint8_t discardTransientDepth;
+ 	uint8_t boundTargetPreservesContents;
+ 	GLuint resolveFramebufferRead;
+@@ -2048,7 +2052,7 @@
+ 			XNAToGL_Primitive[primitiveType],
+ 			PrimitiveVerts(primitiveType, primitiveCount),
+ 			XNAToGL_IndexType[indexElementSize],
+-			(void*) (size_t) (startIndex * IndexSize(indexElementSize)),
++			(void*) (size_t) (buffer->streamOffset + startIndex * IndexSize(indexElementSize)),
+ 			baseVertex
+ 		);
+ 	}
+@@ -2058,7 +2062,7 @@
+ 			XNAToGL_Primitive[primitiveType],
+ 			PrimitiveVerts(primitiveType, primitiveCount),
+ 			XNAToGL_IndexType[indexElementSize],
+-			(void*) (size_t) (startIndex * IndexSize(indexElementSize))
++			(void*) (size_t) (buffer->streamOffset + startIndex * IndexSize(indexElementSize))
+ 		);
+ 	}
+ 
+@@ -2114,7 +2118,7 @@
+ 			XNAToGL_Primitive[primitiveType],
+ 			PrimitiveVerts(primitiveType, primitiveCount),
+ 			XNAToGL_IndexType[indexElementSize],
+-			(void*) (size_t) (startIndex * IndexSize(indexElementSize)),
++			(void*) (size_t) (buffer->streamOffset + startIndex * IndexSize(indexElementSize)),
+ 			instanceCount,
+ 			baseVertex
+ 		);
+@@ -2125,7 +2129,7 @@
+ 			XNAToGL_Primitive[primitiveType],
+ 			PrimitiveVerts(primitiveType, primitiveCount),
+ 			XNAToGL_IndexType[indexElementSize],
+-			(void*) (size_t) (startIndex * IndexSize(indexElementSize)),
++			(void*) (size_t) (buffer->streamOffset + startIndex * IndexSize(indexElementSize)),
+ 			instanceCount
+ 		);
+ 	}
+@@ -3095,7 +3099,7 @@
+ 			buffer = (OpenGLBuffer*) bindings[i].vertexBuffer;
+ 			BindVertexBuffer(renderer, buffer->handle);
+ 			vertexDeclaration = &bindings[i].vertexDeclaration;
+-			basePtr = (uint8_t*) (size_t) (
++			basePtr = (uint8_t*) (size_t) (buffer->streamOffset +
+ 				vertexDeclaration->vertexStride *
+ 				(bindings[i].vertexOffset + baseVertex)
+ 			);
+@@ -5386,6 +5390,9 @@
+ 	result = (OpenGLBuffer*) SDL_malloc(sizeof(OpenGLBuffer));
+ 	result->handle = handle;
+ 	result->size = (intptr_t) sizeInBytes;
++	result->streamOffset = 0;
++	result->streamEnd = 0;
++	result->streamSpace = 0;
+ 	result->dynamic = (dynamic ? GL_STREAM_DRAW : GL_STATIC_DRAW);
+ 	result->next = NULL;
+ 
+@@ -5442,6 +5449,58 @@
+ 		LinkedList_Add(renderer->disposeVertexBuffers, glBuffer, curr);
+ 		SDL_UnlockMutex(renderer->disposeVertexBuffersLock);
+ 	}
++}
++
++/* A DISCARD starts a new logical buffer. Pack small writes into unused
++ * space after the preceding generation, keeping a full buffer's worth of
++ * space available for later SetData calls at arbitrary offsets. */
++static FNA3D_SetDataOptions OPENGL_INTERNAL_StreamDiscard(
++	OpenGLRenderer *renderer,
++	OpenGLBuffer *buffer,
++	GLenum target,
++	intptr_t end,
++	FNA3D_SetDataOptions options
++) {
++	if (!renderer->streamDiscardWrites || !renderer->supports_ARB_map_buffer_range ||
++		buffer->dynamic != GL_STREAM_DRAW || buffer->size > 1024 * 1024)
++	{
++		return options;
++	}
++
++	if (options == FNA3D_SETDATAOPTIONS_DISCARD)
++	{
++		intptr_t oldOffset = buffer->streamOffset;
++		if (buffer->streamSpace == 0 && end > 0 && end <= buffer->size / 8)
++		{
++			/* Limit padding to one extra buffer or 64 KiB, whichever is smaller.
++			 * The fresh store has no pending draws, so the first write is safe too. */
++			buffer->streamSpace = SDL_min(buffer->size, 64 * 1024);
++			renderer->glBufferData(target, buffer->size + buffer->streamSpace, NULL, buffer->dynamic);
++			options = FNA3D_SETDATAOPTIONS_NOOVERWRITE;
++		}
++		else if (buffer->streamSpace != 0)
++		{
++			intptr_t next = (buffer->streamEnd + 15) & ~(intptr_t) 15;
++			if (next > oldOffset && next <= buffer->streamSpace)
++			{
++				buffer->streamOffset = next;
++				options = FNA3D_SETDATAOPTIONS_NOOVERWRITE;
++			}
++			else
++			{
++				/* Keep DISCARD so the driver orphans the store before reuse. */
++				buffer->streamOffset = 0;
++			}
++		}
++		if (target == GL_ARRAY_BUFFER && oldOffset != buffer->streamOffset)
++		{
++			/* Recompute cached attribute pointers even if the binding is unchanged. */
++			renderer->effectApplied = 1;
++		}
++		buffer->streamEnd = buffer->streamOffset;
++	}
++	buffer->streamEnd = SDL_max(buffer->streamEnd, buffer->streamOffset + end);
++	return options;
+ }
+ 
+ static void OPENGL_SetVertexBufferData(
+@@ -5477,6 +5536,9 @@
+ 	/* FIXME: Staging buffer for elementSizeInBytes < vertexStride! */
+ 
+ 	const GLsizeiptr dataLength = elementCount * vertexStride;
++	options = OPENGL_INTERNAL_StreamDiscard(
++		renderer, glBuffer, GL_ARRAY_BUFFER, (intptr_t) offsetInBytes + dataLength, options
++	);
+ 
+ 	if (renderer->supports_ARB_map_buffer_range)
+ 	{
+@@ -5496,7 +5558,7 @@
+ 
+ 		void *ptr = renderer->glMapBufferRange(
+                 GL_ARRAY_BUFFER,
+-                (GLintptr) offsetInBytes,
++			glBuffer->streamOffset + (GLintptr) offsetInBytes,
+                 dataLength,
+                 mapFlags
+ 		);
+@@ -5525,7 +5587,7 @@
+ 	{
+ 		renderer->glBufferData(
+ 			GL_ARRAY_BUFFER,
+-			glBuffer->size,
++			glBuffer->size + glBuffer->streamSpace,
+ 			NULL,
+ 			glBuffer->dynamic
+ 		);
+@@ -5533,7 +5595,7 @@
+ 
+ 	renderer->glBufferSubData(
+             GL_ARRAY_BUFFER,
+-            (GLintptr) offsetInBytes,
++		glBuffer->streamOffset + (GLintptr) offsetInBytes,
+             dataLength,
+             data
+ 	);
+@@ -5596,7 +5658,7 @@
+ 
+ 	renderer->glGetBufferSubData(
+ 		GL_ARRAY_BUFFER,
+-		(GLintptr) offsetInBytes,
++		glBuffer->streamOffset + (GLintptr) offsetInBytes,
+ 		(GLsizeiptr) (elementCount * vertexStride),
+ 		cpy
+ 	);
+@@ -5643,6 +5705,9 @@
+ 	result = (OpenGLBuffer*) SDL_malloc(sizeof(OpenGLBuffer));
+ 	result->handle = handle;
+ 	result->size = (intptr_t) sizeInBytes;
++	result->streamOffset = 0;
++	result->streamEnd = 0;
++	result->streamSpace = 0;
+ 	result->dynamic = (dynamic ? GL_STREAM_DRAW : GL_STATIC_DRAW);
+ 	result->next = NULL;
+ 
+@@ -5715,6 +5780,9 @@
+ 	}
+ 
+ 	BindIndexBuffer(renderer, glBuffer->handle);
++	options = OPENGL_INTERNAL_StreamDiscard(
++		renderer, glBuffer, GL_ELEMENT_ARRAY_BUFFER, (intptr_t) offsetInBytes + dataLength, options
++	);
+ 
+ 	if (renderer->supports_ARB_map_buffer_range)
+ 	{
+@@ -5734,7 +5802,7 @@
+ 
+ 		void *ptr = renderer->glMapBufferRange(
+ 			GL_ELEMENT_ARRAY_BUFFER,
+-			(GLintptr) offsetInBytes,
++			glBuffer->streamOffset + (GLintptr) offsetInBytes,
+             dataLength,
+ 			mapFlags
+ 		);
+@@ -5763,7 +5831,7 @@
+ 	{
+ 		renderer->glBufferData(
+ 			GL_ELEMENT_ARRAY_BUFFER,
+-			glBuffer->size,
++			glBuffer->size + glBuffer->streamSpace,
+ 			NULL,
+ 			glBuffer->dynamic
+ 		);
+@@ -5771,7 +5839,7 @@
+ 
+ 	renderer->glBufferSubData(
+ 		GL_ELEMENT_ARRAY_BUFFER,
+-		(GLintptr) offsetInBytes,
++		glBuffer->streamOffset + (GLintptr) offsetInBytes,
+ 		(GLsizeiptr) dataLength,
+ 		data
+ 	);
+@@ -5816,7 +5884,7 @@
+ 
+ 	renderer->glGetBufferSubData(
+ 		GL_ELEMENT_ARRAY_BUFFER,
+-		(GLintptr) offsetInBytes,
++		glBuffer->streamOffset + (GLintptr) offsetInBytes,
+ 		(GLsizeiptr) dataLength,
+ 		data
+ 	);
+@@ -7189,6 +7257,10 @@
+ 			renderer->supports_SamplerObjects ? "enabled" : "disabled");
+ 	}
+ 
++	/* Adreno can stall on repeated invalidation of large buffers for tiny draws. */
++	renderer->streamDiscardWrites = es3 && rendererStr &&
++		SDL_strncmp(rendererStr, "Adreno", 6) == 0;
++
+ 	/* Check environment variable to disable glMapBufferRange optimization */
+ 	/* This is needed for Vulkan-translated renderers (zink, angle, gl4es+angle) */
+ 	const char *useMapBufferRange = SDL_getenv("FNA3D_OPENGL_USE_MAP_BUFFER_RANGE");

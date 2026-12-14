@@ -21,6 +21,64 @@ internal val heavyMods = setOf("calamitymod", "calamitymodmusic", "thoriummod", 
 
 internal data class LowRamWarning(val gb: String, val count: Int, val names: List<String>, val args: JSONObject)
 
+internal data class PerfFixesConflictWarning(
+    val modIds: List<String>,
+    val modNames: List<String>,
+    val args: JSONObject,
+)
+
+internal fun isPerformanceFixesMod(modId: String, modTitle: String): Boolean {
+    val normId = modId.trim().lowercase(Locale.ROOT)
+    val normTitle = modTitle.trim().lowercase(Locale.ROOT).replace(" ", "")
+    return normId == "performancefixes" || normTitle == "performancefixes"
+}
+
+internal fun evaluatePerfFixesConflict(snapshot: JSONObject, args: JSONObject = JSONObject()): PerfFixesConflictWarning? {
+    val mobilePerfEnabled = snapshot.optJSONArray("patches").objects()
+        .any { it.optString("id") == "mobile-perf" && it.optBoolean("enabled") }
+    if (!mobilePerfEnabled) return null
+    val conflicting = snapshot.optJSONArray("mods").objects()
+        .filter { it.optBoolean("enabled") && !it.optBoolean("builtin") }
+        .filter { isPerformanceFixesMod(it.optString("id"), it.optString("title")) }
+    if (conflicting.isEmpty()) return null
+    val ids = conflicting.map { it.optString("id") }.filter { it.isNotBlank() }.distinct()
+    if (ids.isEmpty()) return null
+    val names = conflicting.map { it.optString("title").ifBlank { it.optString("id") } }.distinct()
+    return PerfFixesConflictWarning(ids, names, args)
+}
+
+@Composable
+internal fun PerfFixesConflictDialog(ui: LauncherUi, warning: PerfFixesConflictWarning) {
+    val close = { ui.perfFixesConflict = null }
+    val modsLabel = warning.modNames.joinToString("、")
+    LauncherAlertDialog(
+        onDismissRequest = close,
+        title = { Text(ui.t("性能优化模组冲突")) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text(
+                    ui.t("检测到已启用「{mods}」模组，该模组与启动器内置的本地性能优化功能冲突。")
+                        .replace("{mods}", modsLabel),
+                    fontWeight = FontWeight.SemiBold,
+                )
+                Text(
+                    ui.t("启动器已内置完整的 PerformanceFixes 优化项。同时启用该模组可能导致重复挂钩、崩溃或性能下降。建议禁用该模组后再启动，也可以选择仍然继续。"),
+                    fontSize = 13.sp,
+                )
+            }
+        },
+        dismissButton = {
+            LibraryButton(ui.t("取消"), onClick = close)
+            LibraryButton(ui.t("仍然继续")) { ui.proceedAfterPerfFixesConflict(disableMod = false) }
+        },
+        confirmButton = {
+            LauncherButton({ ui.proceedAfterPerfFixesConflict(disableMod = true) }, highlighted = true) {
+                Text(ui.t("禁用模组并启动"))
+            }
+        },
+    )
+}
+
 internal fun evaluateLowRam(context: Context, snapshot: JSONObject, args: JSONObject): LowRamWarning? {
     val memory = ActivityManager.MemoryInfo()
     context.getSystemService(ActivityManager::class.java).getMemoryInfo(memory)
@@ -148,7 +206,7 @@ internal fun CrashReportDialog(ui: LauncherUi, crash: GameCrashReports.Report) {
                                     when (remedy) {
                                         Remedy.Memory -> ui.enableLowMemory()
                                         Remedy.Renderer -> ui.request("settings.save", params("preferences" to params("rendererPlugin" to "native")))
-                                        Remedy.Mods -> { ui.request("crashReport.dismiss", session); ui.navigate("mods") }
+                                        Remedy.Mods -> { ui.request("crashReport.dismiss", session); ui.navigate("manage") }
                                         Remedy.ModLoadFastPath -> ui.request("settings.save", params("preferences" to params("modLoadFastPath" to false, "fastModLoad" to false)))
                                     }
                                     applied = true

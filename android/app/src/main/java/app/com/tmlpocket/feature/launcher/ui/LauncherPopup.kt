@@ -39,7 +39,7 @@ import androidx.compose.ui.unit.*
 import androidx.compose.ui.window.*
 import org.json.JSONObject
 
-internal enum class LauncherPopupKind { Modal, WideModal, Sheet, Files, FullScreen, Gog }
+internal enum class LauncherPopupKind { Modal, WideModal, Sheet, Files, FullScreen, Gog, SteamCloud }
 
 private class PopupEntry(
     val kind: LauncherPopupKind,
@@ -119,6 +119,9 @@ internal fun LauncherPopupHost(preferences: JSONObject, content: @Composable () 
                                 val gap = if (compact) 24.dp else 32.dp
                                 val portrait = maxWidth < maxHeight
                                 val dimensions = when (entry.kind) {
+                                    LauncherPopupKind.SteamCloud -> Modifier.size(
+                                        minOf(890.dp, maxWidth * if (compact) .95f else .90f),
+                                        minOf(580.dp, maxHeight * .88f))
                                     LauncherPopupKind.Modal -> Modifier.width(minOf(540.dp, (maxWidth - gap).coerceAtLeast(1.dp)))
                                         .heightIn(max = (maxHeight - gap).coerceAtLeast(1.dp))
                                     LauncherPopupKind.WideModal -> if (compact) Modifier.fillMaxWidth().fillMaxHeight(.94f)
@@ -132,13 +135,15 @@ internal fun LauncherPopupHost(preferences: JSONObject, content: @Composable () 
                                         minOf(maxHeight * if (portrait) .78f else .80f, if (portrait) 680.dp else 620.dp))
                                 }
                                 val radius = when (entry.kind) {
+                                    LauncherPopupKind.SteamCloud -> 6.dp
                                     LauncherPopupKind.Files, LauncherPopupKind.FullScreen -> 0.dp
                                     else -> if (liquid) 28.dp else if (preferences.launcherThemeStyle == "tml") 6.dp else if (compact) 20.dp else 24.dp
                                 }
                                 val pivot = if (!sheet) TransformOrigin.Center else if (compact) TransformOrigin(.5f,1f) else TransformOrigin(1f,.5f)
                                 val shape = if (liquid && radius > 0.dp) GlassSquircleShape(radius)
                                     else androidx.compose.foundation.shape.RoundedCornerShape(radius)
-                                val surface = if (liquid) Modifier.launcherGlass(GlassRole.Popup, radius)
+                                val surface = if (entry.kind == LauncherPopupKind.SteamCloud) Modifier
+                                    else if (liquid) Modifier.launcherGlass(GlassRole.Popup, radius)
                                     else Modifier.background(MaterialTheme.colorScheme.surface, shape).border(1.dp, MaterialTheme.colorScheme.outlineVariant, shape)
                                 Box(Modifier.align(position).then(if (liquid && entry.kind == LauncherPopupKind.Sheet) Modifier.padding(10.dp) else Modifier).then(dimensions).popupTransform(motion, pivot)
                                     .clip(shape).then(surface).blockPopupInput(!top)
@@ -173,12 +178,16 @@ internal fun LauncherPopup(onDismissRequest: () -> Unit, kind: LauncherPopupKind
     }
 }
 
-// Render imports in the immersive Activity window, not in a separate dialog window.
 @Composable
 internal fun LauncherImportScreen(onDismissRequest: () -> Unit, content: @Composable () -> Unit) {
-    LauncherPopup(onDismissRequest, LauncherPopupKind.FullScreen) {
+    // A picker opened from a sheet must share its dialog window to appear above it.
+    val inDialog = ParentPopup.current != null
+    val kind = if (inDialog) LauncherPopupKind.Files else LauncherPopupKind.FullScreen
+    LauncherPopup(onDismissRequest, kind) {
         Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.surface) {
-            Box(Modifier.fillMaxSize().displayCutoutPadding().imePadding()) { content() }
+            // The dialog host already applies the cutout and keyboard insets.
+            val insets = if (inDialog) Modifier else Modifier.displayCutoutPadding().imePadding()
+            Box(Modifier.fillMaxSize().then(insets)) { content() }
         }
     }
 }
@@ -258,21 +267,6 @@ private fun popupMotion(visible: Boolean, right: Boolean, bottom: Boolean, finis
         if (!visible) complete()
     }
     return motion
-}
-
-@Composable
-internal fun EditorPanelPresence(panel: String, content: @Composable (String, Modifier) -> Unit) {
-    // The web editor has separate retained surfaces for palette, inspector/selection and menu.
-    for (surface in listOf("add", "inspector", "view")) key(surface) {
-        val visible = if (surface == "inspector") panel.isNotEmpty() && panel != "add" && panel != "view" else panel == surface
-        var previous by remember { mutableStateOf("") }
-        if (visible || previous.isNotEmpty()) {
-            val displayed = if (visible) panel else previous
-            SideEffect { if (visible) previous = displayed }
-            val motion = popupMotion(visible, false, false) { previous = "" }
-            content(displayed, Modifier.popupTransform(motion, TransformOrigin.Center).blockPopupInput(!visible))
-        }
-    }
 }
 
 private fun Modifier.popupTransform(motion: State<PopupMotion>, pivot: TransformOrigin) = graphicsLayer {

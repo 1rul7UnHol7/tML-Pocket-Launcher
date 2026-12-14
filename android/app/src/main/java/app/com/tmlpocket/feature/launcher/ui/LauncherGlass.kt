@@ -12,6 +12,8 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.CornerBasedShape
+import androidx.compose.foundation.shape.CornerSize
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
@@ -62,6 +64,37 @@ internal data class GlassSquircleShape(
         return Outline.Generic(buildSquirclePath(size, radius, power.coerceAtLeast(2f)))
     }
 }
+
+/**
+ * [CornerBasedShape] form of [GlassSquircleShape] for MaterialTheme shapes, which require
+ * corner-based shapes. Uniform corners only: [copy] keeps the top-start corner.
+ */
+internal class GlassSquircleCornerShape(
+    private val corner: CornerSize,
+) : CornerBasedShape(corner, corner, corner, corner) {
+    override fun createOutline(
+        size: Size,
+        topStart: Float,
+        topEnd: Float,
+        bottomEnd: Float,
+        bottomStart: Float,
+        layoutDirection: LayoutDirection,
+    ): Outline {
+        val radius = topStart.coerceAtMost(minOf(size.width, size.height) / 2f)
+        if (radius <= 0f) return Outline.Rectangle(Rect(0f, 0f, size.width, size.height))
+        return Outline.Generic(buildSquirclePath(size, radius, 4f))
+    }
+
+    override fun copy(
+        topStart: CornerSize,
+        topEnd: CornerSize,
+        bottomEnd: CornerSize,
+        bottomStart: CornerSize,
+    ): CornerBasedShape = GlassSquircleCornerShape(topStart)
+}
+
+internal fun glassSquircleCornerShape(radius: Dp): GlassSquircleCornerShape =
+    GlassSquircleCornerShape(CornerSize(radius))
 
 internal val DefaultSquircleRadius: Dp = 28.dp
 
@@ -138,7 +171,7 @@ internal data class GlassBounds(
 )
 
 internal class GlassScene {
-    var ambientBackdrop by mutableStateOf<ImageBitmap?>(null)
+    var ambientBackdrop by mutableStateOf<FlowingGlassBackdrop?>(null)
     val surfaces = mutableStateMapOf<Any, GlassBounds>()
     var viewport by mutableStateOf(Rect.Zero)
     var pointer by mutableStateOf<Offset?>(null)
@@ -283,6 +316,7 @@ internal fun Modifier.launcherGlass(
     role: GlassRole,
     radius: Dp = DefaultSquircleRadius,
     capsule: Boolean = false,
+    trackPointerLight: Boolean = true,
 ): Modifier = composed {
     val m = LocalMaterials.current ?: return@composed this
     val scene = LocalGlassScene.current
@@ -353,7 +387,7 @@ internal fun Modifier.launcherGlass(
             }
 
     val trackLight =
-        if (registersInScene && m.motion)
+        if (trackPointerLight && registersInScene && m.motion)
             Modifier.pointerInput(scene) {
                 awaitPointerEventScope {
                     while (true) {
@@ -486,12 +520,7 @@ internal fun Modifier.launcherGlass(
                         )
                     } else if (ambient != null && stage.width > 0f && stage.height > 0f) {
                         val shift = stage.topLeft - target.topLeft
-                        drawImage(
-                            ambient,
-                            dstOffset = IntOffset(shift.x.roundToInt(), shift.y.roundToInt()),
-                            dstSize = IntSize(stage.width.roundToInt().coerceAtLeast(1), stage.height.roundToInt().coerceAtLeast(1)),
-                            filterQuality = FilterQuality.Low,
-                        )
+                        ambient.draw(this, stage.width, stage.height, shift)
                     }
                 }
 

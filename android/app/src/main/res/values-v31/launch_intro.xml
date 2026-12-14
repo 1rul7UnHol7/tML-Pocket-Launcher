@@ -1,0 +1,15 @@
+<resources>
+    <style name="Theme.MobileLauncher.Start" parent="Theme.MobileLauncher">
+        <item name="android:windowBackground">@color/launch_intro_background</item>
+        <item name="android:windowSplashScreenBackground">@color/launch_intro_background</item>
+        <item name="android:windowSplashScreenAnimatedIcon">@drawable/launch_intro_splash</item>
+        <item name="android:windowSplashScreenAnimationDuration">3000</item>
+    </style>
+    <style name="Theme.MobileLauncher.StaticStart" parent="Theme.MobileLauncher">
+        <item name="android:windowBackground">@color/launch_intro_background</item>
+        <item name="android:windowSplashScreenBackground">@color/launch_intro_background</item>
+        <item name="android:windowSplashScreenAnimatedIcon">@drawable/launch_intro_blank</item>
+        <item name="android:windowSplashScreenIconBackgroundColor">@android:color/transparent</item>
+        <item name="android:windowSplashScreenAnimationDuration">0</item>
+    </style>
+</resources>

@@ -21,8 +21,9 @@ import app.com.tmlpocket.feature.files.FileBrowserAccess
 import app.com.tmlpocket.feature.installation.GamePackageInstaller
 import app.com.tmlpocket.feature.installation.GameInstances
 import app.com.tmlpocket.feature.installation.GameStorage
-import app.com.tmlpocket.feature.installation.GameSaveSlots
 import app.com.tmlpocket.feature.installation.SaveBackupRepository
+import app.com.tmlpocket.feature.installation.SaveRepository
+import app.com.tmlpocket.feature.installation.SaveKind
 import app.com.tmlpocket.feature.installation.MobileTerrariaPackage
 import app.com.tmlpocket.feature.installation.MobileTerrariaConverter
 import app.com.tmlpocket.feature.installation.MobileControlArtPreview
@@ -46,6 +47,7 @@ import app.com.tmlpocket.feature.renderers.RendererPluginDownloader
 import app.com.tmlpocket.feature.renderers.RendererPluginOption
 import app.com.tmlpocket.feature.renderers.RendererPluginRepository
 import app.com.tmlpocket.feature.renderers.RendererSelection
+import app.com.tmlpocket.feature.renderers.Fna3dVersion
 import app.com.tmlpocket.feature.stores.SteamGameDetailsClient
 import app.com.tmlpocket.feature.stores.StoreRepository
 import java.io.File
@@ -68,9 +70,10 @@ internal class LauncherController(private val context: Context) {
     private val mods: ModRepository
         @Synchronized get() {
             val directory = gameStorage.userData()
+            val key = java.util.UUID.nameUUIDFromBytes(directory.absolutePath.toByteArray(Charsets.UTF_8))
             return activeModRepository?.takeIf { it.userData == directory }
-                ?: ModRepository(directory, File(context.cacheDir, "mod-index-v1/" +
-                    java.util.UUID.nameUUIDFromBytes(directory.absolutePath.toByteArray(Charsets.UTF_8)) + ".json"))
+                ?: ModRepository(directory, File(context.cacheDir, "mod-index-v1/$key.json"),
+                    File(context.noBackupFilesDir, "workshop-sources/$key"))
                     .also { activeModRepository = it }
         }
     private val mobileControls get() = MobileControlsSettings(gameStorage.userData())
@@ -180,10 +183,8 @@ internal class LauncherController(private val context: Context) {
         runCatching {
             android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_BACKGROUND)
             val prefs = currentPreferences()
-            val runtime = DotnetRuntime.forLaunch(prefs.optString("dotnetRuntime")) {
-                AssetBootstrap.net11Installed(context)
-            }
-            if (runtime != DotnetRuntime.NET11_ARM64 || AssetBootstrap.net11Installed(context)) {
+            val runtime = AssetBootstrap.resolveInstalledRuntime(context, prefs.optString("dotnetRuntime"))
+            if (runtime != null) {
                 AssetBootstrap.prepareLauncher(context, runtime)
             }
             if (closed) return
@@ -191,7 +192,7 @@ internal class LauncherController(private val context: Context) {
             if (selectedRenderer.contains(':')) {
                 runCatching { rendererRepository.stage(selectedRenderer) }
             }
-            Log.i("tMLPocketLauncher", "Background launcher prep ready (runtime=${runtime.major})")
+            Log.i("tMLPocketLauncher", "Background launcher prep ready (runtime=${runtime?.major ?: "none"})")
         }.onFailure { error ->
             Log.w("tMLPocketLauncher", "Background launcher prep skipped: ${error.message}")
         }
@@ -281,8 +282,11 @@ internal class LauncherController(private val context: Context) {
         val result = JSONObject()
         for (key in data.keys()) result.put(key, data.get(key))
         val preferences = currentPreferences()
-        val effectiveRuntime = DotnetRuntime.forLaunch(preferences.optString("dotnetRuntime")) { data.optBoolean("net11Installed") }
-        val runtime = data.optJSONObject("runtimeAvailability")?.optBoolean(effectiveRuntime.major) == true
+        val availability = data.optJSONObject("runtimeAvailability")
+        val effectiveRuntime = DotnetRuntime.forLaunch(preferences.optString("dotnetRuntime")) {
+            availability?.optBoolean(it.major) == true
+        }
+        val runtime = availability?.optBoolean(effectiveRuntime.major) == true
         val nowNanos = System.nanoTime()
         val memInfo = cachedMemInfo?.takeIf { busy && nowNanos - cachedMemInfoNanos < 2_000_000_000L }
             ?: readMemoryInfo().also {
@@ -407,6 +411,7 @@ internal class LauncherController(private val context: Context) {
                 "steam.cloud.list",
                 "mods.configs.schema",
                 "store.gog.installers",
+                "store.profiles",
             )) {
             if (!closed) workshopReadWorker.execute {
                 val result = runCatching {
@@ -841,17 +846,18 @@ internal class LauncherController(private val context: Context) {
                     "instances.delete",
                     "backups.create",
                     "backups.list",
-                    "backups.overview",
-                    "backups.setAuto",
                     "backups.restore",
                     "backups.import",
+                    "saves.import",
                     "backups.export",
+                    "backups.exportCurrent",
                     "backups.delete",
                     "mods.delete",
                     "textures.manage",
                     "patches.configure",
                     "patches.toggle",
                     "patches.delete",
+                    "runtime.download10",
                     "runtime.download11",
                     "controls.save",
                     "controls.packs.save",
@@ -869,9 +875,22 @@ internal class LauncherController(private val context: Context) {
         }
         execute(name, { request(name, params, {}) }, reply) { cancelled ->
             when (name) {
+                "runtime.download10" -> {
+                    checkDownloadNetwork()
+                    val hadAnyRuntime = AssetBootstrap.anyRuntimeAvailable(context)
+                    AssetBootstrap.downloadNet10(context, cancelled, ::progress)
+                    if (!hadAnyRuntime || params.optBoolean("selectAfterInstall")) {
+                        saveSelectedDotnetRuntime("10")
+                    }
+                    true
+                }
                 "runtime.download11" -> {
                     checkDownloadNetwork()
+                    val hadAnyRuntime = AssetBootstrap.anyRuntimeAvailable(context)
                     AssetBootstrap.downloadNet11(context, cancelled, ::progress)
+                    if (!hadAnyRuntime || params.optBoolean("selectAfterInstall")) {
+                        saveSelectedDotnetRuntime("11")
+                    }
                     true
                 }
                 "modDevelopment.download" -> {
@@ -892,20 +911,21 @@ internal class LauncherController(private val context: Context) {
                 "instances.archive" -> { instances.archive(params.getString("id"), params.getBoolean("archived")); true }
                 "instances.delete" -> { instances.delete(params.getString("id")); true }
                 "backups.list" -> backups.list()
-                "backups.overview" -> JSONObject()
-                    .put("entries", backups.list())
-                    .put("enabled", GameSaveSlots(gameStorage.userData()).list().getBoolean("enabled"))
-                "backups.setAuto" -> {
-                    check(params.getString("instance") == instances.activeId()) { "当前实例已变化，请刷新后重试。" }
-                    GameSaveSlots(gameStorage.userData()).setAuto(params.getBoolean("enabled"))
-                    true
-                }
                 "backups.create" -> backups.create(cancelled)
                 "backups.delete" -> { backups.delete(params.getString("id")); true }
                 "backups.restore" -> backups.restore(params.getString("id"), cancelled)
-                "backups.import" -> {
-                    val file = fileBrowser.repository().resolve(params.getString("root"), params.getString("path"))
-                    backups.importArchive(file, cancelled)
+                "saves.import", "backups.import" -> {
+                    val selected = fileBrowser.repository().selection("backup-import", params.getJSONArray("files"))
+                    val count = if (name == "saves.import") {
+                        check(instances.activeId() == params.getString("instance")) { "当前实例已更改，请重新选择存档。" }
+                        SaveRepository(context, gameStorage).importSelection(selected, cancelled)
+                    } else backups.importSelection(selected, cancelled)
+                    JSONObject().put("files", count)
+                }
+                "backups.exportCurrent" -> {
+                    val directory = fileBrowser.repository().exportDirectory(params.getString("root"), params.getString("path"))
+                    val saved = backups.exportToDirectory(directory, cancelled)
+                    JSONObject().put("name", saved.name).put("path", saved.absolutePath)
                 }
                 "backups.export" -> {
                     val destination = fileBrowser.repository().resolve(params.getString("root"), params.getString("path"), true)
@@ -1265,7 +1285,13 @@ internal class LauncherController(private val context: Context) {
         val instance = instances.activeId()
         require(!params.has("instance") || params.getString("instance") == instance) { "当前游戏实例已更改，请重新打开布局编辑器" }
         launchProgress("resources", "正在检查游戏资源…")
+        AssetBootstrap.requireInstalledRuntime(context, settings.read().optString("dotnetRuntime"))
         backups.recover()
+        val saves = SaveRepository(context, gameStorage)
+        for (kind in SaveKind.values()) {
+            try { saves.migrateFavorites(gameStorage.userData(), kind) }
+            catch (e: Exception) { Log.w("tMLPocketLauncher", "Deferred favorite migration for $kind", e) }
+        }
         val available = packageStatus()
         if (available.isNull("terraria")) {
             if (installer.terrariaSource() == TerrariaSource.ANDROID) return JSONObject().put("missingTerrariaPe", true)
@@ -1309,8 +1335,11 @@ internal class LauncherController(private val context: Context) {
         check(!cancelled()) { "启动已取消" }
         launchProgress("controls", "正在准备触控布局与启动参数…")
         controlPacks.prepareBundled(mobileControls)
+        val preferences = settings.read()
+        val renderer = preferences.optString("rendererPlugin", "native")
+        val engine = Fna3dVersion.forLaunch(preferences.optString("fna3dVersion"), renderer, rendererOptions)
         val args =
-            settings.read().optJSONArray("launchArguments")?.strings().orEmpty() +
+            preferences.optJSONArray("launchArguments")?.strings().orEmpty() +
                 patches.arguments(installed.version) { mods.list() }
         PatchRepository.validateArguments(args)
         check(!cancelled()) { "启动已取消" }
@@ -1322,6 +1351,7 @@ internal class LauncherController(private val context: Context) {
         }
         launchProgress("handoff", "正在进入游戏…")
         return JSONObject().put("arguments", JSONArray(args)).put("version", installed.version)
+            .put("rendererPlugin", renderer).put("fna3dVersion", engine.id)
             .put("instance", instance).put("packId", pack.ifEmpty { active })
             .put("modsDir", File(gameStorage.userData(), "Mods").absolutePath)
     }
@@ -1629,6 +1659,15 @@ internal class LauncherController(private val context: Context) {
         return fetch(client, release)
     }
 
+    private fun saveSelectedDotnetRuntime(major: String) {
+        preferencesVersion.incrementAndGet()
+        try {
+            settings.save(JSONObject().put("dotnetRuntime", major)).also { cachedPreferences = it }
+        } finally {
+            preferencesVersion.incrementAndGet()
+        }
+    }
+
     private fun packageStatus() =
         installer.launcherStatus(instances.versionId(), MobileTerrariaPackage.installedPackages(context))
 
@@ -1645,18 +1684,27 @@ internal class LauncherController(private val context: Context) {
         val packages = packageStatus()
         val prefsVersion = preferencesVersion.get()
         val preferences = settings.read()
+        val optionalNet10 = DotnetRuntime.NET10 in DotnetRuntime.supported
         val optionalNet11 = DotnetRuntime.NET11_ARM64 in DotnetRuntime.supported
+        val net10Installed = optionalNet10 && AssetBootstrap.net10Installed(context)
         val net11Installed = optionalNet11 && AssetBootstrap.net11Installed(context)
         val launcherInstalled = runCatching { context.assets.open("launcher/manifest.json").close() }.isSuccess
         val runtimeAvailability = JSONObject()
         for (runtime in DotnetRuntime.supported) {
-            val installed = if (runtime == DotnetRuntime.NET11_ARM64) net11Installed
-                else runCatching { context.assets.open(runtime.archive).close() }.isSuccess
+            val installed = when (runtime) {
+                DotnetRuntime.NET10 -> net10Installed
+                DotnetRuntime.NET11_ARM64 -> net11Installed
+                else -> AssetBootstrap.isRuntimeAvailable(context, runtime)
+            }
             runtimeAvailability.put(runtime.major, launcherInstalled && installed)
         }
+        val anyRuntimeInstalled = DotnetRuntime.supported.any { runtimeAvailability.optBoolean(it.major) }
         val state = packages
+            .put("net10DownloadSupported", optionalNet10)
+            .put("net10Installed", net10Installed)
             .put("net11DownloadSupported", optionalNet11)
             .put("net11Installed", net11Installed)
+            .put("anyRuntimeInstalled", anyRuntimeInstalled)
             .put("modDevelopmentInstalled", modDevelopment.installed)
             .put("customVulkanSupported", TurnipDriver.compatible)
             .put("customVulkanDrivers", JSONArray(ImportedVulkanDrivers(context).list().map { driver ->

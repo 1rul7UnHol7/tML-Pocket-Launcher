@@ -797,6 +797,12 @@ public partial class MobileResourceLayoutSystem : MobileSystem
 	}
 
 	private static (Point origin, int columns) currentBuffGrid;
+	private static Point BuffIconPosition(int slot)
+	{
+		var (origin, columns) = currentBuffGrid;
+		return new Point(origin.X + slot % columns * BuffPitchX, origin.Y + slot / columns * BuffPitchY);
+	}
+
 	private static void DrawHudBuffs(On_Main.orig_DrawInterface_Resources_Buffs orig, Main self)
 	{
 		if (Main.mapFullscreen) return;
@@ -811,7 +817,14 @@ public partial class MobileResourceLayoutSystem : MobileSystem
 			buffDrawTick = Main.GameUpdateCount;
 			drawnBuffs.Clear();
 			using var _ = new PlacementScope(placement);
-			orig(self);
+			if (MobileTouchInput.UsingTouch && MobileJoystickConfig.Instance?.EnableTouchInput == true
+				&& !MobileTrackpad.Enabled && !(InputDeviceHud.MouseVisible && InputDeviceHud.CapturedThisSample)
+				&& !MobileMenuSystem.DrawingEditorHud)
+				DrawTouchBuffs(orig, self);
+			else {
+				pendingBuffClick = 0;
+				orig(self);
+			}
 		}
 		finally { drawingHudBuffs = false; }
 	}
@@ -820,15 +833,15 @@ public partial class MobileResourceLayoutSystem : MobileSystem
 	{
 		if (drawingHudBuffs) {
 			MobileMenuSystem.RecordHudRegion(MobileInterfaceRegion.Buffs);
-			var (origin, columns) = currentBuffGrid;
-			x = origin.X + buffSlotOnPlayer % columns * BuffPitchX;
-			y = origin.Y + buffSlotOnPlayer / columns * BuffPitchY;
+			var position = BuffIconPosition(buffSlotOnPlayer);
+			x = position.X;
+			y = position.Y;
 			int type = Main.LocalPlayer.buffType[buffSlotOnPlayer];
 			var rect = new Rectangle(x, y, 32, 32);
 			drawnBuffs.Add((type, rect));
 			if (type == inspectedBuff && Environment.TickCount64 < inspectUntil) {
 				Main.spriteBatch.Draw(TextureAssets.MagicPixel.Value, new Rectangle(x, y + 32, 32, 2), Color.Gold);
-				drawBuffText = buffSlotOnPlayer;
+				if (!Main.mouseLeft && !Main.mouseRight) drawBuffText = buffSlotOnPlayer;
 			}
 		}
 		return orig(drawBuffText, buffSlotOnPlayer, x, y);

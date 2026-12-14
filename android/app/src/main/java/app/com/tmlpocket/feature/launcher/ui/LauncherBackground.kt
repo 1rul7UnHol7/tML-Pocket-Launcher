@@ -19,11 +19,6 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.graphics.ImageBitmap
-import androidx.compose.ui.graphics.drawscope.CanvasDrawScope
-import androidx.compose.ui.unit.Density
-import androidx.compose.ui.unit.LayoutDirection
-import kotlin.math.roundToInt
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asComposeRenderEffect
@@ -107,7 +102,10 @@ internal fun WallpaperSettings(ui: LauncherUi) {
                 }
             }) { Text(ui.t("移除图片")) }
             "video" -> TextButton(onClick = { changeVideo(true) }, enabled = !videoBusy) { Text(ui.t("移除视频")) }
-            else -> SettingsBadge(ui.t("可选设置"))
+            else -> Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                if (liquid) FlowSettingsButton(ui)
+                SettingsBadge(ui.t("可选设置"))
+            }
         }
     }
     WallpaperCards(ui, background, videoBusy) { id ->
@@ -227,7 +225,7 @@ internal fun LauncherBackground(ui: LauncherUi) {
     Box(viewport.then(optical).background(base)) {
         when (background) {
             "diy" -> if (glass) {
-                LiquidBackdrop(dark)
+                LiquidBackdrop(dark, FlowSettings.read(p))
             } else {
                 val hue = color(p.optString("backgroundTint"), Color(0xffa8bea6))
                 Spacer(
@@ -307,7 +305,7 @@ internal fun LauncherBackground(ui: LauncherUi) {
                         }
                     }
             }
-            else -> if (glass) LiquidBackdrop(dark) else if (p.launcherThemeStyle == "tml") TmlBackdrop(dark)
+            else -> if (glass) LiquidBackdrop(dark, FlowSettings.read(p)) else if (p.launcherThemeStyle == "tml") TmlBackdrop(dark)
         }
         val clearGlass = glass && p.optString("liquidVariant", "clear") != "regular"
         if (background == "custom" || (background == "diy" && !glass) || (background == "video" && clearGlass))
@@ -356,51 +354,3 @@ internal fun TmlBackdrop(dark: Boolean) {
         }
     }
 }
-
-@Composable
-internal fun LiquidBackdrop(dark: Boolean) {
-    val scene = LocalGlassScene.current
-    // This background contains only smooth gradients. Render it once, including for all lens samples.
-    BoxWithConstraints(Modifier.fillMaxSize()) {
-        val width = constraints.maxWidth
-        val height = constraints.maxHeight
-        if (width == 0 || height == 0) return@BoxWithConstraints
-        val bitmap = remember(width, height, dark) {
-            val scale = (512f / maxOf(width, height)).coerceAtMost(1f)
-            val w = (width * scale).roundToInt().coerceAtLeast(1)
-            val h = (height * scale).roundToInt().coerceAtLeast(1)
-            val image = ImageBitmap(w, h)
-            CanvasDrawScope().draw(Density(1f), LayoutDirection.Ltr, androidx.compose.ui.graphics.Canvas(image),
-                Size(w.toFloat(), h.toFloat())) { drawLiquidBackdrop(dark) }
-            image
-        }
-        DisposableEffect(scene, bitmap) {
-            scene?.ambientBackdrop = bitmap
-            onDispose { scene?.ambientBackdrop = null }
-        }
-        Image(bitmap, null, Modifier.fillMaxSize(), contentScale = ContentScale.FillBounds)
-    }
-}
-
-internal fun androidx.compose.ui.graphics.drawscope.DrawScope.drawLiquidBackdrop(dark: Boolean) {
-        val stops = if (dark) listOf(Color(0xff090d1a), Color(0xff101324), Color(0xff0c1420))
-            else listOf(Color(0xffe7ecf8), Color(0xfff3eff7), Color(0xfff4ede8))
-        drawRect(Brush.linearGradient(stops, end = Offset(size.width * .45f, size.height)))
-        fun field(x: Float, y: Float, width: Float, height: Float, tint: Color) {
-            val center = Offset(size.width * x, size.height * y)
-            val radius = size.width * width
-            drawContext.transform.scale(1f, size.height * height / radius, center)
-            drawCircle(Brush.radialGradient(listOf(tint, tint.copy(alpha = 0f)), center, radius), radius, center)
-            drawContext.transform.scale(1f, radius / (size.height * height), center)
-        }
-        if (dark) {
-            field(.12f, .16f, .56f, .52f, Color(0x572c76e8))
-            field(.86f, .18f, .54f, .50f, Color(0x528444d6))
-            field(.62f, .94f, .57f, .52f, Color(0x3d1e98a6))
-            field(.24f, .84f, .42f, .42f, Color(0x38c45682))
-        } else {
-            field(.52f, .92f, .57f, .53f, Color(0x7affd6b0))
-            field(.88f, .22f, .54f, .52f, Color(0x7aebc0f5))
-            field(.15f, .15f, .63f, .55f, Color(0x85a4c6ff))
-        }
- }

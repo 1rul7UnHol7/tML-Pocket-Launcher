@@ -23,7 +23,7 @@ import androidx.compose.ui.unit.dp
 import kotlin.math.roundToInt
 import kotlin.math.sqrt
 
-internal val LocalLauncherSkin = compositionLocalOf { "tml" }
+internal val LocalLauncherSkin = compositionLocalOf { "liquid" }
 internal val LocalLauncherMotion = compositionLocalOf { true }
 @Composable
 internal fun launcherMotionEnabled(): Boolean = LocalLauncherMotion.current &&
@@ -108,8 +108,10 @@ internal fun MovingHighlight(
         else -> tween(240,easing = railCurve)
     }
     val rect = animateValueAsState(target,Rect.VectorConverter,spec,label = "navigation highlight")
-    val press = animateFloatAsState(if (held && liquid && motion && !tab) 1f else 0f,
-        tween(if (motion) 200 else 0, easing = glassHoldEasing),label = "lens press")
+    // A held selector lifts gently: the lens grows a few percent while the finger is down.
+    // Reduced motion keeps a smaller, quicker response instead of removing feedback entirely.
+    val press = animateFloatAsState(if (held) 1f else 0f,
+        tween(if (motion) 200 else 120, easing = glassHoldEasing),label = "lens press")
     val shape = RoundedCornerShape(if (skin == "tml") 6.dp else if (verticalRail) 18.dp else 28.dp)
     val base = Modifier.layout { measurable, _ ->
         val frame = rect.value
@@ -122,7 +124,8 @@ internal fun MovingHighlight(
         if (liquid) {
             val pillShape = androidx.compose.foundation.shape.CircleShape
             Box(
-                base.background(
+                base.graphicsLayer { val p = press.value; scaleX = 1f + .045f * p; scaleY = 1f + .045f * p }
+                .background(
                     if (dark) Color.White.copy(alpha = .14f) else Color.White.copy(alpha = .62f),
                     pillShape,
                 ).border(
@@ -140,7 +143,7 @@ internal fun MovingHighlight(
         }
     } else if (tab) Box(base,contentAlignment = androidx.compose.ui.Alignment.BottomCenter) {
         Spacer(Modifier.fillMaxWidth().height(2.dp).padding(horizontal = 2.dp).background(MaterialTheme.colorScheme.primary))
-    } else Box(base.then(entryMotion).graphicsLayer { val p = press.value; scaleX = 1f + .06f * p; scaleY = 1f + .07f * p }
+    } else Box(base.then(entryMotion).graphicsLayer { val p = press.value; val lift = if (liquid) .06f else .03f; scaleX = 1f + lift * p; scaleY = 1f + (lift + .01f) * p }
         .then(if (liquid) Modifier.launcherGlass(GlassRole.Selected, if (verticalRail) 18.dp else 28.dp, capsule = !verticalRail)
             else Modifier.background(MaterialTheme.colorScheme.primaryContainer,shape))
         .then(if (skin == "tml") Modifier.border(1.dp,MaterialTheme.colorScheme.primary,shape) else Modifier))

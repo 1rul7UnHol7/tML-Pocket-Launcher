@@ -8,6 +8,7 @@ import { useLauncher } from '../../state/launcher';
 export interface FileSelection {
   root: string;
   path: string;
+  directory?: boolean;
 }
 export type FileKind =
   | 'terraria-steam'
@@ -46,6 +47,7 @@ export interface Listing {
 }
 interface BrowseOptions {
   kind: FileKind;
+  directoryOnly?: boolean;
   name?: string;
   choose: (
     files: FileSelection[],
@@ -65,7 +67,7 @@ const labels: Record<FileKind, string> = {
   pack: '模组包 · JSON',
   image: '背景 · PNG / JPG / WebP',
   export: '导出模组包 · JSON',
-  'backup-import': '导入存档备份 · ZIP',
+  'backup-import': '备份 ZIP 或存档文件夹（可多选）',
   'backup-export': '导出存档备份 · ZIP',
 };
 const isExport = (kind: FileKind) => kind === 'export' || kind === 'backup-export';
@@ -206,9 +208,9 @@ function NativeFileBrowser({
     setOffset(0);
     setListing(null);
   };
-  const choose = (entry: FileEntry) => {
+  const choose = (entry: FileEntry, selectDirectory = false) => {
     if (!location || pending) return;
-    if (entry.directory) {
+    if (entry.directory && !selectDirectory) {
       go(location.root, entry.path);
       return;
     }
@@ -216,10 +218,11 @@ function NativeFileBrowser({
       setName(entry.name);
       return;
     }
-    const file = { root: location.root, path: entry.path },
+    const file = { root: location.root, path: entry.path, directory: entry.directory },
       key = fileKey(file);
     setSelected((previous) => {
-      const next = options.kind === 'mod' ? new Map(previous) : new Map<string, FileSelection>();
+      const next = options.kind === 'mod' || options.kind === 'backup-import'
+        ? new Map(previous) : new Map<string, FileSelection>();
       if (previous.has(key)) next.delete(key);
       else if (next.size < 100) next.set(key, file);
       return next;
@@ -400,11 +403,11 @@ function NativeFileBrowser({
             listing.entries.map((entry) => {
               const checked =
                 !!location && selected.has(fileKey({ root: location.root, path: entry.path }));
-              return (
+              const row = (
                 <Button
                   key={entry.path}
                   className={`file-entry ${checked ? 'selected' : ''}`}
-                  disabled={pending}
+                  disabled={pending || (options.directoryOnly && !entry.directory)}
                   aria-pressed={entry.directory || isExport(options.kind) ? undefined : checked}
                   onClick={() => choose(entry)}
                 >
@@ -427,10 +430,22 @@ function NativeFileBrowser({
                   <Icon name={entry.directory ? 'chevron' : checked ? 'check' : 'plus'} />
                 </Button>
               );
+              if (options.kind !== 'backup-import' || !entry.directory) return row;
+              return (
+                <div className="file-folder-choice" key={entry.path}>
+                  <input type="checkbox" checked={checked} disabled={pending}
+                    aria-label={t('勾选文件夹：{name}', { name: entry.name })}
+                    onChange={() => choose(entry, true)} />
+                  {row}
+                </div>
+              );
             })
           )}
         </div>
-        {isExport(options.kind) && (
+        {options.kind === 'backup-import' && (
+          <small>{t('只导入 Players 和 Worlds；当前存档中的同名文件将被覆盖。')}</small>
+        )}
+        {isExport(options.kind) && !options.directoryOnly && (
           <label className="file-save-name">
             {t('文件名')}
             <input
@@ -500,7 +515,7 @@ function NativeFileBrowser({
               pending ||
               loading ||
               !location ||
-              (isExport(options.kind) ? !name.trim() : selected.size === 0)
+              (isExport(options.kind) ? !options.directoryOnly && !name.trim() : selected.size === 0)
             }
             onClick={() => void confirm()}
           >

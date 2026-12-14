@@ -97,7 +97,8 @@ internal static partial class MobileJoystickInput
                     inventoryRepeatCountdown = InventoryHoldDelay;
                     // The HUD finger can hide or move the native cursor before its release.
                     interactNpc = null;
-                    InteractTapUsesCursor = interactStartedInBag && DrawnCursor.HasValue;
+                    InteractTapUsesCursor = DrawnCursor is { } cursor
+                        && (interactStartedInBag || MobileExternalUiSystem.HitsModPopup(cursor));
                     interactTapPosition = InteractTapUsesCursor ? DrawnCursor.Value : SelectedInteractPosition();
                     interactDragging = false;
                     InteractKnobOffset = Vector2.Zero;
@@ -108,6 +109,16 @@ internal static partial class MobileJoystickInput
         }
         if (WorldInteractHeld) CurrentActions.Add(PlaceButtonUsesLeft ? MobileControlAction.UseItem : MobileControlAction.Interact);
         if (interactContactThisFrame != int.MinValue) HasAnyControlTouch = true;
+    }
+
+    // Stick assignment and analog input are sampled after the HUD button. Keep the
+    // last aimed point if the aiming finger lifts before the right button does.
+    private static void UpdateInteractTapFromStick()
+    {
+        if (!AimStickHeld || interactDragging || !(InteractHeld || interactCommitted)) return;
+        interactNpc = null;
+        InteractTapUsesCursor = true;
+        interactTapPosition = StickAimPosition;
     }
 
     internal static Vector2 InteractAimPosition => interactDragging

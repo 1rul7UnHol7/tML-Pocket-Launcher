@@ -69,7 +69,7 @@ class RendererPluginDownloader(
             val actualSha = streamDownload(plugin.downloadUrl, temp, plugin.sizeBytes, cancelled, onProgress)
             if (!plugin.sha256.isNullOrBlank()) {
                 check(actualSha.equals(plugin.sha256, ignoreCase = true)) {
-                    "SHA-256 校验失败，请重试"
+                    "SHA-256 校验失败（${plugin.name}）"
                 }
             }
 
@@ -87,7 +87,7 @@ class RendererPluginDownloader(
             val entry = parsed.plugins.firstOrNull()
                 ?: error("渲染器插件包缺少有效的 manifest 声明")
             check(entry.minAndroidApi <= Build.VERSION.SDK_INT) {
-                "此渲染器插件需要更高版本的 Android 系统"
+                "此渲染器插件需要 Android API ${entry.minAndroidApi}+"
             }
 
             if (target.exists()) target.delete()

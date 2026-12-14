@@ -5,7 +5,6 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import java.text.DateFormat
 import java.util.Date
@@ -67,11 +66,10 @@ internal fun LibraryInstances(ui: LauncherUi) {
 internal fun LibraryBackups(ui: LauncherUi) {
     var revision by remember { mutableIntStateOf(0) }
     var entries by remember { mutableStateOf<List<JSONObject>?>(null) }
-    var autoEnabled by remember { mutableStateOf<Boolean?>(null) }
-    val instance = ui.state.optString("activeInstance")
     var loading by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf("") }
     var export by remember { mutableStateOf<JSONObject?>(null) }
+    var exportCurrent by rememberSaveable { mutableStateOf(false) }
     val ready = !ui.state.optBoolean("busy") && !loading
     val scope = rememberCoroutineScope()
     fun run(method: String, arguments: JSONObject = JSONObject()) {
@@ -84,23 +82,16 @@ internal fun LibraryBackups(ui: LauncherUi) {
         loading = true
         error = ""
         try {
-            val overview = ui.request("backups.overview") as JSONObject
-            entries = overview.getJSONArray("entries").objects()
-            autoEnabled = overview.getBoolean("enabled")
+            entries = (ui.request("backups.list") as org.json.JSONArray).objects()
         } catch (cancel: kotlinx.coroutines.CancellationException) { throw cancel }
         catch (e: Exception) { error = e.localizedMessage.orEmpty() }
         finally { loading = false }
     }
     LibraryList {
         item {
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                Text(ui.t("进出世界自动备份"), Modifier.weight(1f))
-                LauncherSwitch(checked = autoEnabled ?: true, onCheckedChange = {
-                    run("backups.setAuto", params("instance" to instance, "enabled" to it))
-                }, enabled = ready && autoEnabled != null)
-            }
             LibraryActions {
                 LibraryButton(ui.t("备份角色和世界"), ready) { run("backups.create") }
+                LibraryButton(ui.t("导出备份"), ready) { exportCurrent = true }
                 LibraryImportButton(ui, "backup-import", "导入备份") { revision++ }
                 LibraryButton(ui.t("刷新"), ready) { revision++ }
             }
@@ -118,6 +109,13 @@ internal fun LibraryBackups(ui: LauncherUi) {
                     LibraryConfirm(ui, "删除备份", title, ui.t("确定删除这份备份？"), ready) { run("backups.delete", id) }
                 }
             }
+        }
+    }
+    if (exportCurrent) {
+        LibraryFilePicker(ui, "backup-export", { exportCurrent = false }) { _, destination ->
+            ui.request("backups.exportCurrent", destination)
+            ui.notify(ui.t("存档备份已导出。"))
+            revision++
         }
     }
     export?.let { backup ->

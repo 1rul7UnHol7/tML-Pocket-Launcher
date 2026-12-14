@@ -18,6 +18,7 @@ import app.com.tmlpocket.feature.launcher.LauncherSettings
 import app.com.tmlpocket.feature.mods.ModDevelopmentPack
 import app.com.tmlpocket.feature.patches.PatchRepository
 import app.com.tmlpocket.feature.renderers.CombinedRendererPluginPackageSource
+import app.com.tmlpocket.feature.renderers.Fna3dVersion
 import app.com.tmlpocket.feature.renderers.RendererBackend
 import app.com.tmlpocket.feature.renderers.RendererLaunchEnvironment
 import app.com.tmlpocket.feature.renderers.RendererPluginAssetStager
@@ -33,16 +34,24 @@ object GameRuntime {
     private val cryptoLoadLock = Any()
     private var cryptoLibraryLoaded = false
 
-    fun launch(context: Context, arguments: Array<String>, diagnose: Boolean = false) {
+    internal fun launch(
+        context: Context,
+        arguments: Array<String>,
+        diagnose: Boolean = false,
+        renderer: String? = null,
+        engine: Fna3dVersion = Fna3dVersion.CURRENT,
+    ) {
         val launcherSettings = LauncherSettings(context)
         val preferences = launcherSettings.read()
+        // Keep the renderer paired with the library SDL already loaded for this launch.
+        if (renderer != null) preferences.put("rendererPlugin", renderer)
         val strings = launcherSettings.localizedContext(preferences)
         AndroidBridge.setStartupStatus(
             strings.getString(R.string.launch_ready),
             strings.getString(R.string.launch_prepare),
             26,
         )
-        val runtime = DotnetRuntime.forLaunch(preferences.optString("dotnetRuntime")) { AssetBootstrap.net11Installed(context) }
+        val runtime = AssetBootstrap.requireInstalledRuntime(context, preferences.optString("dotnetRuntime"))
         var lastProgress = ""
         val prepared = AssetBootstrap.prepare(context, arguments, runtime) { stage, current, total ->
             val pct = if (total > 0) (current.toLong() * 100 / total).toInt().coerceIn(0, 100) else 0
@@ -54,7 +63,7 @@ object GameRuntime {
             }
             true
         }
-        app.com.tmlpocket.feature.game.GameBackupRuntime.attach(File(prepared.userDataDirectory))
+        app.com.tmlpocket.feature.game.GameBackupRuntime.attach(context, File(prepared.userDataDirectory))
         loadAndroidCryptoProvider(prepared.runtimeRoot, runtime)
         AndroidBridge.setStartupStatus(
             strings.getString(R.string.launch_ready),
@@ -222,7 +231,7 @@ object GameRuntime {
         setEnvironment("FNA3D_MOJOSHADER_PROFILE", "glsles3")
         // A renderer can fall back to GLES after selection. The driver checks ES3 support.
         setEnvironment("TML_RENDER_DIAGNOSTICS", if (diagnose) "1" else "0")
-        val supportsAstc = applyRendererSelection(context, preferences, performanceProfile, diagnose)
+        val supportsAstc = applyRendererSelection(context, preferences, performanceProfile, diagnose, engine)
         val glesDiscardTargets = supportsAstc && preferences.optBoolean("glesDiscardTargets", true)
         setEnvironment("TML_GLES_DISCARD_TARGETS", if (glesDiscardTargets) "1" else "0")
         setEnvironment("TML_GLES_DISCARD_DEPTH", if (supportsAstc) "1" else "0")
@@ -248,6 +257,7 @@ object GameRuntime {
         setEnvironment("SDL_MOUSE_TOUCH_EVENTS", "0")
         setEnvironment("SDL_AUDIODRIVER", if (Build.VERSION.SDK_INT >= 27) "aaudio" else "openslES")
         setEnvironment("TML_ANDROID_SDK_INT", Build.VERSION.SDK_INT.toString())
+        setEnvironment("TML_MODLOAD_UI_SYNC", "1")
         setEnvironment("TML_MUTE_LOADING_MUSIC", if (preferences.optBoolean("loadingMuteGameMusic", true)) "1" else "0")
 
         check(NativeCoreClr.nativeChdir(prepared.workingDirectory) == 0) {
@@ -545,7 +555,9 @@ object GameRuntime {
         preferences: org.json.JSONObject,
         performanceProfile: String,
         diagnose: Boolean,
+        engine: Fna3dVersion,
     ): Boolean {
+        unsetEnvironment("DXVK_CONFIG")
         val identity = preferences.optString("rendererPlugin", "native")
         setEnvironment("TML_VULKAN_DRIVER_ID", "system")
         if (identity == "native") {
@@ -579,7 +591,7 @@ object GameRuntime {
             setEnvironment("TML_VULKAN_GLES_FALLBACK", "1")
             setEnvironment("TML_VULKAN_DIAGNOSTICS", if (diagnose || preferences.optBoolean("vulkanDiagnostics")) "1" else "0")
             Log.i(TAG, "Requesting SDL_GPU Vulkan with driver capability checks and GLES fallback")
-            return true
+            return engine.supportsVulkanAstc
         }
         try {
             val repository = RendererPluginRepository(
@@ -589,6 +601,9 @@ object GameRuntime {
                 RendererPluginRepository.processAbis(),
             )
             val staged = repository.stage(identity)
+            check(staged.backend != RendererBackend.DXVK || engine == Fna3dVersion.CURRENT) {
+                "DXVK requires the current FNA3D version"
+            }
             RendererLaunchEnvironment.forRenderer(staged, cacheRoot = context.cacheDir, diagnostics = diagnose).forEach { (name, value) ->
                 setEnvironment(name, value)
             }
@@ -612,8 +627,9 @@ object GameRuntime {
                     if (enableTurnip(context, preferences, selectedDriver, dxvk = true)) {
                         effectiveDriver = safeDriverId
                         setEnvironment("TML_PERF_SWAPPY_VK", "0")
+                        setEnvironment("DXVK_CONFIG", RendererLaunchEnvironment.dxvkTurnipConfig())
                         if (wantTurbo) TurnipDriver.setGpuTurbo(true)
-                        Log.i(TAG, "DXVK Vulkan driver: $selectedDriver (shaderCache=foz, gpuTurbo=$wantTurbo)")
+                        Log.i(TAG, "DXVK Vulkan driver: $selectedDriver (tilerMode=false, shaderCache=foz, gpuTurbo=$wantTurbo)")
                     } else Log.w(TAG, "DXVK Vulkan driver '$selectedDriver' unavailable; requesting system Vulkan")
                 }
                 setEnvironment("TML_VULKAN_DRIVER_ID", effectiveDriver)

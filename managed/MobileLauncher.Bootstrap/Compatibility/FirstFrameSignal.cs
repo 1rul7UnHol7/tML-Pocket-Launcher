@@ -5,8 +5,9 @@ using MobileLauncher.Bootstrap.Platform;
 namespace MobileLauncher.Bootstrap.Compatibility;
 
 /// <summary>
-/// Dismiss the startup surface right when Terraria's splash finishes and tModLoader's mod-loading
-/// screen (or main menu) has rendered its first frames, avoiding any black screen during startup.
+/// Keep the launcher startup surface up through Terraria's splash and tModLoader's mod load,
+/// hand off live progress to ModLoadUiSyncPatch once the renderer is ready, and dismiss cleanly
+/// on the finished menu or immediately on an error screen.
 /// </summary>
 public sealed class FirstFrameSignal(Action notify)
 {
@@ -15,6 +16,8 @@ public sealed class FirstFrameSignal(Action notify)
     private const int RequiredReadyFrames = 2;
     private const long ProgressReportIntervalMs = 150;
     private const string RendererReadyTitle = "__renderer_ready__";
+    private const string StatusInitializingTerraria = "tml-pocket:status:initializing-terraria";
+    private const string StatusModsFinishing = "tml-pocket:status:mods-finishing";
 
     private readonly IAndroidBridge? _bridge = notify.Target as IAndroidBridge;
     private int _signaled;
@@ -66,7 +69,7 @@ public sealed class FirstFrameSignal(Action notify)
             try
             {
                 if (!immediateDismiss)
-                    ReportStatus("Ready", "Entering Main Menu...", 100);
+                    ReportStatus("Ready", StatusModsFinishing, 100);
                 notify();
             }
             catch (Exception error)
@@ -204,11 +207,11 @@ public sealed class FirstFrameSignal(Action notify)
                 percent = 35 + (int)MathF.Round(fraction * 9f);
             }
 
-            ReportStatus("Loading", "Initializing Terraria...", Math.Clamp(percent, 35, 44));
+            ReportStatus("Loading", StatusInitializingTerraria, Math.Clamp(percent, 35, 44));
         }
         catch
         {
-            ReportStatus("Loading", "Initializing Terraria...", 37);
+            ReportStatus("Loading", StatusInitializingTerraria, 37);
         }
     }
 

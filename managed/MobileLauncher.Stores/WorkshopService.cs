@@ -208,44 +208,6 @@ internal static class WorkshopService
             item.kvtags.Any(tag => tag.key == "name" && tag.value == name) ? item : null;
     }
 
-    private static async Task<(PublishedFileDetails? Item, bool SafeForUpdate)> FindModForCheckAsync(
-        SteamClient client, string name, CancellationToken ct)
-    {
-        if (name.Length is < 1 or > 128) throw new ArgumentException("无效的模组名称");
-        var service = client.GetHandler<SteamUnifiedMessages>()!.CreateService<PublishedFile>();
-        var request = new CPublishedFile_QueryFiles_Request {
-            appid = 1281930, creator_appid = 1281930, page = 1, numperpage = 10,
-            query_type = 12, // RankedByTotalUniqueSubscriptions so the official mod is first
-            filetype = 0, return_details = true, return_kv_tags = true, return_metadata = true,
-            return_previews = true, return_vote_data = true
-        };
-        request.required_kv_tags.Add(new() { key = "name", value = name });
-        var response = await service.QueryFiles(request).ToTask().WaitAsync(ct);
-        if (response.Result != EResult.OK) throw new IOException($"Steam 工坊查询失败：{response.Result}");
-        var candidates = response.Body.publishedfiledetails
-            .Where(item => item.consumer_appid == 1281930 && item.publishedfileid != 0 && !item.banned)
-            .Where(item => item.kvtags.Count == 0 ||
-                item.kvtags.Any(tag => tag.key.Equals("name", StringComparison.OrdinalIgnoreCase) &&
-                    tag.value.Equals(name, StringComparison.OrdinalIgnoreCase)))
-            .OrderByDescending(item => item.subscriptions)
-            .ToList();
-        if (candidates.Count == 0) return (null, false);
-        var top = candidates[0];
-        if (top.kvtags.Count == 0)
-        {
-            top = await GetDetailsAsync(client, 1281930, top.publishedfileid, ct);
-            if (top.consumer_appid != 1281930 || top.banned ||
-                !top.kvtags.Any(tag => tag.key.Equals("name", StringComparison.OrdinalIgnoreCase) &&
-                    tag.value.Equals(name, StringComparison.OrdinalIgnoreCase)))
-                return (null, false);
-        }
-        // Only allow automatic update prompts when unambiguous (single match, or dominant official listing).
-        var safeForUpdate = response.Body.total == 1 ||
-            candidates.Count == 1 ||
-            (candidates.Count >= 2 && top.subscriptions >= 100 && top.subscriptions >= candidates[1].subscriptions * 10);
-        return (top, safeForUpdate);
-    }
-
     internal static async Task<JsonObject> CheckModsAsync(SteamClient client, JsonArray mods, CancellationToken ct)
     {
         if (mods.Count is < 1 or > 8) throw new ArgumentException("每批可检查 1–8 个模组");
@@ -261,8 +223,14 @@ internal static class WorkshopService
             await gate.WaitAsync(ct);
             try
             {
-                var (item, safeForUpdate) = await FindModForCheckAsync(client, name, ct);
-                if (item == null) return (name, (JsonObject?)null);
+                if (name.Length is < 1 or > 128 ||
+                    !ulong.TryParse(mod["workshopId"]?.GetValue<string>(), out var sourceId) || sourceId == 0)
+                    return (name, (JsonObject?)null);
+                var item = await GetDetailsAsync(client, 1281930, sourceId, ct);
+                if (item.banned || !item.kvtags.Any(tag =>
+                    tag.key.Equals("name", StringComparison.OrdinalIgnoreCase) &&
+                    tag.value.Equals(name, StringComparison.OrdinalIgnoreCase)))
+                    return (name, (JsonObject?)null);
 
                 string? Tag(string key) => item.kvtags.FirstOrDefault(tag => tag.key.Equals(key, StringComparison.OrdinalIgnoreCase))?.value;
                 var summary = Tag("versionsummary");
@@ -276,7 +244,7 @@ internal static class WorkshopService
                 }
                 var latest = CompatibleModVersion(summary, Tag("modloaderversion"), Tag("version"), mod["loader"]?.GetValue<string>());
                 var hasInstalled = Version.TryParse(mod["version"]?.GetValue<string>(), out var installed);
-                var canUpdate = safeForUpdate && latest != null && hasInstalled && latest > installed;
+                var canUpdate = latest != null && hasInstalled && latest > installed;
 
                 var extraPreviewUrl = item.previews?.FirstOrDefault(p => p.preview_type == 0 && !string.IsNullOrWhiteSpace(p.url) &&
                         !string.Equals(p.url, item.preview_url, StringComparison.OrdinalIgnoreCase))?.url;

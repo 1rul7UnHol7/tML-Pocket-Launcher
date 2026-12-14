@@ -40,7 +40,7 @@ The general patch assembly is checked out from `external/tML-Pocket-Patches`. Th
 
 ### Building the ARMv7 test APK
 
-On ARM64, Settings → Game and runtime selects .NET 10.0.4 (default) or .NET 11.0.0 for the next game launch. Each instance saves its own selection. Selecting .NET 11 shows a download button until the runtime is installed. All instances on the device share the installation.
+On ARM64, Settings → Game and runtime selects .NET 10.0.16 (default) or .NET 11.0.0 for the next game launch. Each instance saves its own selection. Both ARM64 runtimes download on demand from NuGet. Upgrading from 10.0.4 requires a new .NET 10 download. All instances on the device share the installation.
 
 The ARM32 build targets Android API 25. Run the following command from the repository root.
 
@@ -54,7 +54,7 @@ On Android 7.1.2 ARMv7, tModLoader 2026.09.3.1 with the GOG Terraria 1.4.6.1 res
 
 When preparing APK assets, the launcher script also passes `DirectoryBuildPropsPath` to the external patch build so it reads `managed/Directory.Build.props`. Android Studio does not need a shell environment variable for these shared settings.
 
-The APK includes Android CoreCLR, launcher/store hosts and Android native libraries. When the player chooses Set Up Game without a usable tML version selected, the launcher opens the release catalog. The player chooses which release to download and install. The catalog and default download use Gitee for mainland China (CN) and the official GitHub repository elsewhere. Android supplies the mobile network country when available, with the system region as fallback.
+The APK includes launcher/store hosts and Android native libraries. When the player chooses Set Up Game without a usable tML version selected, the launcher opens the release catalog. The player chooses which release to download and install. The catalog and default download use Gitee for mainland China (CN) and the official GitHub repository elsewhere. Android supplies the mobile network country when available, with the system region as fallback.
 
 The app can download or import additional tML releases. Terraria imports accept Steam ZIPs and GOG Linux `.sh` installers. Downloads use SteamKit/GOG account authorization. Steam downloads verify ownership before downloading and can launch offline. Imported Steam ZIPs require an online ownership check at launch. GOG resources require no login at launch.
 

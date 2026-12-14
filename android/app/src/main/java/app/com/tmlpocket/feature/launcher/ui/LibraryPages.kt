@@ -25,6 +25,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.unit.dp
+import app.com.tmlpocket.feature.installation.SaveKind
 import java.util.Locale
 import kotlinx.coroutines.CancellationException
 import org.json.JSONArray
@@ -38,7 +39,9 @@ internal fun LibraryPage(page: String, ui: LauncherUi) {
             "versions" -> LibraryCatalog(ui) { ui.navigate("installed-versions") }
             "installed-versions" -> GameContentEntry(GameEntryEdge.Right, Modifier.fillMaxSize()) { LibraryVersions(ui) }
             "instances" -> LibraryInstances(ui)
-            "mods" -> LibraryMods(ui)
+            "manage" -> LibraryMods(ui)
+            "players" -> SaveManagerPage(ui, SaveKind.PLAYER)
+            "worlds" -> SaveManagerPage(ui, SaveKind.WORLD)
             "packs" -> LibraryPacks(ui)
             "mod-projects" -> LibraryModProjects(ui)
             "textures" -> LibraryTextures(ui)

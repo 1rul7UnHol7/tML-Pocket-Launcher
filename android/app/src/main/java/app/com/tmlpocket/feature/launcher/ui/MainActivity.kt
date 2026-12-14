@@ -1,6 +1,6 @@
 package app.com.tmlpocket.feature.launcher.ui
 
-import android.Manifest
+import app.com.tmlpocket.feature.files.FileBrowserAccess
 import android.app.Activity
 import android.app.ActivityManager
 import android.app.ActivityOptions
@@ -79,6 +79,7 @@ internal fun applyLauncherImmersiveMode(window: android.view.Window) {
 private const val WORKSHOP_ACTION = "app.com.tmlpocket.WORKSHOP"
 
 class MainActivity : ComponentActivity() {
+    private lateinit var session: LauncherSession
     private lateinit var controller: LauncherController
     private lateinit var ui: LauncherUi
     private val requests = mutableMapOf<String, CancellableContinuation<Any>>()
@@ -119,16 +120,34 @@ class MainActivity : ComponentActivity() {
                 .setPositiveButton(android.R.string.ok, null).show()
         }
         Log.i("tMLPocketLauncher", "Launcher created; version=${BuildConfig.VERSION_NAME}; pid=${android.os.Process.myPid()}")
-        controller =
-            (lastCustomNonConfigurationInstance as? LauncherController)
-                ?: LauncherController(applicationContext)
+        session = LauncherSession.acquire(applicationContext)
+        controller = session.controller
         hadFileAccess = gameStorage.granted
         applyOrientation()
         noticeAccepted = controller.settings.hasAcceptedNotice()
-        ui = LauncherUi(this, controller.snapshot(), ::request)
+        ui = LauncherUi(this, session, ::request)
         savedInstanceState?.getStringArrayList("pages")?.filter { it in destinations }?.forEach(ui::navigate)
         if (intent.action == WORKSHOP_ACTION) enterWorkshop(intent, savedInstanceState == null)
-        setContent { LauncherApp(ui, noticeAccepted, pendingCrash) }
+        val playIntro = savedInstanceState == null && intent.action == Intent.ACTION_MAIN &&
+            ui.preferences.optBoolean("launcherIntro", true)
+        var startAngle by mutableStateOf(0f)
+        if (Build.VERSION.SDK_INT >= 31) {
+            splashScreen.setOnExitAnimationListener { splash ->
+                if (!playIntro) {
+                    splash.remove()
+                    return@setOnExitAnimationListener
+                }
+                // Match the five linear turns in launch_intro_turn before removing the system layer.
+                val start = splash.iconAnimationStart
+                val duration = splash.iconAnimationDuration?.toMillis() ?: 0L
+                if (start != null && duration > 0L) {
+                    val elapsed = java.time.Duration.between(start, java.time.Instant.now()).toMillis()
+                    startAngle = (elapsed.coerceIn(0L, duration) * 1800f / duration) % 360f
+                }
+                splash.remove()
+            }
+        }
+        setContent { LauncherApp(ui, noticeAccepted, pendingCrash, playIntro, startAngle) }
         enterImmersiveMode()
     }
 
@@ -139,7 +158,7 @@ class MainActivity : ComponentActivity() {
 
     private fun enterWorkshop(request: Intent, openMods: Boolean) {
         setIntent(request)
-        if (openMods) ui.navigate("mods")
+        if (openMods) ui.navigate("manage")
         var returnRequested = false
         ui.returnToGame = returnToGame@{
             // Both the toolbar and Android Back can arrive before the ordered broadcast replies.
@@ -193,10 +212,9 @@ class MainActivity : ComponentActivity() {
 
     override fun onStart() {
         super.onStart()
-        controller.observer = ui::applySnapshot
-        ui.applySnapshot(controller.snapshot())
-        if (::ui.isInitialized && ui.launching) {
-            launchMusicPlayer?.resume()
+        if (::ui.isInitialized) {
+            session.attach(ui)
+            if (ui.launching) launchMusicPlayer?.resume()
         }
     }
 
@@ -208,6 +226,9 @@ class MainActivity : ComponentActivity() {
 
     private fun resumeLauncher() {
         controller.launcherResumed()
+        if (!ui.state.optBoolean("gameRunning")) crashWorker.execute {
+            runCatching { app.com.tmlpocket.feature.installation.PlayerFiles.warm(gameStorage.userData()) }
+        }
         controller.resumeStores()
         controller.refreshRendererCatalog()
         checkGameCrash()
@@ -299,13 +320,8 @@ class MainActivity : ComponentActivity() {
         if (launchMusicPlayer?.isFading != true) {
             launchMusicPlayer?.pause()
         }
-        controller.observer = null
         super.onStop()
     }
-
-    @Deprecated("Retains workers independently of Activity")
-    override fun onRetainCustomNonConfigurationInstance(): Any = controller
-
     override fun onDestroy() {
         stopLaunchMusicNow()
         requests.values.toList().forEach { it.cancel() }
@@ -313,7 +329,7 @@ class MainActivity : ComponentActivity() {
         wallpaperWorker.shutdown()
         crashWorker.shutdown()
         updateWorker.shutdownNow()
-        if (::controller.isInitialized && !isChangingConfigurations) controller.close()
+        if (::ui.isInitialized) session.detach(ui, isChangingConfigurations)
         super.onDestroy()
     }
 
@@ -492,7 +508,8 @@ class MainActivity : ComponentActivity() {
                             val crashSession = GameCrashReports.begin(
                                 applicationContext,
                                 it.optString("version"),
-                                controller.settings.read().optString("rendererPlugin", "native"),
+                                plan.getString("rendererPlugin"),
+                                plan.getString("fna3dVersion"),
                             )
                             val modsDir = plan.optString("modsDir")
                             ui.launchModsDir = modsDir
@@ -505,6 +522,8 @@ class MainActivity : ComponentActivity() {
                                 startActivity(
                                     Intent(this, GameActivity::class.java)
                                         .putExtra("launcherArguments", args)
+                                        .putExtra("rendererPlugin", plan.getString("rendererPlugin"))
+                                        .putExtra("fna3dVersion", plan.getString("fna3dVersion"))
                                         .putExtra("launchProgress", launchProgressReceiver())
                                         .putExtra("crashSession", crashSession)
                                         .putExtra("layoutEditor", editor?.code ?: 0)
@@ -603,7 +622,17 @@ class MainActivity : ComponentActivity() {
                     stopLaunchMusicNow()
                 }
                 controller.request(method, params) { result ->
-                    if (method == "settings.save" && result.isSuccess) applyOrientation()
+                    if (method == "settings.save" && result.isSuccess) {
+                        val patch = params.optJSONObject("preferences")
+                        if (Build.VERSION.SDK_INT >= 31 && patch?.has("launcherIntro") == true) {
+                            // Android draws the splash before MainActivity can read preferences.
+                            val themeId = if (patch.getBoolean("launcherIntro")) R.style.Theme_MobileLauncher_Start
+                                else R.style.Theme_MobileLauncher_StaticStart
+                            runCatching { splashScreen.setSplashScreenTheme(themeId) }
+                                .onFailure { Log.w("tMLPocketLauncher", "Unable to update the system splash theme", it) }
+                        }
+                        applyOrientation()
+                    }
                     if (method == "store.gog.logout" && result.isSuccess) {
                         android.webkit.CookieManager.getInstance().removeAllCookies(null)
                         android.webkit.CookieManager.getInstance().flush()
@@ -697,21 +726,7 @@ class MainActivity : ComponentActivity() {
         if (requestCode == FILE_ACCESS) refreshFileAccess()
     }
 
-    private fun requestFileAccess() {
-        if (gameStorage.granted) return
-        if (Build.VERSION.SDK_INT >= 30) {
-            try {
-                startActivity(Intent(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION, Uri.parse("package:$packageName")))
-            } catch (_: ActivityNotFoundException) {
-                startActivity(Intent(Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION))
-            }
-        } else {
-            requestPermissions(
-                arrayOf(Manifest.permission.READ_EXTERNAL_STORAGE, Manifest.permission.WRITE_EXTERNAL_STORAGE),
-                FILE_ACCESS,
-            )
-        }
-    }
+    private fun requestFileAccess() = FileBrowserAccess(this).requestPermission(this, FILE_ACCESS)
 
     private fun refreshFileAccess() {
         val granted = gameStorage.granted

@@ -4,6 +4,8 @@ import app.com.tmlpocket.feature.launcher.launcherThemeStyle
 import android.app.ActivityManager
 import android.content.ClipData
 import android.content.ClipboardManager
+import android.graphics.Bitmap
+import android.widget.ImageView
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.*
@@ -23,6 +25,8 @@ import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shadow
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.TextStyle
@@ -33,6 +37,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.repeatOnLifecycle
@@ -42,14 +47,16 @@ import app.com.tmlpocket.R
 import app.com.tmlpocket.core.runtime.GameRuntime
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.ui.graphics.Brush
-import androidx.compose.ui.graphics.asImageBitmap
-import androidx.compose.ui.layout.ContentScale
 import app.com.tmlpocket.feature.launcher.LauncherAppIcon
 import app.com.tmlpocket.feature.launcher.LauncherFont
 import app.com.tmlpocket.feature.launcher.LoadingArtwork
 import app.com.tmlpocket.feature.launcher.LoadingAudio
 import app.com.tmlpocket.feature.launcher.LoadingMusicPlayer
 import app.com.tmlpocket.feature.launcher.LauncherSettings
+import app.com.tmlpocket.feature.launcher.SpritesheetAnalyzer
+import app.com.tmlpocket.feature.launcher.SpritesheetDrawable
+import app.com.tmlpocket.feature.launcher.SpritesheetSpec
+import app.com.tmlpocket.feature.renderers.Fna3dVersion
 import java.util.Locale
 import kotlin.math.roundToInt
 import kotlinx.coroutines.Dispatchers
@@ -115,7 +122,7 @@ private val settingDescriptions = mapOf(
     "模组开发环境" to "约 6.9 MiB，所有实例共用。在游戏内的「创意工坊 → 开发模组」创建或编译项目。用手机编辑器修改当前实例 ModSources 下的源码。",
     "CPU 调度" to "按实例保存，下次启动游戏时生效。无法识别性能核时沿用系统调度。",
     "启动参数" to "每行一个参数，在下一次启动生效。",
-    "FNA3D" to "按实例保存，重启游戏后生效。",
+    "FNA3D 渲染引擎版本" to "按实例保存，重启游戏后生效。版本号对应启动器版本。",
     "GLES 离屏渲染优化（实验）" to "允许 GPU 跳过读取即将重绘的临时画面。下次启动游戏时生效。",
     "低精度着色器 mediump（实验，省 GPU）" to "将片元着色器降为 mediump 以减轻 Mali 等中低端 GPU 负载（顶点着色器保持 highp）。若部分模组特效异常可关闭，下次启动生效。",
     "画面放大滤镜" to "控制低分辨率放大到屏幕时的滤镜：平滑柔和、锐利像素（点采样）或 CAS 锐化（0 额外世界 RT）。下次启动生效。",
@@ -141,6 +148,8 @@ private val settingDescriptions = mapOf(
     "缓存管理" to "仅清理启动器下载临时文件。",
     "界面语言" to "选择启动器的显示语言。",
     "主题样式" to "选择启动器使用的主题视觉样式。",
+    "启动器字体" to "选择启动器字体预设，或导入本地 TTF / OTF 字体。",
+    "TMLP 图标" to "切换桌面应用图标（经典绿树 / 金树）及启动器图标。",
     "启动器方向" to "默认横屏，切换后保留当前页面。",
     "TMLP 图标" to "切换桌面应用图标（预览版默认金树图标）及启动器图标。",
     "单指点按映射为鼠标左键" to "直接触控时，单指轻点会在触点位置单击左键。下次启动游戏时生效。",
@@ -169,7 +178,9 @@ internal fun SettingsRow(ui: LauncherUi, title: String, detail: String = setting
             }
         } else {
             Row(rowModifier, horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
-                label(Modifier.weight(1f))
+                // A wide unweighted control must not squeeze the label to nothing: its text
+                // would wrap character by character and inflate the whole row height.
+                label(Modifier.weight(1f).widthIn(min = 120.dp))
                 content()
             }
         }
@@ -197,6 +208,7 @@ private fun AppearanceSettings(ui: LauncherUi) {
         LauncherAppIconSettings(ui)
         Choice(ui, "启动器方向", p.optString("orientation","landscape"), mapOf("portrait" to "竖屏","landscape" to "横屏")) { ui.save("orientation",it) }
         SettingToggle(ui,"motion","界面动效",true)
+        SettingToggle(ui,"launcherIntro","启动器进入动画",true)
         AnimationSettings(ui)
         AnimationSettings(ui, background = true)
     }
@@ -227,12 +239,171 @@ private fun AppearanceSettings(ui: LauncherUi) {
 }
 
 @Composable
+private fun LauncherFontSettings(ui: LauncherUi) {
+    val context = LocalContext.current
+    var busy by remember { mutableStateOf(false) }
+    val hasCustomFont = remember(ui.launcherFontVersion) { LauncherFont.custom(context).isFile }
+    val selectedFont = ui.preferences.optString("launcherFont", "system")
+
+    val fontPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) {
+            busy = true
+            ui.run {
+                try {
+                    withContext(Dispatchers.IO) { LauncherFont.import(context, uri) }
+                    ui.launcherFontVersion++
+                    ui.save("launcherFont", "custom")
+                    ui.notify(ui.t("已应用自定义字体"))
+                } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                    throw cancelled
+                } catch (error: LauncherFont.InvalidFile) {
+                    ui.notify(ui.t(error.messageKey))
+                } catch (_: Exception) {
+                    ui.notify(ui.t("字体文件导入失败"))
+                } finally {
+                    busy = false
+                }
+            }
+        }
+    }
+
+    val options = buildMap {
+        put("system", "系统默认")
+        put("sans", "无衬线")
+        put("serif", "衬线体")
+        put("mono", "等宽体")
+        put("cursive", "手写体")
+        if (hasCustomFont) put("custom", "自定义字体")
+    }
+    Choice(ui, "启动器字体", if (selectedFont == "custom" && !hasCustomFont) "system" else selectedFont, options) {
+        ui.save("launcherFont", it)
+    }
+    SettingsRow(ui, "导入自定义字体", "支持 TTF / OTF 字体文件，实时生效于启动器界面。") {
+        TextButton(
+            enabled = !busy,
+            onClick = { fontPicker.launch(arrayOf("font/ttf", "font/otf", "application/x-font-ttf", "application/x-font-otf", "application/octet-stream", "*/*")) },
+        ) {
+            Text(ui.t("选择 TTF/OTF"))
+        }
+        if (hasCustomFont) {
+            TextButton(
+                enabled = !busy,
+                onClick = {
+                    if (LauncherFont.clear(context)) {
+                        ui.launcherFontVersion++
+                        if (selectedFont == "custom") ui.save("launcherFont", "system")
+                    } else {
+                        ui.notify(ui.t("无法清除自定义字体"))
+                    }
+                },
+            ) {
+                Text(ui.t("恢复默认字体"))
+            }
+        }
+    }
+}
+
+@Composable
+internal fun LauncherAppIconBadge(ui: LauncherUi, modifier: Modifier = Modifier) {
+    val context = LocalContext.current
+    val preset = LauncherAppIcon.resolvePreset(ui.preferences.optString("launcherIcon", ""))
+    val customBitmap = remember(ui.launcherIconVersion) { LauncherAppIcon.loadCustomBitmap(context) }
+    if (customBitmap != null) {
+        Image(
+            bitmap = customBitmap.asImageBitmap(),
+            contentDescription = null,
+            contentScale = ContentScale.Crop,
+            modifier = modifier.clip(RoundedCornerShape(10.dp)),
+        )
+    } else {
+        Image(
+            painter = painterResource(LauncherAppIcon.inAppDrawableRes(preset)),
+            contentDescription = null,
+            contentScale = ContentScale.Fit,
+            modifier = modifier,
+        )
+    }
+}
+
+@Composable
+private fun LauncherAppIconSettings(ui: LauncherUi) {
+    val context = LocalContext.current
+    var busy by remember { mutableStateOf(false) }
+    val selectedPreset = LauncherAppIcon.resolvePreset(ui.preferences.optString("launcherIcon", ""))
+    val hasCustomIcon = remember(ui.launcherIconVersion) { LauncherAppIcon.custom(context).isFile }
+
+    val iconPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) {
+            busy = true
+            ui.run {
+                try {
+                    withContext(Dispatchers.IO) { LauncherAppIcon.importCustom(context, uri) }
+                    ui.launcherIconVersion++
+                    ui.notify(ui.t("已更新自定义图标"))
+                } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                    throw cancelled
+                } catch (error: LauncherAppIcon.InvalidFile) {
+                    ui.notify(ui.t(error.messageKey))
+                } catch (_: Exception) {
+                    ui.notify(ui.t("图标文件导入失败"))
+                } finally {
+                    busy = false
+                }
+            }
+        }
+    }
+
+    val presetChoices = linkedMapOf(
+        LauncherAppIcon.CLASSIC to "经典（绿树）",
+        LauncherAppIcon.PREVIEW to "金树图标",
+    )
+    Choice(
+        ui = ui,
+        label = "TMLP 图标",
+        value = selectedPreset,
+        choices = presetChoices,
+        before = { LauncherAppIconBadge(ui, Modifier.size(34.dp)) },
+    ) { chosen ->
+        ui.save("launcherIcon", chosen)
+        val ok = LauncherAppIcon.applyLauncherAlias(context, chosen)
+        ui.launcherIconVersion++
+        ui.notify(ui.t(if (ok) "已切换应用图标，桌面图标将在稍后刷新" else "切换应用图标失败"))
+    }
+    SettingsRow(ui, "自定义应用内图标", "支持 PNG / JPEG / WebP，应用于启动器与游戏内悬浮球按钮。") {
+        TextButton(
+            enabled = !busy,
+            onClick = { iconPicker.launch(arrayOf("image/png", "image/jpeg", "image/webp")) },
+        ) {
+            Text(ui.t("选择图片"))
+        }
+        if (hasCustomIcon) {
+            TextButton(
+                enabled = !busy,
+                onClick = {
+                    if (LauncherAppIcon.clearCustom(context)) {
+                        ui.launcherIconVersion++
+                        ui.notify(ui.t("已恢复默认图标"))
+                    } else {
+                        ui.notify(ui.t("无法清除自定义图标"))
+                    }
+                },
+            ) {
+                Text(ui.t("恢复默认图标"))
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
 private fun AnimationSettings(ui: LauncherUi, background: Boolean = false) {
     val context = LocalContext.current
     var busy by remember { mutableStateOf(false) }
+    var editSheet by rememberSaveable(background) { mutableStateOf(false) }
     val version = if (background) ui.loadingBackgroundVersion else ui.loadingArtworkVersion
-    val custom = remember(version, background) { LoadingArtwork.custom(context, background).isFile }
-    val customVideo = remember(version, background) { background && LoadingArtwork.isCustomVideo(context, background = true) }
+    val info = remember(version, background) { LoadingArtwork.inspect(context, background) }
+    val custom = info.kind != LoadingArtwork.ArtworkKind.DEFAULT
+    val removed = !background && !ui.preferences.optBoolean("loadingAnimationEnabled", true)
     fun updated() {
         if (background) ui.loadingBackgroundVersion++ else ui.loadingArtworkVersion++
     }
@@ -242,6 +413,9 @@ private fun AnimationSettings(ui: LauncherUi, background: Boolean = false) {
             ui.run {
                 try {
                     withContext(Dispatchers.IO) { LoadingArtwork.import(context, uri, background) }
+                    if (!background && !ui.preferences.optBoolean("loadingAnimationEnabled", true)) {
+                        ui.request("settings.save", params("preferences" to params("loadingAnimationEnabled" to true)))
+                    }
                     updated()
                 } catch (cancelled: kotlinx.coroutines.CancellationException) {
                     throw cancelled
@@ -253,26 +427,328 @@ private fun AnimationSettings(ui: LauncherUi, background: Boolean = false) {
             }
         }
     }
-    val animationEnabled = background || ui.preferences.optBoolean("loadingAnimationEnabled", true)
-    if (!background) {
-        SettingToggle(ui, "loadingAnimationEnabled", "显示游戏加载动画", true)
+    val detail = when {
+        removed -> "已移除游戏加载动画"
+        info.kind == LoadingArtwork.ArtworkKind.STATIC_OR_SPRITESHEET && info.spec.isSpritesheet ->
+            "${ui.t("精灵图")} ${info.spec.columns}×${info.spec.rows} · ${info.spec.frameCount} ${ui.t("帧")} · ${info.spec.fps} FPS"
+        background -> "PNG / JPEG / GIF / WebP / MP4"
+        else -> "自定义启动动画（GIF / WebP / PNG / MP4）"
     }
-    if (animationEnabled) {
-        SettingsRow(ui, if (background) "游戏加载背景" else "游戏加载动画",
-            if (background) "PNG / JPEG / GIF / WebP / MP4" else "自定义启动动画（GIF / WebP / MP4）") {
-            LoadingAnimation(ui, if (background) Modifier.size(76.dp, 48.dp) else Modifier.size(48.dp), background)
-            TextButton(enabled = !busy, onClick = { picker.launch(if (background) arrayOf("image/png", "image/jpeg", "image/gif", "image/webp", "video/mp4")
-                    else arrayOf("image/gif", "image/webp", "video/mp4")) }) {
+    // Stacked layout: the preview plus up to three buttons are wider than the space beside
+    // the label, which would otherwise squeeze the title/detail column to nothing.
+    Column(
+        Modifier.fillMaxWidth().heightIn(min = 88.dp)
+            .padding(horizontal = if (LocalConfiguration.current.screenWidthDp <= 480) 18.dp else 22.dp, vertical = 10.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Column {
+            Text(ui.t(if (background) "游戏加载背景" else "游戏加载动画"), fontSize = 13.sp, lineHeight = 19.sp)
+            Text(ui.t(detail), Modifier.padding(top = 4.dp), fontSize = 11.sp, lineHeight = 16.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+        FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+            modifier = Modifier.fillMaxWidth(),
+        ) {
+            if (removed) {
+                Box(
+                    Modifier
+                        .size(48.dp)
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f))
+                        .border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(10.dp)),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text("—", color = MaterialTheme.colorScheme.onSurfaceVariant, fontWeight = FontWeight.SemiBold)
+                }
+            } else {
+                LoadingAnimation(ui, if (background) Modifier.size(76.dp, 48.dp) else Modifier.size(48.dp), background)
+            }
+            if (!removed && info.kind == LoadingArtwork.ArtworkKind.STATIC_OR_SPRITESHEET) {
+                TextButton(enabled = !busy, onClick = { editSheet = true }) {
+                    Text(ui.t("精灵图设置"))
+                }
+            }
+            TextButton(enabled = !busy, onClick = {
+                picker.launch(arrayOf("image/gif", "image/webp", "image/png", "image/jpeg", "video/mp4"))
+            }) {
                 Text(ui.t(if (background) "选择背景文件" else "选择动图"))
             }
-            if (custom) TextButton(enabled = !busy, onClick = {
-                if (LoadingArtwork.custom(context, background).delete()) updated()
-                else ui.notify(ui.t(if (background) "无法恢复主题背景" else "无法恢复默认动画"))
+            if (!background && !removed) {
+                TextButton(enabled = !busy, onClick = {
+                    busy = true
+                    ui.run {
+                        try {
+                            withContext(Dispatchers.IO) { LoadingArtwork.clear(context, false) }
+                            ui.request("settings.save", params("preferences" to params("loadingAnimationEnabled" to false)))
+                            updated()
+                            ui.notify("已移除游戏加载动画")
+                        } finally { busy = false }
+                    }
+                }) { Text(ui.t("移除动画")) }
+            }
+            if (custom || removed) TextButton(enabled = !busy, onClick = {
+                busy = true
+                ui.run {
+                    try {
+                        val cleared = withContext(Dispatchers.IO) { LoadingArtwork.clear(context, background) }
+                        if (!cleared) {
+                            ui.notify(ui.t(if (background) "无法恢复主题背景" else "无法恢复默认动画"))
+                        } else {
+                            if (!background && removed) {
+                                ui.request("settings.save", params("preferences" to params("loadingAnimationEnabled" to true)))
+                            }
+                            updated()
+                            if (!background) ui.notify("已恢复默认动画")
+                        }
+                    } finally { busy = false }
+                }
             }) { Text(ui.t(if (background) "恢复主题背景" else "恢复默认动画")) }
         }
     }
-    if (customVideo) {
+    if (background && info.kind == LoadingArtwork.ArtworkKind.VIDEO) {
         SettingToggle(ui, "loadingBackgroundVideoAudio", "播放加载背景视频音频", false)
+    }
+    if (editSheet && info.kind == LoadingArtwork.ArtworkKind.STATIC_OR_SPRITESHEET) {
+        SpritesheetSettingsDialog(
+            ui = ui,
+            background = background,
+            info = info,
+            version = version,
+            onDismiss = { editSheet = false },
+            onSaved = {
+                updated()
+                editSheet = false
+            },
+        )
+    }
+}
+
+@Composable
+private fun SpritesheetSettingsDialog(
+    ui: LauncherUi,
+    background: Boolean,
+    info: LoadingArtwork.ArtworkInfo,
+    version: Int,
+    onDismiss: () -> Unit,
+    onSaved: () -> Unit,
+) {
+    val context = LocalContext.current
+    var draft by remember(info) { mutableStateOf(info.spec) }
+    var previewBitmap by remember(version, background) { mutableStateOf<Bitmap?>(null) }
+    var busy by remember { mutableStateOf(false) }
+
+    LaunchedEffect(version, background) {
+        previewBitmap = withContext(Dispatchers.IO) { LoadingArtwork.decodePreviewBitmap(context, background) }
+    }
+
+    fun updateGrid(nextCols: Int, nextRows: Int) {
+        val oldMax = draft.columns * draft.rows
+        val cols = nextCols.coerceIn(1, SpritesheetSpec.MAX_GRID)
+        val rows = nextRows.coerceIn(1, SpritesheetSpec.MAX_GRID)
+        val newMax = cols * rows
+        val nextFrames = if (draft.frameCount == oldMax || draft.frameCount > newMax) newMax else draft.frameCount
+        val candidate = draft.copy(
+            columns = cols,
+            rows = rows,
+            frameCount = nextFrames.coerceIn(1, newMax),
+            autoDetected = false,
+        )
+        val smallFrame = maxOf(candidate.frameWidth(info.imageWidth), candidate.frameHeight(info.imageHeight)) <= SpritesheetSpec.CRISP_MAX_SIDE
+        draft = if (oldMax == 1 && newMax > 1) candidate.copy(crispPixels = smallFrame) else candidate
+    }
+
+    val frameW = draft.frameWidth(info.imageWidth)
+    val frameH = draft.frameHeight(info.imageHeight)
+    val maxFrames = draft.columns * draft.rows
+
+    LauncherAlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(ui.t("精灵图设置")) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Row(
+                    Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Box(
+                        Modifier
+                            .size(if (background) 96.dp else 72.dp, 72.dp)
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f))
+                            .border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(10.dp)),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        val bmp = previewBitmap
+                        if (bmp != null) {
+                            AndroidView(
+                                modifier = Modifier.fillMaxSize().padding(4.dp),
+                                factory = { ctx ->
+                                    ImageView(ctx).apply {
+                                        LoadingArtwork.bindSpritesheetView(this, bmp, draft, animate = true, cover = background)
+                                    }
+                                },
+                                update = { view ->
+                                    LoadingArtwork.bindSpritesheetView(view, bmp, draft, animate = true, cover = background)
+                                },
+                                onRelease = { view ->
+                                    LoadingArtwork.releaseSpritesheetView(view)
+                                    view.setImageDrawable(null)
+                                },
+                            )
+                        }
+                    }
+                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Text(
+                            "${info.imageWidth}×${info.imageHeight} → ${frameW}×${frameH} px",
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.SemiBold,
+                        )
+                        Text(
+                            if (draft.isSpritesheet) {
+                                "${draft.columns}×${draft.rows} · ${draft.frameCount} ${ui.t("帧")} · ${draft.fps} FPS"
+                            } else {
+                                ui.t("单帧静态图片")
+                            },
+                            fontSize = 11.sp,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        if (draft.autoDetected && draft.isSpritesheet) {
+                            SettingsBadge(ui.t("自动识别"))
+                        }
+                    }
+                }
+                SpritesheetStepperRow(
+                    label = ui.t("列数"),
+                    valueText = draft.columns.toString(),
+                    canDec = draft.columns > 1,
+                    canInc = draft.columns < SpritesheetSpec.MAX_GRID,
+                    onDec = { updateGrid(draft.columns - 1, draft.rows) },
+                    onInc = { updateGrid(draft.columns + 1, draft.rows) },
+                )
+                SpritesheetStepperRow(
+                    label = ui.t("行数"),
+                    valueText = draft.rows.toString(),
+                    canDec = draft.rows > 1,
+                    canInc = draft.rows < SpritesheetSpec.MAX_GRID,
+                    onDec = { updateGrid(draft.columns, draft.rows - 1) },
+                    onInc = { updateGrid(draft.columns, draft.rows + 1) },
+                )
+                SpritesheetStepperRow(
+                    label = ui.t("总帧数"),
+                    valueText = "${draft.frameCount} / $maxFrames",
+                    canDec = draft.frameCount > 1,
+                    canInc = draft.frameCount < maxFrames,
+                    onDec = { draft = draft.copy(frameCount = (draft.frameCount - 1).coerceAtLeast(1), autoDetected = false) },
+                    onInc = { draft = draft.copy(frameCount = (draft.frameCount + 1).coerceAtMost(maxFrames), autoDetected = false) },
+                )
+                SpritesheetStepperRow(
+                    label = ui.t("帧率 (FPS)"),
+                    valueText = "${draft.fps} FPS",
+                    canDec = draft.fps > SpritesheetSpec.MIN_FPS,
+                    canInc = draft.fps < SpritesheetSpec.MAX_FPS,
+                    onDec = { draft = draft.copy(fps = (draft.fps - 1).coerceAtLeast(SpritesheetSpec.MIN_FPS)) },
+                    onInc = { draft = draft.copy(fps = (draft.fps + 1).coerceAtMost(SpritesheetSpec.MAX_FPS)) },
+                )
+                Row(
+                    Modifier.fillMaxWidth().padding(vertical = 2.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Column(Modifier.weight(1f).padding(end = 8.dp)) {
+                        Text(ui.t("像素清晰缩放"), fontSize = 13.sp)
+                        Text(
+                            ui.t("关闭平滑插值，保持像素画边缘锐利。"),
+                            fontSize = 11.sp,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    LauncherSwitch(
+                        checked = draft.crispPixels,
+                        onCheckedChange = { draft = draft.copy(crispPixels = it) },
+                    )
+                }
+            }
+        },
+        dismissButton = {
+            TextButton(
+                enabled = !busy && previewBitmap != null,
+                onClick = {
+                    val bmp = previewBitmap ?: return@TextButton
+                    busy = true
+                    ui.run {
+                        try {
+                            draft = withContext(Dispatchers.Default) { SpritesheetAnalyzer.detect(bmp, background) }
+                        } finally {
+                            busy = false
+                        }
+                    }
+                },
+            ) { Text(ui.t("自动识别")) }
+            TextButton(enabled = !busy, onClick = onDismiss) { Text(ui.t("取消")) }
+        },
+        confirmButton = {
+            LauncherButton(
+                enabled = !busy,
+                onClick = {
+                    busy = true
+                    ui.run {
+                        try {
+                            withContext(Dispatchers.IO) { LoadingArtwork.saveSpritesheetSpec(context, background, draft) }
+                            onSaved()
+                        } finally {
+                            busy = false
+                        }
+                    }
+                },
+            ) { Text(ui.t("保存")) }
+        },
+    )
+}
+
+@Composable
+private fun SpritesheetStepperRow(
+    label: String,
+    valueText: String,
+    canDec: Boolean,
+    canInc: Boolean,
+    onDec: () -> Unit,
+    onInc: () -> Unit,
+) {
+    Row(
+        Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(label, fontSize = 13.sp)
+        Surface(
+            shape = RoundedCornerShape(999.dp),
+            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.72f),
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Box(
+                    Modifier
+                        .clickable(enabled = canDec, onClick = onDec)
+                        .padding(horizontal = 12.dp, vertical = 6.dp)
+                        .alpha(if (canDec) 1f else 0.35f),
+                ) { Text("−", fontSize = 14.sp, fontWeight = FontWeight.Bold) }
+                Text(
+                    valueText,
+                    Modifier.widthIn(min = 56.dp).padding(horizontal = 6.dp),
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                )
+                Box(
+                    Modifier
+                        .clickable(enabled = canInc, onClick = onInc)
+                        .padding(horizontal = 12.dp, vertical = 6.dp)
+                        .alpha(if (canInc) 1f else 0.35f),
+                ) { Text("+", fontSize = 14.sp, fontWeight = FontWeight.Bold) }
+            }
+        }
     }
 }
 
@@ -465,162 +941,6 @@ private fun LoadingCustomizationSettings(ui: LauncherUi) {
     SettingToggle(ui, "loadingShowStages", "五段式加载进度条", true)
     SettingToggle(ui, "loadingShowTimer", "显示加载计时器", true)
     LoadingBarColorSettings(ui)
-}
-
-@Composable
-private fun LauncherFontSettings(ui: LauncherUi) {
-    val context = LocalContext.current
-    var busy by remember { mutableStateOf(false) }
-    val hasCustomFont = remember(ui.launcherFontVersion) { LauncherFont.custom(context).isFile }
-    val selectedFont = ui.preferences.optString("launcherFont", "system")
-
-    val fontPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
-        if (uri != null) {
-            busy = true
-            ui.run {
-                try {
-                    withContext(Dispatchers.IO) { LauncherFont.import(context, uri) }
-                    ui.launcherFontVersion++
-                    ui.save("launcherFont", "custom")
-                    ui.notify(ui.t("已应用自定义字体"))
-                } catch (cancelled: kotlinx.coroutines.CancellationException) {
-                    throw cancelled
-                } catch (error: LauncherFont.InvalidFile) {
-                    ui.notify(ui.t(error.messageKey))
-                } catch (_: Exception) {
-                    ui.notify(ui.t("字体文件导入失败"))
-                } finally {
-                    busy = false
-                }
-            }
-        }
-    }
-
-    val options = buildMap {
-        put("system", "系统默认")
-        put("sans", "无衬线")
-        put("serif", "衬线体")
-        put("mono", "等宽体")
-        put("cursive", "手写体")
-        if (hasCustomFont) put("custom", "自定义字体")
-    }
-    Choice(ui, "启动器字体", if (selectedFont == "custom" && !hasCustomFont) "system" else selectedFont, options) {
-        ui.save("launcherFont", it)
-    }
-    SettingsRow(ui, "导入自定义字体", "支持 TTF / OTF 字体文件，实时生效于启动器与加载界面。") {
-        TextButton(
-            enabled = !busy,
-            onClick = { fontPicker.launch(arrayOf("font/ttf", "font/otf", "application/x-font-ttf", "application/x-font-otf", "application/octet-stream", "*/*")) },
-        ) {
-            Text(ui.t("选择 TTF/OTF"))
-        }
-        if (hasCustomFont) {
-            TextButton(
-                enabled = !busy,
-                onClick = {
-                    if (LauncherFont.clear(context)) {
-                        ui.launcherFontVersion++
-                        if (selectedFont == "custom") ui.save("launcherFont", "system")
-                    } else {
-                        ui.notify(ui.t("无法清除自定义字体"))
-                    }
-                },
-            ) {
-                Text(ui.t("恢复默认字体"))
-            }
-        }
-    }
-}
-
-@Composable
-internal fun LauncherAppIconBadge(ui: LauncherUi, modifier: Modifier = Modifier) {
-    val context = LocalContext.current
-    val preset = LauncherAppIcon.resolvePreset(ui.preferences.optString("launcherIcon", ""))
-    val customBitmap = remember(ui.launcherIconVersion) { LauncherAppIcon.loadCustomBitmap(context) }
-    if (customBitmap != null) {
-        Image(
-            bitmap = customBitmap.asImageBitmap(),
-            contentDescription = null,
-            contentScale = ContentScale.Crop,
-            modifier = modifier.clip(RoundedCornerShape(10.dp)),
-        )
-    } else {
-        Image(
-            painter = painterResource(LauncherAppIcon.inAppDrawableRes(preset)),
-            contentDescription = null,
-            contentScale = ContentScale.Fit,
-            modifier = modifier,
-        )
-    }
-}
-
-@Composable
-private fun LauncherAppIconSettings(ui: LauncherUi) {
-    val context = LocalContext.current
-    var busy by remember { mutableStateOf(false) }
-    val selectedPreset = LauncherAppIcon.resolvePreset(ui.preferences.optString("launcherIcon", ""))
-    val hasCustomIcon = remember(ui.launcherIconVersion) { LauncherAppIcon.custom(context).isFile }
-
-    val iconPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
-        if (uri != null) {
-            busy = true
-            ui.run {
-                try {
-                    withContext(Dispatchers.IO) { LauncherAppIcon.importCustom(context, uri) }
-                    ui.launcherIconVersion++
-                    ui.notify(ui.t("已更新自定义图标"))
-                } catch (cancelled: kotlinx.coroutines.CancellationException) {
-                    throw cancelled
-                } catch (error: LauncherAppIcon.InvalidFile) {
-                    ui.notify(ui.t(error.messageKey))
-                } catch (_: Exception) {
-                    ui.notify(ui.t("图标文件导入失败"))
-                } finally {
-                    busy = false
-                }
-            }
-        }
-    }
-
-    val presetChoices = linkedMapOf(
-        LauncherAppIcon.PREVIEW to "预览版（金树）",
-        LauncherAppIcon.CLASSIC to "经典（绿树）",
-    )
-    Choice(
-        ui = ui,
-        label = "TMLP 图标",
-        value = selectedPreset,
-        choices = presetChoices,
-        before = { LauncherAppIconBadge(ui, Modifier.size(34.dp)) },
-    ) { chosen ->
-        ui.save("launcherIcon", chosen)
-        val ok = LauncherAppIcon.applyLauncherAlias(context, chosen)
-        ui.launcherIconVersion++
-        ui.notify(ui.t(if (ok) "已切换应用图标，桌面图标将在稍后刷新" else "切换应用图标失败"))
-    }
-    SettingsRow(ui, "自定义应用内图标", "支持 PNG / JPEG / WebP，应用于启动器与游戏内悬浮球按钮。") {
-        TextButton(
-            enabled = !busy,
-            onClick = { iconPicker.launch(arrayOf("image/png", "image/jpeg", "image/webp")) },
-        ) {
-            Text(ui.t("选择图片"))
-        }
-        if (hasCustomIcon) {
-            TextButton(
-                enabled = !busy,
-                onClick = {
-                    if (LauncherAppIcon.clearCustom(context)) {
-                        ui.launcherIconVersion++
-                        ui.notify(ui.t("已恢复默认图标"))
-                    } else {
-                        ui.notify(ui.t("无法清除自定义图标"))
-                    }
-                },
-            ) {
-                Text(ui.t("恢复默认图标"))
-            }
-        }
-    }
 }
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -941,7 +1261,7 @@ private fun MemoryAllocationBlock(
                                 .padding(start = 12.dp, end = 10.dp, top = 7.dp, bottom = 7.dp),
                         ) {
                             Text(
-                                if (isAuto) "${ui.t("自动")} · ${effectiveMiB}MB" else "${effectiveMiB}MB",
+                                "${effectiveMiB}MB",
                                 fontSize = 12.sp,
                                 fontWeight = FontWeight.SemiBold,
                                 maxLines = 1,
@@ -1066,7 +1386,7 @@ private fun MemoryAllocationBlock(
                         overflow = TextOverflow.Ellipsis,
                     )
                     Text(
-                        "${ui.t(if (isAuto) "自动分配" else "已分配")}: ${effectiveMiB}MB",
+                        "${ui.t("已分配")}: ${effectiveMiB}MB",
                         style = barTextStyle,
                         maxLines = 1,
                         softWrap = false,
@@ -1080,14 +1400,10 @@ private fun MemoryAllocationBlock(
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                     verticalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
-                    LauncherButton(
-                        onClick = { persist(0) },
-                        selected = isAuto,
-                    ) { Text(ui.t("自动"), fontSize = 11.sp) }
                     for (mib in quickPresets) {
                         LauncherButton(
                             onClick = { persist(mib) },
-                            selected = !isAuto && effectiveMiB == mib,
+                            selected = effectiveMiB == mib,
                         ) { Text("${mib / 1024} GB", fontSize = 11.sp) }
                     }
                 }
@@ -1157,13 +1473,7 @@ private fun MemoryAllocationBlock(
                 }
             },
             dismissButton = {
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    SettingAction(ui, "自动") {
-                        persist(0)
-                        showNumberDialog = false
-                    }
-                    SettingAction(ui, "取消") { showNumberDialog = false }
-                }
+                SettingAction(ui, "取消") { showNumberDialog = false }
             },
             confirmButton = {
                 LauncherButton(
@@ -1351,12 +1661,17 @@ private fun RuntimeSettings(ui: LauncherUi) {
         else if (supported.length() > 1) {
             val selected = p.optString("dotnetRuntime", "10")
             val choices = (0 until supported.length()).map(supported::getString).associateWith { ".NET $it" }
+            val selectedDownloadOp = if (selected == "11") "runtime.download11" else "runtime.download10"
+            val selectedDownloadable = if (selected == "11") ui.state.optBoolean("net11DownloadSupported") else ui.state.optBoolean("net10DownloadSupported")
+            val selectedInstalled = if (selected == "11") ui.state.optBoolean("net11Installed") else ui.state.optBoolean("net10Installed")
             Choice(ui, ".NET 运行时", selected, choices, before = {
-                if (selected == "11" && ui.state.optBoolean("net11DownloadSupported") && !ui.state.optBoolean("net11Installed")) {
+                if (selectedDownloadable && !selectedInstalled) {
                     val busy = ui.state.optBoolean("busy")
-                    LauncherButton(onClick = { ui.action("runtime.download11") }, enabled = !busy) {
-                        Text(ui.t(if (busy && ui.state.optString("operation") == "runtime.download11") "下载中" else "下载运行时"))
+                    LauncherButton(onClick = { ui.startDotnetRuntimeDownload(selected) }, enabled = !busy) {
+                        Text(ui.t(if (busy && ui.state.optString("operation") == selectedDownloadOp) "下载中" else "下载运行时"))
                     }
+                } else if (selectedInstalled) {
+                    SettingsBadge(ui.t("已安装"))
                 }
             }) { ui.save("dotnetRuntime", it) }
         }
@@ -1401,6 +1716,9 @@ private fun RendererSettings(ui: LauncherUi) {
         .ifEmpty { mapOf("native" to "系统原生 OpenGL ES 3","vulkan" to "SDL GPU · Vulkan") }
     val renderer = p.optString("rendererPlugin","native").takeIf { it in renderers } ?: "native"
     val isAngle = rendererOptions.any { it.optString("identity") == renderer && it.optString("backend") == "angle" }
+    val dxvk = rendererOptions.any { it.optString("identity") == renderer && it.optString("backend") == "dxvk" }
+    val engine = Fna3dVersion.find(p.optString("fna3dVersion")) ?: Fna3dVersion.CURRENT
+    val supportsAstc = renderer == "native" || isAngle || (renderer == "vulkan" && engine.supportsVulkanAstc)
     val customEnabled = p.optBoolean("customResolutionEnabled")
     val savedCustomW = p.optInt("customResolutionWidth")
         .takeIf { it in LauncherSettings.MIN_CUSTOM_RESOLUTION_WIDTH..LauncherSettings.MAX_CUSTOM_RESOLUTION_WIDTH }
@@ -1449,13 +1767,20 @@ private fun RendererSettings(ui: LauncherUi) {
             )
         }
         Choice(ui,"渲染模式",renderer,renderers) { ui.save("rendererPlugin",it) }
-        if (rendererPlugins.isNotEmpty()) {
-            RendererPluginsRow(ui, rendererPlugins) { managePlugins = true }
+        if (dxvk) {
+            SettingsRow(ui, "FNA3D 渲染引擎版本", "DXVK 仅支持当前版 FNA3D。切换渲染模式后可选择旧版。") {
+                SettingsBadge(ui.t("当前版本"))
+            }
+        } else {
+            val versions = Fna3dVersion.entries.associate {
+                it.id to if (it == Fna3dVersion.CURRENT) "当前版本" else "v${it.id}"
+            }
+            Choice(ui, "FNA3D 渲染引擎版本", engine.id, versions) { ui.save("fna3dVersion", it) }
         }
+        RendererPluginsRow(ui, rendererPlugins) { managePlugins = true }
         if (renderer == "native" || isAngle) SettingToggle(ui,"glesDiscardTargets","GLES 离屏渲染优化（实验）")
         if (renderer == "native" || isAngle) SettingToggle(ui,"shaderLowPrecision","低精度着色器 mediump（实验，省 GPU）")
-        if (renderer in setOf("native","vulkan") || isAngle) SettingToggle(ui,"textureMemorySaving","节省纹理内存（实验）")
-        val dxvk = rendererOptions.any { it.optString("identity") == renderer && it.optString("backend") == "dxvk" }
+        if (supportsAstc || isAngle) SettingToggle(ui,"textureMemorySaving","节省纹理内存（实验）")
         if (renderer == "vulkan" || dxvk || isAngle) {
             val compatible = ui.state.optBoolean("customVulkanSupported")
             val drivers = linkedMapOf("system" to "系统驱动（默认）")
@@ -1651,7 +1976,7 @@ private fun RendererSettings(ui: LauncherUi) {
             },
         )
     }
-    if (renderer in setOf("native","vulkan") || isAngle) SettingsPanel {
+    if (supportsAstc) SettingsPanel {
         SettingsHeading(ui.t("纹理缓存"))
         SettingToggle(ui,"textureOriginalsOnDisk","纹理备份存到磁盘（实验）",true)
         Text(ui.t("按实例保存，重启游戏后生效。"),Modifier.padding(12.dp),style = MaterialTheme.typography.labelMedium)
@@ -1783,7 +2108,17 @@ private fun RendererPluginsRow(
     onManage: () -> Unit,
 ) {
     val colors = MaterialTheme.colorScheme
-    SettingsRow(ui, "渲染器插件", "应用内下载额外渲染器，无需单独安装 APK。") {
+    // Stacked layout: the plugin chips need the full panel width. Beside the label they
+    // squeezed it until "Renderer" wrapped mid-word with the last letter on its own line.
+    Column(
+        Modifier.fillMaxWidth().heightIn(min = 88.dp)
+            .padding(horizontal = if (LocalConfiguration.current.screenWidthDp <= 480) 18.dp else 22.dp, vertical = 10.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Column {
+            Text(ui.t("渲染器插件"), fontSize = 13.sp, lineHeight = 19.sp)
+            Text(ui.t("应用内下载额外渲染器，无需单独安装 APK。"), Modifier.padding(top = 4.dp), fontSize = 11.sp, lineHeight = 16.sp, color = colors.onSurfaceVariant)
+        }
         @OptIn(ExperimentalLayoutApi::class)
         FlowRow(
             horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -1835,7 +2170,7 @@ private fun RendererPluginsRow(
                             } else {
                                 ui.run {
                                     ui.request("renderers.download", params("id" to id))
-                                    ui.notify(ui.t("渲染器插件已就绪") + "：$name")
+                                    ui.notify(ui.t("开始下载渲染器插件") + "：$name")
                                 }
                             }
                         },
@@ -1860,6 +2195,7 @@ private fun RendererPluginsRow(
                         fontWeight = if (active || installed) FontWeight.SemiBold else FontWeight.Medium,
                         color = contentColor,
                         maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
                     )
                 }
             }
@@ -1906,7 +2242,7 @@ private fun RendererPluginsSheet(
                     onClick = {
                         ui.run {
                             ui.request("renderers.download", params("all" to true))
-                            ui.notify(ui.t("全部渲染器插件已下载完成。"))
+                            ui.notify(ui.t("开始下载全部渲染器插件。"))
                         }
                     },
                 ) { Text(ui.t("下载全部"), fontSize = 12.sp) }
@@ -1924,6 +2260,9 @@ private fun RendererPluginsSheet(
                     }
                 },
             ) { Text(ui.t(if (refreshing) "刷新中…" else "刷新列表"), fontSize = 12.sp) }
+        }
+        if (plugins.isEmpty()) {
+            Text(ui.t("暂无可用渲染器插件，点击刷新列表重试。"), fontSize = 12.sp, color = colors.onSurfaceVariant)
         }
         plugins.forEach { plugin ->
             val id = plugin.optString("id")
@@ -1959,7 +2298,7 @@ private fun RendererPluginsSheet(
                         horizontalArrangement = Arrangement.spacedBy(6.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        Text(name, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                        Text(name, Modifier.weight(1f, fill = false), fontSize = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         if (tag.isNotEmpty()) {
                             Text(tag, fontSize = 11.sp, color = colors.onSurfaceVariant)
                         }
@@ -1989,7 +2328,7 @@ private fun RendererPluginsSheet(
                             SettingAction(ui, "删除") {
                                 ui.run {
                                     ui.request("renderers.delete", params("packageName" to pkg))
-                                    ui.notify(ui.t("已删除渲染器插件") + "：$name")
+                                    ui.notify(ui.t("开始删除渲染器插件") + "：$name")
                                 }
                             }
                         }
@@ -1998,7 +2337,7 @@ private fun RendererPluginsSheet(
                         SettingAction(ui, "下载") {
                             ui.run {
                                 ui.request("renderers.download", params("id" to id))
-                                ui.notify(ui.t("渲染器插件已就绪") + "：$name")
+                                ui.notify(ui.t("开始下载渲染器插件") + "：$name")
                             }
                         }
                     }

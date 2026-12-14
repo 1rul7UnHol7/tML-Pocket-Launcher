@@ -890,6 +890,22 @@ extern "C" int tml_pocket_backup_command() {
     return backup_command.exchange(0);
 }
 
+extern "C" int tml_pocket_world_preview(const jchar* path, int length) {
+    if (!path || length <= 0 || length > 4096) return -1;
+    JNIEnv* env = mobile_launcher_get_env();
+    if (!env) return -1;
+    auto text = env->NewString(path, length);
+    int result = -1;
+    if (text) {
+        jvalue args[1]{};
+        args[0].l = text;
+        result = call_int(env, nullptr, "onWorldPreview", "(Ljava/lang/String;)I", args);
+        env->DeleteLocalRef(text);
+    } else clear_exception(env);
+    mobile_launcher_detach_current_thread();
+    return result;
+}
+
 extern "C" int tml_pocket_backup_event(int event) {
     JNIEnv* env = mobile_launcher_get_env();
     if (!env) return -1;

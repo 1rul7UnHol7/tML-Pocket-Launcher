@@ -17,7 +17,9 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
+import java.io.BufferedInputStream
 import java.io.File
+import org.tukaani.xz.XZInputStream
 
 internal class Tab(val path: String, source: Source) {
     private val bom = source.text.startsWith('\uFEFF')
@@ -89,7 +91,15 @@ internal class StudioModel(app: Application, savedState: androidx.lifecycle.Save
         work {
             val restored = io { requestedProject?.let { workspace.openLocal(File(it)) } ?: workspace.restore() }
             load(restored, true)
-            val json = io { JSONObject(app.assets.open("tml-api.json").bufferedReader().use { it.readText() }) }
+            val json = io {
+                val xz = runCatching { app.assets.open("tml-api.json.xz") }.getOrNull()
+                val text = if (xz != null) {
+                    XZInputStream(BufferedInputStream(xz)).bufferedReader().use { it.readText() }
+                } else {
+                    app.assets.open("tml-api.json").bufferedReader().use { it.readText() }
+                }
+                JSONObject(text)
+            }
             api = io { json.keys().asSequence().associateWith { key ->
                 val list = json.getJSONArray(key)
                 List(list.length()) { list.getString(it) }

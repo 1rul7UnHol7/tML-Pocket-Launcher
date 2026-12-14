@@ -282,7 +282,7 @@ internal static partial class MobileJoystickInput
 	internal static Vector2 TouchCrosshairPosition => GrappleOwnsCursor ? GrappleCursor
 		: MobileWorldInteraction.DirectUseHeld || MobileWorldInteraction.DirectRightAim
 		? MobileWorldInteraction.PrecisionPosition
-		: InteractDragging ? InteractAimPosition
+		: InteractDragging || HasInteractAim && InteractTapUsesCursor ? InteractAimPosition
 		: AimStickHeld ? StickAimPosition
 		: HasTouchAimPosition ? TouchAimPosition : MobileWorldInteraction.ToScreen(Main.MouseWorld);
 
@@ -586,6 +586,7 @@ internal static partial class MobileJoystickInput
 		UpdateInteractAim();
 		UpdateFingerAssignments();
 		UpdateAnalogControls();
+		UpdateInteractTapFromStick();
 		if (KeepPrecisionAim && WorldInteractHeld && InteractDragging) ParkAimOnlyCursor(InteractAimPosition);
 		AttackJustPressed = AttackHeld && (!previousAttackHeld || attackFingerId != previousAttackFinger);
 		UpdateButtonActions();

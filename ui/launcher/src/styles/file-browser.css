@@ -217,6 +217,19 @@
   background: transparent;
   color: inherit;
 }
+.file-folder-choice {
+  display: flex;
+  align-items: center;
+  padding-inline-start: 12px;
+}
+.file-folder-choice input {
+  width: 20px;
+  height: 20px;
+  flex-shrink: 0;
+}
+.file-folder-choice .file-entry { min-width: 0; }
+.file-folder-choice + *,
+.file-entry + .file-folder-choice,
 .file-entry + .file-entry {
   border-top: 1px solid var(--line);
 }

@@ -12,7 +12,7 @@ Preserve upstream copyright, license and notice files when distributing this pro
 | Mesa Turnip | Mesa 26.3.1, [ARM64 KGSL build](https://github.com/nihui/mesa-turnip-android-driver/releases/tag/26.3.1), SHA-256 `51359de97f41ef18d6c137a99e26b059cd115e45ee35f09030fa9c20af3bef8f` | Experimental Adreno Vulkan driver, MIT license in assets/turnip/mesa-license.txt |
 | Adreno Tools and liblinkernsbypass | bylaws/libadrenotools 8fae8ce and its pinned dependency | Android GPU driver selection, BSD-2-Clause in assets/turnip/adrenotools-license.txt |
 | dotnethost | `android/native/dotnethost` | hostfxr adapter |
-| .NET runtime | `android/app/src/main/assets/runtime/dotnet.tar.xz`, version 10.0.4 | Android arm64 CoreCLR |
+| .NET 10 runtime | Microsoft.NETCore.App.Runtime.android-arm64 10.0.16 (NuGet) | Android CoreCLR with package license and notices, patched Android crypto library rebuilt from dotnet/runtime v10.0.16 |
 | .NET 11 runtime | Microsoft.NETCore.App.Runtime.android-arm64 and android-arm 11.0.0 (NuGet) | Android CoreCLR, includes package license and notices |
 | MonoMod and Mono.Cecil | `external/monomod` | Prebuilt Android runtime patch dependencies |
 | Apache Commons Compress | Gradle version catalog | Archive reading and validation; Apache-2.0 |
@@ -48,6 +48,6 @@ The APK includes the unmodified [tModLoader 2026.09.3.1 release ZIP](https://git
 
 tML-specific patches from the user-supplied `D:\RotatingartLauncher\patches` are adapted in the external [tML-Pocket-Patches](https://github.com/FireworkSky/tML-Pocket-Patches) project: touch input, fullscreen presentation, render scale, frame pacing, FPS measurement, console compatibility and integrated hosting. The upstream GPL-3.0 text is retained in that repository and distributed in the APK as `launcher/RotatingartLauncher-LICENSE.txt`. See its README for versions, changes and exclusions. Frame pacing and device tuning are maintained in the patch repository under Game/.
 
-MobileJoystick, by **yu**, was supplied from the user's `Terraria/tModLoader/ModSources/MobileJoystick` directory. The shared controls, localization and texture metadata live in `managed/MobileLauncher.Gameplay`. Mod-specific gameplay adapters live in `external/tML-Pocket-Patches/Mods`. The Android converter generates UI textures from the installed Terraria APK. The supplied source retains its original asset notices and has no separate license file. The launcher editors follow the editing workflow and control schema in RotatingartLauncher and use the launcher's existing React components.
+The shared controls, localization and texture metadata live in `managed/MobileLauncher.Gameplay`. Mod-specific gameplay adapters live in `external/tML-Pocket-Patches/Mods`. The Android converter generates UI textures from the installed Terraria APK. The launcher editors follow the editing workflow and control schema in RotatingartLauncher and use the launcher's existing React components.
 
 The layout editor backdrop uses the Terraria screenshot from `UIGenerator/Content/Background/Idle.png` in [UIGenerator](https://github.com/NotLe0n/UIGenerator) by NotLe0n. The upstream project's MIT notice ships as `uigenerator-license.txt`. Terraria imagery belongs to its respective rights holders.

@@ -70,6 +70,13 @@ object AndroidBridge {
         return app.com.tmlpocket.core.runtime.DedicatedServerService.launch(activity, arguments)
     }
 
+    internal fun saveProgress(updating: Boolean, backingUp: Boolean) {
+        (currentActivity() as? GameHostActivity)?.showSaveProgress(updating, backingUp)
+    }
+
+    @JvmStatic fun onWorldPreview(path: String): Int =
+        app.com.tmlpocket.feature.game.GameBackupRuntime.refreshWorld(path)
+
     @JvmStatic fun onGameBackupEvent(event: Int): Int =
         app.com.tmlpocket.feature.game.GameBackupRuntime.onGameEvent(event)
 
@@ -81,9 +88,6 @@ object AndroidBridge {
         sampledAt = SystemClock.elapsedRealtime()
         return 0
     }
-
-    internal fun recentFrameRate(): Int =
-        if (SystemClock.elapsedRealtime() - sampledAt <= 2500) frameRate else 0
 
     @JvmStatic external fun isInventoryOpen(): Boolean
 
@@ -665,11 +669,6 @@ object AndroidBridge {
         return if (queued) 0 else -1
     }
 
-    @JvmStatic fun postImeCommit(text: String) = post(kind = EVENT_IME_COMMIT, text = text)
-
-    @JvmStatic
-    fun postImeComposition(text: String) = post(kind = EVENT_IME_COMPOSITION, text = text)
-
     @JvmStatic
     fun postImeVisibility(visible: Boolean, userDismissal: Boolean, coveredFraction: Float) =
         post(kind = EVENT_IME_VISIBILITY, action = if (userDismissal) 1 else 0, focused = visible, y = coveredFraction)
@@ -718,14 +717,7 @@ object AndroidBridge {
 
     @JvmStatic fun postFocus(focused: Boolean) = post(kind = EVENT_FOCUS, focused = focused)
 
-    @JvmStatic fun postBack() = post(EVENT_BACK)
-
     fun postKeyboardRequest() = post(EVENT_KEYBOARD_REQUEST)
-
-    @JvmStatic
-    fun postText(text: String) {
-        if (text.isNotEmpty()) post(EVENT_TEXT, text = text)
-    }
 
     @JvmStatic
     fun postKey(event: KeyEvent) =

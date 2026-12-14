@@ -52,6 +52,7 @@ internal data class ModDetailTarget(
     val localIconData: String = "",
     val initialWorkshopItem: JSONObject? = null,
     val updateMatch: JSONObject? = null,
+    val dependency: WorkshopDependency? = null,
     val initialTab: String = "overview", // "overview" | "comments" | "changes" | "config"
 )
 
@@ -959,7 +960,17 @@ internal fun ModDetailSheet(
                                                 )
                                                 StoreWorkshopDownload(ui, updTarget, title)
                                             } else if (!isInstalled && hasWorkshop) {
-                                                StoreWorkshopDownload(ui, params("appId" to target.appId, "id" to workshopId), title)
+                                                val dep = target.dependency
+                                                val installed = dep?.let { required ->
+                                                    ui.state.optJSONArray("mods").objects().firstOrNull {
+                                                        it.optString("id").equals(required.name, true) && it.libraryString("error").isBlank()
+                                                    }
+                                                }
+                                                if (dep != null && dep.satisfiedBy(installed?.optString("version"))) {
+                                                    Text("✓ ${ui.t("已安装")}", color = colors.primary)
+                                                } else {
+                                                    StoreWorkshopDownload(ui, dep?.args() ?: params("appId" to target.appId, "id" to workshopId), title)
+                                                }
                                             } else if (isInstalled && !isBuiltin && onToggleEnabled != null) {
                                                 val enabledNow = localMod.optBoolean("enabled")
                                                 LauncherButton(

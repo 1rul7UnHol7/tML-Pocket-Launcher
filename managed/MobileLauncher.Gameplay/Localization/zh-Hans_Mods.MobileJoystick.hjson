@@ -891,10 +891,6 @@ UI: {
 	ItemNames: 物品名称
 	Join: 加入
 	Journey: 旅行
-	JourneyResearch: "研究"
-	JourneyDuplicate: "复制"
-	JourneyPowers: "旅途能力"
-	JourneyNoCopies: "完成物品研究后即可在这里复制。"
 	Joystick: 摇杆
 	JoystickRole: 摇杆类型
 	Jump: 跳跃
@@ -1095,7 +1091,6 @@ UI: {
 	IntegratedMethod: "移动版轻量开服（实验性）"
 	IntegratedProcess: "房主与服务器共用一个世界，内存占用较低，部分模组可能异常。"
 	IntegratedExit: "房主退出世界就会关服，结束联机时请保存并退出。"
-	IntegratedUnavailable: "当前版本或模组组合无法使用内置轻量开服。"
 	HostClientCompatibility: "两种方式均需兼容的 tModLoader 客户端和联机模组。"
 	AddServer: "添加服务器"
 	ServerAddress: "地址"

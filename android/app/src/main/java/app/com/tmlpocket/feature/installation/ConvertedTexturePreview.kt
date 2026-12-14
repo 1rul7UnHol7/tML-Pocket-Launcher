@@ -9,8 +9,13 @@ import java.nio.ByteOrder
 /** Reads the small RGBA textures written by the mobile converter, without a GPU. */
 internal object ConvertedTexturePreview {
     fun rawImage(file: File): ByteArray {
-        require(file.length() in 10..1_000_000)
-        val bytes = file.readBytes()
+        val size = file.length()
+        require(file.isFile && size in 10..4_194_816)
+        val bytes = ByteArray(size.toInt())
+        DataInputStream(file.inputStream()).use {
+            it.readFully(bytes)
+            require(it.read() == -1)
+        }
         val header = ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN)
         require(header.get().toInt() == 88 && header.get().toInt() == 78 && header.get().toInt() == 66)
         header.get()
@@ -19,7 +24,7 @@ internal object ConvertedTexturePreview {
         require(header.int == bytes.size && flags and 0x40 == 0)
         val body = if (flags and 0x80 != 0) {
             val size = header.int
-            require(size in 1..1_000_000)
+            require(size in 1..4_194_816)
             decodeLzx(bytes, 14, size)
         } else bytes.copyOfRange(10, bytes.size)
         val input = DataInputStream(ByteArrayInputStream(body))
@@ -42,7 +47,7 @@ internal object ConvertedTexturePreview {
         require(integer() == 0) // SurfaceFormat.Color
         val width = integer()
         val height = integer()
-        require(width in 1..512 && height in 1..512 && integer() == 1)
+        require(width in 1..2048 && height in 1..2048 && width.toLong() * height <= 1_048_576 && integer() == 1)
         val length = integer()
         require(length == width * height * 4 && input.available() == length)
         return ByteBuffer.allocate(12 + length).order(ByteOrder.LITTLE_ENDIAN)
@@ -50,13 +55,23 @@ internal object ConvertedTexturePreview {
             .put(ByteArray(length).also(input::readFully)).array()
     }
 
-    // The converter emits independent XNB bit frames with verbatim LZX blocks
-    // and a 64 KiB window; see android/native/mobile-terraria/lzx.cpp.
+    // XNB uses a 64 KiB LZX window. A block may span several independently
+    // word-aligned XNB frames. Keep its Huffman trees and offsets across frames.
     private fun decodeLzx(bytes: ByteArray, start: Int, size: Int): ByteArray {
         class Bits(private val data: ByteArray) {
             private var position = 0
             private var word = 0
             private var remaining = 0
+            fun alignForRawBlock() {
+                // LZX consumes an entire alignment word when already aligned.
+                if (remaining == 0) read(16)
+                remaining = 0
+            }
+            fun rawByte(): Int {
+                require(remaining == 0 && position < data.size)
+                return data[position++].toInt() and 255
+            }
+            fun rawInt() = rawByte() or (rawByte() shl 8) or (rawByte() shl 16) or (rawByte() shl 24)
             fun read(count: Int): Int {
                 var value = 0
                 repeat(count) {
@@ -116,6 +131,14 @@ internal object ConvertedTexturePreview {
         val length = IntArray(249)
         val recent = intArrayOf(1, 1, 1)
         var position = start
+        var remaining = 0
+        var intelSize = 0
+        val intelFrames = mutableListOf<IntRange>()
+        var blockType = 0
+        var oddRawBlock = false
+        var mainTree: Tree? = null
+        var lengthTree: Tree? = null
+        var aligned: Tree? = null
         var output = 0
         fun byte(): Int { require(position < bytes.size); return bytes[position++].toInt() and 255 }
         while (output < size) {
@@ -128,20 +151,47 @@ internal object ConvertedTexturePreview {
             require(frame in 1..minOf(32768, size - output) && block > 0 && block <= bytes.size - position)
             val bits = Bits(bytes.copyOfRange(position, position + block))
             position += block
-            if (output == 0) require(bits.read(1) == 0)
-            require(bits.read(3) == 1 && bits.read(24) == frame)
-            lengths(bits, main, 0, 256)
-            lengths(bits, main, 256, 512)
-            lengths(bits, length, 0, 249)
-            val mainTree = Tree(main)
-            val lengthTree = Tree(length)
+            if (output == 0 && bits.read(1) != 0) {
+                intelSize = (bits.read(16) shl 16) or bits.read(16)
+                require(intelSize >= 0)
+            }
             val end = output + frame
+            if (intelSize > 0) intelFrames.add(output until end)
             while (output < end) {
-                val symbol = mainTree.read(bits)
-                if (symbol < 256) { result[output++] = symbol.toByte(); continue }
+                if (remaining == 0) {
+                    if (oddRawBlock) bits.rawByte()
+                    blockType = bits.read(3)
+                    require(blockType in 1..3)
+                    remaining = bits.read(24)
+                    require(remaining in 1..size - output)
+                    oddRawBlock = blockType == 3 && remaining % 2 != 0
+                    if (blockType == 3) {
+                        bits.alignForRawBlock()
+                        for (i in recent.indices) recent[i] = bits.rawInt()
+                    } else {
+                        aligned = if (blockType == 2) Tree(IntArray(8) { bits.read(3) }) else null
+                        lengths(bits, main, 0, 256)
+                        lengths(bits, main, 256, 512)
+                        lengths(bits, length, 0, 249)
+                        mainTree = Tree(main)
+                        lengthTree = Tree(length)
+                    }
+                }
+                if (blockType == 3) {
+                    val n = minOf(remaining, end - output)
+                    repeat(n) { result[output++] = bits.rawByte().toByte() }
+                    remaining -= n
+                    continue
+                }
+                val symbol = requireNotNull(mainTree).read(bits)
+                if (symbol < 256) {
+                    result[output++] = symbol.toByte()
+                    remaining--
+                    continue
+                }
                 val slot = (symbol - 256) ushr 3
                 val primary = (symbol - 256) and 7
-                val count = 2 + primary + if (primary == 7) lengthTree.read(bits) else 0
+                val count = 2 + primary + if (primary == 7) requireNotNull(lengthTree).read(bits) else 0
                 val distance = if (slot < 3) {
                     val value = recent[slot]
                     recent[slot] = recent[0]
@@ -150,15 +200,33 @@ internal object ConvertedTexturePreview {
                 } else {
                     val extra = if (slot == 3) 0 else (slot ushr 1) - 1
                     val base = if (slot == 3) 3 else (2 + (slot and 1)) shl extra
-                    val value = base - 2 + bits.read(extra)
+                    val offset = if (extra >= 3 && aligned != null) {
+                        (bits.read(extra - 3) shl 3) or aligned.read(bits)
+                    } else bits.read(extra)
+                    val value = base - 2 + offset
                     recent[2] = recent[1]; recent[1] = recent[0]; recent[0] = value
                     value
                 }
-                require(distance in 1..minOf(output, 65536) && count <= end - output)
+                require(distance in 1..minOf(output, 65536) && count <= end - output && count <= remaining)
+                remaining -= count
                 repeat(count) { result[output] = result[output - distance]; output++ }
             }
         }
-        require(position == bytes.size)
+        // XNA's content pipeline may enable the Intel E8 transform even on textures.
+        // Apply it after LZ decoding so back-references still see the encoded bytes.
+        for (frame in intelFrames) {
+            val data = ByteBuffer.wrap(result).order(ByteOrder.LITTLE_ENDIAN)
+            var i = frame.first
+            while (i < frame.last + 1 - 10) {
+                if ((result[i].toInt() and 255) == 0xe8) {
+                    val addr = data.getInt(i + 1)
+                    if (addr >= -i && addr < intelSize) data.putInt(i + 1, if (addr >= 0) addr - i else addr + intelSize)
+                    i += 5
+                } else i++
+            }
+        }
+        // Some XNA writers terminate the frame stream with a zero block header.
+        require(position == bytes.size || (bytes.size - position == 5 && (position until bytes.size).all { bytes[it] == 0.toByte() }))
         return result
     }
 }

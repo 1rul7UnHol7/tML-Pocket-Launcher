@@ -25,13 +25,10 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
@@ -46,18 +43,36 @@ internal fun LoadingAnimation(
     ui: LauncherUi,
     modifier: Modifier = Modifier,
     background: Boolean = false,
+    cropFill: Boolean = false,
+    animate: Boolean = true,
     playAudio: Boolean = false,
 ) {
     val theme = ui.preferences.launcherThemeStyle
-    val motion = ui.preferences.optBoolean("motion", true)
+    val motion = ui.preferences.optBoolean("motion", true) && animate
     val version = if (background) ui.loadingBackgroundVersion else ui.loadingArtworkVersion
     val audioEnabled = background && playAudio && ui.preferences.optBoolean("loadingBackgroundVideoAudio", false)
     val audioVolume = ui.preferences.optInt("loadingMusicVolume", 75).coerceIn(0, 100) / 100f
-    key(theme, motion, version, background, audioEnabled) {
+    key(theme, motion, version, background, cropFill, audioEnabled) {
         AndroidView(
             modifier = modifier,
-            factory = { LoadingArtwork.view(it, theme, motion, background, playAudio = audioEnabled, volume = audioVolume) },
-            onRelease = { if (it is android.webkit.WebView) it.destroy() },
+            factory = {
+                LoadingArtwork.view(
+                    it,
+                    theme,
+                    motion,
+                    background,
+                    cropFill = cropFill,
+                    playAudio = audioEnabled,
+                    volume = audioVolume,
+                )
+            },
+            onRelease = { view ->
+                if (view is android.webkit.WebView) view.destroy()
+                (view as? android.widget.ImageView)?.let { image ->
+                    LoadingArtwork.releaseSpritesheetView(image)
+                    (image.drawable as? android.graphics.drawable.AnimatedImageDrawable)?.stop()
+                }
+            },
         )
     }
 }
@@ -138,15 +153,15 @@ internal fun GameLoadingScreen(ui: LauncherUi) {
         ModLoadIconLoader.buildOrbitWindow(iconIndex, modLoad?.modId.orEmpty(), seenModIds, config.orbitIcons)
     }
 
-    val titleText = if (isModLoading && modLoad != null) modLoad.displayTitle() else "TML Pocket Loading..."
-    val counterText = if (isModLoading && modLoad != null && modLoad.index > 0 && modLoad.total > 0) {
+    val titleText = if (isModLoading) modLoad.displayTitle() else "TML Pocket Loading..."
+    val counterText = if (isModLoading && modLoad.index > 0 && modLoad.total > 0) {
         "${modLoad.index}/${modLoad.total}"
     } else ""
-    val subDetailText = if (isModLoading && modLoad != null) {
+    val subDetailText = if (isModLoading) {
         listOf(modLoad.stageLabel, modLoad.sub).filter { it.isNotBlank() }.joinToString(" · ")
             .ifBlank { description }
     } else description
-    val accentColor = config.customBarStart ?: if (isModLoading && !modLoad?.modId.isNullOrBlank()) {
+    val accentColor = config.customBarStart ?: if (isModLoading && modLoad.modId.isNotBlank()) {
         Color(0xFF60D5FF)
     } else if (liquid) Color(0xFFFF8EC7) else colors.primary
 
@@ -192,7 +207,7 @@ internal fun GameLoadingScreen(ui: LauncherUi) {
                     accentColor = accentColor,
                     config = config,
                 ) {
-                    LoadingAnimation(ui, Modifier.fillMaxSize())
+                    LoadingAnimation(ui, Modifier.fillMaxSize(), cropFill = true)
                 }
                 Spacer(Modifier.height(10.dp))
             }

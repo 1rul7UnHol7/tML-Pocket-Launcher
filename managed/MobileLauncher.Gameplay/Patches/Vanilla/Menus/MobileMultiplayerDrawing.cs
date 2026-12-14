@@ -162,7 +162,7 @@ internal sealed partial class MobileMultiplayerSystem
 		Nine("MultiplayerTitle", layout.HostTitle, Color.White);
 		Label(T("ChooseHostMethod"), layout.HostTitle, 1.5f * layout.Scale, display: true);
 		DrawMethod(false, "DedicatedMethod", "DedicatedProcess", "DedicatedMods");
-		DrawMethod(true, "IntegratedMethod", "IntegratedProcess", integratedAvailable ? "IntegratedExit" : "IntegratedUnavailable");
+		DrawMethod(true, "IntegratedMethod", "IntegratedProcess", integratedAvailable ? "IntegratedExit" : "TheHostLauncherIsUnavailableInThisVersion");
 		Label(T("HostClientCompatibility"), layout.MethodHint, layout.Scale);
 		FooterButton(T("Back"), layout.HostBack, "Back");
 		FooterButton(T("LaunchServer"), layout.HostStart, "Play");

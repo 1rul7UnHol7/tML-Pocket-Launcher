@@ -95,9 +95,8 @@ internal class GameToolsOverlay(private val activity: GameHostActivity) : FrameL
 
     override fun onVisibilityAggregated(isVisible: Boolean) {
         super.onVisibilityAggregated(isVisible)
-        // The system document picker temporarily covers the game. Keep the pending import and
-        // its panel visible on return so cancellation, validation errors and success reach the user.
-        if (!isVisible && !backups.importing) closeMenu()
+        // A system folder or file picker temporarily covers the game during a transfer.
+        if (!isVisible && !backups.choosingDocument) closeMenu()
     }
 
     @SuppressLint("ClickableViewAccessibility") // Taps call performClick, which also supports accessibility actions.

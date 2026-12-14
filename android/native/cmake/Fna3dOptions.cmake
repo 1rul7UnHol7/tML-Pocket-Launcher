@@ -41,6 +41,8 @@ set(prerotation_patch "${CMAKE_CURRENT_LIST_DIR}/fna3d-vulkan-prerotation.patch"
 set(gles_texture_sampler_patch "${CMAKE_CURRENT_LIST_DIR}/fna3d-gles-texture-samplers.patch")
 set(gles_tbdr_discard_patch "${CMAKE_CURRENT_LIST_DIR}/fna3d-gles-tbdr-discard.patch")
 set(gles_shader_state_fastpath_patch "${CMAKE_CURRENT_LIST_DIR}/fna3d-gles-shader-state-fastpath.patch")
+set(gles_stream_discard_patch "${CMAKE_CURRENT_LIST_DIR}/fna3d-gles-stream-discard.patch")
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${gles_stream_discard_patch}")
 set(sdlgpu_sampler_patch "${CMAKE_CURRENT_LIST_DIR}/fna3d-sdlgpu-sampler-cache.patch")
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${gles_color_framebuffer_patch}" "${sampler_state_patch}" "${sdlgpu_sampler_patch}" "${gles_texture_sampler_patch}" "${gles_tbdr_discard_patch}" "${gles_shader_state_fastpath_patch}" "${prerotation_patch}")
 set(astc_patch "${CMAKE_CURRENT_LIST_DIR}/fna3d-astc.patch")
@@ -57,7 +59,7 @@ foreach(source src/FNA3D_Driver_D3D11.c src/FNA3D.c src/FNA3D_Driver_SDL.c src/F
     list(APPEND fna_sources "${fna_overlay}/${source}")
 endforeach()
 # The OpenGL driver includes its function table both directly and via its header.
-foreach(header FNA3D_Driver_OpenGL.h FNA3D_Driver_OpenGL_glfuncs.h)
+foreach(header FNA3D_Driver_OpenGL.h FNA3D_Driver_OpenGL_glfuncs.h FNA3D_Driver_D3D11.h)
     configure_file("${LIBS_DIR}/FNA3D/src/${header}" "${fna_overlay}/src/${header}" COPYONLY)
 endforeach()
 get_target_property(mojo_sources mojoshader SOURCES)

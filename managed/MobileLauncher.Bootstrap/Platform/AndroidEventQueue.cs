@@ -6,7 +6,6 @@ public sealed class AndroidEventQueue
 {
     private readonly object _gate = new();
     private readonly Queue<AndroidInputEvent> _events;
-    private readonly SemaphoreSlim _available = new(0);
     private readonly int _capacity;
     private long _dropped;
 
@@ -41,23 +40,15 @@ public sealed class AndroidEventQueue
             if (_events.Count == _capacity)
             {
                 _events.Dequeue();
-                _available.Wait(0);
                 Interlocked.Increment(ref _dropped);
             }
 
             _events.Enqueue(value);
-            _available.Release();
         }
     }
 
     public bool TryDequeue(out AndroidInputEvent value)
     {
-        if (!_available.Wait(0))
-        {
-            value = default;
-            return false;
-        }
-
         lock (_gate)
         {
             if (_events.Count == 0)
@@ -68,20 +59,6 @@ public sealed class AndroidEventQueue
 
             value = _events.Dequeue();
             return true;
-        }
-    }
-
-    public async ValueTask<AndroidInputEvent> DequeueAsync(CancellationToken cancellationToken = default)
-    {
-        await _available.WaitAsync(cancellationToken).ConfigureAwait(false);
-        lock (_gate)
-        {
-            if (_events.Count == 0)
-            {
-                throw new InvalidOperationException("Android event queue signal was out of sync.");
-            }
-
-            return _events.Dequeue();
         }
     }
 }

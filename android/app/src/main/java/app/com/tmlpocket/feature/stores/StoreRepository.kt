@@ -19,7 +19,13 @@ internal class StoreRepository(private val context: Context) {
         cancelled: () -> Boolean = { false },
         progress: (String, Int) -> Unit = { _, _ -> },
     ): Any {
-        if (method == "status" && !attemptedRestore) {
+        // A guest opening Home should not have to start the managed store runtime.
+        if (method == "profiles" && !attemptedRestore && !credentials.hasSavedAccount()) {
+            return JSONObject().apply {
+                for (platform in listOf("steam", "gog")) put(platform, JSONObject().put("phase", "signedOut"))
+            }
+        }
+        if ((method == "status" || method == "profiles") && !attemptedRestore) {
             synchronized(restoreLock) {
                 if (!attemptedRestore) {
                     attemptedRestore = true
@@ -27,7 +33,7 @@ internal class StoreRepository(private val context: Context) {
                         runCatching { StoreRuntime.request(context, "steam.login", it) }
                     }
                     credentials.read("gog")?.let {
-                        runCatching { StoreRuntime.request(context, "gog.restore", it) }
+                        runCatching { sanitize(StoreRuntime.request(context, "gog.restore", it)) }
                     }
                 }
             }

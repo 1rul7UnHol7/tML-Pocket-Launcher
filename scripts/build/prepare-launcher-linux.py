@@ -4,11 +4,14 @@
 from __future__ import annotations
 
 import hashlib
+import io
 import json
+import lzma
 import os
 import shutil
 import subprocess
 import sys
+import tarfile
 from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
@@ -113,6 +116,12 @@ def prepare_game_references() -> None:
     if not tml_root_str and config_file.is_file():
         tml_root_str = config_file.read_text(encoding="utf-8").strip()
     if not tml_root_str or not (Path(tml_root_str) / "tMLMod.targets").is_file():
+        cached_ok = (references / "tModLoader.dll").is_file() and all(
+            (references / f"{name}.dll").is_file() for name in REQUIRED_REFERENCES
+        )
+        if cached_ok:
+            print(f"Using cached compile-only references in {references} (not packaged in the APK).")
+            return
         raise RuntimeError(
             "Set TML_REFERENCE_ROOT to an installed, precompiled tModLoader release "
             "(containing tMLMod.targets and tModLoader.dll)."
@@ -152,6 +161,7 @@ def prepare_launcher_assets(arm32: bool = False) -> None:
     gameplay_project = REPO_ROOT / "managed/MobileLauncher.Gameplay/MobileLauncher.Gameplay.csproj"
     patches_project = REPO_ROOT / "external/tML-Pocket-Patches/MobileLauncher.Patches.csproj"
     patcher_project = REPO_ROOT / "scripts/build/monomod-jit-patcher/MonoModJitPatcher.csproj"
+    steamkit_trimmer_project = REPO_ROOT / "scripts/build/steamkit-trimmer/SteamKitTrimmer.csproj"
 
     publish_root = REPO_ROOT / "build/launcher-publish"
     asset_parent = (REPO_ROOT / "android/app/src/main/assets").resolve()
@@ -203,12 +213,48 @@ def prepare_launcher_assets(arm32: bool = False) -> None:
 
     shutil.copytree(publish_root, asset_root)
 
+    # Remove unused x86-only / legacy Mono / Windows-DIA MonoMod assemblies.
+    unused_monomod_dlls = {
+        "MonoMod.Iced.dll",
+        "Mono.Cecil.Mdb.dll",
+        "Mono.Cecil.Pdb.dll",
+    }
     compat_dir = asset_root / ("MonoMod.Android" if arm32 else "MonoMod.Android11")
     compat_dir.mkdir(parents=True, exist_ok=True)
     monomod_arm32_dir = REPO_ROOT / "external/monomod-arm32"
     for dll in monomod_arm32_dir.glob("*.dll"):
+        if dll.name in unused_monomod_dlls or dll.name == "System.IO.Hashing.dll":
+            continue
         shutil.copy2(dll, compat_dir / dll.name)
     shutil.copy2(monomod_arm32_dir / "LICENSE", compat_dir / "LICENSE")
+    for unused_name in unused_monomod_dlls:
+        candidate = asset_root / "MonoMod.Android" / unused_name
+        if candidate.is_file():
+            candidate.unlink()
+
+    # Trim unreachable GC/WebUI/Internal protobuf DTOs from SteamKit2.dll.
+    stores_dir = asset_root / "Stores"
+    steamkit_dll = stores_dir / "SteamKit2.dll"
+    stores_dll = stores_dir / "MobileLauncher.Stores.dll"
+    if steamkit_dll.is_file() and stores_dll.is_file():
+        trimmed_tmp = stores_dir / "SteamKit2.trimmed.dll"
+        run(
+            [
+                dotnet,
+                "run",
+                "--project",
+                str(steamkit_trimmer_project),
+                "-c",
+                "Release",
+                "--",
+                str(stores_dll),
+                str(steamkit_dll),
+                str(trimmed_tmp),
+            ],
+            cwd=REPO_ROOT,
+            env=env,
+        )
+        trimmed_tmp.replace(steamkit_dll)
 
     if not arm32:
         run(
@@ -305,10 +351,16 @@ def prepare_launcher_assets(arm32: bool = False) -> None:
         for extra in asset_root.rglob(pattern):
             extra.unlink()
 
+    # Keep touch-drawings.json loose for TouchDrawings.kt (never read from extracted filesDir/launcher).
+    loose_assets = {"touch-drawings.json"}
+    payload_files: list[tuple[str, Path]] = []
     hashes: dict[str, str] = {}
     for file_path in sorted(p for p in asset_root.rglob("*") if p.is_file()):
         rel = file_path.relative_to(asset_root).as_posix()
+        if rel in loose_assets:
+            continue
         hashes[rel] = hashlib.sha256(file_path.read_bytes()).hexdigest().lower()
+        payload_files.append((rel, file_path))
 
     for required in (
         "MobileLauncher.Host.dll",
@@ -321,17 +373,46 @@ def prepare_launcher_assets(arm32: bool = False) -> None:
         if required not in hashes:
             raise RuntimeError(f"Launcher publish is missing {required}")
 
-    runtime_version = "11.0.0" if arm32 else "10.0.4"
-    supported_runtimes = ["11.0.0"] if arm32 else ["10.0.4", "11.0.0"]
+    # Sort payload files by basename/extension so identical Mono.Cecil / MonoMod files sit adjacent in LZMA2 window.
+    payload_files.sort(key=lambda item: (Path(item[0]).suffix.lower(), Path(item[0]).name.lower(), item[0]))
+    tar_buf = io.BytesIO()
+    with tarfile.open(fileobj=tar_buf, mode="w", format=tarfile.USTAR_FORMAT) as tf:
+        for rel, file_path in payload_files:
+            data = file_path.read_bytes()
+            ti = tarfile.TarInfo(rel)
+            ti.size = len(data)
+            ti.mtime = 0
+            ti.uid = 0
+            ti.gid = 0
+            ti.uname = ""
+            ti.gname = ""
+            ti.mode = 0o644
+            tf.addfile(ti, io.BytesIO(data))
+
+    payload_xz = asset_root / "payload.tar.xz"
+    xz_filters = [{"id": lzma.FILTER_LZMA2, "preset": 9 | lzma.PRESET_EXTREME, "dict_size": 8 * 1024 * 1024}]
+    compressed = lzma.compress(tar_buf.getvalue(), format=lzma.FORMAT_XZ, check=lzma.CHECK_CRC64, filters=xz_filters)
+    payload_xz.write_bytes(compressed)
+
+    # Remove loose payload files now stored inside payload.tar.xz.
+    for _, file_path in payload_files:
+        file_path.unlink()
+    for directory in sorted((p for p in asset_root.rglob("*") if p.is_dir()), reverse=True):
+        if not any(directory.iterdir()):
+            directory.rmdir()
+
+    runtime_version = "11.0.0" if arm32 else (REPO_ROOT / "android/runtime/runtime-version.txt").read_text().strip()
+    supported_runtimes = ["11.0.0"] if arm32 else [runtime_version, "11.0.0"]
     manifest = {
         "formatVersion": 3,
         "assembly": "MobileLauncher.Host.dll",
         "runtime": runtime_version,
         "supportedRuntimes": supported_runtimes,
+        "payload": "payload.tar.xz",
         "files": hashes,
     }
-    (asset_root / "manifest.json").write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
-    print("Prepared launcher-only assets.")
+    (asset_root / "manifest.json").write_text(json.dumps(manifest, separators=(",", ":")), encoding="utf-8")
+    print(f"Prepared launcher-only assets (payload.tar.xz: {len(compressed) / 1024:.1f} KiB for {len(payload_files)} files).")
 
 
 def main() -> int:

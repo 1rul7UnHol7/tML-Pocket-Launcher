@@ -891,10 +891,6 @@ UI: {
 	ItemNames: Item names
 	Join: Join
 	Journey: Journey
-	JourneyResearch: "Research"
-	JourneyDuplicate: "Duplicate"
-	JourneyPowers: "Journey powers"
-	JourneyNoCopies: "Research items to unlock copies."
 	Joystick: Joystick
 	JoystickRole: Joystick role
 	Jump: Jump
@@ -1095,7 +1091,6 @@ UI: {
 	IntegratedMethod: "Mobile lightweight host (experimental)"
 	IntegratedProcess: "Shares one world with the host. Uses less RAM. Some mods may misbehave."
 	IntegratedExit: "Leaving the world closes the room. Use Save & Exit when finished."
-	IntegratedUnavailable: "Built-in lightweight hosting is unavailable with this version or mod set."
 	HostClientCompatibility: "Both modes require compatible tModLoader clients and multiplayer mods."
 	AddServer: "Add Server"
 	ServerAddress: "Address"

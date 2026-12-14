@@ -1,0 +1,1035 @@
+diff --git a/MojoShader/mojoshader_opengl.c b/MojoShader/mojoshader_opengl.c
+index fe75250..9383b7d 100644
+--- a/MojoShader/mojoshader_opengl.c
++++ b/MojoShader/mojoshader_opengl.c
+@@ -1007,8 +1007,5 @@ static void tml_save_program_binary(GLuint program, const char *path)
+     ctx->glGetProgramiv(program, GL_PROGRAM_BINARY_LENGTH, &binLen);
+     if (binLen <= 0 || (uint32) binLen > TML_GLBIN_MAX_BYTES)
+-    {
+-        ctx->glGetError();
+         return;
+-    }
+ 
+     data = Malloc((size_t) binLen);
+@@ -1016,7 +1013,6 @@ static void tml_save_program_binary(GLuint program, const char *path)
+         return;
+ 
+-    while (ctx->glGetError() != GL_NO_ERROR) {}
+     ctx->glGetProgramBinary(program, (GLsizei) binLen, &actualLen, &format, data);
+-    if (ctx->glGetError() != GL_NO_ERROR || actualLen <= 0 || actualLen > binLen)
++    if (actualLen <= 0 || actualLen > binLen)
+     {
+         Free(data);
+@@ -1588,7 +1584,7 @@ static void lookup_entry_points(MOJOSHADER_glGetProcAddress lookup, void *d)
+     DO_LOOKUP(GL_ARB_gl_spirv, PFNGLSPECIALIZESHADERARBPROC, glSpecializeShaderARB);
+ 
+-    ctx->glGetProgramBinary = lookup ? (TML_PFNGLGETPROGRAMBINARYPROC) lookup("glGetProgramBinary", d) : NULL;
+-    ctx->glProgramBinary = lookup ? (TML_PFNGLPROGRAMBINARYPROC) lookup("glProgramBinary", d) : NULL;
+-    ctx->glProgramParameteri = lookup ? (TML_PFNGLPROGRAMPARAMETERIPROC) lookup("glProgramParameteri", d) : NULL;
++    ctx->glGetProgramBinary = (TML_PFNGLGETPROGRAMBINARYPROC) lookup("glGetProgramBinary", d);
++    ctx->glProgramBinary = (TML_PFNGLPROGRAMBINARYPROC) lookup("glProgramBinary", d);
++    ctx->glProgramParameteri = (TML_PFNGLPROGRAMPARAMETERIPROC) lookup("glProgramParameteri", d);
+ 
+     #undef DO_LOOKUP
+@@ -2812,10 +2808,6 @@ void MOJOSHADER_glSetVertexShaderUniformF(unsigned int idx, const float *data,
+         assert(sizeof (GLfloat) == sizeof (float));
+         const uint cpy = (minuint(maxregs - idx, vec4n) * sizeof (*data)) * 4;
+-        float *dst = ctx->vs_reg_file_f + (idx * 4);
+-        if (memcmp(dst, data, cpy) != 0)
+-        {
+-            memcpy(dst, data, cpy);
+-            ctx->generation++;
+-        }
++        memcpy(ctx->vs_reg_file_f + (idx * 4), data, cpy);
++        ctx->generation++;
+     } // if
+ } // MOJOSHADER_glSetVertexShaderUniformF
+@@ -2843,10 +2835,6 @@ void MOJOSHADER_glSetVertexShaderUniformI(unsigned int idx, const int *data,
+         assert(sizeof (GLint) == sizeof (int));
+         const uint cpy = (minuint(maxregs - idx, ivec4n) * sizeof (*data)) * 4;
+-        int *dst = ctx->vs_reg_file_i + (idx * 4);
+-        if (memcmp(dst, data, cpy) != 0)
+-        {
+-            memcpy(dst, data, cpy);
+-            ctx->generation++;
+-        }
++        memcpy(ctx->vs_reg_file_i + (idx * 4), data, cpy);
++        ctx->generation++;
+     } // if
+ } // MOJOSHADER_glSetVertexShaderUniformI
+@@ -2903,10 +2891,6 @@ void MOJOSHADER_glSetPixelShaderUniformF(unsigned int idx, const float *data,
+         assert(sizeof (GLfloat) == sizeof (float));
+         const uint cpy = (minuint(maxregs - idx, vec4n) * sizeof (*data)) * 4;
+-        float *dst = ctx->ps_reg_file_f + (idx * 4);
+-        if (memcmp(dst, data, cpy) != 0)
+-        {
+-            memcpy(dst, data, cpy);
+-            ctx->generation++;
+-        }
++        memcpy(ctx->ps_reg_file_f + (idx * 4), data, cpy);
++        ctx->generation++;
+     } // if
+ } // MOJOSHADER_glSetPixelShaderUniformF
+@@ -2934,10 +2918,6 @@ void MOJOSHADER_glSetPixelShaderUniformI(unsigned int idx, const int *data,
+         assert(sizeof (GLint) == sizeof (int));
+         const uint cpy = (minuint(maxregs - idx, ivec4n) * sizeof (*data)) * 4;
+-        int *dst = ctx->ps_reg_file_i + (idx * 4);
+-        if (memcmp(dst, data, cpy) != 0)
+-        {
+-            memcpy(dst, data, cpy);
+-            ctx->generation++;
+-        }
++        memcpy(ctx->ps_reg_file_i + (idx * 4), data, cpy);
++        ctx->generation++;
+     } // if
+ } // MOJOSHADER_glSetPixelShaderUniformI
+diff --git a/astc_texture.cpp b/astc_texture.cpp
+index 85a007b..6464489 100644
+--- a/astc_texture.cpp
++++ b/astc_texture.cpp
+@@ -93,4 +93,5 @@ void computeContentHash(const uint8_t *data, size_t size, int width, int height,
+ }
+ 
++bool loadBlocks(const char *path, const uint64_t expectedHash[2], uint8_t *blocks, size_t blockSize, uLong *compressedSizeOut)
+ {
+     FILE *file = std::fopen(path, "rb");
+@@ -111,4 +112,5 @@ void computeContentHash(const uint8_t *data, size_t size, int width, int height,
+     if (valid)
+     {
++        if (std::fseek(file, 0, SEEK_END) != 0)
+         {
+             valid = false;
+@@ -122,4 +124,5 @@ void computeContentHash(const uint8_t *data, size_t size, int width, int height,
+     }
+     std::fclose(file);
++    if (valid) *compressedSizeOut = static_cast<uLong>(storedCompressedSize);
+     return valid;
+ }
+@@ -227,4 +230,5 @@ TmlAstcOriginal *TmlAstc_Encode(TmlAstcEncoder *encoder, int width, int height,
+     if (*blockSize + sizeof(TmlAstcOriginal) >= rgbaSize) return nullptr;
+ 
++    auto *original = new (std::nothrow) TmlAstcOriginal{width, height, 0, nullptr, {}, {}, 0};
+     if (!original) return nullptr;
+ 
+@@ -237,15 +241,22 @@ TmlAstcOriginal *TmlAstc_Encode(TmlAstcEncoder *encoder, int width, int height,
+ 
+     uint64_t contentHash[2] = { 0, 0 };
++    char path[1100];
+     bool cache = encoder->directory[0] != '\0';
+     if (cache)
+     {
+         computeContentHash(static_cast<const uint8_t *>(rgba), rgbaSize, width, height, contentHash);
++        auto crc = static_cast<unsigned long>(contentHash[0] & 0xffffffffULL);
++        int len = std::snprintf(path, sizeof(path), "%s/%dx%d-%08lx.ta6", encoder->directory, width, height, crc);
+         cache = len > 0 && static_cast<size_t>(len) < sizeof(path);
+     }
+ 
+     uLong cachedCompressedSize = 0;
++    if (cache && loadBlocks(path, contentHash, *blocks, *blockSize, &cachedCompressedSize))
+     {
++        // Fast warm-cache hit: skip zlib compress2, spool write, and fflush;
++        // read lossless pixels on demand from the .ta6 file if GetData() is ever called.
+         original->compressedSize = cachedCompressedSize;
+         original->cachePath = path;
++        original->offset = static_cast<long>(kHeaderSize + *blockSize);
+         return original;
+     }
+@@ -268,6 +279,14 @@ TmlAstcOriginal *TmlAstc_Encode(TmlAstcEncoder *encoder, int width, int height,
+     }
+ 
++    auto *shrunk = static_cast<uint8_t *>(std::realloc(original->zipped, original->compressedSize));
++    if (shrunk) original->zipped = shrunk;
++    else
+     {
++        TmlAstc_FreeBlocks(*blocks);
++        *blocks = nullptr;
++        TmlAstc_FreeOriginal(original);
++        return nullptr;
+     }
++
+     {
+         std::lock_guard<std::mutex> lock(encoder->mutex);
+@@ -288,9 +307,29 @@ TmlAstcOriginal *TmlAstc_Encode(TmlAstcEncoder *encoder, int width, int height,
+         {
+             original->cachePath = path;
+-        {
++            original->offset = static_cast<long>(kHeaderSize + *blockSize);
+             std::free(original->zipped);
+             original->zipped = nullptr;
+             return original;
+         }
++
++        if (encoder->spool)
++        {
++            auto &spool = *encoder->spool;
++            std::lock_guard<std::mutex> spoolLock(spool.mutex);
++            if (original->compressedSize <= static_cast<uLong>(kSpoolBudget - spool.end))
++            {
++                std::clearerr(spool.file);
++                if (std::fseek(spool.file, spool.end, SEEK_SET) == 0 &&
++                    std::fwrite(original->zipped, 1, original->compressedSize, spool.file) == original->compressedSize)
++                {
++                    original->spool = encoder->spool;
++                    original->offset = spool.end;
++                    spool.end += original->compressedSize;
++                    std::free(original->zipped);
++                    original->zipped = nullptr;
++                    return original;
++                }
++            }
++        }
+     }
+ 
+@@ -329,6 +368,16 @@ int TmlAstc_Read(const TmlAstcOriginal *original, int x, int y, int width, int h
+     {
+         stored.reset(new (std::nothrow) uint8_t[original->compressedSize]);
++        if (!stored) return 0;
++        std::lock_guard<std::mutex> spoolLock(original->spool->mutex);
++        FILE *file = original->spool->file;
++        std::clearerr(file);
++        if (std::fflush(file) != 0 || std::fseek(file, original->offset, SEEK_SET) != 0 ||
++            std::fread(stored.get(), 1, original->compressedSize, file) != original->compressedSize)
++            return 0;
++        zipped = stored.get();
+     }
++    else if (!zipped && !original->cachePath.empty())
+     {
++        stored.reset(new (std::nothrow) uint8_t[original->compressedSize]);
+         FILE *file = std::fopen(original->cachePath.c_str(), "rb");
+         if (!stored || !file)
+@@ -337,4 +386,6 @@ int TmlAstc_Read(const TmlAstcOriginal *original, int x, int y, int width, int h
+             return 0;
+         }
++        bool readOk = std::fseek(file, original->offset, SEEK_SET) == 0 &&
++            std::fread(stored.get(), 1, original->compressedSize, file) == original->compressedSize;
+         std::fclose(file);
+         if (!readOk) return 0;
+diff --git a/src/FNA3D_Driver_OpenGL.c b/src/FNA3D_Driver_OpenGL.c
+index 52ca67a..5466614 100644
+--- a/src/FNA3D_Driver_OpenGL.c
++++ b/src/FNA3D_Driver_OpenGL.c
+@@ -300,7 +300,4 @@ typedef struct OpenGLRenderer /* Cast from FNA3D_Renderer* */
+ 	int32_t attributeDivisor[MAX_VERTEX_ATTRIBUTES];
+ 	int32_t previousAttributeDivisor[MAX_VERTEX_ATTRIBUTES];
+-	uint32_t attributeEnabledMask;
+-	uint32_t previousAttributeEnabledMask;
+-	uint32_t divisorDirtyMask;
+ 
+ 	/* MojoShader Interop */
+@@ -2826,45 +2823,4 @@ static inline void OPENGL_INTERNAL_FlushGLVertexAttributes(OpenGLRenderer *rende
+ {
+ 	int32_t i, divisor;
+-	if (renderer->numVertexAttributes <= 32)
+-	{
+-		uint32_t enabled = renderer->attributeEnabledMask;
+-		uint32_t prevEnabled = renderer->previousAttributeEnabledMask;
+-		uint32_t toEnable = enabled & ~prevEnabled;
+-		uint32_t toDisable = prevEnabled & ~enabled;
+-		renderer->attributeEnabledMask = 0;
+-		if (toEnable != 0 || toDisable != 0)
+-		{
+-			while (toEnable != 0)
+-			{
+-				i = __builtin_ctz(toEnable);
+-				toEnable &= toEnable - 1u;
+-				renderer->glEnableVertexAttribArray(i);
+-			}
+-			while (toDisable != 0)
+-			{
+-				i = __builtin_ctz(toDisable);
+-				toDisable &= toDisable - 1u;
+-				renderer->glDisableVertexAttribArray(i);
+-			}
+-			renderer->previousAttributeEnabledMask = enabled;
+-		}
+-		if (renderer->divisorDirtyMask != 0)
+-		{
+-			uint32_t dirty = renderer->divisorDirtyMask;
+-			renderer->divisorDirtyMask = 0;
+-			while (dirty != 0)
+-			{
+-				i = __builtin_ctz(dirty);
+-				dirty &= dirty - 1u;
+-				divisor = renderer->attributeDivisor[i];
+-				if (divisor != renderer->previousAttributeDivisor[i])
+-				{
+-					renderer->glVertexAttribDivisor(i, divisor);
+-					renderer->previousAttributeDivisor[i] = divisor;
+-				}
+-			}
+-		}
+-		return;
+-	}
+ 	for (i = 0; i < renderer->numVertexAttributes; i += 1)
+ 	{
+@@ -2904,5 +2860,5 @@ static void OPENGL_ApplyVertexBufferBindings(
+ 	int32_t i, j, k;
+ 	int32_t usage, index, attribLoc;
+-	uint16_t attrUse[MOJOSHADER_USAGE_TOTAL];
++	uint8_t attrUse[MOJOSHADER_USAGE_TOTAL][16];
+ 	FNA3D_VertexElement *element;
+ 	FNA3D_VertexDeclaration *vertexDeclaration;
+@@ -2942,10 +2898,10 @@ static void OPENGL_ApplyVertexBufferBindings(
+ 				usage = element->vertexElementUsage;
+ 				index = element->usageIndex;
+-				if ((attrUse[usage] & (1u << index)) != 0)
++				if (attrUse[usage][index])
+ 				{
+ 					index = -1;
+ 					for (k = 0; k < 16; k += 1)
+ 					{
+-						if ((attrUse[usage] & (1u << k)) == 0)
++						if (!attrUse[usage][k])
+ 						{
+ 							index = k;
+@@ -2960,5 +2916,5 @@ static void OPENGL_ApplyVertexBufferBindings(
+ 					}
+ 				}
+-				attrUse[usage] |= (uint16_t) (1u << index);
++				attrUse[usage][index] = 1;
+ 				attribLoc = MOJOSHADER_glGetVertexAttribLocation(
+ 					VertexAttribUsage(usage),
+@@ -2970,12 +2926,5 @@ static void OPENGL_ApplyVertexBufferBindings(
+ 					continue;
+ 				}
+-				if (renderer->numVertexAttributes <= 32)
+-				{
+-					renderer->attributeEnabledMask |= (1u << attribLoc);
+-				}
+-				else
+-				{
+-					renderer->attributeEnabled[attribLoc] = 1;
+-				}
++				renderer->attributeEnabled[attribLoc] = 1;
+ 				attr = &renderer->attributes[attribLoc];
+ 				ptr = basePtr + element->offset;
+@@ -3003,13 +2952,5 @@ static void OPENGL_ApplyVertexBufferBindings(
+ 				if (renderer->supports_ARB_instanced_arrays)
+ 				{
+-					int32_t freq = bindings[i].instanceFrequency;
+-					if (renderer->attributeDivisor[attribLoc] != freq)
+-					{
+-						renderer->attributeDivisor[attribLoc] = freq;
+-						if (attribLoc < 32)
+-						{
+-							renderer->divisorDirtyMask |= (1u << attribLoc);
+-						}
+-					}
++					renderer->attributeDivisor[attribLoc] = bindings[i].instanceFrequency;
+ 				}
+ 			}
+@@ -4378,5 +4319,5 @@ static uint8_t TryUploadAstc(
+ 		texture->twod.width, texture->twod.height, 0, (GLsizei) blockSize, blocks);
+ 	TmlAstc_FreeBlocks(blocks);
+-	if (!renderer->loggedAstcUpload && renderer->astcGetError() != 0)
++	if (renderer->astcGetError() != 0)
+ 	{
+ 		TmlAstc_FreeOriginal(original);
+@@ -5801,10 +5742,6 @@ static void OPENGL_SetEffectTechnique(
+ 	MOJOSHADER_effectTechnique *technique
+ ) {
+-	OpenGLRenderer *glRenderer = (OpenGLRenderer*) renderer;
++	/* FIXME: Why doesn't this function do anything? */
+ 	OpenGLEffect *fnaEffect = (OpenGLEffect*) effect;
+-	if (glRenderer != NULL && fnaEffect->effect == glRenderer->currentEffect)
+-	{
+-		glRenderer->lastAppliedEffectValid = 0;
+-	}
+ 	MOJOSHADER_effectSetTechnique(fnaEffect->effect, technique);
+ }
+@@ -5896,9 +5833,4 @@ static OPENGL_ParamSnapshotResult OPENGL_INTERNAL_SyncShaderParamSnapshot(
+ 				continue;
+ 			}
+-			if (val->type.parameter_class == MOJOSHADER_SYMCLASS_STRUCT)
+-			{
+-				*snapshotSize = 0;
+-				return OPENGL_PARAM_SNAPSHOT_UNTRACKABLE;
+-			}
+ 			bytes = val->value_count * 4u;
+ 			if (bytes == 0)
+@@ -7244,7 +7176,4 @@ FNA3D_Device* OPENGL_CreateDevice(
+ 	}
+ 	renderer->numVertexAttributes = numAttributes;
+-	renderer->attributeEnabledMask = 0;
+-	renderer->previousAttributeEnabledMask = 0;
+-	renderer->divisorDirtyMask = 0;
+ 
+ 	/* Initialize render target FBO and state arrays */
+diff --git a/src/FNA3D_Driver_SDL.c b/src/FNA3D_Driver_SDL.c
+index 56d8f33..df11369 100644
+--- a/src/FNA3D_Driver_SDL.c
++++ b/src/FNA3D_Driver_SDL.c
+@@ -338,5 +338,4 @@ typedef struct SDLGPU_TextureHandle /* Cast from FNA3D_Texture* */
+ #endif
+ 	uint8_t tryAstc;
+-	uint8_t isRawSwapTombstone;
+ 	TmlAstcOriginal *astcOriginal;
+ } SDLGPU_TextureHandle;
+@@ -359,5 +358,5 @@ typedef struct SDLGPU_BufferHandle /* Cast from FNA3D_Buffer* */
+ 	SDL_GPUBuffer *buffer;
+ 	uint32_t size;
+-	SDL_AtomicInt lastDrawGeneration;
++	uint64_t lastDrawGeneration;
+ 	struct SDLGPU_BufferHandle *nextDisposal;
+ 	uint8_t isIndexBuffer;
+@@ -583,6 +582,4 @@ typedef struct SDLGPU_Renderer
+ 	uint8_t dirtyUniformStages;
+ 	int32_t currentVertexBufferBindingsIndex;
+-	MOJOSHADER_sdlShaderData *lastBindingsVertexShader;
+-	uint8_t lastBindingsValid;
+ 
+ 	SDL_GPUGraphicsPipeline *currentGraphicsPipeline;
+@@ -657,5 +654,4 @@ typedef struct SDLGPU_Renderer
+ 
+ 	SDL_GPUTransferBuffer *textureUploadBuffer;
+-	uint8_t *textureUploadMappedPtr;
+ 	uint32_t textureUploadBufferOffset;
+ 	uint32_t textureUploadCycleCount;
+@@ -754,17 +750,4 @@ static void SDLGPU_INTERNAL_BeginCopyPass(
+ }
+ 
+-static void SDLGPU_INTERNAL_UnmapTextureUploadBuffer(
+-	SDLGPU_Renderer *renderer
+-) {
+-	if (renderer->textureUploadMappedPtr != NULL)
+-	{
+-		SDL_UnmapGPUTransferBuffer(
+-			renderer->device,
+-			renderer->textureUploadBuffer
+-		);
+-		renderer->textureUploadMappedPtr = NULL;
+-	}
+-}
+-
+ static void SDLGPU_INTERNAL_UnmapBufferUploadBuffer(
+ 	SDLGPU_Renderer *renderer
+@@ -783,5 +766,4 @@ static void SDLGPU_INTERNAL_EndCopyPass(
+ 	SDLGPU_Renderer *renderer
+ ) {
+-	SDLGPU_INTERNAL_UnmapTextureUploadBuffer(renderer);
+ 	SDLGPU_INTERNAL_UnmapBufferUploadBuffer(renderer);
+ 
+@@ -1335,46 +1317,4 @@ static void SDLGPU_SwapBuffers(
+ 	SDL_LockMutex(renderer->copyPassMutex);
+ 	if (acquired && swapchainTexture != NULL) {
+-#ifdef SDL_PLATFORM_ANDROID
+-		/* Pre-rotated Android swapchains require SDL_BlitGPUTexture so SDL's
+-		 * prerotate present pass can transform into the physical swapchain axes. */
+-		bool canDirectCopy = !SDL_GetHintBoolean("TML_VULKAN_PREROTATE", true) && (
+-#else
+-		bool canDirectCopy = (
+-#endif
+-			sourceRectangle == NULL &&
+-			destinationRectangle == NULL &&
+-			width == renderer->fauxBackbufferColorTexture->createInfo.width &&
+-			height == renderer->fauxBackbufferColorTexture->createInfo.height &&
+-			SDL_GetGPUSwapchainTextureFormat(renderer->device, (SDL_Window*) overrideWindowHandle) ==
+-				renderer->fauxBackbufferColorTexture->createInfo.format
+-		);
+-		if (canDirectCopy)
+-		{
+-			SDL_GPUCopyPass *presentCopyPass = SDL_BeginGPUCopyPass(renderer->renderCommandBuffer);
+-			if (presentCopyPass != NULL)
+-			{
+-				SDL_GPUTextureLocation srcLoc;
+-				SDL_GPUTextureLocation dstLoc;
+-				SDL_zero(srcLoc);
+-				SDL_zero(dstLoc);
+-				srcLoc.texture = renderer->fauxBackbufferColorTexture->texture;
+-				dstLoc.texture = swapchainTexture;
+-				SDL_CopyGPUTextureToTexture(
+-					presentCopyPass,
+-					&srcLoc,
+-					&dstLoc,
+-					width,
+-					height,
+-					1,
+-					false
+-				);
+-				SDL_EndGPUCopyPass(presentCopyPass);
+-			}
+-			else
+-			{
+-				canDirectCopy = false;
+-			}
+-		}
+-		if (!canDirectCopy) {
+ 		blitInfo.source.texture = renderer->fauxBackbufferColorTexture->texture;
+ 		blitInfo.source.mip_level = 0;
+@@ -1428,5 +1368,4 @@ static void SDLGPU_SwapBuffers(
+ 			&blitInfo
+ 		);
+-		}
+ 	}
+ 
+@@ -2606,27 +2545,15 @@ static void SDLGPU_VerifyVertexSampler(
+ 	}
+ 
+-	{
+-		SDL_GPUTexture *gpuTexture;
+-		if (renderer->astcEncoder != NULL)
+-		{
+ #ifdef SDL_PLATFORM_ANDROID
+-			if (textureHandle->tryAstc && !__atomic_load_n(&textureHandle->hasBeenSampled.value, __ATOMIC_RELAXED))
+-			{
+-				SDL_SetAtomicInt(&textureHandle->hasBeenSampled, 1);
+-			}
++	if (!SDL_GetAtomicInt(&textureHandle->hasBeenSampled))
++	{
++		SDL_SetAtomicInt(&textureHandle->hasBeenSampled, 1);
++	}
+ #endif
+-			gpuTexture = __atomic_load_n(&textureHandle->texture, __ATOMIC_ACQUIRE);
+-		}
+-		else
+-		{
+-			gpuTexture = textureHandle->texture;
+-		}
+-		if (gpuTexture != renderer->vertexTextureSamplerBindings[index].texture)
+-		{
+-			renderer->vertexTextureSamplerBindings[index].texture = gpuTexture;
+-			renderer->needVertexSamplerBind = 1;
+-		}
++	if (textureHandle->texture != renderer->vertexTextureSamplerBindings[index].texture)
++	{
++		renderer->vertexTextureSamplerBindings[index].texture = textureHandle->texture;
++		renderer->needVertexSamplerBind = 1;
+ 	}
+-	renderer->boundVertexTextureHandles[index] = textureHandle;
+ 
+ 	gpuSampler = SDLGPU_INTERNAL_FetchSamplerState(
+@@ -2671,27 +2598,15 @@ static void SDLGPU_VerifySampler(
+ 	}
+ 
+-	{
+-		SDL_GPUTexture *gpuTexture;
+-		if (renderer->astcEncoder != NULL)
+-		{
+ #ifdef SDL_PLATFORM_ANDROID
+-			if (textureHandle->tryAstc && !__atomic_load_n(&textureHandle->hasBeenSampled.value, __ATOMIC_RELAXED))
+-			{
+-				SDL_SetAtomicInt(&textureHandle->hasBeenSampled, 1);
+-			}
++	if (!SDL_GetAtomicInt(&textureHandle->hasBeenSampled))
++	{
++		SDL_SetAtomicInt(&textureHandle->hasBeenSampled, 1);
++	}
+ #endif
+-			gpuTexture = __atomic_load_n(&textureHandle->texture, __ATOMIC_ACQUIRE);
+-		}
+-		else
+-		{
+-			gpuTexture = textureHandle->texture;
+-		}
+-		if (gpuTexture != renderer->fragmentTextureSamplerBindings[index].texture)
+-		{
+-			renderer->fragmentTextureSamplerBindings[index].texture = gpuTexture;
+-			renderer->needFragmentSamplerBind = 1;
+-		}
++	if (textureHandle->texture != renderer->fragmentTextureSamplerBindings[index].texture)
++	{
++		renderer->fragmentTextureSamplerBindings[index].texture = textureHandle->texture;
++		renderer->needFragmentSamplerBind = 1;
+ 	}
+-	renderer->boundFragmentTextureHandles[index] = textureHandle;
+ 
+ 	gpuSampler = SDLGPU_INTERNAL_FetchSamplerState(
+@@ -2729,36 +2644,22 @@ static void SDLGPU_ApplyVertexBufferBindings(
+ 	MOJOSHADER_sdlGetBoundShaderData(renderer->mojoshaderContext, &vertexShader, &blah);
+ 
+-	if (
+-		!bindingsUpdated &&
+-		renderer->lastBindingsValid &&
+-		numBindings == (int32_t) renderer->numVertexBindings &&
+-		vertexShader == renderer->lastBindingsVertexShader
+-	) {
+-		bindingsIndex = renderer->currentVertexBufferBindingsIndex;
+-	}
+-	else
++	bindingsResult = PackedVertexBufferBindingsArray_Fetch(
++		renderer->vertexBufferBindingsCache,
++		bindings,
++		numBindings,
++		vertexShader,
++		&bindingsIndex,
++		&hash
++	);
++
++	if (bindingsResult == NULL)
+ 	{
+-		bindingsResult = PackedVertexBufferBindingsArray_Fetch(
+-			renderer->vertexBufferBindingsCache,
++		PackedVertexBufferBindingsArray_Insert(
++			&renderer->vertexBufferBindingsCache,
+ 			bindings,
+ 			numBindings,
+ 			vertexShader,
+-			&bindingsIndex,
+-			&hash
++			(void*) 69420
+ 		);
+-
+-		if (bindingsResult == NULL)
+-		{
+-			PackedVertexBufferBindingsArray_Insert(
+-				&renderer->vertexBufferBindingsCache,
+-				bindings,
+-				numBindings,
+-				vertexShader,
+-				(void*) 69420
+-			);
+-		}
+-
+-		renderer->lastBindingsVertexShader = vertexShader;
+-		renderer->lastBindingsValid = 1;
+ 	}
+ 
+@@ -3237,6 +3138,5 @@ static void SDLGPU_INTERNAL_BindDeferredState(
+ 
+ static inline void SDLGPU_INTERNAL_MarkBoundVertexBuffersUsed(
+-	SDLGPU_Renderer *renderer,
+-	int32_t submitGen
++	SDLGPU_Renderer *renderer
+ ) {
+ 	uint32_t i;
+@@ -3244,7 +3144,7 @@ static inline void SDLGPU_INTERNAL_MarkBoundVertexBuffersUsed(
+ 	{
+ 		SDLGPU_BufferHandle *vb = (SDLGPU_BufferHandle*) renderer->vertexBindings[i].vertexBuffer;
+-		if (vb != NULL && SDL_GetAtomicInt(&vb->lastDrawGeneration) != submitGen)
++		if (vb != NULL)
+ 		{
+-			SDL_SetAtomicInt(&vb->lastDrawGeneration, submitGen);
++			vb->lastDrawGeneration = renderer->renderSubmitGeneration;
+ 		}
+ 	}
+@@ -3280,12 +3180,6 @@ static void SDLGPU_DrawInstancedPrimitives(
+ 	);
+ 
+-	{
+-		int32_t submitGen = SDL_GetAtomicInt(&renderer->renderSubmitGeneration);
+-		SDLGPU_INTERNAL_MarkBoundVertexBuffersUsed(renderer, submitGen);
+-		if (SDL_GetAtomicInt(&indexHandle->lastDrawGeneration) != submitGen)
+-		{
+-			SDL_SetAtomicInt(&indexHandle->lastDrawGeneration, submitGen);
+-		}
+-	}
++	SDLGPU_INTERNAL_MarkBoundVertexBuffersUsed(renderer);
++	indexHandle->lastDrawGeneration = renderer->renderSubmitGeneration;
+ 
+ 	SDL_DrawGPUIndexedPrimitives(
+@@ -3339,8 +3233,5 @@ static void SDLGPU_DrawPrimitives(
+ 	);
+ 
+-	SDLGPU_INTERNAL_MarkBoundVertexBuffersUsed(
+-		renderer,
+-		SDL_GetAtomicInt(&renderer->renderSubmitGeneration)
+-	);
++	SDLGPU_INTERNAL_MarkBoundVertexBuffersUsed(renderer);
+ 
+ 	SDL_DrawGPUPrimitives(
+@@ -3360,46 +3251,4 @@ static void SDLGPU_INTERNAL_FreeTextureHandle(
+ ) {
+ 	uint32_t i;
+-	if (handle->isRawSwapTombstone)
+-	{
+-		for (i = 0; i < MAX_VERTEXTEXTURE_SAMPLERS; i += 1)
+-		{
+-			if (renderer->vertexTextureSamplerBindings[i].texture == handle->texture)
+-			{
+-				SDLGPU_TextureHandle *owner = renderer->boundVertexTextureHandles[i];
+-				if (owner != NULL)
+-				{
+-					renderer->vertexTextureSamplerBindings[i].texture =
+-						__atomic_load_n(&owner->texture, __ATOMIC_ACQUIRE);
+-				}
+-				else
+-				{
+-					renderer->vertexTextureSamplerBindings[i].texture = renderer->dummyTexture2D;
+-					renderer->vertexTextureSamplerBindings[i].sampler = renderer->dummySampler;
+-				}
+-				renderer->needVertexSamplerBind = 1;
+-			}
+-		}
+-		for (i = 0; i < MAX_TEXTURE_SAMPLERS; i += 1)
+-		{
+-			if (renderer->fragmentTextureSamplerBindings[i].texture == handle->texture)
+-			{
+-				SDLGPU_TextureHandle *owner = renderer->boundFragmentTextureHandles[i];
+-				if (owner != NULL)
+-				{
+-					renderer->fragmentTextureSamplerBindings[i].texture =
+-						__atomic_load_n(&owner->texture, __ATOMIC_ACQUIRE);
+-				}
+-				else
+-				{
+-					renderer->fragmentTextureSamplerBindings[i].texture = renderer->dummyTexture2D;
+-					renderer->fragmentTextureSamplerBindings[i].sampler = renderer->dummySampler;
+-				}
+-				renderer->needFragmentSamplerBind = 1;
+-			}
+-		}
+-		SDL_ReleaseGPUTexture(renderer->device, handle->texture);
+-		SDL_free(handle);
+-		return;
+-	}
+ 	if (handle->boundAsRenderTarget)
+ 	{
+@@ -3551,5 +3400,4 @@ static SDLGPU_TextureHandle* SDLGPU_INTERNAL_CreateTextureWithHandle(
+ #endif
+ 	textureHandle->tryAstc = 0;
+-	textureHandle->isRawSwapTombstone = 0;
+ 	textureHandle->astcOriginal = NULL;
+ 
+@@ -4045,5 +3893,4 @@ static void SDLGPU_INTERNAL_SetTextureData(
+ 		{
+ 			/* Cycle transfer buffer if necessary */
+-			SDLGPU_INTERNAL_UnmapTextureUploadBuffer(renderer);
+ 			cycle = true;
+ 			renderer->textureUploadCycleCount += 1;
+@@ -4060,37 +3907,7 @@ static void SDLGPU_INTERNAL_SetTextureData(
+ 	}
+ 
+-	if (usingTemporaryTransferBuffer)
+-	{
+-		dst = (uint8_t*) SDL_MapGPUTransferBuffer(renderer->device, transferBuffer, false);
+-		if (dst == NULL)
+-		{
+-			FNA3D_LogError("Failed to map temporary texture transfer buffer: %s", SDL_GetError());
+-			SDL_ReleaseGPUTransferBuffer(renderer->device, transferBuffer);
+-			SDL_UnlockMutex(renderer->copyPassMutex);
+-			return;
+-		}
+-		SDL_memcpy(dst, data, dataLength);
+-		SDL_UnmapGPUTransferBuffer(renderer->device, transferBuffer);
+-	}
+-	else
+-	{
+-		if (cycle || renderer->textureUploadMappedPtr == NULL)
+-		{
+-			SDLGPU_INTERNAL_UnmapTextureUploadBuffer(renderer);
+-			renderer->textureUploadMappedPtr = (uint8_t*) SDL_MapGPUTransferBuffer(
+-				renderer->device,
+-				renderer->textureUploadBuffer,
+-				cycle
+-			);
+-		}
+-		dst = renderer->textureUploadMappedPtr;
+-		if (dst == NULL)
+-		{
+-			FNA3D_LogError("Failed to map texture transfer buffer: %s", SDL_GetError());
+-			SDL_UnlockMutex(renderer->copyPassMutex);
+-			return;
+-		}
+-		SDL_memcpy(dst + transferOffset, data, dataLength);
+-	}
++	dst = (uint8_t*) SDL_MapGPUTransferBuffer(renderer->device, transferBuffer, cycle);
++	SDL_memcpy(dst + transferOffset, data, dataLength);
++	SDL_UnmapGPUTransferBuffer(renderer->device, transferBuffer);
+ 
+ 	textureRegion.texture = texture;
+@@ -4150,5 +3967,4 @@ static void SDLGPU_INTERNAL_QueueRawTextureDisposal(
+ 	}
+ 	tombstone->texture = oldTexture;
+-	tombstone->isRawSwapTombstone = 1;
+ 	SDLGPU_INTERNAL_QueueTextureDisposal(renderer, tombstone);
+ }
+@@ -4220,23 +4036,14 @@ static uint8_t SDLGPU_INTERNAL_TryUploadAstc(
+ 	TmlAstc_FreeBlocks(blocks);
+ 
++	oldTexture = textureHandle->texture;
++	textureHandle->texture = astcTexture;
++	textureHandle->createInfo.format = SDL_GPU_TEXTUREFORMAT_ASTC_6x6_UNORM;
++	textureHandle->astcOriginal = original;
++	if (oldTexture != NULL) SDL_ReleaseGPUTexture(renderer->device, oldTexture);
++
++	if (!renderer->loggedAstcUpload)
+ 	{
+-		uint8_t shouldLog = 0;
+-		SDL_LockMutex(renderer->astcMutex);
+-		oldTexture = textureHandle->texture;
+-		textureHandle->createInfo.format = SDL_GPU_TEXTUREFORMAT_ASTC_6x6_UNORM;
+-		textureHandle->astcOriginal = original;
+-		__atomic_store_n(&textureHandle->texture, astcTexture, __ATOMIC_RELEASE);
+-		if (!renderer->loggedAstcUpload)
+-		{
+-			renderer->loggedAstcUpload = 1;
+-			shouldLog = 1;
+-		}
+-		SDL_UnlockMutex(renderer->astcMutex);
+-		SDL_SetAtomicInt(&renderer->pendingTextureCycleRebind, 1);
+-		SDLGPU_INTERNAL_QueueRawTextureDisposal(renderer, oldTexture);
+-		if (shouldLog)
+-		{
+-			FNA3D_LogInfo("Texture memory saving: uploaded first Vulkan ASTC 6x6 texture");
+-		}
++		renderer->loggedAstcUpload = 1;
++		FNA3D_LogInfo("Texture memory saving: uploaded first Vulkan ASTC 6x6 texture");
+ 	}
+ 	return 1;
+@@ -4265,10 +4072,4 @@ static uint8_t SDLGPU_INTERNAL_RestoreWritableAstcTexture(
+ 		}
+ 		SDL_LockMutex(renderer->astcMutex);
+-		if (textureHandle->astcOriginal == NULL)
+-		{
+-			SDL_UnlockMutex(renderer->astcMutex);
+-			SDL_free(original);
+-			return 2;
+-		}
+ 		readOk = TmlAstc_Read(
+ 			textureHandle->astcOriginal,
+@@ -4315,21 +4116,9 @@ static uint8_t SDLGPU_INTERNAL_RestoreWritableAstcTexture(
+ 	SDL_free(original);
+ 
+-	{
+-		TmlAstcOriginal *oldOriginal;
+-		SDL_LockMutex(renderer->astcMutex);
+-		if (textureHandle->astcOriginal == NULL)
+-		{
+-			SDL_UnlockMutex(renderer->astcMutex);
+-			SDLGPU_INTERNAL_QueueRawTextureDisposal(renderer, rgbaTexture);
+-			return 2;
+-		}
+-		oldTexture = textureHandle->texture;
+-		oldOriginal = textureHandle->astcOriginal;
+-		textureHandle->createInfo.format = SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM;
+-		textureHandle->astcOriginal = NULL;
+-		__atomic_store_n(&textureHandle->texture, rgbaTexture, __ATOMIC_RELEASE);
+-		SDL_UnlockMutex(renderer->astcMutex);
+-		TmlAstc_FreeOriginal(oldOriginal);
+-	}
++	oldTexture = textureHandle->texture;
++	textureHandle->texture = rgbaTexture;
++	textureHandle->createInfo.format = SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM;
++	TmlAstc_FreeOriginal(textureHandle->astcOriginal);
++	textureHandle->astcOriginal = NULL;
+ 	SDL_SetAtomicInt(&renderer->pendingTextureCycleRebind, 1);
+ 	SDLGPU_INTERNAL_QueueRawTextureDisposal(renderer, oldTexture);
+@@ -4351,47 +4140,36 @@ static void SDLGPU_SetTextureData2D(
+ 	SDLGPU_TextureHandle *textureHandle = (SDLGPU_TextureHandle*) texture;
+ 
+-	if (renderer->astcMutex != NULL)
++	if (textureHandle->tryAstc || textureHandle->astcOriginal != NULL)
+ 	{
+-		uint8_t hasOriginal;
+-		uint8_t shouldTryAstc;
+-		SDL_LockMutex(renderer->astcMutex);
+-		hasOriginal = textureHandle->astcOriginal != NULL;
+-		shouldTryAstc = !hasOriginal && textureHandle->tryAstc;
+-		if (shouldTryAstc)
+-		{
+-			textureHandle->tryAstc = 0;
+-		}
+-		SDL_UnlockMutex(renderer->astcMutex);
+-		if (hasOriginal || shouldTryAstc)
++		uint8_t fullImage = level == 0 && x == 0 && y == 0 &&
++			w == (int32_t) textureHandle->createInfo.width &&
++			h == (int32_t) textureHandle->createInfo.height &&
++			w > 0 && h > 0 && dataLength > 0 &&
++			(size_t) w * (size_t) h == (size_t) dataLength / 4 &&
++			(dataLength % 4) == 0 && data != NULL;
++		if (textureHandle->astcOriginal != NULL)
+ 		{
+-			uint8_t fullImage = level == 0 && x == 0 && y == 0 &&
+-				w == (int32_t) textureHandle->createInfo.width &&
+-				h == (int32_t) textureHandle->createInfo.height &&
+-				w > 0 && h > 0 && dataLength > 0 &&
+-				(size_t) w * (size_t) h == (size_t) dataLength / 4 &&
+-				(dataLength % 4) == 0 && data != NULL;
+-			if (hasOriginal)
++			if (level != 0 || data == NULL || x < 0 || y < 0 || w <= 0 || h <= 0 ||
++				w > (int32_t) textureHandle->createInfo.width - x ||
++				h > (int32_t) textureHandle->createInfo.height - y ||
++				dataLength < 0 || (size_t) w * (size_t) h > (size_t) dataLength / 4)
+ 			{
+-				uint8_t restoreResult;
+-				if (level != 0 || data == NULL || x < 0 || y < 0 || w <= 0 || h <= 0 ||
+-					w > (int32_t) textureHandle->createInfo.width - x ||
+-					h > (int32_t) textureHandle->createInfo.height - y ||
+-					dataLength < 0 || (size_t) w * (size_t) h > (size_t) dataLength / 4)
+-				{
+-					FNA3D_LogError("Vulkan ASTC texture update exceeds the image or source buffer");
+-					return;
+-				}
+-				restoreResult = SDLGPU_INTERNAL_RestoreWritableAstcTexture(renderer, textureHandle, fullImage ? data : NULL);
+-				if (restoreResult == 0)
+-				{
+-					FNA3D_LogError("Could not restore writable Vulkan RGBA8 texture");
+-					return;
+-				}
+-				if (restoreResult == 1 && fullImage)
+-				{
+-					return;
+-				}
++				FNA3D_LogError("Vulkan ASTC texture update exceeds the image or source buffer");
++				return;
+ 			}
+-			else if (fullImage && SDLGPU_INTERNAL_TryUploadAstc(renderer, textureHandle, data, (size_t) dataLength))
++			if (!SDLGPU_INTERNAL_RestoreWritableAstcTexture(renderer, textureHandle, fullImage ? data : NULL))
++			{
++				FNA3D_LogError("Could not restore writable Vulkan RGBA8 texture");
++				return;
++			}
++			if (fullImage)
++			{
++				return;
++			}
++		}
++		else
++		{
++			textureHandle->tryAstc = 0;
++			if (fullImage && SDLGPU_INTERNAL_TryUploadAstc(renderer, textureHandle, data, (size_t) dataLength))
+ 			{
+ 				return;
+@@ -4407,6 +4185,6 @@ static void SDLGPU_SetTextureData2D(
+ 
+ 	SDLGPU_INTERNAL_SetTextureData(
+-		renderer,
+-		__atomic_load_n(&textureHandle->texture, __ATOMIC_ACQUIRE),
++		(SDLGPU_Renderer*) driverData,
++		textureHandle->texture,
+ 		textureHandle->createInfo.format,
+ 		(uint32_t) x,
+@@ -4582,5 +4360,5 @@ static FNA3D_Buffer* SDLGPU_GenVertexBuffer(
+ 	);
+ 	bufferHandle->size = sizeInBytes;
+-	SDL_SetAtomicInt(&bufferHandle->lastDrawGeneration, 0);
++	bufferHandle->lastDrawGeneration = 0;
+ 	bufferHandle->nextDisposal = NULL;
+ 	bufferHandle->isIndexBuffer = 0;
+@@ -4608,5 +4386,5 @@ static FNA3D_Buffer* SDLGPU_GenIndexBuffer(
+ 	);
+ 	bufferHandle->size = (uint32_t) sizeInBytes;
+-	SDL_SetAtomicInt(&bufferHandle->lastDrawGeneration, 0);
++	bufferHandle->lastDrawGeneration = 0;
+ 	bufferHandle->nextDisposal = NULL;
+ 	bufferHandle->isIndexBuffer = 1;
+@@ -4640,5 +4418,4 @@ static void SDLGPU_INTERNAL_FreeBufferHandle(
+ 			{
+ 				renderer->vertexBindings[i].vertexBuffer = NULL;
+-				renderer->lastBindingsValid = 0;
+ 			}
+ 		}
+@@ -4899,14 +4676,7 @@ static void SDLGPU_SetIndexBufferData(
+ 		if (
+ 			options == FNA3D_SETDATAOPTIONS_NONE &&
+-			SDL_GetAtomicInt(&bufferHandle->lastDrawGeneration) == SDL_GetAtomicInt(&renderer->renderSubmitGeneration)
++			bufferHandle->lastDrawGeneration == renderer->renderSubmitGeneration
+ 		) {
+-			SDL_LockMutex(renderer->presentMutex);
+-			SDL_LockMutex(renderer->copyPassMutex);
+-			if (SDL_GetAtomicInt(&bufferHandle->lastDrawGeneration) == SDL_GetAtomicInt(&renderer->renderSubmitGeneration))
+-			{
+-				SDLGPU_INTERNAL_FlushCommands(renderer);
+-			}
+-			SDL_UnlockMutex(renderer->copyPassMutex);
+-			SDL_UnlockMutex(renderer->presentMutex);
++			SDLGPU_INTERNAL_FlushCommands(renderer);
+ 		}
+ 		cycle = false;
+@@ -5139,35 +4909,31 @@ static void SDLGPU_GetTextureData2D(
+ 	SDLGPU_TextureHandle *textureHandle = (SDLGPU_TextureHandle*) texture;
+ 
+-	if (renderer->astcMutex != NULL)
++	if (textureHandle->astcOriginal != NULL)
+ 	{
+-		SDL_LockMutex(renderer->astcMutex);
+-		if (textureHandle->astcOriginal != NULL)
++		int readOk = 0;
++		if (level == 0 && data != NULL && dataLength > 0)
+ 		{
+-			int readOk = 0;
+-			if (level == 0 && data != NULL && dataLength > 0)
+-			{
+-				readOk = TmlAstc_Read(
+-					textureHandle->astcOriginal,
+-					x,
+-					y,
+-					w,
+-					h,
+-					data,
+-					(size_t) dataLength
+-				);
+-			}
++			SDL_LockMutex(renderer->astcMutex);
++			readOk = TmlAstc_Read(
++				textureHandle->astcOriginal,
++				x,
++				y,
++				w,
++				h,
++				data,
++				(size_t) dataLength
++			);
+ 			SDL_UnlockMutex(renderer->astcMutex);
+-			if (!readOk)
+-			{
+-				FNA3D_LogError("Could not read original pixels for Vulkan ASTC texture");
+-			}
+-			return;
+ 		}
+-		SDL_UnlockMutex(renderer->astcMutex);
++		if (!readOk)
++		{
++			FNA3D_LogError("Could not read original pixels for Vulkan ASTC texture");
++		}
++		return;
+ 	}
+ 
+ 	SDLGPU_INTERNAL_GetTextureData(
+ 		renderer,
+-		__atomic_load_n(&textureHandle->texture, __ATOMIC_ACQUIRE),
++		textureHandle->texture,
+ 		(uint32_t) x,
+ 		(uint32_t) y,
+@@ -5394,14 +5160,7 @@ static void SDLGPU_INTERNAL_FreeEffectHandle(
+ 				obj->shader.shader != NULL
+ 			) {
+-				const MOJOSHADER_sdlShaderData *shaderData =
+-					(const MOJOSHADER_sdlShaderData*) obj->shader.shader;
+-				if (shaderData == renderer->lastBindingsVertexShader)
+-				{
+-					renderer->lastBindingsValid = 0;
+-					renderer->lastBindingsVertexShader = NULL;
+-				}
+ 				SDLGPU_INTERNAL_EvictShaderPipelines(
+ 					renderer,
+-					shaderData
++					(const MOJOSHADER_sdlShaderData*) obj->shader.shader
+ 				);
+ 			}
+@@ -5427,11 +5186,5 @@ static void SDLGPU_SetEffectTechnique(
+ 	MOJOSHADER_effectTechnique *technique
+ ) {
+-	SDLGPU_Renderer *renderer = (SDLGPU_Renderer*) driverData;
+ 	SDLGPU_Effect *gpuEffect = (SDLGPU_Effect*) effect;
+-	if (gpuEffect->effect == renderer->currentEffect)
+-	{
+-		renderer->lastAppliedEffectValid = 0;
+-		renderer->dirtyUniformStages = 0x3;
+-	}
+ 	MOJOSHADER_effectSetTechnique(gpuEffect->effect, technique);
+ }
+@@ -5477,8 +5230,4 @@ static bool SDLGPU_INTERNAL_ComputeShaderParamBytes(
+ 			continue;
+ 		}
+-		if (val->type.parameter_class == MOJOSHADER_SYMCLASS_STRUCT)
+-		{
+-			return false;
+-		}
+ 		bytes = val->value_count * 4u;
+ 		if (bytes > 0 && val->values == NULL)
+@@ -5508,8 +5257,4 @@ static bool SDLGPU_INTERNAL_ComputeShaderParamBytes(
+ 			continue;
+ 		}
+-		if (val->type.parameter_class == MOJOSHADER_SYMCLASS_STRUCT)
+-		{
+-			return false;
+-		}
+ 		bytes = val->value_count * 4u;
+ 		if (bytes > 0 && val->values == NULL)
+@@ -5989,5 +5734,4 @@ static void SDLGPU_DestroyDevice(FNA3D_Device *device)
+ 	}
+ 
+-	SDLGPU_INTERNAL_UnmapTextureUploadBuffer(renderer);
+ 	SDLGPU_INTERNAL_UnmapBufferUploadBuffer(renderer);
+ 	SDL_ReleaseGPUTransferBuffer(renderer->device, renderer->textureUploadBuffer);

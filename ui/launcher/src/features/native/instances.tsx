@@ -205,8 +205,21 @@ export function NativeSaveBackups() {
           disabled={busy}
           onClick={() =>
             browse({
+              kind: 'backup-export',
+              directoryOnly: true,
+              choose: (_, { root, path }) => nativeRequest('backups.exportCurrent', { root, path }),
+              complete: () => notify(t('存档备份已导出。')),
+            })
+          }
+        >
+          {t('导出备份')}
+        </Button>
+        <Button
+          disabled={busy}
+          onClick={() =>
+            browse({
               kind: 'backup-import',
-              choose: ([file]) => nativeRequest('backups.import', file),
+              choose: (files) => nativeRequest('backups.import', { files }),
               complete: () => notify(t('存档备份已导入。')),
             })
           }

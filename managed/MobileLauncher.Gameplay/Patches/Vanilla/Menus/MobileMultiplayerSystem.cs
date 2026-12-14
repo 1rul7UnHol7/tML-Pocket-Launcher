@@ -214,7 +214,7 @@ internal sealed partial class MobileMultiplayerSystem : MobileSystem
 			case 50: integratedHost = false; notice = ""; break;
 			case 51:
 				if (integratedAvailable) { integratedHost = true; notice = ""; }
-				else notice = T("IntegratedUnavailable");
+				else notice = T("TheHostLauncherIsUnavailableInThisVersion");
 				break;
 			case 52: StartHost(); break;
 			case 31:
@@ -352,10 +352,7 @@ internal sealed partial class MobileMultiplayerSystem : MobileSystem
 		try { start(); }
 		catch (Exception e) {
 			MobileControlsSession.Logger.Error("Mobile host launch failed", e);
-			if (integratedHost && AppContext.GetData("tMLPocket.CanStartIntegratedHost") is Func<bool> available && !available()) {
-				integratedAvailable = integratedHost = false;
-				notice = T("IntegratedUnavailable");
-			} else notice = T("HostLaunchFailedSeeTheLog");
+			notice = integratedHost ? e.GetBaseException().Message : T("HostLaunchFailedSeeTheLog");
 			Main.menuMode = MobileMenuMode;
 		}
 		finally { AppContext.SetData("tMLPocket.HostMaxPlayers", null); }

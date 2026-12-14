@@ -23,8 +23,9 @@ import kotlin.math.PI
 import kotlin.math.sin
 
 internal const val RailEntranceMillis = 1500
+internal fun railTapAnimationEnabled(motionEnabled: Boolean, returningToGame: Boolean) = motionEnabled && !returningToGame
 private const val StaggerMillis = 150
-private const val TravelMillis = RailEntranceMillis - 4 * StaggerMillis
+private val travelMillis = RailEntranceMillis - mainRail.lastIndex * StaggerMillis
 
 /** Lives at the window level, including while navigating between the two rail layouts. */
 @Composable
@@ -42,7 +43,7 @@ internal fun rememberRailEntrance(enabled: Boolean, page: String): State<Float>?
 }
 
 internal fun railItemFraction(clock: Float, index: Int): Float =
-    ((clock * RailEntranceMillis - index * StaggerMillis) / TravelMillis).coerceIn(0f, 1f)
+    ((clock * RailEntranceMillis - index * StaggerMillis) / travelMillis).coerceIn(0f, 1f)
 
 internal fun railOffsetY(fraction: Float, index: Int, slot: Rect, railHeight: Int): Float {
     val start = if (index < 3) -slot.bottom else railHeight - slot.top
@@ -58,11 +59,7 @@ internal fun Modifier.railEntryLayer(clock: State<Float>?, index: Int, slot: Rec
     }
 }
 
-internal fun railTapMillis(route: String) = when (route) {
-    "settings" -> 650
-    "games" -> 480
-    else -> 440
-}
+internal const val RailTapMillis = 1500
 
 // One gentle outward stroke and return, with zero speed at both ends.
 private fun strokeBeat(time: Float, start: Float = 0f, end: Float = 1f): Float {
@@ -71,17 +68,60 @@ private fun strokeBeat(time: Float, start: Float = 0f, end: Float = 1f): Float {
     return s * s
 }
 
+// The icon uses its original gesture duration. The label and halo have a longer release.
+private fun railGlyphDurationMillis(route: String) = when (route) {
+    "settings" -> 650
+    "games" -> 480
+    else -> 440
+}
+
+internal fun railGlyphProgress(route: String, feedback: Float): Float =
+    (feedback * RailTapMillis / railGlyphDurationMillis(route)).coerceIn(0f, 1f)
+
+internal fun railTapEmphasis(progress: Float): Float {
+    val millis = progress * RailTapMillis
+    val envelope = minOf(millis / 120f, (RailTapMillis - millis) / 450f).coerceIn(0f, 1f)
+    return envelope * envelope * (3f - 2f * envelope)
+}
+
+internal fun railTapScale(glyphProgress: Float) = 1f + .5f * strokeBeat(glyphProgress)
+
+internal fun Modifier.railTapFeedback(route: String, progress: State<Float>, tint: Color, liquid: Boolean): Modifier =
+    graphicsLayer {
+        val gesture = railGlyphProgress(route, progress.value)
+        val beat = strokeBeat(gesture)
+        scaleX = railTapScale(gesture)
+        scaleY = scaleX
+        translationY = -3.dp.toPx() * beat
+    }.drawWithContent {
+        val t = progress.value
+        val gesture = railGlyphProgress(route, t)
+        val release = if (liquid) {
+            val peakTime = railGlyphDurationMillis(route) / (2f * RailTapMillis)
+            val fraction = ((t - peakTime) / (1f - peakTime)).coerceIn(0f, 1f)
+            1f - fraction * fraction * (3f - 2f * fraction)
+        } else 1f
+        val growth = if (liquid) (2f * gesture).coerceAtMost(1f) else gesture
+        val radius = size.minDimension * (.48f + .42f * growth) * release
+        drawCircle(tint.copy(alpha = .22f * railTapEmphasis(t) * release), radius = radius)
+        drawContent()
+    }
+
 /** Work in the original 24-unit icon viewport so the same strokes meet the resting drawable. */
 internal fun Modifier.railTapGlyph(route: String, progress: State<Float>, tint: Color): Modifier = when (route) {
-    "settings" -> graphicsLayer { rotationZ = 360f * FastOutSlowInEasing.transform(progress.value) }
+    "settings" -> graphicsLayer { rotationZ = 360f * FastOutSlowInEasing.transform(railGlyphProgress(route, progress.value)) }
+    "manage" -> graphicsLayer {
+        transformOrigin = TransformOrigin(.76f, .26f)
+        rotationZ = -24f * strokeBeat(railGlyphProgress(route, progress.value))
+    }
     "games" -> graphicsLayer {
-        val t = progress.value
+        val t = railGlyphProgress(route, progress.value)
         transformOrigin = TransformOrigin(.5f, .73f)
         rotationZ = -13f * strokeBeat(t, end = .57f) + 3.5f * strokeBeat(t, .57f)
         translationX = -1.5.dp.toPx() * strokeBeat(t, end = .57f)
     }
     "home", "mods", "controls" -> drawWithContent {
-        val t = progress.value
+        val t = railGlyphProgress(route, progress.value)
         if (t <= 0f || t >= 1f) {
             drawContent()
         } else withTransform({ scale(size.width / 24f, size.height / 24f, Offset.Zero) }) {
@@ -110,4 +150,19 @@ internal fun Modifier.railTapGlyph(route: String, progress: State<Float>, tint: 
         }
     }
     else -> this
+}
+
+/**
+ * The rail item painted at [point]. During the entrance animation items are translated away
+ * from their layout slots, so hit testing follows the painted position; where two arriving
+ * items briefly overlap, the later-painted item (higher index) wins, matching draw order.
+ */
+internal fun railRouteAt(point: Offset, slots: Map<String, Rect>, clock: Float?, railHeight: Int): String? {
+    for (index in mainRail.indices.reversed()) {
+        val id = mainRail[index].first
+        val slot = slots[id] ?: continue
+        val dy = if (clock == null) 0f else railOffsetY(railItemFraction(clock, index), index, slot, railHeight)
+        if (slot.contains(Offset(point.x, point.y - dy))) return id
+    }
+    return null
 }

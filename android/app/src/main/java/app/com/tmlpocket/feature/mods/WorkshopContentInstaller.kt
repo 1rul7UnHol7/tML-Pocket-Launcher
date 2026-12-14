@@ -15,7 +15,7 @@ class WorkshopContentInstaller(
         require(id.matches(Regex("[0-9]{1,20}"))) { "无效的工坊项目编号" }
         require(payload.isFile && payload.length() in 1..MAX_ARCHIVE_SIZE) { "工坊下载文件为空或超过大小限制" }
         return when (appId) {
-            TML_APP_ID -> installMod(payload, loaderVersion, expectedMod, expectedVersion, minimumVersion)
+            TML_APP_ID -> installMod(id, payload, loaderVersion, expectedMod, expectedVersion, minimumVersion)
             TERRARIA_APP_ID -> {
                 installTerraria(id, title, payload)
                 null
@@ -24,7 +24,7 @@ class WorkshopContentInstaller(
         }
     }
 
-    private fun installMod(payload: File, loaderVersion: String?, expectedMod: String?, expectedVersion: String?, minimumVersion: String?): String {
+    private fun installMod(id: String, payload: File, loaderVersion: String?, expectedMod: String?, expectedVersion: String?, minimumVersion: String?): String {
         val packageStage = File(userData, ".workshop-mod-${UUID.randomUUID()}")
         try {
             val modFile = if (isZip(payload)) {
@@ -44,7 +44,7 @@ class WorkshopContentInstaller(
             val staged = File(userData, ".${metadata.name}-${UUID.randomUUID()}.tmod")
             try {
                 Files.copy(modFile.toPath(), staged.toPath())
-                mods.importFile(staged)
+                mods.installWorkshopFile(staged, id, update = expectedVersion != null)
                 return metadata.name
             } finally {
                 staged.delete()
@@ -268,6 +268,28 @@ class WorkshopContentInstaller(
     companion object {
         const val TERRARIA_APP_ID = 105600
         const val TML_APP_ID = 1281930
+        private val installedIdSuffix = Regex(""" \[([0-9]{1,20})]$""")
+
+        internal fun installedResourceIds(userData: File, worlds: Boolean): Set<String> = buildSet {
+            val folders = if (worlds) listOf("Worlds") else listOf("ResourcePacks", "ResourcePacks.inactive")
+            for (folder in folders) {
+                val root = File(userData, folder)
+                if (Files.isSymbolicLink(root.toPath())) continue
+                for (entry in root.listFiles().orEmpty()) {
+                    if (entry.name.startsWith('.')) continue
+                    val name = if (worlds || entry.extension.equals("zip", true)) entry.nameWithoutExtension else entry.name
+                    val id = installedIdSuffix.find(name)?.groupValues?.get(1) ?: continue
+                    if (Files.isSymbolicLink(entry.toPath())) continue
+                    val installed = when {
+                        worlds -> entry.isFile && entry.extension.equals("wld", true)
+                        entry.isDirectory -> Files.isRegularFile(File(entry, "pack.json").toPath(), java.nio.file.LinkOption.NOFOLLOW_LINKS)
+                        else -> entry.isFile && entry.extension.equals("zip", true)
+                    }
+                    if (installed) add(id)
+                }
+            }
+        }
+
         private const val MAX_ARCHIVE_SIZE = 1024L * 1024 * 1024
         private const val MAX_ENTRIES = 20_000
     }

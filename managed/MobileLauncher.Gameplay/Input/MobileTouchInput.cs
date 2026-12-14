@@ -123,10 +123,8 @@ internal static class MobileTouchInput
             nextContactId = 0;
         }
         HasRawContacts = false;
-        if (!preserveContactIdentities) {
-            UsingTouch = true;
-            SetKeyboardMouseActive(false);
-        }
+        UsingTouch = true;
+        SetKeyboardMouseActive(false);
         suppressMouseUntilRelease = false;
         hudFingerThisSample = null;
         keyboardFingers.Clear();
@@ -197,7 +195,9 @@ internal static class MobileTouchInput
             // Keep the event stream authoritative while a finger owns the menu.
             // A hardware mouse or gamepad can take over once queued edges drain.
             bool retainMenuPointer = (Main.gameMenu || Main.inFancyUI) && !PlayerInput.UsingGamepad && HardwareInputActive() == 0;
-            var sample = tapMouse.Sample(retainMenuPointer);
+            bool nativeTitle = retainMenuPointer && Main.gameMenu && Main.menuMode == 0
+                && !MobileTitleSettingsSystem.Active && !MobileTitleEditor.Active;
+            var sample = tapMouse.Sample(retainMenuPointer, nativeTitle ? MobileTitleSystem.CompletedDraws : null);
             if (retainMenuPointer && sample is { } touch) {
                 sampledPage = Main.gameMenu ? Main.MenuUI?.CurrentState : Main.InGameUI?.CurrentState;
                 bool wasDown = previous is { } last && ReferenceEquals(last.Target, sampledPage)
@@ -259,6 +259,7 @@ internal static class MobileTouchInput
                     && scratchContacts.TryGetValue(press.Key, out var touch)
                     && touch.State is TouchLocationState.Pressed or TouchLocationState.Moved
                     && touch.Position != press.Value
+                    && !MobileExternalUiSystem.HitsModPopup(MobileJoystickInput.ScaleTouchPosition(press.Value))
                     && !MobileJoystickInput.StartsOnDirectControl(new TouchLocation(press.Key, TouchLocationState.Pressed, press.Value))) {
                     position = touch.Position;
                 }
@@ -368,7 +369,7 @@ internal static class MobileTouchInput
                 if (!scratchPresent.Contains(id)) scratchStaleIds.Add(id);
             for (int i = 0; i < scratchStaleIds.Count; i++) contactIds.Remove(scratchStaleIds[i]);
         }
-        bool keyboardMouse = !PlayerInput.UsingGamepad && (HardwareInputActive() != 0 || ReadFallbackKeyboardMouse());
+        bool keyboardMouse = !PlayerInput.UsingGamepad && Main.hasFocus && (HardwareInputActive() != 0 || ReadFallbackKeyboardMouse());
         UsingTouch = !keyboardMouse && !PlayerInput.UsingGamepad;
         SetKeyboardMouseActive(keyboardMouse);
         int count = scratchResult.Count;

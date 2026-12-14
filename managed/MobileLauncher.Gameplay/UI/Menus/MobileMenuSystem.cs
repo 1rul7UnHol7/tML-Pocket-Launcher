@@ -663,7 +663,7 @@ public partial class MobileMenuSystem : MobileSystem
 					}
 					break;
 				case MobilePauseAction.Journey:
-					if (Save()) MobileInventorySystem.OpenJourney();
+					if (Save()) Main.LocalPlayer.ToggleCreativeMenu();
 					break;
 				case MobilePauseAction.Achievements: ShowFancy(IngameFancyUI.OpenAchievements); break;
 				case MobilePauseAction.Bestiary: ShowFancy(() => { IngameFancyUI.OpenUIState(Main.BestiaryUI); Main.BestiaryUI.OnOpenPage(); }); break;

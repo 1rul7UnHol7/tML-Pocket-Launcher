@@ -15,7 +15,10 @@ internal sealed class SteamSession : IAuthenticator, IDisposable
     private readonly Func<SteamRoute, ISteamConnection> connectionFactory;
     private readonly Func<CancellationToken, Task> retryDelay;
     private readonly object sync = new();
+    private readonly SemaphoreSlim workshopConnectionGate = new(1, 1);
     private ISteamConnection? connection;
+    private ISteamConnection? workshopConnection;
+    private SteamRoute? workshopConnectionRoute;
     private TaskCompletionSource<string>? guard;
     private CancellationTokenSource? loginCancellation;
     private Task? loginTask;
@@ -40,6 +43,11 @@ internal sealed class SteamSession : IAuthenticator, IDisposable
         {
             var result = new JsonObject { ["phase"] = phase, ["message"] = message, ["account"] = account, ["owned"] = owned };
             result["steamId"] = connection?.Client?.SteamID?.ConvertToUInt64().ToString() ?? "";
+            if (phase == "ready" && connection is { } current)
+            {
+                result["displayName"] = current.Client?.GetHandler<SteamFriends>()?.GetPersonaName() ?? "";
+                result["avatarUrl"] = current.AvatarUrl;
+            }
             result["canReconnect"] = refreshToken.Length > 0 && phase is "error" or "disconnected";
             result["diagnostics"] = string.Join('\n', diagnostics);
             if (credentials && refreshToken.Length > 0) result["credentials"] = new JsonObject { ["username"] = account, ["refreshToken"] = refreshToken };
@@ -61,6 +69,7 @@ internal sealed class SteamSession : IAuthenticator, IDisposable
             loginCancellation?.Cancel();
             loginCancellation = new CancellationTokenSource(TimeSpan.FromMinutes(5));
             connection?.Dispose(); connection = null;
+            ClearWorkshopConnectionLocked()?.Dispose();
             phase = "connecting"; message = "正在连接 Steam…"; owned = false; refreshToken = token; account = username;
             diagnostics.Clear(); lastFailure = "";
             retryOnResume = false;
@@ -251,6 +260,7 @@ internal sealed class SteamSession : IAuthenticator, IDisposable
             generation++;
             loginCancellation?.Cancel(); guard?.TrySetCanceled(); guard = null;
             connection?.Dispose(); connection = null;
+            ClearWorkshopConnectionLocked()?.Dispose();
             phase = "signedOut"; account = ""; refreshToken = ""; message = "尚未登录"; owned = false;
             diagnostics.Clear(); lastFailure = "";
             retryOnResume = false;
@@ -334,28 +344,117 @@ internal sealed class SteamSession : IAuthenticator, IDisposable
         if (!signedOut)
             throw new InvalidOperationException("Steam 会话当前不可用，请恢复连接后重试工坊操作");
 
-        SteamRoute first;
-        lock (sync) first = workshopRoute;
-        var routes = Routes.Prepend(first).Distinct().ToArray();
+        var excludedRoutes = new HashSet<SteamRoute>();
         Exception? lastFailure = null;
-        for (var index = 0; index < routes.Length; index++)
+        for (var index = 0; index < Routes.Length; index++)
         {
             ct.ThrowIfCancellationRequested();
-            var route = routes[index];
-            using var anonymous = connectionFactory(route);
+            var (anonymous, route) = await GetAnonymousWorkshopConnectionAsync(attempt, excludedRoutes, ct);
             try
             {
-                await anonymous.ConnectAsync(ct);
-                await anonymous.LogOnAnonymousAsync(ct);
-                lock (sync) workshopRoute = route;
-                return await operation(anonymous, ct);
+                var result = await operation(anonymous, ct);
+                lock (sync)
+                {
+                    if (attempt != generation || phase != "signedOut")
+                        throw new InvalidOperationException("Steam 会话已改变，请重试工坊操作");
+                    if (!ReferenceEquals(workshopConnection, anonymous) || !anonymous.IsConnected)
+                        throw new SteamConnectionException("Steam 匿名工坊连接中断");
+                }
+                return result;
             }
-            catch (Exception failure) when (IsTransient(failure) && index < routes.Length - 1 && !ct.IsCancellationRequested)
+            catch (Exception failure) when (IsTransient(failure) && !ct.IsCancellationRequested)
             {
                 lastFailure = failure;
+                excludedRoutes.Add(route);
+                RetireWorkshopConnection(anonymous);
             }
         }
         throw new IOException("Steam 匿名工坊连接失败，请登录 Steam 后重试", lastFailure);
+    }
+
+    private async Task<(ISteamConnection Connection, SteamRoute Route)> GetAnonymousWorkshopConnectionAsync(
+        int attempt,
+        HashSet<SteamRoute> excludedRoutes,
+        CancellationToken ct)
+    {
+        await workshopConnectionGate.WaitAsync(ct);
+        try
+        {
+            ISteamConnection? retired;
+            SteamRoute preferred;
+            lock (sync)
+            {
+                if (attempt != generation || phase != "signedOut")
+                    throw new InvalidOperationException("Steam 会话已改变，请重试工坊操作");
+                if (workshopConnection is { IsConnected: true } active &&
+                    workshopConnectionRoute is { } activeRoute && !excludedRoutes.Contains(activeRoute))
+                    return (active, activeRoute);
+                retired = ClearWorkshopConnectionLocked();
+                preferred = workshopRoute;
+            }
+            retired?.Dispose();
+
+            Exception? lastFailure = null;
+            foreach (var route in Routes.Prepend(preferred).Distinct().Where(route => !excludedRoutes.Contains(route)))
+            {
+                ct.ThrowIfCancellationRequested();
+                var current = connectionFactory(route);
+                current.Disconnected += _ => RetireWorkshopConnection(current);
+                try
+                {
+                    await current.ConnectAsync(ct);
+                    await current.LogOnAnonymousAsync(ct);
+                    lock (sync)
+                    {
+                        if (attempt != generation || phase != "signedOut")
+                            throw new InvalidOperationException("Steam 会话已改变，请重试工坊操作");
+                        if (!current.IsConnected)
+                            throw new SteamConnectionException("Steam 匿名工坊连接中断");
+                        workshopConnection = current;
+                        workshopConnectionRoute = route;
+                        workshopRoute = route;
+                    }
+                    return (current, route);
+                }
+                catch (Exception failure) when (IsTransient(failure) && !ct.IsCancellationRequested)
+                {
+                    lastFailure = failure;
+                    current.Dispose();
+                }
+                catch
+                {
+                    current.Dispose();
+                    throw;
+                }
+            }
+            throw new IOException("Steam 匿名工坊连接失败，请登录 Steam 后重试", lastFailure);
+        }
+        finally
+        {
+            workshopConnectionGate.Release();
+        }
+    }
+
+    private ISteamConnection? ClearWorkshopConnectionLocked()
+    {
+        var retired = workshopConnection;
+        workshopConnection = null;
+        workshopConnectionRoute = null;
+        return retired;
+    }
+
+    private void RetireWorkshopConnection(ISteamConnection current)
+    {
+        var retired = false;
+        lock (sync)
+        {
+            if (ReferenceEquals(workshopConnection, current))
+            {
+                ClearWorkshopConnectionLocked();
+                retired = true;
+            }
+        }
+        if (retired) current.Dispose();
     }
 
     public async Task<string> DownloadAsync(string root, Action<string, int> progress, CancellationToken ct, string? installedContent = null)

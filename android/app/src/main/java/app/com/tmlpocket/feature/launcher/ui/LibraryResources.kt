@@ -5,6 +5,7 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
@@ -30,7 +31,7 @@ internal fun LibraryLocalResourceTabs(ui: LauncherUi, textures: Boolean) {
     val bounds = remember { mutableStateMapOf<String, Rect>() }
     val compact = LocalConfiguration.current.screenWidthDp <= 480
     val liquid = LocalLauncherSkin.current == "liquid"
-    val active = if (textures) "textures" else "mods"
+    val active = if (textures) "textures" else "manage"
     val density = LocalDensity.current
     val horizontalPad = if (compact) 9.dp else 12.dp
     val indicatorPadPx = with(density) { (if (compact) 6.dp else 10.dp).toPx() }
@@ -38,6 +39,8 @@ internal fun LibraryLocalResourceTabs(ui: LauncherUi, textures: Boolean) {
     val containerModifier =
         if (liquid) Modifier.launcherGlass(GlassRole.Control, 22.dp, capsule = true).padding(3.dp)
         else Modifier
+    val inputs = remember { listOf("manage", "textures").associateWith { androidx.compose.foundation.interaction.MutableInteractionSource() } }
+    val activePressed by inputs.getValue(active).collectIsPressedAsState()
     Box(containerModifier) {
         MovingHighlight(
             if (liquid) bounds[active]
@@ -47,10 +50,11 @@ internal fun LibraryLocalResourceTabs(ui: LauncherUi, textures: Boolean) {
             },
             tab = true,
             segmented = liquid,
+            held = activePressed,
         )
         Row(verticalAlignment = Alignment.CenterVertically) {
-            listOf("mods" to "模组", "textures" to "资源").forEach { (id, label) ->
-                val tabInput = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }
+            listOf("manage" to "模组", "textures" to "资源").forEach { (id, label) ->
+                val tabInput = inputs.getValue(id)
                 Box(
                     Modifier
                         .height(if (liquid) 36.dp else 38.dp)

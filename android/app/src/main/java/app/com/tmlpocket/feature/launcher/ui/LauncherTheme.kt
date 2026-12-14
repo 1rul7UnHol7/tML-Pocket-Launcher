@@ -46,10 +46,10 @@ internal fun LauncherTheme(preferences: JSONObject, fontVersion: Int = 0, conten
     val dark = when (preferences.optString("theme")) { "dark","tml" -> true; "light" -> false; else -> isSystemInDarkTheme() }
     val skin = preferences.launcherThemeStyle
     val colors = launcherColors(skin, dark)
-    val fontKey = preferences.optString("launcherFont", "system")
-    val fontFamily = remember(fontKey, fontVersion) { LauncherFont.resolve(context, fontKey) }
+    val fontStyle = preferences.optString("launcherFont", "system")
+    val fontFamily = remember(fontStyle, fontVersion) { LauncherFont.resolve(context, fontStyle) }
     fun type(size: Int, height: Int, weight: FontWeight = FontWeight.Normal) =
-        TextStyle(fontFamily = fontFamily, fontSize = size.sp, lineHeight = height.sp, fontWeight = weight)
+        TextStyle(fontSize = size.sp, lineHeight = height.sp, fontWeight = weight, fontFamily = fontFamily)
     val shape = RoundedCornerShape(if (skin == "tml") 6.dp else 16.dp)
     // Use a transparent zero-alpha RippleConfiguration instead of null when disabling ripples in
     // Liquid Glass: toggling LocalRippleConfiguration between non-null and null triggers Compose
@@ -65,7 +65,12 @@ internal fun LauncherTheme(preferences: JSONObject, fontVersion: Int = 0, conten
         LocalLauncherSkin provides skin,
         LocalRippleConfiguration provides ripple,
     ) {
-        MaterialTheme(colors, Shapes(small = shape, medium = if (skin == "liquid") RoundedCornerShape(DefaultSquircleRadius) else shape, large = shape, extraLarge = shape), Typography(
+        MaterialTheme(colors, Shapes(
+            small = if (skin == "liquid") glassSquircleCornerShape(16.dp) else shape,
+            medium = if (skin == "liquid") glassSquircleCornerShape(DefaultSquircleRadius) else shape,
+            large = if (skin == "liquid") glassSquircleCornerShape(16.dp) else shape,
+            extraLarge = if (skin == "liquid") glassSquircleCornerShape(16.dp) else shape,
+        ), Typography(
             headlineMedium = type(24,29,FontWeight.SemiBold), headlineSmall = type(20,25,FontWeight.SemiBold),
             titleLarge = type(18,23,FontWeight.SemiBold), titleMedium = type(15,20,FontWeight.SemiBold),
             titleSmall = type(13,18,FontWeight.SemiBold), bodyLarge = type(14,20), bodyMedium = type(13,18),

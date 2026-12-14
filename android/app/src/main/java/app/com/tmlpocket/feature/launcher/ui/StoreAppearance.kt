@@ -40,7 +40,10 @@ private val steamTheme =
 private val storeIcons =
     mapOf(
             "folder" to "M3 5h6l2 2h10v12H3z",
+            "cloud" to "M6 18H5a4 4 0 0 1 -1 -7.87A7 7 0 0 1 17.7 9a4.5 4.5 0 0 1 .3 9h-1M12 10v10m-3.5 -3.5L12 20l3.5 -3.5",
             "refresh" to "M20 8a8 8 0 1 0 0 8M20 3v5h-5",
+            "card-grid" to "M3 3h7v7H3zM14 3h7v7h-7zM3 14h7v7H3zM14 14h7v7h-7z",
+            "compact-list" to "M3 5h2M9 5h12M3 12h2M9 12h12M3 19h2M9 19h12",
             "download" to "M12 3v12m-5-5 5 5 5-5M4 16v5h16v-5",
             "lock" to
                 "M7 10h10q2 0 2 2v7q0 2 -2 2H7q-2 0 -2 -2v-7q0 -2 2 -2zM8 10V7a4 4 0 0 1 8 0v3m-4 5v2",
@@ -161,6 +164,16 @@ internal fun SteamSurface(content: @Composable () -> Unit) {
 }
 
 @Composable
+internal fun GogSurface(content: @Composable () -> Unit) {
+    val colors = steamTheme.copy(background = Color(0xff181f29), surfaceVariant = Color(0xff303945), onBackground = steamText)
+    MaterialTheme(colorScheme = colors, typography = MaterialTheme.typography) {
+        CompositionLocalProvider(LocalContentColor provides colors.onBackground) {
+            Box(Modifier.fillMaxSize().clip(RoundedCornerShape(16.dp)).background(colors.background)) { content() }
+        }
+    }
+}
+
+@Composable
 internal fun SteamBrand() {
     Row(
         verticalAlignment = Alignment.CenterVertically,
@@ -183,7 +196,7 @@ internal fun SteamBrand() {
 }
 
 @Composable
-internal fun SteamLoginFrame(ui: LauncherUi, content: @Composable ColumnScope.() -> Unit) {
+internal fun StoreLoginFrame(ui: LauncherUi, gog: Boolean = false, content: @Composable ColumnScope.() -> Unit) {
     BoxWithConstraints(Modifier.fillMaxSize()) {
         val portrait = LocalConfiguration.current.screenWidthDp <= 560
         val authWidth =
@@ -198,14 +211,17 @@ internal fun SteamLoginFrame(ui: LauncherUi, content: @Composable ColumnScope.()
             )
         }
         val intro: @Composable ColumnScope.() -> Unit = {
-            SteamBrand()
+            if (gog) Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                Icon(painterResource(R.drawable.library_gog_brand), null, Modifier.size(30.dp))
+                Text("GOG", fontSize = 18.sp, letterSpacing = 2.sp, fontWeight = FontWeight.SemiBold)
+            } else SteamBrand()
             if (!portrait) Spacer(Modifier.weight(1f))
-            Text(ui.t("你的游戏，随时继续"), fontSize = 10.sp, color = steamBlue, letterSpacing = 1.2.sp)
-            Text(ui.t("登录 Steam"), fontSize = 26.sp, fontWeight = FontWeight.SemiBold)
+            Text(ui.t("你的游戏，随时继续"), fontSize = 10.sp, color = if (gog) MaterialTheme.colorScheme.primary else steamBlue, letterSpacing = 1.2.sp)
+            Text(if (gog) ui.t("登录") + " GOG" else ui.t("登录 Steam"), fontSize = 26.sp, fontWeight = FontWeight.SemiBold)
             Text(
                 ui.t("连接你的游戏库，") +
                     if (portrait) ui.t("把 Terraria 带到这里。") else "\n" + ui.t("把 Terraria 带到这里。"),
-                color = steamMuted,
+                color = if (gog) MaterialTheme.colorScheme.onSurfaceVariant else steamMuted,
                 fontSize = 13.sp,
                 lineHeight = 21.sp,
             )
@@ -224,29 +240,35 @@ internal fun SteamLoginFrame(ui: LauncherUi, content: @Composable ColumnScope.()
                     )
                     Column {
                         Text("Terraria", fontSize = 13.sp)
-                        Text(ui.t("已购游戏资源"), fontSize = 10.sp, color = steamMuted)
+                        Text(ui.t("已购游戏资源"), fontSize = 10.sp, color = if (gog) MaterialTheme.colorScheme.onSurfaceVariant else steamMuted)
                     }
                 }
             }
         }
-        val gradient = Brush.linearGradient(listOf(Color(0xff21384e), steamPanel))
+        val introBackground = Modifier.background(Brush.linearGradient(listOf(
+            if (gog) Color(0xff452d54) else Color(0xff21384e), steamPanel
+        )))
         if (portrait) {
-            Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
+            Column(Modifier.fillMaxSize().then(if (gog) Modifier else Modifier.verticalScroll(rememberScrollState()))) {
                 Column(
-                    Modifier.fillMaxWidth().background(gradient).padding(20.dp),
+                    Modifier.fillMaxWidth().then(introBackground).padding(20.dp),
                     verticalArrangement = Arrangement.spacedBy(5.dp),
                     content = intro,
                 )
-                auth()
+                if (gog) {
+                    Column(Modifier.fillMaxWidth().weight(1f).background(MaterialTheme.colorScheme.background), content = content)
+                } else auth()
             }
         } else {
             Row(Modifier.fillMaxSize(), verticalAlignment = Alignment.CenterVertically) {
                 Column(
-                    Modifier.weight(1f).fillMaxHeight().background(gradient).padding(20.dp),
+                    Modifier.weight(1f).fillMaxHeight().then(introBackground).padding(20.dp),
                     verticalArrangement = Arrangement.spacedBy(6.dp),
                     content = intro,
                 )
-                Column(
+                if (gog) {
+                    Column(Modifier.width(authWidth).fillMaxHeight().background(MaterialTheme.colorScheme.background), content = content)
+                } else Column(
                     Modifier.width(authWidth)
                         .fillMaxHeight()
                         .background(Color(0xff181f29))

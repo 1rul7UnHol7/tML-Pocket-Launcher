@@ -67,6 +67,8 @@ internal static class MobileModPopupTouch
         int panelFinger = -1;
         if (finger < 0 || untargeted && !claimedByUi) {
             foreach (var touch in touches) {
+                if (touch.State == TouchLocationState.Pressed)
+                    MobileExternalUiSystem.TraceSilkyPress(MobileJoystickInput.ScaleTouchPosition(touch.Position), touch.Id);
                 if (touch.Id == finger || touch.State != TouchLocationState.Pressed
                     || MobileJoystickInput.IsStickFinger(touch.Id) || MobileJoystickInput.ButtonOwnsContact(touch.Id)
                     || MobileInventorySystem.OwnsContact(touch.Id)) continue;
@@ -142,11 +144,13 @@ internal static class MobileModPopupTouch
         private static extern ref int ScreenMouseX(PlayerInput unused);
         [System.Runtime.CompilerServices.UnsafeAccessor(System.Runtime.CompilerServices.UnsafeAccessorKind.StaticField, Name = "_originalMouseY")]
         private static extern ref int ScreenMouseY(PlayerInput unused);
+        internal static Vector2 ScreenPosition => new(ScreenMouseX(null), ScreenMouseY(null));
 
         [System.Runtime.CompilerServices.UnsafeAccessor(System.Runtime.CompilerServices.UnsafeAccessorKind.StaticField, Name = "_originalLastMouseX")]
         private static extern ref int LastScreenMouseX(PlayerInput unused);
         [System.Runtime.CompilerServices.UnsafeAccessor(System.Runtime.CompilerServices.UnsafeAccessorKind.StaticField, Name = "_originalLastMouseY")]
         private static extern ref int LastScreenMouseY(PlayerInput unused);
+        internal static Vector2 LastScreenPosition => new(LastScreenMouseX(null), LastScreenMouseY(null));
 
         internal PointerScope(bool enabled, float scale, Terraria.UI.UIState state = null, bool customPanel = false, bool silky = false)
             : this(enabled ? Current : null, scale, state, customPanel, silky) { }

@@ -33,7 +33,56 @@ internal class ResumableReleaseDownload(
     private val metadata = File(cacheDir, "tml-$cacheKey.json")
     private val pendingMetadata = File(cacheDir, "tml-$cacheKey.json.tmp")
 
-    fun download(): File {
+    fun download(): File = withCheckpoint { transfer() }
+
+    // The digest covers the concatenated ranges. Its cache key is independent of full downloads.
+    fun downloadRanges(ranges: List<LongRange>, sourceSize: Long): File = withCheckpoint {
+        val expected = requireNotNull(release.digest).removePrefix("sha256:")
+        require(expected.matches(Regex("[0-9a-f]{64}")))
+        require(ranges.isNotEmpty() && ranges.all { !it.isEmpty() && it.first >= 0 && it.last < sourceSize })
+        val total = ranges.sumOf { it.last - it.first + 1 }
+        val hash = MessageDigest.getInstance("SHA-256")
+        if (partial.length() > total) discardPartial()
+        if (partial.isFile) rehash(hash)
+        var received = partial.length()
+        progress(received, total)
+        var base = 0L
+        for (range in ranges) {
+            val length = range.last - range.first + 1
+            while (received < base + length) {
+                checkCancelled()
+                val start = range.first + (received - base)
+                val end = minOf(range.last, start + 4 * 1024 * 1024 - 1)
+                val connection = connect(release.downloadUrl)
+                try {
+                    connection.setRequestProperty("Accept", "application/octet-stream")
+                    connection.setRequestProperty("Accept-Encoding", "identity")
+                    connection.setRequestProperty("Range", "bytes=$start-$end")
+                    val code = connection.responseCode
+                    checkCancelled()
+                    if (code != HttpURLConnection.HTTP_PARTIAL) {
+                        throw DownloadException(DownloadError.HTTP, "运行时分段请求失败（HTTP $code），请切换网络或重试", code)
+                    }
+                    validate(connection.url.protocol == "https", "拒绝非 HTTPS 重定向")
+                    val encoding = header(connection, "Content-Encoding")
+                    validate(encoding == null || encoding.equals("identity", true), "分段响应编码无效")
+                    val actual = parseRange(header(connection, "Content-Range"))
+                    validate(actual.start == start && actual.end <= end && actual.total == sourceSize, "运行时下载范围不符")
+                    val count = actual.end - start + 1
+                    val declared = contentLength(connection)
+                    validate(declared < 0 || declared == count, "分段响应长度不符")
+                    appendResponse(connection, hash, received, total, count, append = true)
+                    received += count
+                } finally {
+                    connection.disconnect()
+                }
+            }
+            base += length
+        }
+        finish(hash, expected, total)
+    }
+
+    private fun withCheckpoint(action: () -> File): File {
         // Only writers of the same resumable checkpoint need to wait for one another.
         val checkpoint = partial.canonicalPath
         try {
@@ -50,7 +99,7 @@ internal class ResumableReleaseDownload(
             storage {
                 Files.createDirectories(cacheDir.toPath())
             }
-            return transfer()
+            return action()
         } catch (error: DownloadException) {
             if (error.reason == DownloadError.VALIDATION || error.reason == DownloadError.DIGEST) {
                 try {
@@ -167,40 +216,53 @@ internal class ResumableReleaseDownload(
                     progress(0, total)
                 }
                 val total = state.total
-                var bodyBytes = 0L
-                connection.inputStream.use { input ->
-                    storage { FileOutputStream(partial, code == 206) }.use { output ->
-                        try {
-                            val buffer = ByteArray(64 * 1024)
-                            while (true) {
-                                checkCancelled()
-                                val count = input.read(buffer)
-                                checkCancelled()
-                                if (count < 0) break
-                                validate(count.toLong() <= responseBytes - bodyBytes && count.toLong() <= total - received,
-                                    "下载数据超过发行资产或响应范围长度")
-                                storage { output.write(buffer, 0, count) }
-                                hash.update(buffer, 0, count)
-                                bodyBytes += count
-                                received += count
-                                progress(received, total)
-                            }
-                        } finally {
-                            // Persist bytes even when paused or disconnected. Metadata was committed first.
-                            storage { output.fd.sync() }
-                        }
-                    }
-                }
-                checkCancelled()
-                if (bodyBytes != responseBytes) {
-                    throw DownloadException(DownloadError.NETWORK, "下载不完整，可重试继续下载")
-                }
+                appendResponse(connection, hash, received, total, responseBytes, append = code == 206)
+                received += responseBytes
                 if (received == total) return finish(hash, expectedDigest, total)
                 // Some servers cap a valid 206 response. Continue from its exact end.
                 if (state.validator == null) invalid("部分响应缺少可用于继续下载的验证标识")
             } finally {
                 connection.disconnect()
             }
+        }
+    }
+
+    private fun appendResponse(
+        connection: HttpURLConnection,
+        hash: MessageDigest,
+        offset: Long,
+        total: Long,
+        responseBytes: Long,
+        append: Boolean,
+    ) {
+        var received = offset
+        var bodyBytes = 0L
+        connection.inputStream.use { input ->
+            storage { FileOutputStream(partial, append) }.use { output ->
+                try {
+                    val buffer = ByteArray(64 * 1024)
+                    while (true) {
+                        checkCancelled()
+                        val count = input.read(buffer)
+                        checkCancelled()
+                        if (count < 0) break
+                        validate(count.toLong() <= responseBytes - bodyBytes && count.toLong() <= total - received,
+                            "下载数据超过发行资产或响应范围长度")
+                        storage { output.write(buffer, 0, count) }
+                        hash.update(buffer, 0, count)
+                        bodyBytes += count
+                        received += count
+                        progress(received, total)
+                    }
+                } finally {
+                    // Persist bytes even when paused or disconnected. Metadata was committed first.
+                    storage { output.fd.sync() }
+                }
+            }
+        }
+        checkCancelled()
+        if (bodyBytes != responseBytes) {
+            throw DownloadException(DownloadError.NETWORK, "下载不完整，可重试继续下载")
         }
     }
 

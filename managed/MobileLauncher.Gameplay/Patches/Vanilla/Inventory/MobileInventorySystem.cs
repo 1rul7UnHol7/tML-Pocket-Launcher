@@ -82,7 +82,7 @@ public partial class MobileInventorySystem : MobileSystem
 	internal static bool HitsInventoryUi(Vector2 p) => Active && Instance.ContainsInventoryUi(p);
 	private bool ContainsInventoryUi(Vector2 p)
 	{
-		if (renameChest != null || journeyOpen) return true;
+		if (renameChest != null) return true;
 		if (MobileExternalUiSystem.BlocksInventory(p)) return false;
 		Point point = p.ToPoint();
 		if (infoPanelOpen) return true; // Outside taps dismiss the popup before reaching inventory or world controls.
@@ -152,7 +152,6 @@ public partial class MobileInventorySystem : MobileSystem
 	}
 	public override void OnWorldUnload()
 	{
-		CloseJourney();
 		FinishChestRename(false);
 		worldInfoPlayer = null;
 		DisposeHotbarDetails();
@@ -230,7 +229,6 @@ public partial class MobileInventorySystem : MobileSystem
 		pointerCancelled = false;
 		if (!Main.playerInventory || !Main.hasFocus) {
 			if (!Main.playerInventory) {
-				CloseJourney();
 				visibleHitAreas.Clear();
 				lastChest = -1;
 				if (rightPage == 2) rightPage = 1;
@@ -244,7 +242,7 @@ public partial class MobileInventorySystem : MobileSystem
 			CancelInventoryGesture();
 			return;
 		}
-		if (!Active) { CloseJourney(); CancelInventoryGesture(); }
+		if (!Active) CancelInventoryGesture();
 		if (suppressOpeningPointer) {
 			ClearWorldUse();
 			suppressOpeningPointer = false;
@@ -325,7 +323,7 @@ public partial class MobileInventorySystem : MobileSystem
 			pointerReleased = true;
 			pointerReleasePosition = pointer;
 		}
-		if (renameChest != null || journeyOpen) {
+		if (renameChest != null) {
 			if (pointerCancelled) { pendingTouchPress = null; pointerPressed = pointerReleased = false; }
 			Main.LocalPlayer.mouseInterface = true;
 			return;
@@ -425,14 +423,6 @@ public partial class MobileInventorySystem : MobileSystem
 
 	private void DrawInventoryFrame(bool fresh)
 	{
-		if (journeyOpen && !editorRendering) {
-			if (Main.LocalPlayer.difficulty == PlayerDifficultyID.Creative && !Main.LocalPlayer.dead && !MobileShop
-				&& !Main.InReforgeMenu && Main.LocalPlayer.chest == -1) {
-				DrawJourney();
-				return;
-			}
-			CloseJourney();
-		}
 		drawnDetailBounds = Rectangle.Empty;
 		trashDropConsumed = false;
 		if (rightPage != 1 || MobileShop || Main.InReforgeMenu) infoPanelOpen = false;

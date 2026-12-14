@@ -13,7 +13,7 @@ public partial class MobileResourceLayoutSystem
 	private static readonly List<(int Type, Rectangle Bounds)> drawnBuffs = new();
 	private static Placement buffPlacement;
 	private static ulong buffDrawTick;
-	private static int buffFinger = -1, pressedBuff, inspectedBuff;
+	private static int buffFinger = -1, pressedBuff, inspectedBuff, pendingBuffClick;
 	private static Vector2 buffPressPosition;
 	private static long inspectUntil, firstBuffTap;
 
@@ -23,7 +23,7 @@ public partial class MobileResourceLayoutSystem
 	{
 		drawnBuffs.Clear();
 		buffFinger = -1;
-		pressedBuff = inspectedBuff = 0;
+		pressedBuff = inspectedBuff = pendingBuffClick = 0;
 	}
 
 	private static int BuffAt(Vector2 position)
@@ -57,7 +57,8 @@ public partial class MobileResourceLayoutSystem
 			if (BuffAt(contact.Position) != pressedBuff || Vector2.Distance(contact.Position, buffPressPosition) >
 				12 * buffPlacement.Scale * Main.UIScale) pressedBuff = 0;
 			if (contact.IsReleased) {
-				if (pressedBuff > 0 && contact.State == TouchLocationState.Released) TapBuff(pressedBuff);
+				if (pressedBuff > 0 && contact.State == TouchLocationState.Released
+					&& !MobileExternalUiSystem.BlocksInventory(contact.Position)) TapBuff(pressedBuff);
 				buffFinger = -1;
 			}
 			contacts.RemoveAt(i--);
@@ -75,11 +76,41 @@ public partial class MobileResourceLayoutSystem
 		if (inspectedBuff == type && now - firstBuffTap <= 450 && !Main.debuff[type]
 			&& type is not (BuffID.LeafCrystal or BuffID.SoulDrain) && BuffLoader.RightClick(type, slot)) {
 			if (Main.LocalPlayer.buffType[slot] == type) Main.TryRemovingBuff(slot, type);
-			inspectedBuff = 0;
+			inspectedBuff = pendingBuffClick = 0;
 			return;
 		}
 		inspectedBuff = type;
+		pendingBuffClick = type;
 		firstBuffTap = now;
 		inspectUntil = now + 3500;
+	}
+
+	private static void DrawTouchBuffs(On_Main.orig_DrawInterface_Resources_Buffs draw, Main self)
+	{
+		// Mods can act on mouseLeft immediately after vanilla builds the buff tooltip.
+		// Only the completed HUD tap supplies a click, even while its tooltip stays visible.
+		int type = pendingBuffClick;
+		pendingBuffClick = 0;
+		int slot = type > 0 ? Main.LocalPlayer.FindBuffIndex(type) : -1;
+		bool left = Main.mouseLeft, leftRelease = Main.mouseLeftRelease, right = Main.mouseRight;
+		int x = Main.mouseX, y = Main.mouseY;
+		try {
+			Main.mouseLeft = slot >= 0;
+			Main.mouseLeftRelease = true;
+			Main.mouseRight = false;
+			if (slot >= 0) {
+				var icon = BuffIconPosition(slot);
+				Main.mouseX = icon.X + 16;
+				Main.mouseY = icon.Y + 16;
+			}
+			draw(self);
+		}
+		finally {
+			Main.mouseX = x;
+			Main.mouseY = y;
+			Main.mouseLeft = left;
+			Main.mouseLeftRelease = leftRelease;
+			Main.mouseRight = right;
+		}
 	}
 }

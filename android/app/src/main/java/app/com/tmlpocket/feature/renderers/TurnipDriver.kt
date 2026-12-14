@@ -10,9 +10,11 @@ import android.system.Os
 import android.system.OsConstants
 import android.util.Log
 import app.com.tmlpocket.feature.launcher.EngineEffectsConfig
+import java.io.BufferedInputStream
 import java.io.File
 import java.io.IOException
 import java.util.concurrent.FutureTask
+import org.tukaani.xz.XZInputStream
 
 object TurnipDriver {
     private const val TAG = "tMLPocketTurnip"
@@ -160,8 +162,15 @@ object TurnipDriver {
                 check(dir.isDirectory || dir.mkdirs())
                 val tmp = File.createTempFile("driver", ".tmp", dir)
                 try {
-                    context.assets.open("turnip/" + driver.name).use { input ->
-                        tmp.outputStream().use { output -> input.copyTo(output) }
+                    val compressed = runCatching { context.assets.open("turnip/${driver.name}.xz") }.getOrNull()
+                    if (compressed != null) {
+                        XZInputStream(BufferedInputStream(compressed)).use { input ->
+                            tmp.outputStream().use { output -> input.copyTo(output) }
+                        }
+                    } else {
+                        context.assets.open("turnip/" + driver.name).use { input ->
+                            tmp.outputStream().use { output -> input.copyTo(output) }
+                        }
                     }
                     if (!tmp.setReadOnly() || !tmp.renameTo(driver)) throw IOException("Cannot stage Turnip")
                 } finally { tmp.delete() }

@@ -24,8 +24,7 @@ public class MobileJoystickPlayer
 			&& !MobileTouchInput.UsingKeyboardMouse
 			&& (Main.mapFullscreen || player.talkNPC >= 0 && !npcHud
 				|| Main.ingameOptionsWindow || Main.inFancyUI || Main.playerInventory && !npcHud && !MobileJoystickInput.InventoryGameplayControls)) {
-			bool physicalKey = MobileKeyboardBindings.HasPhysicalKeyDown();
-			if (!physicalKey) {
+			if (!MobileKeyboardBindings.HasPhysicalKeyDown()) {
 				player.controlUseItem = player.controlUseTile = player.controlHook = player.controlMount = false;
 				player.controlLeft = player.controlRight = player.controlUp = player.controlDown = player.controlJump = false;
 			}

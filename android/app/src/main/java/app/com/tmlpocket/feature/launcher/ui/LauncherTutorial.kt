@@ -54,7 +54,7 @@ internal enum class TutorialStep(val page: String, val title: String, vararg val
     SearchMods("workshop", "下载模组", "输入模组名称或工坊项目编号并搜索。"),
     DownloadMod("workshop", "下载并安装", "点结果旁的下载按钮安装模组。如果提示缺少前置模组，请查看列表并确认。"),
     QueueEntry("workshop", "下载任务", "点这里查看下载进度。安装完成后，到模组管理启用想玩的模组。"),
-    ManageMods("mods", "模组管理", "按名称或作者查找已安装的模组，再切换启用状态。"),
+    ManageMods("manage", "模组管理", "按名称或作者查找已安装的模组，再切换启用状态。"),
     Tasks("downloads", "下载任务", "在这里查看排队和运行中的任务。下载失败时，可以查看原因并重试。"),
     SearchSettings("settings", "搜索设置…", "输入关键词查找设置，例如分辨率或语言。点搜索结果可打开对应分类。"),
     Performance("settings", "性能与运行", PERFORMANCE_GUIDE, MEMORY_GUIDE),
@@ -100,7 +100,7 @@ internal fun LauncherTutorialHost(ui: LauncherUi, content: @Composable () -> Uni
         }
         mutableIntStateOf(initial)
     }
-    val ready = ui.returnToGame == null && ui.state.has("appVersion")
+    val ready = ui.returnToGame == null && ui.state.has("appVersion") && !ui.showRuntimeSetupDialog
     fun move(to: Int) {
         index = to
         progress.edit().putString(TOUR_PROGRESS, steps.getOrNull(to)?.name ?: COMPLETED).apply()

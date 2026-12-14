@@ -1,12 +1,23 @@
 #include "jni_entry.hpp"
 
 #include <atomic>
+#include <deque>
+#include <mutex>
 #include <pthread.h>
 
 #include "logger.hpp"
 
 namespace {
 std::atomic<bool> g_hardware_input{false};
+struct MouseSample {
+    float x, y;
+    int buttons;
+};
+std::mutex mouse_mutex;
+MouseSample latest_mouse{};
+std::deque<MouseSample> mouse_edges;
+bool mouse_available = false;
+bool mouse_changed = false;
 std::atomic<JavaVM*> g_vm{nullptr};
 pthread_key_t g_detach_key{};
 std::atomic<bool> g_detach_key_ready{false};
@@ -66,7 +77,43 @@ void mobile_launcher_detach_current_thread() {
 
 extern "C" JNIEXPORT void JNICALL
 Java_app_com_tmlpocket_feature_game_GameHostActivity_nativeSetHardwareInput(JNIEnv*, jobject, jboolean active) {
+    std::lock_guard lock(mouse_mutex);
+    mouse_available = false;
+    mouse_edges.clear();
     g_hardware_input.store(active == JNI_TRUE, std::memory_order_relaxed);
+}
+
+extern "C" JNIEXPORT void JNICALL
+Java_app_com_tmlpocket_feature_game_GameHostActivity_nativeSurfaceMouse(JNIEnv*, jobject, jfloat x, jfloat y, jint buttons) {
+    std::lock_guard lock(mouse_mutex);
+    if (buttons < 0) {
+        mouse_available = false;
+        mouse_edges.clear();
+        return;
+    }
+    const int previous = mouse_available ? latest_mouse.buttons : 0;
+    latest_mouse = {x, y, buttons};
+    mouse_available = mouse_changed = true;
+    if (previous != buttons) {
+        // Only button transitions need replay. Bound the backlog across long game stalls.
+        if (mouse_edges.size() >= 64) mouse_edges.clear();
+        mouse_edges.push_back(latest_mouse);
+    }
+}
+
+extern "C" JNIEXPORT int tml_pocket_read_surface_mouse(float* x, float* y, int* buttons) {
+    if (!g_hardware_input.load(std::memory_order_relaxed)) return 0;
+    std::lock_guard lock(mouse_mutex);
+    if (!mouse_available) return 0;
+    const bool edge = !mouse_edges.empty();
+    const auto sample = edge ? mouse_edges.front() : latest_mouse;
+    if (edge) mouse_edges.pop_front();
+    *x = sample.x;
+    *y = sample.y;
+    *buttons = sample.buttons;
+    const bool changed = edge || mouse_changed;
+    if (!edge) mouse_changed = false;
+    return changed ? 2 : 1;
 }
 
 extern "C" JNIEXPORT int tml_pocket_hardware_input_active() {
