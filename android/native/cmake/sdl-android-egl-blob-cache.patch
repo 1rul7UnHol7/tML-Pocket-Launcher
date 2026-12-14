@@ -2,7 +2,7 @@ diff --git a/src/video/SDL_egl.c b/src/video/SDL_egl.c
 index 990fdac..d0029f7 100644
 --- a/src/video/SDL_egl.c
 +++ b/src/video/SDL_egl.c
-@@ -531,6 +531,165 @@ static void SDL_EGL_GetVersion(SDL_VideoDevice *_this)
+@@ -531,6 +531,167 @@ static void SDL_EGL_GetVersion(SDL_VideoDevice *_this)
      }
  }
  
@@ -13,10 +13,12 @@ index 990fdac..d0029f7 100644
 +#include <stdio.h>
 +#include <unistd.h>
 +
++#ifndef EGL_ANDROID_blob_cache
 +typedef intptr_t EGLsizeiANDROID;
 +typedef void (*EGLSetBlobFuncANDROID)(const void *key, EGLsizeiANDROID keySize, const void *value, EGLsizeiANDROID valueSize);
 +typedef EGLsizeiANDROID (*EGLGetBlobFuncANDROID)(const void *key, EGLsizeiANDROID keySize, void *value, EGLsizeiANDROID valueSize);
 +typedef void (*PFNEGLSETBLOBCACHEFUNCSANDROIDPROC)(EGLDisplay dpy, EGLSetBlobFuncANDROID set, EGLGetBlobFuncANDROID get);
++#endif
 +
 +#define TML_EGL_BLOB_MAX_FILES 2048
 +
@@ -168,7 +170,7 @@ index 990fdac..d0029f7 100644
  bool SDL_EGL_LoadLibrary(SDL_VideoDevice *_this, const char *egl_path, NativeDisplayType native_display, EGLenum platform)
  {
      if (!SDL_EGL_LoadLibraryOnly(_this, egl_path)) {
-@@ -595,6 +754,9 @@ bool SDL_EGL_LoadLibrary(SDL_VideoDevice *_this, const char *egl_path, NativeDis
+@@ -595,6 +756,9 @@ bool SDL_EGL_LoadLibrary(SDL_VideoDevice *_this, const char *egl_path, NativeDis
  
      // Get the EGL version with a valid egl_display, for EGL <= 1.4
      SDL_EGL_GetVersion(_this);
@@ -178,7 +180,7 @@ index 990fdac..d0029f7 100644
  
      _this->egl_data->is_offscreen = false;
  
-@@ -832,6 +994,7 @@ static bool SDL_EGL_PrivateChooseConfig(SDL_VideoDevice *_this, bool set_config_
+@@ -832,6 +996,7 @@ static bool SDL_EGL_PrivateChooseConfig(SDL_VideoDevice *_this, bool set_config_
                                 (gl_driver && SDL_strcasestr(gl_driver, "osmesa")) ||
                                 (fna3d_driver && (SDL_strcasecmp(fna3d_driver, "gl4es") == 0 ||
                                                   SDL_strcasecmp(fna3d_driver, "mobileglues") == 0 ||
@@ -186,7 +188,7 @@ index 990fdac..d0029f7 100644
                                                   SDL_strcasecmp(fna3d_driver, "zink") == 0 ||
                                                   SDL_strcasecmp(fna3d_driver, "zink25") == 0 ||
                                                   SDL_strcasecmp(fna3d_driver, "virgl") == 0 ||
-@@ -1045,7 +1208,7 @@ SDL_GLContext SDL_EGL_CreateContext(SDL_VideoDevice *_this, EGLSurface egl_surfa
+@@ -1045,7 +1210,7 @@ SDL_GLContext SDL_EGL_CreateContext(SDL_VideoDevice *_this, EGLSurface egl_surfa
          const bool is_osmesa = ((gl_driver != NULL) && (SDL_strcasestr(gl_driver, "osmesa") != NULL)) ||
                                 ((fna3d_gl_lib != NULL) && (SDL_strcasestr(fna3d_gl_lib, "osmesa") != NULL));
          const bool is_gl4es = (fna3d_driver != NULL) && SDL_strcasecmp(fna3d_driver, "gl4es") == 0;

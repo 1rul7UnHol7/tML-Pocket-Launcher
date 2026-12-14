@@ -106,7 +106,6 @@ object GameRuntime {
         val deviceMemInfo = ActivityManager.MemoryInfo()
         runCatching { context.getSystemService(ActivityManager::class.java)?.getMemoryInfo(deviceMemInfo) }
         val totalRamMiB = deviceMemInfo.totalMem.coerceAtLeast(0L) / (1024L * 1024L)
-        val availRamMiB = deviceMemInfo.availMem.coerceAtLeast(0L) / (1024L * 1024L)
         val recommendedTier = EngineEffectsConfig.recommendTier(
             soc = EngineEffectsConfig.currentSocName(),
             gpu = EngineEffectsConfig.readCachedGpuRenderer(context),
@@ -248,7 +247,7 @@ object GameRuntime {
         }
         val autoTextureMemorySaving = explicitTextureMemorySaving == null &&
             supportsAstc &&
-            (recommendedTier == "low" || totalRamMiB in 1L..8192L || availRamMiB in 1L..3499L || !android.os.Process.is64Bit())
+            (recommendedTier == "low" || totalRamMiB in 1L..8192L || !android.os.Process.is64Bit())
         val textureMemorySaving = supportsAstc && (explicitTextureMemorySaving ?: autoTextureMemorySaving)
         if (autoTextureMemorySaving) {
             Log.i(TAG, "Auto-enabled ASTC texture memory saving (tier=$recommendedTier, ram=${totalRamMiB}MiB, 64bit=${android.os.Process.is64Bit()})")

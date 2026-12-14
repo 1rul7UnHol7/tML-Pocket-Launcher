@@ -939,7 +939,10 @@ abstract class GameHostActivity : Activity(), InputManager.InputDeviceListener {
 
     override fun onTrimMemory(level: Int) {
         super.onTrimMemory(level)
-        if (bridgeAttached && level >= android.content.ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW) {
+        if (bridgeAttached &&
+            level >= android.content.ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW &&
+            level != android.content.ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN
+        ) {
             NativeCoreClr.nativeReportMemoryTrim(level)
         }
     }
