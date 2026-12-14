@@ -23,6 +23,12 @@ object RendererLaunchEnvironment {
                 put("DXVK_D3D11_PATH", File(renderer.libraryDirectory, "libdxvk_d3d11.so").absolutePath)
                 put("DXVK_LOG_PATH", "none")
                 put("DXVK_LOG_LEVEL", if (diagnostics) "info" else "warn")
+                if (cacheRoot != null) {
+                    val stateCache = File(File(cacheRoot, "dxvk-state-cache"), "system")
+                    if (stateCache.isDirectory || stateCache.mkdirs()) {
+                        put("DXVK_STATE_CACHE_PATH", stateCache.absolutePath)
+                    }
+                }
                 put("TML_VULKAN_GLES_FALLBACK", "1")
                 put("FNA3D_FORCE_DRIVER", "D3D11")
                 return@buildMap
@@ -66,9 +72,15 @@ object RendererLaunchEnvironment {
                 }
                 RendererBackend.ANGLE -> {
                     put("FNA3D_OPENGL_LIBRARY", File(renderer.libraryDirectory, "libGLESv2_angle.so").absolutePath)
-                    // FNA3D explicitly requires disabling glMapBufferRange on Vulkan-translated ANGLE
-                    // to avoid unsynchronized dynamic buffer hazards / Adreno KGSL GPU faults.
+                    // Keep glMapBufferRange disabled on Vulkan-translated ANGLE to prevent
+                    // unsynchronized dynamic buffer hazards / Adreno KGSL GPU faults on NOOVERWRITE.
                     put("FNA3D_OPENGL_USE_MAP_BUFFER_RANGE", "0")
+                    if (cacheRoot != null) {
+                        val blobDir = File(File(cacheRoot, "angle-blob-cache"), "system")
+                        if (blobDir.isDirectory || blobDir.mkdirs()) {
+                            put("TML_EGL_BLOB_CACHE_DIR", blobDir.absolutePath)
+                        }
+                    }
                 }
                 RendererBackend.DXVK -> Unit
             }

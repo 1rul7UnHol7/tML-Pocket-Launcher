@@ -17,7 +17,7 @@ function(add_legacy_fna3d target version)
         src/FNA3D.c src/FNA3D_Driver.h
         src/FNA3D_Driver_OpenGL.c src/FNA3D_Driver_OpenGL.h src/FNA3D_Driver_OpenGL_glfuncs.h
         src/FNA3D_Driver_SDL.c src/FNA3D_PipelineCache.c src/FNA3D_PipelineCache.h
-        MojoShader/mojoshader_opengl.c
+        MojoShader/mojoshader_opengl.c MojoShader/mojoshader_sdlgpu.c
         # The shared GLES patch also edits this profile. Legacy builds compile the original below.
         MojoShader/profiles/mojoshader_profile_glsl.c
     )
@@ -43,7 +43,7 @@ function(add_legacy_fna3d target version)
         "${base}/MojoShader/mojoshader.c"
         "${base}/MojoShader/mojoshader_effects.c"
         "${base}/MojoShader/mojoshader_common.c"
-        "${base}/MojoShader/mojoshader_sdlgpu.c"
+        "${overlay}/MojoShader/mojoshader_sdlgpu.c"
         "${base}/MojoShader/profiles/mojoshader_profile_common.c"
         "${base}/MojoShader/profiles/mojoshader_profile_glsl.c"
         "${base}/MojoShader/profiles/mojoshader_profile_spirv.c"

@@ -11,6 +11,7 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.selection.toggleable
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
@@ -23,8 +24,11 @@ import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shadow
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.TextStyle
@@ -44,7 +48,11 @@ import androidx.compose.ui.res.painterResource
 import app.com.tmlpocket.R
 import app.com.tmlpocket.core.runtime.DotnetRuntime
 import app.com.tmlpocket.core.runtime.GameRuntime
+import app.com.tmlpocket.feature.launcher.LauncherAppIcon
+import app.com.tmlpocket.feature.launcher.LauncherFont
 import app.com.tmlpocket.feature.launcher.LoadingArtwork
+import app.com.tmlpocket.feature.launcher.LoadingAudio
+import app.com.tmlpocket.feature.launcher.LoadingMusicPlayer
 import app.com.tmlpocket.feature.launcher.LauncherSettings
 import app.com.tmlpocket.feature.launcher.SpritesheetAnalyzer
 import app.com.tmlpocket.feature.launcher.SpritesheetDrawable
@@ -118,6 +126,9 @@ private val settingDescriptions = mapOf(
     "启动参数" to "每行一个参数，在下一次启动生效。",
     "FNA3D 渲染引擎版本" to "按实例保存，重启游戏后生效。版本号对应启动器版本。",
     "GLES 离屏渲染优化（实验）" to "允许 GPU 跳过读取即将重绘的临时画面。下次启动游戏时生效。",
+    "低精度着色器 mediump（实验，省 GPU）" to "将片元着色器降为 mediump 以减轻 Mali 等中低端 GPU 负载（顶点着色器保持 highp）。若部分模组特效异常可关闭，下次启动生效。",
+    "画面放大滤镜" to "控制低分辨率放大到屏幕时的滤镜：平滑柔和、锐利像素（点采样）或 CAS 锐化（0 额外世界 RT）。下次启动生效。",
+    "获取 AdrenoTools 驱动" to "从开源社区发布页下载适用于 Adreno GPU 的 Turnip 驱动 ZIP 包。",
     "节省纹理内存（实验）" to "支持 ASTC 的设备可压缩游戏和模组纹理。首次启动可能较慢，贴图细节可能略有变化。重启游戏后生效。",
     "Vulkan 性能日志" to "每 120 帧记录上传量、跳过的空提交和等待耗时。下次启动游戏时生效。",
     "渲染模式" to RENDERER_GUIDE,
@@ -139,6 +150,8 @@ private val settingDescriptions = mapOf(
     "缓存管理" to "仅清理启动器下载临时文件。",
     "界面语言" to "选择启动器的显示语言。",
     "主题样式" to "选择启动器使用的主题视觉样式。",
+    "启动器字体" to "选择启动器字体预设，或导入本地 TTF / OTF 字体。",
+    "TMLP 图标" to "切换桌面应用图标（经典绿树 / 金树）及启动器图标。",
     "启动器方向" to "默认横屏，切换后保留当前页面。",
     "单指点按映射为鼠标左键" to "直接触控时，单指轻点会在触点位置单击左键。下次启动游戏时生效。",
     "MobileJoystick" to "随启动器加载的游戏补丁，提供双摇杆、触屏背包、菜单与地图。",
@@ -192,12 +205,16 @@ private fun AppearanceSettings(ui: LauncherUi) {
         Choice(ui, "界面语言", p.optString("language","system"), mapOf("system" to "跟随系统", "zh-CN" to "简体中文", "en" to "English", "ru" to "Русский", "es" to "Español", "pt" to "Português")) { ui.save("language",it) }
         ThemeModeRow(ui)
         Choice(ui, "主题样式", p.launcherThemeStyle, mapOf("liquid" to "液态玻璃","tml" to "泰拉风","default" to "玻璃风"), before = { if (p.launcherThemeStyle == "liquid") LiquidControls(ui) }) { ui.save("themeStyle",it) }
+        LauncherFontSettings(ui)
+        LauncherAppIconSettings(ui)
         Choice(ui, "启动器方向", p.optString("orientation","landscape"), mapOf("portrait" to "竖屏","landscape" to "横屏")) { ui.save("orientation",it) }
         SettingToggle(ui,"motion","界面动效",true)
         SettingToggle(ui,"launcherIntro","启动器进入动画",true)
         AnimationSettings(ui)
         AnimationSettings(ui, background = true)
     }
+    Spacer(Modifier.height(8.dp))
+    SettingsPanel { LoadingCustomizationSettings(ui) }
     Spacer(Modifier.height(8.dp))
     SettingsPanel { WallpaperSettings(ui) }
     Spacer(Modifier.height(8.dp))
@@ -218,6 +235,162 @@ private fun AppearanceSettings(ui: LauncherUi) {
         "shortcuts" -> ShortcutPicker(ui) { sheet = "" }
         "activity" -> SettingsSheet(ui, "操作记录", "本次会话的最近 50 条记录；配置、下载和提示分开查看。", { sheet = "" }) {
             ActivityList(ui)
+        }
+    }
+}
+
+@Composable
+private fun LauncherFontSettings(ui: LauncherUi) {
+    val context = LocalContext.current
+    var busy by remember { mutableStateOf(false) }
+    val hasCustomFont = remember(ui.launcherFontVersion) { LauncherFont.custom(context).isFile }
+    val selectedFont = ui.preferences.optString("launcherFont", "system")
+
+    val fontPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) {
+            busy = true
+            ui.run {
+                try {
+                    withContext(Dispatchers.IO) { LauncherFont.import(context, uri) }
+                    ui.launcherFontVersion++
+                    ui.save("launcherFont", "custom")
+                    ui.notify(ui.t("已应用自定义字体"))
+                } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                    throw cancelled
+                } catch (error: LauncherFont.InvalidFile) {
+                    ui.notify(ui.t(error.messageKey))
+                } catch (_: Exception) {
+                    ui.notify(ui.t("字体文件导入失败"))
+                } finally {
+                    busy = false
+                }
+            }
+        }
+    }
+
+    val options = buildMap {
+        put("system", "系统默认")
+        put("sans", "无衬线")
+        put("serif", "衬线体")
+        put("mono", "等宽体")
+        put("cursive", "手写体")
+        if (hasCustomFont) put("custom", "自定义字体")
+    }
+    Choice(ui, "启动器字体", if (selectedFont == "custom" && !hasCustomFont) "system" else selectedFont, options) {
+        ui.save("launcherFont", it)
+    }
+    SettingsRow(ui, "导入自定义字体", "支持 TTF / OTF 字体文件，实时生效于启动器界面。") {
+        TextButton(
+            enabled = !busy,
+            onClick = { fontPicker.launch(arrayOf("font/ttf", "font/otf", "application/x-font-ttf", "application/x-font-otf", "application/octet-stream", "*/*")) },
+        ) {
+            Text(ui.t("选择 TTF/OTF"))
+        }
+        if (hasCustomFont) {
+            TextButton(
+                enabled = !busy,
+                onClick = {
+                    if (LauncherFont.clear(context)) {
+                        ui.launcherFontVersion++
+                        if (selectedFont == "custom") ui.save("launcherFont", "system")
+                    } else {
+                        ui.notify(ui.t("无法清除自定义字体"))
+                    }
+                },
+            ) {
+                Text(ui.t("恢复默认字体"))
+            }
+        }
+    }
+}
+
+@Composable
+internal fun LauncherAppIconBadge(ui: LauncherUi, modifier: Modifier = Modifier) {
+    val context = LocalContext.current
+    val preset = LauncherAppIcon.resolvePreset(ui.preferences.optString("launcherIcon", ""))
+    val customBitmap = remember(ui.launcherIconVersion) { LauncherAppIcon.loadCustomBitmap(context) }
+    if (customBitmap != null) {
+        Image(
+            bitmap = customBitmap.asImageBitmap(),
+            contentDescription = null,
+            contentScale = ContentScale.Crop,
+            modifier = modifier.clip(RoundedCornerShape(10.dp)),
+        )
+    } else {
+        Image(
+            painter = painterResource(LauncherAppIcon.inAppDrawableRes(preset)),
+            contentDescription = null,
+            contentScale = ContentScale.Fit,
+            modifier = modifier,
+        )
+    }
+}
+
+@Composable
+private fun LauncherAppIconSettings(ui: LauncherUi) {
+    val context = LocalContext.current
+    var busy by remember { mutableStateOf(false) }
+    val selectedPreset = LauncherAppIcon.resolvePreset(ui.preferences.optString("launcherIcon", ""))
+    val hasCustomIcon = remember(ui.launcherIconVersion) { LauncherAppIcon.custom(context).isFile }
+
+    val iconPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) {
+            busy = true
+            ui.run {
+                try {
+                    withContext(Dispatchers.IO) { LauncherAppIcon.importCustom(context, uri) }
+                    ui.launcherIconVersion++
+                    ui.notify(ui.t("已更新自定义图标"))
+                } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                    throw cancelled
+                } catch (error: LauncherAppIcon.InvalidFile) {
+                    ui.notify(ui.t(error.messageKey))
+                } catch (_: Exception) {
+                    ui.notify(ui.t("图标文件导入失败"))
+                } finally {
+                    busy = false
+                }
+            }
+        }
+    }
+
+    val presetChoices = linkedMapOf(
+        LauncherAppIcon.CLASSIC to "经典（绿树）",
+        LauncherAppIcon.PREVIEW to "金树图标",
+    )
+    Choice(
+        ui = ui,
+        label = "TMLP 图标",
+        value = selectedPreset,
+        choices = presetChoices,
+        before = { LauncherAppIconBadge(ui, Modifier.size(34.dp)) },
+    ) { chosen ->
+        ui.save("launcherIcon", chosen)
+        val ok = LauncherAppIcon.applyLauncherAlias(context, chosen)
+        ui.launcherIconVersion++
+        ui.notify(ui.t(if (ok) "已切换应用图标，桌面图标将在稍后刷新" else "切换应用图标失败"))
+    }
+    SettingsRow(ui, "自定义应用内图标", "支持 PNG / JPEG / WebP，应用于启动器与游戏内悬浮球按钮。") {
+        TextButton(
+            enabled = !busy,
+            onClick = { iconPicker.launch(arrayOf("image/png", "image/jpeg", "image/webp")) },
+        ) {
+            Text(ui.t("选择图片"))
+        }
+        if (hasCustomIcon) {
+            TextButton(
+                enabled = !busy,
+                onClick = {
+                    if (LauncherAppIcon.clearCustom(context)) {
+                        ui.launcherIconVersion++
+                        ui.notify(ui.t("已恢复默认图标"))
+                    } else {
+                        ui.notify(ui.t("无法清除自定义图标"))
+                    }
+                },
+            ) {
+                Text(ui.t("恢复默认图标"))
+            }
         }
     }
 }
@@ -334,6 +507,9 @@ private fun AnimationSettings(ui: LauncherUi, background: Boolean = false) {
             }) { Text(ui.t(if (background) "恢复主题背景" else "恢复默认动画")) }
         }
     }
+    if (background && info.kind == LoadingArtwork.ArtworkKind.VIDEO) {
+        SettingToggle(ui, "loadingBackgroundVideoAudio", "播放加载背景视频音频", false)
+    }
     if (editSheet && info.kind == LoadingArtwork.ArtworkKind.STATIC_OR_SPRITESHEET) {
         SpritesheetSettingsDialog(
             ui = ui,
@@ -347,6 +523,357 @@ private fun AnimationSettings(ui: LauncherUi, background: Boolean = false) {
             },
         )
     }
+}
+
+@Composable
+private fun LoadingCustomizationSettings(ui: LauncherUi) {
+    val context = LocalContext.current
+    val p = ui.preferences
+    var audioBusy by remember { mutableStateOf(false) }
+    var previewPlayer by remember { mutableStateOf<LoadingMusicPlayer?>(null) }
+    val hasCustomAudio = remember(ui.loadingAudioVersion) { LoadingAudio.custom(context).isFile }
+    val hasBgVideoAudio = remember(ui.loadingBackgroundVersion, p) {
+        p.optBoolean("loadingBackgroundVideoAudio", false) && LoadingArtwork.isCustomVideo(context, background = true)
+    }
+
+    DisposableEffect(Unit) {
+        onDispose {
+            previewPlayer?.releaseNow()
+            previewPlayer = null
+        }
+    }
+
+    val audioPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) {
+            previewPlayer?.releaseNow()
+            previewPlayer = null
+            audioBusy = true
+            ui.run {
+                try {
+                    withContext(Dispatchers.IO) { LoadingAudio.import(context, uri) }
+                    ui.loadingAudioVersion++
+                    ui.notify(ui.t("已保存自定义加载音乐"))
+                } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                    throw cancelled
+                } catch (error: LoadingAudio.InvalidFile) {
+                    ui.notify(ui.t(error.messageKey))
+                } catch (_: Exception) {
+                    ui.notify(ui.t("加载音乐保存失败"))
+                } finally {
+                    audioBusy = false
+                }
+            }
+        }
+    }
+
+    val orbitStyle = p.optString("loadingOrbitStyle", "classic")
+    val orbitSpeed = p.optString("loadingOrbitSpeed", "normal")
+    val orbitIcons = p.optInt("loadingOrbitIcons", 8).coerceIn(4, 12)
+    val savedOrbitScale = p.optInt("loadingOrbitScale", 100).coerceIn(75, 135)
+    var dragOrbitScale by remember(savedOrbitScale) { mutableStateOf<Int?>(null) }
+    val effectiveOrbitScale = dragOrbitScale ?: savedOrbitScale
+
+    val savedArtworkScale = p.optInt("loadingArtworkScale", 100).coerceIn(50, 160)
+    var dragArtworkScale by remember(savedArtworkScale) { mutableStateOf<Int?>(null) }
+    val effectiveArtworkScale = dragArtworkScale ?: savedArtworkScale
+
+    val savedMusicVol = p.optInt("loadingMusicVolume", 75).coerceIn(0, 100)
+    var dragMusicVol by remember(savedMusicVol) { mutableStateOf<Int?>(null) }
+    val effectiveMusicVol = dragMusicVol ?: savedMusicVol
+
+    SettingsHeading(ui.t("加载界面自定义"))
+
+    // Custom loading background music (MP3 / MP4 / OGG / M4A / WAV)
+    SettingsRow(ui, "加载背景音乐", "自定义 MP3 / MP4 / OGG / M4A / WAV 音频，在启动与重载模组时循环播放。") {
+        TextButton(
+            enabled = !audioBusy,
+            onClick = { audioPicker.launch(arrayOf("audio/*", "video/mp4")) },
+        ) {
+            Text(ui.t("选择音乐/MP4"))
+        }
+        if (hasCustomAudio) {
+            TextButton(
+                enabled = !audioBusy,
+                onClick = {
+                    val active = previewPlayer
+                    if (active != null) {
+                        active.releaseNow()
+                        previewPlayer = null
+                    } else {
+                        previewPlayer = LoadingMusicPlayer(context, effectiveMusicVol / 100f)
+                    }
+                },
+            ) {
+                Text(ui.t(if (previewPlayer != null) "停止试听" else "试听"))
+            }
+            TextButton(
+                enabled = !audioBusy,
+                onClick = {
+                    previewPlayer?.releaseNow()
+                    previewPlayer = null
+                    if (LoadingAudio.custom(context).delete()) ui.loadingAudioVersion++
+                    else ui.notify(ui.t("无法清除加载音乐"))
+                },
+            ) {
+                Text(ui.t("清除音乐"))
+            }
+        }
+    }
+
+    if (hasCustomAudio || hasBgVideoAudio) {
+        Column(Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 6.dp)) {
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                Text(ui.t("加载音乐音量"), fontSize = 13.sp)
+                Text("$effectiveMusicVol%", fontSize = 12.sp, color = MaterialTheme.colorScheme.primary)
+            }
+            Slider(
+                value = effectiveMusicVol.toFloat(),
+                onValueChange = {
+                    val v = it.roundToInt().coerceIn(0, 100)
+                    dragMusicVol = v
+                    previewPlayer?.setVolume(v / 100f)
+                },
+                onValueChangeFinished = {
+                    dragMusicVol?.let { ui.save("loadingMusicVolume", it) }
+                    dragMusicVol = null
+                },
+                valueRange = 0f..100f,
+                modifier = Modifier.fillMaxWidth(),
+            )
+        }
+    }
+
+    SettingToggle(ui, "loadingMuteGameMusic", "加载时静音 tML 原生音乐", true)
+
+    if (p.optBoolean("loadingAnimationEnabled", true)) {
+        Column(Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 6.dp)) {
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                Text(ui.t("加载动画大小"), fontSize = 13.sp)
+                Text("$effectiveArtworkScale%", fontSize = 12.sp, color = MaterialTheme.colorScheme.primary)
+            }
+            Slider(
+                value = effectiveArtworkScale.toFloat(),
+                onValueChange = { dragArtworkScale = it.roundToInt().coerceIn(50, 160) },
+                onValueChangeFinished = {
+                    dragArtworkScale?.let { ui.save("loadingArtworkScale", it) }
+                    dragArtworkScale = null
+                },
+                valueRange = 50f..160f,
+                modifier = Modifier.fillMaxWidth(),
+            )
+        }
+    }
+
+    Choice(
+        ui,
+        "模组图标环绕样式",
+        orbitStyle,
+        mapOf(
+            "classic" to "经典环绕",
+            "ophanim2" to "3D 圣轮 (双环)",
+            "ophanim3" to "3D 圣轮 (三环)",
+            "off" to "不显示",
+        ),
+    ) { ui.save("loadingOrbitStyle", it) }
+
+    if (orbitStyle != "off") {
+        Choice(
+            ui,
+            "环绕旋转速度",
+            orbitSpeed,
+            mapOf("slow" to "舒缓", "normal" to "标准", "fast" to "疾速"),
+        ) { ui.save("loadingOrbitSpeed", it) }
+
+        Choice(
+            ui,
+            "环绕模组数量",
+            orbitIcons.toString(),
+            mapOf("4" to "4", "6" to "6", "8" to "8", "10" to "10", "12" to "12"),
+        ) { ui.save("loadingOrbitIcons", it.toIntOrNull() ?: 8) }
+
+        Column(Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 6.dp)) {
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                Text(ui.t("环绕轨道大小"), fontSize = 13.sp)
+                Text("$effectiveOrbitScale%", fontSize = 12.sp, color = MaterialTheme.colorScheme.primary)
+            }
+            Slider(
+                value = effectiveOrbitScale.toFloat(),
+                onValueChange = { dragOrbitScale = it.roundToInt().coerceIn(75, 135) },
+                onValueChangeFinished = {
+                    dragOrbitScale?.let { ui.save("loadingOrbitScale", it) }
+                    dragOrbitScale = null
+                },
+                valueRange = 75f..135f,
+                modifier = Modifier.fillMaxWidth(),
+            )
+        }
+
+        SettingToggle(ui, "loadingRingGlow", "轨道光效与星点", true)
+    }
+
+    SettingToggle(ui, "loadingShowStages", "五段式加载进度条", true)
+    SettingToggle(ui, "loadingShowTimer", "显示加载计时器", true)
+    LoadingBarColorSettings(ui)
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun LoadingBarColorSettings(ui: LauncherUi) {
+    val p = ui.preferences
+    val startHex = p.optString("loadingBarColor", "")
+    val endHex = p.optString("loadingBarColorEnd", "")
+    var pickerOpen by remember { mutableStateOf(false) }
+
+    val presets = listOf(
+        Triple("主题默认", "", ""),
+        Triple("樱粉", "#ff8ec7", "#60d5ff"),
+        Triple("深海蓝", "#3b82f6", "#22d3ee"),
+        Triple("翡翠绿", "#10b981", "#a3e635"),
+        Triple("耀阳金", "#f59e0b", "#fde047"),
+        Triple("绯红", "#ef4444", "#fb923c"),
+        Triple("星紫", "#8b5cf6", "#ec4899"),
+    )
+
+    val previewColors = run {
+        val c1 = LoadingUiConfig.parseHexColorOrNull(startHex)
+        val c2 = LoadingUiConfig.parseHexColorOrNull(endHex) ?: c1?.let { androidx.compose.ui.graphics.lerp(it, Color.White, 0.30f) }
+        if (c1 != null && c2 != null) listOf(c1, c2)
+        else listOf(Color(0xFFFF8EC7), Color(0xFFA78BFA), Color(0xFF60D5FF))
+    }
+
+    Column(Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Text(ui.t("加载进度条颜色"), fontSize = 13.sp)
+                Text(
+                    if (startHex.isEmpty()) ui.t("当前跟随主题默认渐变") else "$startHex → ${endHex.ifEmpty { ui.t("自动高光") }}",
+                    fontSize = 11.sp,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            Box(
+                Modifier
+                    .width(72.dp)
+                    .height(10.dp)
+                    .clip(RoundedCornerShape(999.dp))
+                    .background(Brush.horizontalGradient(previewColors))
+                    .border(1.dp, Color.White.copy(alpha = 0.25f), RoundedCornerShape(999.dp)),
+            )
+        }
+
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            presets.forEach { (label, sHex, eHex) ->
+                val selected = startHex.equals(sHex, ignoreCase = true) && endHex.equals(eHex, ignoreCase = true)
+                val dotColor = LoadingUiConfig.parseHexColorOrNull(sHex) ?: MaterialTheme.colorScheme.primary
+                LauncherButton(
+                    selected = selected,
+                    onClick = {
+                        ui.run {
+                            ui.request(
+                                "settings.save",
+                                params("preferences" to params("loadingBarColor" to sHex, "loadingBarColorEnd" to eHex)),
+                            )
+                        }
+                    },
+                ) {
+                    if (sHex.isNotEmpty()) {
+                        Box(Modifier.size(10.dp).clip(CircleShape).background(dotColor))
+                    }
+                    Text(ui.t(label), fontSize = 12.sp)
+                }
+            }
+            LauncherButton(onClick = { pickerOpen = true }) {
+                Text(ui.t("自定义 RGB"), fontSize = 12.sp)
+            }
+        }
+    }
+
+    if (pickerOpen) {
+        LoadingBarColorDialog(
+            ui = ui,
+            initialStartHex = startHex.ifEmpty { "#ff8ec7" },
+            initialEndHex = endHex.ifEmpty { "#60d5ff" },
+            onDismiss = { pickerOpen = false },
+            onConfirm = { sHex, eHex ->
+                pickerOpen = false
+                ui.run {
+                    ui.request(
+                        "settings.save",
+                        params("preferences" to params("loadingBarColor" to sHex, "loadingBarColorEnd" to eHex)),
+                    )
+                }
+            },
+        )
+    }
+}
+
+@Composable
+private fun LoadingBarColorDialog(
+    ui: LauncherUi,
+    initialStartHex: String,
+    initialEndHex: String,
+    onDismiss: () -> Unit,
+    onConfirm: (String, String) -> Unit,
+) {
+    fun hexToRgb(hex: String, fallback: Int): Int =
+        hex.removePrefix("#").toIntOrNull(16)?.and(0xFFFFFF) ?: fallback
+
+    var editingEnd by remember { mutableStateOf(false) }
+    var startRgb by rememberSaveable { mutableIntStateOf(hexToRgb(initialStartHex, 0xFF8EC7)) }
+    var endRgb by rememberSaveable { mutableIntStateOf(hexToRgb(initialEndHex, 0x60D5FF)) }
+    val activeRgb = if (editingEnd) endRgb else startRgb
+    val startHex = "#%06x".format(startRgb)
+    val endHex = "#%06x".format(endRgb)
+
+    LauncherAlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(ui.t("自定义进度条渐变色")) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Box(
+                    Modifier
+                        .fillMaxWidth()
+                        .height(18.dp)
+                        .clip(RoundedCornerShape(999.dp))
+                        .background(
+                            Brush.horizontalGradient(
+                                listOf(
+                                    Color(0xFF000000.toInt() or startRgb),
+                                    Color(0xFF000000.toInt() or endRgb),
+                                )
+                            )
+                        )
+                )
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    LauncherButton(selected = !editingEnd, onClick = { editingEnd = false }, modifier = Modifier.weight(1f)) {
+                        Text("${ui.t("起点")} $startHex", fontSize = 12.sp)
+                    }
+                    LauncherButton(selected = editingEnd, onClick = { editingEnd = true }, modifier = Modifier.weight(1f)) {
+                        Text("${ui.t("终点")} $endHex", fontSize = 12.sp)
+                    }
+                }
+                listOf("R", "G", "B").forEachIndexed { index, label ->
+                    val shift = 16 - index * 8
+                    val channel = (activeRgb shr shift) and 255
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text(label, fontSize = 12.sp, modifier = Modifier.width(16.dp))
+                        Slider(
+                            value = channel.toFloat(),
+                            onValueChange = { v ->
+                                val next = (activeRgb and (255 shl shift).inv()) or (v.roundToInt().coerceIn(0, 255) shl shift)
+                                if (editingEnd) endRgb = next else startRgb = next
+                            },
+                            valueRange = 0f..255f,
+                            modifier = Modifier.weight(1f),
+                        )
+                        Text("$channel", fontSize = 11.sp, modifier = Modifier.width(28.dp))
+                    }
+                }
+            }
+        },
+        dismissButton = { LauncherButton(onClick = onDismiss) { Text(ui.t("取消")) } },
+        confirmButton = { LauncherButton(onClick = { onConfirm(startHex, endHex) }) { Text(ui.t("确定")) } },
+    )
 }
 
 @Composable
@@ -1225,6 +1752,30 @@ private fun RendererSettings(ui: LauncherUi) {
     val rendererPlugins = ui.state.optJSONArray("rendererPlugins").objects()
     SettingsPanel {
         SettingsHeading(ui.t("游戏渲染"))
+        val gpuName = ui.state.optJSONObject("deviceInfo")?.optString("gpu").orEmpty()
+        val gpuAdviceKey = remember(gpuName) {
+            val g = gpuName.lowercase()
+            when {
+                "adreno" in g && (Regex("""adreno\D*8\d\d""").containsMatchIn(g)) ->
+                    "本机 GPU（{gpu}）推荐使用：SDL GPU Vulkan（系统驱动）或 ANGLE"
+                "adreno" in g ->
+                    "本机 GPU（{gpu}）推荐使用：ANGLE / SDL GPU Vulkan（可配合 Turnip）"
+                "mali" in g || "immortalis" in g ->
+                    "本机 GPU（{gpu}）推荐使用：系统原生 OpenGL ES 3（或 SDL GPU Vulkan）"
+                "powervr" in g || "xclipse" in g || "maleoon" in g ->
+                    "本机 GPU（{gpu}）推荐使用：系统原生 OpenGL ES 3"
+                else -> ""
+            }
+        }
+        if (gpuAdviceKey.isNotEmpty()) {
+            Text(
+                ui.t(gpuAdviceKey).replace("{gpu}", gpuName),
+                Modifier.padding(horizontal = 18.dp, vertical = 2.dp),
+                fontSize = 11.sp,
+                lineHeight = 15.sp,
+                color = MaterialTheme.colorScheme.primary,
+            )
+        }
         Choice(ui,"渲染模式",renderer,renderers) { ui.save("rendererPlugin",it) }
         if (dxvk) {
             SettingsRow(ui, "FNA3D 渲染引擎版本", "DXVK 仅支持当前版 FNA3D。切换渲染模式后可选择旧版。") {
@@ -1238,13 +1789,16 @@ private fun RendererSettings(ui: LauncherUi) {
         }
         RendererPluginsRow(ui, rendererPlugins) { managePlugins = true }
         if (renderer == "native" || isAngle) SettingToggle(ui,"glesDiscardTargets","GLES 离屏渲染优化（实验）")
-        if (supportsAstc) SettingToggle(ui,"textureMemorySaving","节省纹理内存（实验）")
-        if (renderer == "vulkan" || dxvk) {
+        if (engine == Fna3dVersion.CURRENT && (renderer == "native" || isAngle)) SettingToggle(ui,"shaderLowPrecision","低精度着色器 mediump（实验，省 GPU）")
+        if (supportsAstc || isAngle) SettingToggle(ui,"textureMemorySaving","节省纹理内存（实验）")
+        if (renderer == "vulkan" || dxvk || isAngle) {
             val compatible = ui.state.optBoolean("customVulkanSupported")
             val drivers = linkedMapOf("system" to "系统驱动（默认）")
-            if (compatible) drivers["turnip"] = "Turnip（实验性，仅兼容 Adreno）"
-            if (compatible) ui.state.optJSONArray("customVulkanDrivers").objects().forEach {
-                drivers[it.getString("id")] = it.getString("name")
+            if (compatible) {
+                drivers["turnip"] = "Turnip 26.3.1（内置，仅 Adreno）"
+                ui.state.optJSONArray("customVulkanDrivers").objects().forEach {
+                    drivers[it.getString("id")] = it.getString("name")
+                }
             }
             val selectedDriver = p.optString("vulkanDriver", "system").takeIf { it in drivers } ?: "system"
             Choice(ui, "Vulkan 驱动", selectedDriver, drivers) {
@@ -1252,16 +1806,25 @@ private fun RendererSettings(ui: LauncherUi) {
             }
             if (compatible && selectedDriver != "system")
                 SettingToggle(ui, "turnipSysmem", "Turnip 系统内存渲染（实验）")
-            if (compatible) SettingsRow(ui, "自定义 Vulkan 驱动") {
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                    LibraryImportButton(ui, "vulkan-driver", "导入驱动 ZIP")
-                    if (selectedDriver != "system" && selectedDriver != "turnip") {
-                        SettingAction(ui, "删除") {
-                            ui.run {
-                                ui.request("turnip.delete", params("key" to selectedDriver))
-                                ui.notify("已删除自定义驱动。")
+            if (compatible) {
+                SettingsRow(ui, "自定义 Vulkan 驱动") {
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                        LibraryImportButton(ui, "vulkan-driver", "导入驱动 ZIP")
+                        if (selectedDriver != "system" && selectedDriver != "turnip") {
+                            SettingAction(ui, "删除") {
+                                ui.run {
+                                    ui.request("turnip.delete", params("key" to selectedDriver))
+                                    ui.notify("已删除自定义驱动。")
+                                }
                             }
                         }
+                    }
+                }
+                SettingsRow(ui, "获取 AdrenoTools 驱动") {
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        SettingAction(ui, "Mr. Purple") { ui.open("https://github.com/MrPurple666/purple-turnip/releases") }
+                        SettingAction(ui, "StevenMXZ") { ui.open("https://github.com/StevenMXZ/Adreno-Tools-Drivers/releases") }
+                        SettingAction(ui, "K11MCH1") { ui.open("https://github.com/K11MCH1/AdrenoToolsDrivers/releases") }
                     }
                 }
             }
@@ -1308,6 +1871,23 @@ private fun RendererSettings(ui: LauncherUi) {
                 editCustomResolution = true
             },
         )
+        val supportsCas = engine == Fna3dVersion.CURRENT && (renderer == "native" || renderer == "vulkan" || isAngle)
+        val upscaleOptions = linkedMapOf(
+            "smooth" to "平滑（柔和）",
+            "crisp" to "锐利像素（点采样）",
+        ).apply {
+            if (supportsCas) put("cas", "CAS 锐化（清晰边缘）")
+        }
+        val activeUpscale = p.optString("worldUpscaleFilter", "smooth").ifBlank { "smooth" }
+            .let { if (it in upscaleOptions) it else "smooth" }
+        Choice(
+            ui,
+            "画面放大滤镜",
+            activeUpscale,
+            upscaleOptions,
+        ) {
+            ui.save("worldUpscaleFilter", it)
+        }
         Choice(ui, "游戏帧率上限", p.optString("gameFrameRateCap", "60"),
             linkedMapOf("60" to "60 FPS", "120" to "120 FPS", "0" to "无限制")) {
             ui.save("gameFrameRateCap", it.toInt())
@@ -1491,7 +2071,7 @@ private fun AboutSection(ui: LauncherUi) {
     SettingsPanel {
         SettingsHeading(ui.t("关于启动器"))
         Row(Modifier.fillMaxWidth().padding(18.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(12.dp)) {
-            Image(androidx.compose.ui.res.painterResource(app.com.tmlpocket.R.drawable.launcher_pocket_launcher),null,Modifier.size(48.dp))
+            LauncherAppIconBadge(ui, Modifier.size(48.dp))
             Column {
                 Text("tML Pocket Launcher",style=MaterialTheme.typography.titleMedium)
                 Text(ui.t("在 Android 上玩 tModLoader。导入自己的 Terraria 资源，为不同玩法建立实例，各自保存角色、世界、模组和触控布局。"),fontSize=12.sp)

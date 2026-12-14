@@ -1,0 +1,98 @@
+diff --git a/src/audio/SDL_audio.c b/src/audio/SDL_audio.c
+index 140e55a..b3e0dc1 100644
+--- a/src/audio/SDL_audio.c
++++ b/src/audio/SDL_audio.c
+@@ -2498,6 +2498,11 @@ bool SDL_AudioDeviceFormatChangedAlreadyLocked(SDL_AudioDevice *device, const SD
+                 kill_device = true;
+             }
+         }
++    } else if (!kill_device && device->work_buffer && device->spec.format != SDL_AUDIO_F32 && !device->mix_buffer) {
++        device->mix_buffer = (Uint8 *)SDL_aligned_alloc(SDL_GetSIMDAlignment(), SDL_max(device->work_buffer_size, orig_work_buffer_size));
++        if (!device->mix_buffer) {
++            kill_device = true;
++        }
+     }
+ 
+     // Post an event for the physical device, and each logical device on this physical device.
+diff --git a/src/audio/aaudio/SDL_aaudio.c b/src/audio/aaudio/SDL_aaudio.c
+index 3c66cbe..64988dc 100644
+--- a/src/audio/aaudio/SDL_aaudio.c
++++ b/src/audio/aaudio/SDL_aaudio.c
+@@ -173,7 +173,7 @@ static bool AAUDIO_WaitDevice(SDL_AudioDevice *device)
+     return true;
+ }
+ 
+-static bool BuildAAudioStream(SDL_AudioDevice *device);
++static bool BuildAAudioStream(SDL_AudioDevice *device, bool start_stream);
+ 
+ static bool RecoverAAudioDevice(SDL_AudioDevice *device)
+ {
+@@ -194,7 +194,8 @@ static bool RecoverAAudioDevice(SDL_AudioDevice *device)
+     SDL_AudioSpec prevspec;
+     SDL_copyp(&prevspec, &device->spec);
+ 
+-    if (!BuildAAudioStream(device)) {
++    // Do not start the callback thread until SDL_AudioDeviceFormatChangedAlreadyLocked finishes resizing device buffers.
++    if (!BuildAAudioStream(device, false)) {
+         return false;  // oh well, we tried.
+     }
+ 
+@@ -206,9 +207,18 @@ static bool RecoverAAudioDevice(SDL_AudioDevice *device)
+ 
+     device->sample_frames = prev_sample_frames;
+     SDL_copyp(&device->spec, &prevspec);
++    // Restore pre-recovery work_buffer_size/buffer_size so SDL_AudioDeviceFormatChangedAlreadyLocked reallocates work_buffer when the reopened stream grows.
++    SDL_UpdatedAudioDeviceFormat(device);
+     if (!SDL_AudioDeviceFormatChangedAlreadyLocked(device, &newspec, new_sample_frames)) {
+         return false;  // ugh
+     }
++
++    aaudio_result_t res = ctx.AAudioStream_requestStart(hidden->stream);
++    if (res != AAUDIO_OK) {
++        LOGI("SDL Failed AAudioStream_requestStart %d recording:%d", res, device->recording);
++        return SDL_SetError("%s : %s", __func__, ctx.AAudio_convertResultToText(res));
++    }
++    LOGI("SDL AAudioStream_requestStart OK");
+     return true;
+ }
+ 
+@@ -273,7 +283,7 @@ static void AAUDIO_CloseDevice(SDL_AudioDevice *device)
+     }
+ }
+ 
+-static bool BuildAAudioStream(SDL_AudioDevice *device)
++static bool BuildAAudioStream(SDL_AudioDevice *device, bool start_stream)
+ {
+     struct SDL_PrivateAudioData *hidden = device->hidden;
+     const bool recording = device->recording;
+@@ -391,13 +401,15 @@ static bool BuildAAudioStream(SDL_AudioDevice *device)
+          device->spec.freq, SDL_GetAudioFormatName(device->spec.format),
+          device->spec.channels, device->sample_frames, hidden->num_buffers);
+ 
+-    res = ctx.AAudioStream_requestStart(hidden->stream);
+-    if (res != AAUDIO_OK) {
+-        LOGI("SDL Failed AAudioStream_requestStart %d recording:%d", res, recording);
+-        return SDL_SetError("%s : %s", __func__, ctx.AAudio_convertResultToText(res));
+-    }
++    if (start_stream) {
++        res = ctx.AAudioStream_requestStart(hidden->stream);
++        if (res != AAUDIO_OK) {
++            LOGI("SDL Failed AAudioStream_requestStart %d recording:%d", res, recording);
++            return SDL_SetError("%s : %s", __func__, ctx.AAudio_convertResultToText(res));
++        }
+ 
+-    LOGI("SDL AAudioStream_requestStart OK");
++        LOGI("SDL AAudioStream_requestStart OK");
++    }
+ 
+     return true;
+ }
+@@ -439,7 +451,7 @@ static bool AAUDIO_OpenDevice(SDL_AudioDevice *device)
+         return false;
+     }
+ 
+-    return BuildAAudioStream(device);
++    return BuildAAudioStream(device, true);
+ }
+ 
+ static bool PauseOneDevice(SDL_AudioDevice *device, void *userdata)

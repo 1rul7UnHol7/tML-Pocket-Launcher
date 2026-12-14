@@ -133,6 +133,8 @@ public sealed class JniAndroidBridge : IAndroidBridge
 
     public float GetThermalHeadroom() => NativeMethods.GetThermalHeadroom();
 
+    public int ConsumeMemoryTrimLevel() => NativeMethods.ConsumeMemoryTrimLevel();
+
     public bool IsFramePacingActive => NativeMethods.IsFramePacingActive() != 0;
 
     public void SetTargetFrameRate(int fps) => NativeMethods.SetTargetFrameRate(fps);
@@ -210,7 +212,9 @@ public sealed class JniAndroidBridge : IAndroidBridge
     public void DrainLauncherActions()
     {
         PumpEvents();
-        while (_launcherActions.Reader.TryRead(out _)) { }
+        while (_launcherActions.Reader.TryRead(out _))
+        {
+        }
     }
 
     public static bool TryMapLauncherAction(int value, out AndroidLauncherAction action)
@@ -363,6 +367,9 @@ public sealed class JniAndroidBridge : IAndroidBridge
 
         [DllImport("main", EntryPoint = "tml_pocket_bridge_get_thermal_headroom")]
         public static extern float GetThermalHeadroom();
+
+        [DllImport("main", EntryPoint = "tml_pocket_bridge_consume_memory_trim")]
+        public static extern int ConsumeMemoryTrimLevel();
 
         [DllImport("main", EntryPoint = "tml_pocket_bridge_is_frame_pacing_active")]
         public static extern int IsFramePacingActive();

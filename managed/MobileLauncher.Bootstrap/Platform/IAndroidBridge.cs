@@ -49,6 +49,8 @@ public interface IAndroidBridge
 
     float GetThermalHeadroom() => float.NaN;
 
+    int ConsumeMemoryTrimLevel() => 0;
+
     bool IsFramePacingActive => false;
 
     void SetTargetFrameRate(int fps) { }
@@ -78,7 +80,9 @@ public interface IAndroidBridge
         CancellationToken cancellationToken = default) =>
         ValueTask.FromResult(AndroidLauncherAction.Cancel);
 
-    void DrainLauncherActions();
+    void DrainLauncherActions()
+    {
+    }
 
     void PumpEvents();
 

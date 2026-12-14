@@ -5,5 +5,6 @@ layout(location = 0) in vec3 uvLod;
 layout(location = 0) out vec4 color;
 
 void main() {
-    color = textureLod(backbuffer, uvLod.xy, uvLod.z);
+    // Force opaque alpha so non-OPAQUE Android swapchains never bleed black through sky/screen shaders.
+    color = vec4(textureLod(backbuffer, uvLod.xy, uvLod.z).rgb, 1.0);
 }

@@ -5,7 +5,7 @@
         JNI_OnUnload;
         SDL_main;
         tml_*;
-        gpu_clock_pin_set;
+        gpu_clock_pin_*;
         mobile_launcher_log_info;
     local:
         *;
