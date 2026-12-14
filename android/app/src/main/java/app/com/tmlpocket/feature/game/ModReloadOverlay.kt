@@ -345,8 +345,14 @@ internal class ModReloadOverlay(
                     ) {
                         AndroidView(
                             modifier = Modifier.fillMaxSize(),
-                            factory = { LoadingArtwork.view(it, skin, motion, background = false) },
-                            onRelease = { if (it is android.webkit.WebView) it.destroy() },
+                            factory = { LoadingArtwork.view(it, skin, motion, background = false, cropFill = true) },
+                            onRelease = { view ->
+                                if (view is android.webkit.WebView) view.destroy()
+                                (view as? android.widget.ImageView)?.let { image ->
+                                    LoadingArtwork.releaseSpritesheetView(image)
+                                    (image.drawable as? android.graphics.drawable.AnimatedImageDrawable)?.stop()
+                                }
+                            },
                         )
                     }
                     Spacer(Modifier.height(10.dp))

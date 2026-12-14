@@ -1779,7 +1779,7 @@ private fun RendererSettings(ui: LauncherUi) {
         }
         RendererPluginsRow(ui, rendererPlugins) { managePlugins = true }
         if (renderer == "native" || isAngle) SettingToggle(ui,"glesDiscardTargets","GLES 离屏渲染优化（实验）")
-        if (renderer == "native" || isAngle) SettingToggle(ui,"shaderLowPrecision","低精度着色器 mediump（实验，省 GPU）")
+        if (engine == Fna3dVersion.CURRENT && (renderer == "native" || isAngle)) SettingToggle(ui,"shaderLowPrecision","低精度着色器 mediump（实验，省 GPU）")
         if (supportsAstc || isAngle) SettingToggle(ui,"textureMemorySaving","节省纹理内存（实验）")
         if (renderer == "vulkan" || dxvk || isAngle) {
             val compatible = ui.state.optBoolean("customVulkanSupported")
@@ -1861,15 +1861,20 @@ private fun RendererSettings(ui: LauncherUi) {
                 editCustomResolution = true
             },
         )
+        val supportsCas = engine == Fna3dVersion.CURRENT && !dxvk
+        val upscaleOptions = linkedMapOf(
+            "smooth" to "平滑（柔和）",
+            "crisp" to "锐利像素（点采样）",
+        ).apply {
+            if (supportsCas) put("cas", "CAS 锐化（清晰边缘）")
+        }
+        val activeUpscale = p.optString("worldUpscaleFilter", "smooth").ifBlank { "smooth" }
+            .let { if (it in upscaleOptions) it else "smooth" }
         Choice(
             ui,
             "画面放大滤镜",
-            p.optString("worldUpscaleFilter", "smooth").ifBlank { "smooth" },
-            linkedMapOf(
-                "smooth" to "平滑（柔和）",
-                "crisp" to "锐利像素（点采样）",
-                "cas" to "CAS 锐化（清晰边缘）",
-            ),
+            activeUpscale,
+            upscaleOptions,
         ) {
             ui.save("worldUpscaleFilter", it)
         }

@@ -1,236 +1,8 @@
---- a/src/FNA3D_Driver_OpenGL.c
-+++ b/src/FNA3D_Driver_OpenGL.c
-@@ -1758,13 +1758,18 @@
- 				GL_COLOR_BUFFER_BIT,
- 				GL_LINEAR
- 			);
--			/* Invalidate the MSAA faux-backbuffer */
-+			/* Invalidate the MSAA faux-backbuffer (single color + depth/stencil only) */
- 			if (renderer->supports_ARB_invalidate_subdata)
- 			{
-+				const GLenum fauxDiscard[3] = {
-+					GL_COLOR_ATTACHMENT0,
-+					GL_DEPTH_ATTACHMENT,
-+					GL_STENCIL_ATTACHMENT
-+				};
- 				renderer->glInvalidateFramebuffer(
- 					GL_READ_FRAMEBUFFER,
--					renderer->numAttachments + 2,
--					renderer->drawBuffersArray
-+					3,
-+					fauxDiscard
- 				);
- 			}
- 			BindReadFramebuffer(renderer, renderer->resolveFramebufferDraw);
-@@ -1781,13 +1786,18 @@
- 			GL_COLOR_BUFFER_BIT,
- 			renderer->backbufferScaleMode
- 		);
--		/* Invalidate the faux-backbuffer */
-+		/* Invalidate the faux-backbuffer (single color + depth/stencil only) */
- 		if (renderer->supports_ARB_invalidate_subdata)
- 		{
-+			const GLenum fauxDiscard[3] = {
-+				GL_COLOR_ATTACHMENT0,
-+				GL_DEPTH_ATTACHMENT,
-+				GL_STENCIL_ATTACHMENT
-+			};
- 			renderer->glInvalidateFramebuffer(
- 				GL_READ_FRAMEBUFFER,
--				renderer->numAttachments + 2,
--				renderer->drawBuffersArray
-+				3,
-+				fauxDiscard
- 			);
- 		}
- 
-@@ -7064,10 +7074,44 @@
- 		);
- 	}
- 
--	/* Create OpenGL context */
-+	/* Create OpenGL context (with NO_ERROR fast path on non-debug ES3 and 4.6->3.3 Core fallback) */
-+#ifdef __ANDROID__
-+	{
-+		int wantNoError = 0;
-+		int profileMask = 0;
-+		SDL_GL_GetAttribute(SDL_GL_CONTEXT_PROFILE_MASK, &profileMask);
-+		if (!debugMode &&
-+			(profileMask & SDL_GL_CONTEXT_PROFILE_ES) != 0 &&
-+			!SDL_GetHintBoolean("TML_RENDER_DIAGNOSTICS", 0) &&
-+			SDL_GetHintBoolean("TML_GLES_NO_ERROR", 1))
-+		{
-+			SDL_GL_SetAttribute(SDL_GL_CONTEXT_NO_ERROR, 1);
-+			wantNoError = 1;
-+		}
-+		renderer->context = SDL_GL_CreateContext(
-+			(SDL_Window*) presentationParameters->deviceWindowHandle
-+		);
-+		if (renderer->context == NULL && wantNoError)
-+		{
-+			SDL_GL_SetAttribute(SDL_GL_CONTEXT_NO_ERROR, 0);
-+			renderer->context = SDL_GL_CreateContext(
-+				(SDL_Window*) presentationParameters->deviceWindowHandle
-+			);
-+		}
-+		if (renderer->context == NULL && (profileMask & SDL_GL_CONTEXT_PROFILE_CORE) != 0)
-+		{
-+			SDL_GL_SetAttribute(SDL_GL_CONTEXT_MAJOR_VERSION, 3);
-+			SDL_GL_SetAttribute(SDL_GL_CONTEXT_MINOR_VERSION, 3);
-+			renderer->context = SDL_GL_CreateContext(
-+				(SDL_Window*) presentationParameters->deviceWindowHandle
-+			);
-+		}
-+	}
-+#else
- 	renderer->context = SDL_GL_CreateContext(
- 		(SDL_Window*) presentationParameters->deviceWindowHandle
- 	);
-+#endif
- 	if (renderer->context == NULL)
- 	{
- 		FNA3D_LogError("Failed to create OpenGL context: %s", SDL_GetError());
---- a/src/FNA3D_Driver_SDL.c
-+++ b/src/FNA3D_Driver_SDL.c
-@@ -1049,10 +1049,22 @@
- 			depthStencilAttachmentInfo.stencil_load_op = SDL_GPU_LOADOP_DONT_CARE;
- 		}
- 
--		depthStencilAttachmentInfo.store_op = SDL_GPU_STOREOP_STORE;
--		depthStencilAttachmentInfo.stencil_store_op = hasStencil ?
--			SDL_GPU_STOREOP_STORE :
--			SDL_GPU_STOREOP_DONT_CARE;
-+		{
-+			bool discardTransientDs =
-+				!renderer->renderTargetInUse &&
-+				!ds->hasValidDepthContents &&
-+				!ds->hasValidStencilContents &&
-+				!renderer->fnaDepthStencilState.depthBufferEnable &&
-+				!renderer->fnaDepthStencilState.depthBufferWriteEnable &&
-+				!renderer->fnaDepthStencilState.stencilEnable &&
-+				(ds->createInfo.usage & SDL_GPU_TEXTUREUSAGE_SAMPLER) == 0;
-+			depthStencilAttachmentInfo.store_op = discardTransientDs ?
-+				SDL_GPU_STOREOP_DONT_CARE :
-+				SDL_GPU_STOREOP_STORE;
-+			depthStencilAttachmentInfo.stencil_store_op = (hasStencil && !discardTransientDs) ?
-+				SDL_GPU_STOREOP_STORE :
-+				SDL_GPU_STOREOP_DONT_CARE;
-+		}
- 
- 		depthStencilAttachmentInfo.cycle =
- 			!ds->boundAsRenderTarget &&
---- a/src/FNA3D_Driver_D3D11.c
-+++ b/src/FNA3D_Driver_D3D11.c
-@@ -67,6 +67,7 @@
- #include <dxgi.h>
- #ifdef __ANDROID__
- #include <dlfcn.h>
-+#include <stdatomic.h>
- #include <stdint.h>
- 
- /* Desktop DXVK creates swapchains with preTransform=IDENTITY; Android landscape WSI
-@@ -79,42 +80,47 @@
- typedef int32_t (*tml_vk_acquire2_t)(void *, const void *, uint32_t *);
- typedef int32_t (*tml_vk_present_t)(void *, const void *);
- 
--static tml_vk_gipa_t tml_dxvk_real_gipa = NULL;
--static tml_vk_gdpa_t tml_dxvk_real_gdpa = NULL;
--static tml_vk_acquire_t tml_dxvk_real_acquire = NULL;
--static tml_vk_acquire2_t tml_dxvk_real_acquire2 = NULL;
--static tml_vk_present_t tml_dxvk_real_present = NULL;
-+static _Atomic(tml_vk_gipa_t) tml_dxvk_real_gipa = NULL;
-+static _Atomic(tml_vk_gdpa_t) tml_dxvk_real_gdpa = NULL;
-+static _Atomic(tml_vk_acquire_t) tml_dxvk_real_acquire = NULL;
-+static _Atomic(tml_vk_acquire2_t) tml_dxvk_real_acquire2 = NULL;
-+static _Atomic(tml_vk_present_t) tml_dxvk_real_present = NULL;
- 
- static int32_t tml_dxvk_acquire_wrap(void *dev, uint64_t sc, uint64_t timeout, uint64_t sem, uint64_t fence, uint32_t *idx) {
--	if (!tml_dxvk_real_acquire) return -3;
--	int32_t res = tml_dxvk_real_acquire(dev, sc, timeout, sem, fence, idx);
-+	tml_vk_acquire_t fn = atomic_load_explicit(&tml_dxvk_real_acquire, memory_order_acquire);
-+	if (!fn) return -3;
-+	int32_t res = fn(dev, sc, timeout, sem, fence, idx);
- 	return res == 1000001003 ? 0 : res;
- }
- static int32_t tml_dxvk_acquire2_wrap(void *dev, const void *info, uint32_t *idx) {
--	if (!tml_dxvk_real_acquire2) return -3;
--	int32_t res = tml_dxvk_real_acquire2(dev, info, idx);
-+	tml_vk_acquire2_t fn = atomic_load_explicit(&tml_dxvk_real_acquire2, memory_order_acquire);
-+	if (!fn) return -3;
-+	int32_t res = fn(dev, info, idx);
- 	return res == 1000001003 ? 0 : res;
- }
- static int32_t tml_dxvk_present_wrap(void *queue, const void *info) {
--	if (!tml_dxvk_real_present) return -3;
--	int32_t res = tml_dxvk_real_present(queue, info);
-+	tml_vk_present_t fn = atomic_load_explicit(&tml_dxvk_real_present, memory_order_acquire);
-+	if (!fn) return -3;
-+	int32_t res = fn(queue, info);
- 	return res == 1000001003 ? 0 : res;
- }
- static tml_vk_fn_t tml_dxvk_gdpa_wrap(void *dev, const char *name) {
--	tml_vk_fn_t fn = tml_dxvk_real_gdpa ? tml_dxvk_real_gdpa(dev, name) : NULL;
-+	tml_vk_gdpa_t real_gdpa = atomic_load_explicit(&tml_dxvk_real_gdpa, memory_order_acquire);
-+	tml_vk_fn_t fn = real_gdpa ? real_gdpa(dev, name) : NULL;
- 	if (!fn || !name) return fn;
--	if (SDL_strcmp(name, "vkAcquireNextImageKHR") == 0) { tml_dxvk_real_acquire = (tml_vk_acquire_t)fn; return (tml_vk_fn_t)tml_dxvk_acquire_wrap; }
--	if (SDL_strcmp(name, "vkAcquireNextImage2KHR") == 0) { tml_dxvk_real_acquire2 = (tml_vk_acquire2_t)fn; return (tml_vk_fn_t)tml_dxvk_acquire2_wrap; }
--	if (SDL_strcmp(name, "vkQueuePresentKHR") == 0) { tml_dxvk_real_present = (tml_vk_present_t)fn; return (tml_vk_fn_t)tml_dxvk_present_wrap; }
-+	if (SDL_strcmp(name, "vkAcquireNextImageKHR") == 0) { atomic_store_explicit(&tml_dxvk_real_acquire, (tml_vk_acquire_t)fn, memory_order_release); return (tml_vk_fn_t)tml_dxvk_acquire_wrap; }
-+	if (SDL_strcmp(name, "vkAcquireNextImage2KHR") == 0) { atomic_store_explicit(&tml_dxvk_real_acquire2, (tml_vk_acquire2_t)fn, memory_order_release); return (tml_vk_fn_t)tml_dxvk_acquire2_wrap; }
-+	if (SDL_strcmp(name, "vkQueuePresentKHR") == 0) { atomic_store_explicit(&tml_dxvk_real_present, (tml_vk_present_t)fn, memory_order_release); return (tml_vk_fn_t)tml_dxvk_present_wrap; }
- 	return fn;
- }
- static tml_vk_fn_t tml_dxvk_gipa_wrap(void *inst, const char *name) {
--	tml_vk_fn_t fn = tml_dxvk_real_gipa ? tml_dxvk_real_gipa(inst, name) : NULL;
-+	tml_vk_gipa_t real_gipa = atomic_load_explicit(&tml_dxvk_real_gipa, memory_order_acquire);
-+	tml_vk_fn_t fn = real_gipa ? real_gipa(inst, name) : NULL;
- 	if (!fn || !name) return fn;
--	if (SDL_strcmp(name, "vkGetDeviceProcAddr") == 0) { tml_dxvk_real_gdpa = (tml_vk_gdpa_t)fn; return (tml_vk_fn_t)tml_dxvk_gdpa_wrap; }
--	if (SDL_strcmp(name, "vkAcquireNextImageKHR") == 0) { tml_dxvk_real_acquire = (tml_vk_acquire_t)fn; return (tml_vk_fn_t)tml_dxvk_acquire_wrap; }
--	if (SDL_strcmp(name, "vkAcquireNextImage2KHR") == 0) { tml_dxvk_real_acquire2 = (tml_vk_acquire2_t)fn; return (tml_vk_fn_t)tml_dxvk_acquire2_wrap; }
--	if (SDL_strcmp(name, "vkQueuePresentKHR") == 0) { tml_dxvk_real_present = (tml_vk_present_t)fn; return (tml_vk_fn_t)tml_dxvk_present_wrap; }
-+	if (SDL_strcmp(name, "vkGetDeviceProcAddr") == 0) { atomic_store_explicit(&tml_dxvk_real_gdpa, (tml_vk_gdpa_t)fn, memory_order_release); return (tml_vk_fn_t)tml_dxvk_gdpa_wrap; }
-+	if (SDL_strcmp(name, "vkAcquireNextImageKHR") == 0) { atomic_store_explicit(&tml_dxvk_real_acquire, (tml_vk_acquire_t)fn, memory_order_release); return (tml_vk_fn_t)tml_dxvk_acquire_wrap; }
-+	if (SDL_strcmp(name, "vkAcquireNextImage2KHR") == 0) { atomic_store_explicit(&tml_dxvk_real_acquire2, (tml_vk_acquire2_t)fn, memory_order_release); return (tml_vk_fn_t)tml_dxvk_acquire2_wrap; }
-+	if (SDL_strcmp(name, "vkQueuePresentKHR") == 0) { atomic_store_explicit(&tml_dxvk_real_present, (tml_vk_present_t)fn, memory_order_release); return (tml_vk_fn_t)tml_dxvk_present_wrap; }
- 	return fn;
- }
- #endif
-@@ -1688,6 +1694,7 @@
- 	);
- 
- 	/* Bind the faux-backbuffer now, in case DXGI unsets target state */
-+	renderer->numRenderTargets = 0;
- 	D3D11_SetRenderTargets(
- 		(FNA3D_Renderer*) renderer,
- 		NULL,
-@@ -2495,6 +2502,13 @@
- 			views[0] = renderer->swapchainDatas[0]->swapchainRTView;
- 		}
- 
-+		if (renderer->numRenderTargets == 1 &&
-+			renderer->renderTargetViews[0] == views[0] &&
-+			renderer->depthStencilView == renderer->backbuffer->depthStencilView &&
-+			renderer->currentDepthFormat == renderer->backbuffer->depthFormat)
-+		{
-+			return;
-+		}
- 		renderer->currentDepthFormat = renderer->backbuffer->depthFormat;
- 		renderer->depthStencilView = renderer->backbuffer->depthStencilView;
- 
-@@ -5309,7 +5323,7 @@
-         proc = dlsym(loader, "vkGetInstanceProcAddr");
-     }
-     if (!proc) return 0;
--    tml_dxvk_real_gipa = (tml_vk_gipa_t)proc;
-+    atomic_store_explicit(&tml_dxvk_real_gipa, (tml_vk_gipa_t)proc, memory_order_release);
-     char address[2 + sizeof(void *) * 2 + 1];
-     SDL_snprintf(address, sizeof(address), "%p", loader);
-     SDL_setenv_unsafe("VULKAN_PTR", address, 1);
+diff --git a/MojoShader/mojoshader_d3d11.c b/MojoShader/mojoshader_d3d11.c
+index db6ad9c..3b5f5c7 100644
 --- a/MojoShader/mojoshader_d3d11.c
 +++ b/MojoShader/mojoshader_d3d11.c
-@@ -363,6 +363,183 @@
+@@ -363,6 +363,186 @@ static inline int element_is_int(DXGI_FORMAT format)
              format == DXGI_FORMAT_R8_SINT;
  } // element_is_int
  
@@ -386,11 +158,14 @@
 +    return buf;
 +}
 +
++static volatile unsigned int tml_dxbc_tmp_seq = 0;
++
 +static void tml_dxbc_save(const char *path, const void *data, size_t len)
 +{
 +    if (!data || len == 0 || len > TML_DXBC_MAX_BYTES) return;
-+    char tmpPath[660];
-+    int n = snprintf(tmpPath, sizeof(tmpPath), "%s.tmp", path);
++    char tmpPath[680];
++    unsigned int seq = __sync_add_and_fetch(&tml_dxbc_tmp_seq, 1u);
++    int n = snprintf(tmpPath, sizeof(tmpPath), "%s.%u.tmp", path, seq);
 +    if (n <= 0 || (size_t)n >= sizeof(tmpPath)) return;
 +    TmlDxbcHeader hdr;
 +    hdr.magic = TML_DXBC_MAGIC;
@@ -414,7 +189,7 @@
  /* Shader Compilation Utilities */
  
  static ID3D11VertexShader *compileVertexShader(
-@@ -373,6 +550,32 @@
+@@ -373,6 +553,32 @@ static ID3D11VertexShader *compileVertexShader(
      ID3D10Blob **blob
  ) {
      const MOJOSHADER_parseData *pd = shader->parseData;
@@ -447,7 +222,7 @@
      HRESULT result = ctx->D3DCompileFunc(src, src_len, pd->mainfn,
                                           NULL, NULL, pd->mainfn, "vs_4_0",
                                           D3D_SKIP_OPT, 0, blob, blob);
-@@ -386,9 +589,12 @@
+@@ -386,9 +592,12 @@ static ID3D11VertexShader *compileVertexShader(
  
      void *bytecode = ID3D10Blob_GetBufferPointer(*blob);
      int bytecodeLength = ID3D10Blob_GetBufferSize(*blob);
@@ -461,7 +236,7 @@
      return ret;
  } // compileVertexShader
  
-@@ -601,7 +807,30 @@
+@@ -601,7 +810,30 @@ static ID3D11PixelShader *compilePixelShader(
          needs_free = 0;
      } // else
  
@@ -493,7 +268,7 @@
                                   pshader->parseData->mainfn, NULL, NULL,
                                   pshader->parseData->mainfn, "ps_4_0",
                                   D3D_SKIP_OPT, 0, &blob, &blob);
-@@ -619,6 +848,10 @@
+@@ -619,6 +851,10 @@ static ID3D11PixelShader *compilePixelShader(
                                     ID3D10Blob_GetBufferPointer(blob),
                                     ID3D10Blob_GetBufferSize(blob),
                                     NULL, &retval);
@@ -504,15 +279,15 @@
  
      ID3D10Blob_Release(blob);
      return retval;
-@@ -844,6 +1077,7 @@
-     if (vshader != NULL)
+@@ -845,6 +1081,7 @@ void MOJOSHADER_d3d11BindShaders(
      {
          ctx->vertexShader = vshader;
          ctx->vertexNeedsBound = 1;
 +        ctx->pixelNeedsBound = 1;
      } // if
  
-@@ -1060,6 +1294,8 @@
+     if (pshader != NULL)
+@@ -1060,6 +1297,8 @@ int MOJOSHADER_d3d11ProgramReady(
              pshader->shaderMaps[pshader->numMaps].val = realPS;
              pshader->numMaps++;
          } // if
@@ -521,9 +296,11 @@
      } // if
  
      // Set shader state at the end, in case of errors above
+diff --git a/MojoShader/mojoshader_opengl.c b/MojoShader/mojoshader_opengl.c
+index 7486f61..1f4d169 100644
 --- a/MojoShader/mojoshader_opengl.c
 +++ b/MojoShader/mojoshader_opengl.c
-@@ -123,7 +123,8 @@
+@@ -123,7 +123,8 @@ struct MOJOSHADER_glProgram
      MOJOSHADER_glShader *vertex;
      MOJOSHADER_glShader *fragment;
      GLuint handle;
@@ -533,7 +310,7 @@
      uint32 uniform_count;
      uint32 texbem_count;
      UniformMap *uniforms;
-@@ -208,8 +209,9 @@
+@@ -208,8 +209,9 @@ struct MOJOSHADER_glContext
      GLuint sampler_reg_file[16];
      GLfloat texbem_state[MAX_TEXBEMS * 6];
  
@@ -545,7 +322,7 @@
  
      // This keeps track of implicitly linked programs.
      HashTable *linker_cache;
-@@ -868,7 +870,7 @@
+@@ -868,7 +870,7 @@ static void tml_init_gl_program_cache(void)
      ctx->program_cache_checked = 1;
      ctx->program_cache_enabled = 0;
  
@@ -554,7 +331,7 @@
          ctx->glGetProgramBinary == NULL ||
          ctx->glProgramBinary == NULL ||
          ctx->glProgramParameteri == NULL)
-@@ -993,6 +995,42 @@
+@@ -993,6 +995,42 @@ static int tml_try_load_program_binary(GLuint program, const char *path)
      return 1;
  }
  
@@ -597,11 +374,10 @@
  static void tml_save_program_binary(GLuint program, const char *path)
  {
      GLint binLen = 0;
-@@ -1035,6 +1073,45 @@
-     header.binaryLength = (uint32) actualLen;
+@@ -1036,6 +1074,45 @@ static void tml_save_program_binary(GLuint program, const char *path)
      header.payloadHash = tml_fnv1a_32(data, (size_t) actualLen);
      header.driverHash = ctx->program_cache_driver_hash;
-+
+ 
 +    /* Offload .glbin disk write to a detached worker so the GL thread never stalls on flash I/O. */
 +    if (__sync_add_and_fetch(&tml_glbin_inflight_count, 1) <= 16)
 +    {
@@ -640,10 +416,11 @@
 +        }
 +    }
 +    __sync_sub_and_fetch(&tml_glbin_inflight_count, 1);
- 
++
      fp = fopen(tmpPath, "wb");
      if (fp != NULL)
-@@ -2558,7 +2635,8 @@
+     {
+@@ -2558,7 +2635,8 @@ MOJOSHADER_glProgram *MOJOSHADER_glLinkProgram(MOJOSHADER_glShader *vshader,
      retval->handle = program;
      retval->vertex = vshader;
      retval->fragment = pshader;
@@ -653,7 +430,7 @@
      retval->refcount = 1;
  
      if (vshader != NULL)
-@@ -2822,7 +2900,7 @@
+@@ -2822,7 +2900,7 @@ void MOJOSHADER_glSetVertexShaderUniformF(unsigned int idx, const float *data,
          if (memcmp(dst, data, cpy) != 0)
          {
              memcpy(dst, data, cpy);
@@ -662,7 +439,7 @@
          }
      } // if
  } // MOJOSHADER_glSetVertexShaderUniformF
-@@ -2853,7 +2931,7 @@
+@@ -2853,7 +2931,7 @@ void MOJOSHADER_glSetVertexShaderUniformI(unsigned int idx, const int *data,
          if (memcmp(dst, data, cpy) != 0)
          {
              memcpy(dst, data, cpy);
@@ -671,7 +448,7 @@
          }
      } // if
  } // MOJOSHADER_glSetVertexShaderUniformI
-@@ -2882,7 +2960,7 @@
+@@ -2882,7 +2960,7 @@ void MOJOSHADER_glSetVertexShaderUniformB(unsigned int idx, const int *data,
          uint8 *endptr = wptr + minuint(maxregs - idx, bcount);
          while (wptr != endptr)
              *(wptr++) = *(data++) ? 1 : 0;
@@ -680,7 +457,7 @@
      } // if
  } // MOJOSHADER_glSetVertexShaderUniformB
  
-@@ -2913,7 +2991,7 @@
+@@ -2913,7 +2991,7 @@ void MOJOSHADER_glSetPixelShaderUniformF(unsigned int idx, const float *data,
          if (memcmp(dst, data, cpy) != 0)
          {
              memcpy(dst, data, cpy);
@@ -689,7 +466,7 @@
          }
      } // if
  } // MOJOSHADER_glSetPixelShaderUniformF
-@@ -2944,7 +3022,7 @@
+@@ -2944,7 +3022,7 @@ void MOJOSHADER_glSetPixelShaderUniformI(unsigned int idx, const int *data,
          if (memcmp(dst, data, cpy) != 0)
          {
              memcpy(dst, data, cpy);
@@ -698,7 +475,7 @@
          }
      } // if
  } // MOJOSHADER_glSetPixelShaderUniformI
-@@ -2973,7 +3051,7 @@
+@@ -2973,7 +3051,7 @@ void MOJOSHADER_glSetPixelShaderUniformB(unsigned int idx, const int *data,
          uint8 *endptr = wptr + minuint(maxregs - idx, bcount);
          while (wptr != endptr)
              *(wptr++) = *(data++) ? 1 : 0;
@@ -707,7 +484,7 @@
      } // if
  } // MOJOSHADER_glSetPixelShaderUniformB
  
-@@ -3006,7 +3084,8 @@
+@@ -3006,7 +3084,8 @@ void MOJOSHADER_glMapUniformBufferMemory(float **vsf, int **vsi, unsigned char *
  
  void MOJOSHADER_glUnmapUniformBufferMemory()
  {
@@ -717,7 +494,7 @@
  } // MOJOSHADER_glUnmapUniformBufferMemory
  
  
-@@ -3111,7 +3190,7 @@
+@@ -3111,7 +3190,7 @@ void MOJOSHADER_glSetLegacyBumpMapEnv(unsigned int sampler, float mat00,
      *(dstf++) = (GLfloat) mat11;
      *(dstf++) = (GLfloat) lscale;
      *(dstf++) = (GLfloat) loffset;
@@ -726,7 +503,7 @@
  } // MOJOSHADER_glSetLegacyBumpMapEnv
  
  
-@@ -3131,9 +3210,11 @@
+@@ -3131,9 +3210,11 @@ void MOJOSHADER_glProgramReady(void)
          ctx->pointsize_enabled = program->uses_pointsize;
      } // if
  
@@ -740,11 +517,10 @@
      {
          // vertex shader uniforms come first in program->uniforms array.
          const uint32 count = program->uniform_count;
-@@ -3181,6 +3262,14 @@
- 
+@@ -3182,6 +3263,14 @@ void MOJOSHADER_glProgramReady(void)
                  shader_type = uniform_shader_type;
              } // if
-+
+ 
 +            if (shader_type == MOJOSHADER_TYPE_VERTEX ? !vsDirty : !psDirty)
 +            {
 +                if (type == MOJOSHADER_UNIFORM_FLOAT) dstf += (size_t)(4 * size);
@@ -752,10 +528,11 @@
 +                else if (type == MOJOSHADER_UNIFORM_BOOL) dstb += (size_t)size;
 +                continue;
 +            }
- 
++
              if (type == MOJOSHADER_UNIFORM_FLOAT)
              {
-@@ -3222,7 +3311,7 @@
+                 const size_t count = 4 * size;
+@@ -3222,7 +3311,7 @@ void MOJOSHADER_glProgramReady(void)
          } // for
  
          assert((!program->texbem_count) || (program->fragment));
@@ -764,7 +541,7 @@
          {
              const MOJOSHADER_parseData *pd = program->fragment->parseData;
              const int samp_count = pd->sampler_count;
-@@ -3256,7 +3345,8 @@
+@@ -3256,7 +3345,8 @@ void MOJOSHADER_glProgramReady(void)
              assert(texbem_count == program->texbem_count);
          } // if
  
@@ -774,9 +551,11 @@
  
          if (uniforms_changed)
              ctx->profilePushUniforms(uniforms_changed);
+diff --git a/MojoShader/profiles/mojoshader_profile_glsl.c b/MojoShader/profiles/mojoshader_profile_glsl.c
+index 1120fc3..fdc43a7 100644
 --- a/MojoShader/profiles/mojoshader_profile_glsl.c
 +++ b/MojoShader/profiles/mojoshader_profile_glsl.c
-@@ -552,8 +552,18 @@
+@@ -552,8 +552,18 @@ void emit_GLSL_start(Context *ctx, const char *profilestr)
          output_line(ctx, "#define texture2DRect texture");
          output_line(ctx, "#define texture2DRectProj textureProj");
          output_line(ctx, "#define texture2DRectLod textureLod");
@@ -797,7 +576,7 @@
          output_line(ctx, "precision mediump int;");
          pop_output(ctx);
      } // else if
-@@ -565,8 +575,18 @@
+@@ -565,8 +575,18 @@ void emit_GLSL_start(Context *ctx, const char *profilestr)
          ctx->profile_supports_glsles = 1;
          push_output(ctx, &ctx->preflight);
          output_line(ctx, "#version 100");
@@ -818,3 +597,298 @@
          output_line(ctx, "precision mediump int;");
          pop_output(ctx);
      } // else if
+diff --git a/src/FNA3D_Driver_D3D11.c b/src/FNA3D_Driver_D3D11.c
+index 6d08c18..ff10134 100644
+--- a/src/FNA3D_Driver_D3D11.c
++++ b/src/FNA3D_Driver_D3D11.c
+@@ -67,6 +67,7 @@
+ #include <dxgi.h>
+ #ifdef __ANDROID__
+ #include <dlfcn.h>
++#include <stdatomic.h>
+ #include <stdint.h>
+ 
+ /* Desktop DXVK creates swapchains with preTransform=IDENTITY; Android landscape WSI
+@@ -79,42 +80,47 @@ typedef int32_t (*tml_vk_acquire_t)(void *, uint64_t, uint64_t, uint64_t, uint64
+ typedef int32_t (*tml_vk_acquire2_t)(void *, const void *, uint32_t *);
+ typedef int32_t (*tml_vk_present_t)(void *, const void *);
+ 
+-static tml_vk_gipa_t tml_dxvk_real_gipa = NULL;
+-static tml_vk_gdpa_t tml_dxvk_real_gdpa = NULL;
+-static tml_vk_acquire_t tml_dxvk_real_acquire = NULL;
+-static tml_vk_acquire2_t tml_dxvk_real_acquire2 = NULL;
+-static tml_vk_present_t tml_dxvk_real_present = NULL;
++static _Atomic(tml_vk_gipa_t) tml_dxvk_real_gipa = NULL;
++static _Atomic(tml_vk_gdpa_t) tml_dxvk_real_gdpa = NULL;
++static _Atomic(tml_vk_acquire_t) tml_dxvk_real_acquire = NULL;
++static _Atomic(tml_vk_acquire2_t) tml_dxvk_real_acquire2 = NULL;
++static _Atomic(tml_vk_present_t) tml_dxvk_real_present = NULL;
+ 
+ static int32_t tml_dxvk_acquire_wrap(void *dev, uint64_t sc, uint64_t timeout, uint64_t sem, uint64_t fence, uint32_t *idx) {
+-	if (!tml_dxvk_real_acquire) return -3;
+-	int32_t res = tml_dxvk_real_acquire(dev, sc, timeout, sem, fence, idx);
++	tml_vk_acquire_t fn = atomic_load_explicit(&tml_dxvk_real_acquire, memory_order_acquire);
++	if (!fn) return -3;
++	int32_t res = fn(dev, sc, timeout, sem, fence, idx);
+ 	return res == 1000001003 ? 0 : res;
+ }
+ static int32_t tml_dxvk_acquire2_wrap(void *dev, const void *info, uint32_t *idx) {
+-	if (!tml_dxvk_real_acquire2) return -3;
+-	int32_t res = tml_dxvk_real_acquire2(dev, info, idx);
++	tml_vk_acquire2_t fn = atomic_load_explicit(&tml_dxvk_real_acquire2, memory_order_acquire);
++	if (!fn) return -3;
++	int32_t res = fn(dev, info, idx);
+ 	return res == 1000001003 ? 0 : res;
+ }
+ static int32_t tml_dxvk_present_wrap(void *queue, const void *info) {
+-	if (!tml_dxvk_real_present) return -3;
+-	int32_t res = tml_dxvk_real_present(queue, info);
++	tml_vk_present_t fn = atomic_load_explicit(&tml_dxvk_real_present, memory_order_acquire);
++	if (!fn) return -3;
++	int32_t res = fn(queue, info);
+ 	return res == 1000001003 ? 0 : res;
+ }
+ static tml_vk_fn_t tml_dxvk_gdpa_wrap(void *dev, const char *name) {
+-	tml_vk_fn_t fn = tml_dxvk_real_gdpa ? tml_dxvk_real_gdpa(dev, name) : NULL;
++	tml_vk_gdpa_t real_gdpa = atomic_load_explicit(&tml_dxvk_real_gdpa, memory_order_acquire);
++	tml_vk_fn_t fn = real_gdpa ? real_gdpa(dev, name) : NULL;
+ 	if (!fn || !name) return fn;
+-	if (SDL_strcmp(name, "vkAcquireNextImageKHR") == 0) { tml_dxvk_real_acquire = (tml_vk_acquire_t)fn; return (tml_vk_fn_t)tml_dxvk_acquire_wrap; }
+-	if (SDL_strcmp(name, "vkAcquireNextImage2KHR") == 0) { tml_dxvk_real_acquire2 = (tml_vk_acquire2_t)fn; return (tml_vk_fn_t)tml_dxvk_acquire2_wrap; }
+-	if (SDL_strcmp(name, "vkQueuePresentKHR") == 0) { tml_dxvk_real_present = (tml_vk_present_t)fn; return (tml_vk_fn_t)tml_dxvk_present_wrap; }
++	if (SDL_strcmp(name, "vkAcquireNextImageKHR") == 0) { atomic_store_explicit(&tml_dxvk_real_acquire, (tml_vk_acquire_t)fn, memory_order_release); return (tml_vk_fn_t)tml_dxvk_acquire_wrap; }
++	if (SDL_strcmp(name, "vkAcquireNextImage2KHR") == 0) { atomic_store_explicit(&tml_dxvk_real_acquire2, (tml_vk_acquire2_t)fn, memory_order_release); return (tml_vk_fn_t)tml_dxvk_acquire2_wrap; }
++	if (SDL_strcmp(name, "vkQueuePresentKHR") == 0) { atomic_store_explicit(&tml_dxvk_real_present, (tml_vk_present_t)fn, memory_order_release); return (tml_vk_fn_t)tml_dxvk_present_wrap; }
+ 	return fn;
+ }
+ static tml_vk_fn_t tml_dxvk_gipa_wrap(void *inst, const char *name) {
+-	tml_vk_fn_t fn = tml_dxvk_real_gipa ? tml_dxvk_real_gipa(inst, name) : NULL;
++	tml_vk_gipa_t real_gipa = atomic_load_explicit(&tml_dxvk_real_gipa, memory_order_acquire);
++	tml_vk_fn_t fn = real_gipa ? real_gipa(inst, name) : NULL;
+ 	if (!fn || !name) return fn;
+-	if (SDL_strcmp(name, "vkGetDeviceProcAddr") == 0) { tml_dxvk_real_gdpa = (tml_vk_gdpa_t)fn; return (tml_vk_fn_t)tml_dxvk_gdpa_wrap; }
+-	if (SDL_strcmp(name, "vkAcquireNextImageKHR") == 0) { tml_dxvk_real_acquire = (tml_vk_acquire_t)fn; return (tml_vk_fn_t)tml_dxvk_acquire_wrap; }
+-	if (SDL_strcmp(name, "vkAcquireNextImage2KHR") == 0) { tml_dxvk_real_acquire2 = (tml_vk_acquire2_t)fn; return (tml_vk_fn_t)tml_dxvk_acquire2_wrap; }
+-	if (SDL_strcmp(name, "vkQueuePresentKHR") == 0) { tml_dxvk_real_present = (tml_vk_present_t)fn; return (tml_vk_fn_t)tml_dxvk_present_wrap; }
++	if (SDL_strcmp(name, "vkGetDeviceProcAddr") == 0) { atomic_store_explicit(&tml_dxvk_real_gdpa, (tml_vk_gdpa_t)fn, memory_order_release); return (tml_vk_fn_t)tml_dxvk_gdpa_wrap; }
++	if (SDL_strcmp(name, "vkAcquireNextImageKHR") == 0) { atomic_store_explicit(&tml_dxvk_real_acquire, (tml_vk_acquire_t)fn, memory_order_release); return (tml_vk_fn_t)tml_dxvk_acquire_wrap; }
++	if (SDL_strcmp(name, "vkAcquireNextImage2KHR") == 0) { atomic_store_explicit(&tml_dxvk_real_acquire2, (tml_vk_acquire2_t)fn, memory_order_release); return (tml_vk_fn_t)tml_dxvk_acquire2_wrap; }
++	if (SDL_strcmp(name, "vkQueuePresentKHR") == 0) { atomic_store_explicit(&tml_dxvk_real_present, (tml_vk_present_t)fn, memory_order_release); return (tml_vk_fn_t)tml_dxvk_present_wrap; }
+ 	return fn;
+ }
+ #endif
+@@ -1697,6 +1703,7 @@ static void D3D11_SwapBuffers(
+ 	);
+ 
+ 	/* Bind the faux-backbuffer now, in case DXGI unsets target state */
++	renderer->numRenderTargets = 0;
+ 	D3D11_SetRenderTargets(
+ 		(FNA3D_Renderer*) renderer,
+ 		NULL,
+@@ -2504,6 +2511,13 @@ static void D3D11_SetRenderTargets(
+ 			views[0] = renderer->swapchainDatas[0]->swapchainRTView;
+ 		}
+ 
++		if (renderer->numRenderTargets == 1 &&
++			renderer->renderTargetViews[0] == views[0] &&
++			renderer->depthStencilView == renderer->backbuffer->depthStencilView &&
++			renderer->currentDepthFormat == renderer->backbuffer->depthFormat)
++		{
++			return;
++		}
+ 		renderer->currentDepthFormat = renderer->backbuffer->depthFormat;
+ 		renderer->depthStencilView = renderer->backbuffer->depthStencilView;
+ 
+@@ -5334,7 +5348,7 @@ static uint8_t D3D11_PrepareWindowAttributes(uint32_t *flags)
+         proc = dlsym(loader, "vkGetInstanceProcAddr");
+     }
+     if (!proc) return 0;
+-    tml_dxvk_real_gipa = (tml_vk_gipa_t)proc;
++    atomic_store_explicit(&tml_dxvk_real_gipa, (tml_vk_gipa_t)proc, memory_order_release);
+     char address[2 + sizeof(void *) * 2 + 1];
+     SDL_snprintf(address, sizeof(address), "%p", loader);
+     SDL_setenv_unsafe("VULKAN_PTR", address, 1);
+diff --git a/src/FNA3D_Driver_OpenGL.c b/src/FNA3D_Driver_OpenGL.c
+index cf815ce..58503e4 100644
+--- a/src/FNA3D_Driver_OpenGL.c
++++ b/src/FNA3D_Driver_OpenGL.c
+@@ -1762,13 +1762,18 @@ static void OPENGL_SwapBuffers(
+ 				GL_COLOR_BUFFER_BIT,
+ 				GL_LINEAR
+ 			);
+-			/* Invalidate the MSAA faux-backbuffer */
++			/* Invalidate the MSAA faux-backbuffer (single color + depth/stencil only) */
+ 			if (renderer->supports_ARB_invalidate_subdata)
+ 			{
++				const GLenum fauxDiscard[3] = {
++					GL_COLOR_ATTACHMENT0,
++					GL_DEPTH_ATTACHMENT,
++					GL_STENCIL_ATTACHMENT
++				};
+ 				renderer->glInvalidateFramebuffer(
+ 					GL_READ_FRAMEBUFFER,
+-					renderer->numAttachments + 2,
+-					renderer->drawBuffersArray
++					3,
++					fauxDiscard
+ 				);
+ 			}
+ 			BindReadFramebuffer(renderer, renderer->resolveFramebufferDraw);
+@@ -1785,13 +1790,18 @@ static void OPENGL_SwapBuffers(
+ 			GL_COLOR_BUFFER_BIT,
+ 			renderer->backbufferScaleMode
+ 		);
+-		/* Invalidate the faux-backbuffer */
++		/* Invalidate the faux-backbuffer (single color + depth/stencil only) */
+ 		if (renderer->supports_ARB_invalidate_subdata)
+ 		{
++			const GLenum fauxDiscard[3] = {
++				GL_COLOR_ATTACHMENT0,
++				GL_DEPTH_ATTACHMENT,
++				GL_STENCIL_ATTACHMENT
++			};
+ 			renderer->glInvalidateFramebuffer(
+ 				GL_READ_FRAMEBUFFER,
+-				renderer->numAttachments + 2,
+-				renderer->drawBuffersArray
++				3,
++				fauxDiscard
+ 			);
+ 		}
+ 
+@@ -5540,11 +5550,20 @@ static void OPENGL_SetVertexBufferData(
+ 		renderer, glBuffer, GL_ARRAY_BUFFER, (intptr_t) offsetInBytes + dataLength, options
+ 	);
+ 
+-	if (renderer->supports_ARB_map_buffer_range)
++	/* On GLES, glMapBufferRange with only GL_MAP_WRITE_BIT (SetDataOptions.None) forces
++	 * a full CPU-GPU sync stall. Orphan full non-streamed overwrites; route partial NONE
++	 * updates through glBufferSubData so the driver can stage them asynchronously. */
++	const uint8_t fullOverwriteNone =
++		options == FNA3D_SETDATAOPTIONS_NONE &&
++		offsetInBytes == 0 &&
++		dataLength == glBuffer->size &&
++		glBuffer->streamSpace == 0;
++	if (renderer->supports_ARB_map_buffer_range &&
++		(options != FNA3D_SETDATAOPTIONS_NONE || fullOverwriteNone))
+ 	{
+ 		GLbitfield mapFlags = GL_MAP_WRITE_BIT;
+ 
+-		if (options == FNA3D_SETDATAOPTIONS_DISCARD)
++		if (options == FNA3D_SETDATAOPTIONS_DISCARD || fullOverwriteNone)
+ 		{
+             // when discarding, we don't care about the existing buffer contents, so we can invalidate the entire buffer
+             mapFlags |= GL_MAP_INVALIDATE_BUFFER_BIT;
+@@ -5784,11 +5803,17 @@ static void OPENGL_SetIndexBufferData(
+ 		renderer, glBuffer, GL_ELEMENT_ARRAY_BUFFER, (intptr_t) offsetInBytes + dataLength, options
+ 	);
+ 
+-	if (renderer->supports_ARB_map_buffer_range)
++	const uint8_t fullOverwriteNone =
++		options == FNA3D_SETDATAOPTIONS_NONE &&
++		offsetInBytes == 0 &&
++		dataLength == glBuffer->size &&
++		glBuffer->streamSpace == 0;
++	if (renderer->supports_ARB_map_buffer_range &&
++		(options != FNA3D_SETDATAOPTIONS_NONE || fullOverwriteNone))
+ 	{
+ 		GLbitfield mapFlags = GL_MAP_WRITE_BIT;
+ 
+-		if (options == FNA3D_SETDATAOPTIONS_DISCARD)
++		if (options == FNA3D_SETDATAOPTIONS_DISCARD || fullOverwriteNone)
+ 		{
+             // when discarding, we don't care about the existing buffer contents, so we can invalidate the entire buffer
+             mapFlags |= GL_MAP_INVALIDATE_BUFFER_BIT;
+@@ -7045,7 +7070,11 @@ static uint8_t OPENGL_PrepareWindowAttributes(uint32_t *flags)
+ 		SDL_GL_SetAttribute(SDL_GL_RETAINED_BACKING, 0);
+ 		SDL_GL_SetAttribute(SDL_GL_ACCELERATED_VISUAL, 1);
+ 		SDL_GL_SetAttribute(SDL_GL_CONTEXT_MAJOR_VERSION, 3);
++#ifdef __ANDROID__
++		SDL_GL_SetAttribute(SDL_GL_CONTEXT_MINOR_VERSION, 2);
++#else
+ 		SDL_GL_SetAttribute(SDL_GL_CONTEXT_MINOR_VERSION, 0);
++#endif
+ 		SDL_GL_SetAttribute(
+ 			SDL_GL_CONTEXT_PROFILE_MASK,
+ 			SDL_GL_CONTEXT_PROFILE_ES
+@@ -7125,10 +7154,63 @@ FNA3D_Device* OPENGL_CreateDevice(
+ 		);
+ 	}
+ 
+-	/* Create OpenGL context */
++	/* Create OpenGL context (with NO_ERROR fast path on non-debug ES3, ES 3.2->3.0 and Core 4.6->3.3 fallback) */
++#ifdef __ANDROID__
++	{
++		int wantNoError = 0;
++		int profileMask = 0;
++		SDL_GL_GetAttribute(SDL_GL_CONTEXT_PROFILE_MASK, &profileMask);
++		if (!debugMode &&
++			(profileMask & SDL_GL_CONTEXT_PROFILE_ES) != 0 &&
++			!SDL_GetHintBoolean("TML_RENDER_DIAGNOSTICS", 0) &&
++			SDL_GetHintBoolean("TML_GLES_NO_ERROR", 1))
++		{
++			SDL_GL_SetAttribute(SDL_GL_CONTEXT_NO_ERROR, 1);
++			wantNoError = 1;
++		}
++		renderer->context = SDL_GL_CreateContext(
++			(SDL_Window*) presentationParameters->deviceWindowHandle
++		);
++		if (renderer->context == NULL && wantNoError)
++		{
++			SDL_GL_SetAttribute(SDL_GL_CONTEXT_NO_ERROR, 0);
++			renderer->context = SDL_GL_CreateContext(
++				(SDL_Window*) presentationParameters->deviceWindowHandle
++			);
++		}
++		if (renderer->context == NULL && (profileMask & SDL_GL_CONTEXT_PROFILE_ES) != 0)
++		{
++			SDL_GL_SetAttribute(SDL_GL_CONTEXT_MAJOR_VERSION, 3);
++			SDL_GL_SetAttribute(SDL_GL_CONTEXT_MINOR_VERSION, 0);
++			if (wantNoError)
++			{
++				SDL_GL_SetAttribute(SDL_GL_CONTEXT_NO_ERROR, 1);
++				renderer->context = SDL_GL_CreateContext(
++					(SDL_Window*) presentationParameters->deviceWindowHandle
++				);
++			}
++			if (renderer->context == NULL)
++			{
++				SDL_GL_SetAttribute(SDL_GL_CONTEXT_NO_ERROR, 0);
++				renderer->context = SDL_GL_CreateContext(
++					(SDL_Window*) presentationParameters->deviceWindowHandle
++				);
++			}
++		}
++		if (renderer->context == NULL && (profileMask & SDL_GL_CONTEXT_PROFILE_CORE) != 0)
++		{
++			SDL_GL_SetAttribute(SDL_GL_CONTEXT_MAJOR_VERSION, 3);
++			SDL_GL_SetAttribute(SDL_GL_CONTEXT_MINOR_VERSION, 3);
++			renderer->context = SDL_GL_CreateContext(
++				(SDL_Window*) presentationParameters->deviceWindowHandle
++			);
++		}
++	}
++#else
+ 	renderer->context = SDL_GL_CreateContext(
+ 		(SDL_Window*) presentationParameters->deviceWindowHandle
+ 	);
++#endif
+ 	if (renderer->context == NULL)
+ 	{
+ 		FNA3D_LogError("Failed to create OpenGL context: %s", SDL_GetError());
+diff --git a/src/FNA3D_Driver_SDL.c b/src/FNA3D_Driver_SDL.c
+index 44feb4d..0dfc1b1 100644
+--- a/src/FNA3D_Driver_SDL.c
++++ b/src/FNA3D_Driver_SDL.c
+@@ -33,9 +33,9 @@
+ #include "astc_texture.h"
+ 
+ #define MAX_FRAMES_IN_FLIGHT 3
+-#define MAX_UPLOAD_CYCLE_COUNT 2
++#define MAX_UPLOAD_CYCLE_COUNT 4
+ #define TEXTURE_TRANSFER_BUFFER_SIZE 4194304 /* 4 MiB */
+-#define BUFFER_TRANSFER_BUFFER_SIZE 2097152 /* 2 MiB */
++#define BUFFER_TRANSFER_BUFFER_SIZE 4194304 /* 4 MiB */
+ 
+ static inline SDL_GPUSampleCount XNAToSDL_SampleCount(int32_t sampleCount)
+ {

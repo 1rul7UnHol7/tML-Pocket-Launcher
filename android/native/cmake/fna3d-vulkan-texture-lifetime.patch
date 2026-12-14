@@ -473,4 +473,3 @@ diff --git a/MojoShader/mojoshader_sdlgpu.c b/MojoShader/mojoshader_sdlgpu.c
              MOJOSHADER_freeParseData(shader->parseData);
              ctx->free_fn(shader, ctx->malloc_data);
          } // else
-

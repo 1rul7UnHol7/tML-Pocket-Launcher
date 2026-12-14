@@ -97,7 +97,7 @@ execute_process(
     COMMAND_ERROR_IS_FATAL ANY
 )
 execute_process(
-    COMMAND "${GIT_EXECUTABLE}" --git-dir=.unused-git-dir apply --ignore-space-change "${gles_texture_sampler_patch}" "${gles_tbdr_discard_patch}" "${gles_shader_state_fastpath_patch}" "${prerotation_patch}" "${renderer_rework_patch}" "${fna_perf_wave3_patch}" "${fna_vulkan_perf_wave4_patch}"
+    COMMAND "${GIT_EXECUTABLE}" --git-dir=.unused-git-dir apply --ignore-space-change "${gles_texture_sampler_patch}" "${gles_tbdr_discard_patch}" "${gles_shader_state_fastpath_patch}" "${gles_stream_discard_patch}" "${prerotation_patch}" "${fna_vulkan_perf_wave4_patch}" "${renderer_rework_patch}" "${fna_perf_wave3_patch}"
     WORKING_DIRECTORY "${fna_overlay}"
     COMMAND_ERROR_IS_FATAL ANY
 )

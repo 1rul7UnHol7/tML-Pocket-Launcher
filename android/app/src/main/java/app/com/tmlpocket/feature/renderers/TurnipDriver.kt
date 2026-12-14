@@ -111,7 +111,7 @@ object TurnipDriver {
         if (wasActive) runCatching { setTurbo(false) }
     }
 
-    private fun isElfAlignedForPageSize(file: File, pageSize: Long): Boolean {
+    internal fun isElfAlignedForPageSize(file: File, pageSize: Long): Boolean {
         if (pageSize <= 4096L) return true
         return runCatching {
             java.io.RandomAccessFile(file, "r").use { raf ->
@@ -137,8 +137,11 @@ object TurnipDriver {
                     val pType = phBuf.getInt(0)
                     if (pType == 1) { // PT_LOAD
                         sawLoad = true
+                        val pOffset = phBuf.getLong(8)
+                        val pVaddr = phBuf.getLong(16)
                         val pAlign = phBuf.getLong(48)
                         if (pAlign < pageSize) return false
+                        if ((pOffset and (pageSize - 1L)) != (pVaddr and (pageSize - 1L))) return false
                     }
                 }
                 sawLoad

@@ -1,5 +1,5 @@
 diff --git a/src/FNA3D_Driver_OpenGL.c b/src/FNA3D_Driver_OpenGL.c
-index 20b6090..68c10ff 100644
+index 58503e4..7f4de58 100644
 --- a/src/FNA3D_Driver_OpenGL.c
 +++ b/src/FNA3D_Driver_OpenGL.c
 @@ -52,8 +52,28 @@ static inline SDL_threadID SDL_GetCurrentThreadID()
@@ -31,7 +31,7 @@ index 20b6090..68c10ff 100644
  
  /* Internal Structures */
  
-@@ -205,6 +225,16 @@ typedef struct OpenGLRenderer /* Cast from FNA3D_Renderer* */
+@@ -208,6 +228,16 @@ typedef struct OpenGLRenderer /* Cast from FNA3D_Renderer* */
  	OpenGLBackbuffer *backbuffer;
  	FNA3D_DepthFormat windowDepthFormat;
  	GLenum backbufferScaleMode;
@@ -48,7 +48,7 @@ index 20b6090..68c10ff 100644
  	GLuint realBackbufferFBO;
  	GLuint realBackbufferRBO;
  	uint8_t srgbEnabled;
-@@ -1346,6 +1376,12 @@ static void OPENGL_DestroyDevice(FNA3D_Device *device)
+@@ -1350,6 +1380,12 @@ static void OPENGL_DestroyDevice(FNA3D_Device *device)
  	renderer->glDeleteFramebuffers(1, &renderer->targetFramebuffer);
  	renderer->targetFramebuffer = 0;
  
@@ -61,7 +61,7 @@ index 20b6090..68c10ff 100644
  	if (renderer->backbuffer->type == BACKBUFFER_TYPE_OPENGL)
  	{
  		OPENGL_INTERNAL_DisposeBackbuffer(renderer);
-@@ -1657,6 +1693,209 @@ static void OPENGL_PublishPerfDiagnostics(OpenGLRenderer *renderer)
+@@ -1661,6 +1697,216 @@ static void OPENGL_PublishPerfDiagnostics(OpenGLRenderer *renderer)
  	renderer->perfPublishTimestamp = now;
  }
  
@@ -122,8 +122,7 @@ index 20b6090..68c10ff 100644
 +		"  vec2 lo = uSrcRect.xy + inv * 0.5;\n"
 +		"  vec2 hi = uSrcRect.xy + uSrcRect.zw - inv * 0.5;\n"
 +		"  vec2 uv = clamp(vUv, lo, hi);\n"
-+		"  vec4 center = texture(uTex, uv);\n"
-+		"  vec3 e = center.rgb;\n"
++		"  vec3 e = texture(uTex, uv).rgb;\n"
 +		"  vec3 b = texture(uTex, clamp(uv + vec2(0.0, -inv.y), lo, hi)).rgb;\n"
 +		"  vec3 d = texture(uTex, clamp(uv + vec2(-inv.x, 0.0), lo, hi)).rgb;\n"
 +		"  vec3 f = texture(uTex, clamp(uv + vec2(inv.x, 0.0), lo, hi)).rgb;\n"
@@ -133,7 +132,7 @@ index 20b6090..68c10ff 100644
 +		"  vec3 amp = sqrt(clamp(min(mn, 2.0 - mx) / max(mx, vec3(1e-4)), 0.0, 1.0));\n"
 +		"  vec3 w = amp * (-0.165);\n"
 +		"  vec3 rgb = clamp((e + (b + d + f + h) * w) / (1.0 + 4.0 * w), 0.0, 1.0);\n"
-+		"  oColor = vec4(rgb, center.a);\n"
++		"  oColor = vec4(rgb, 1.0);\n"
 +		"}\n";
 +
 +	GLuint vs = createShader(TML_GL_VERTEX_SHADER);
@@ -188,12 +187,17 @@ index 20b6090..68c10ff 100644
 +
 +static uint8_t TmlOpenGL_PresentCas(
 +	OpenGLRenderer *renderer,
-+	int32_t srcX, int32_t srcY, int32_t srcW, int32_t srcH,
-+	int32_t dstX, int32_t dstY, int32_t dstW, int32_t dstH
++	int32_t srcX, int32_t srcY, int32_t srcX1, int32_t srcY1,
++	int32_t dstX, int32_t dstY, int32_t dstX1, int32_t dstY1
 +) {
++	const int32_t srcW = srcX1 - srcX;
++	const int32_t srcH = srcY1 - srcY;
++	const int32_t dstW = dstX1 - dstX;
++	const int32_t dstH = dstY1 - dstY;
 +	if (!renderer->backbufferCasEnabled ||
 +		renderer->backbuffer->multiSampleCount != 0 ||
 +		renderer->backbuffer->opengl.texture == 0 ||
++		srcW <= 0 || srcH <= 0 || dstW <= 0 || dstH <= 0 ||
 +		(srcW == dstW && srcH == dstH) ||
 +		renderer->backbuffer->width <= 0 ||
 +		renderer->backbuffer->height <= 0)
@@ -240,7 +244,10 @@ index 20b6090..68c10ff 100644
 +
 +	/* Restore GL state cleanly so MojoShader and FNA state caches stay exact */
 +	renderer->tmlGlUseProgram((GLuint) prevProgram);
-+	renderer->glBindTexture(renderer->textures[0]->target, renderer->textures[0]->handle);
++	if (renderer->textures[0] != NULL)
++	{
++		renderer->glBindTexture(renderer->textures[0]->target, renderer->textures[0]->handle);
++	}
 +	if (renderer->supports_SamplerObjects && renderer->boundSamplers[0] != NULL)
 +	{
 +		renderer->glBindSampler(0, renderer->boundSamplers[0]->handle);
@@ -271,7 +278,7 @@ index 20b6090..68c10ff 100644
  static void OPENGL_SwapBuffers(
  	FNA3D_Renderer *driverData,
  	FNA3D_Rect *sourceRectangle,
-@@ -1780,12 +2019,15 @@ static void OPENGL_SwapBuffers(
+@@ -1784,12 +2030,15 @@ static void OPENGL_SwapBuffers(
  		}
  		BindDrawFramebuffer(renderer, renderer->realBackbufferFBO);
  
@@ -293,7 +300,7 @@ index 20b6090..68c10ff 100644
  		/* Invalidate the faux-backbuffer (single color + depth/stencil only) */
  		if (renderer->supports_ARB_invalidate_subdata)
  		{
-@@ -3092,6 +3334,92 @@ static void OPENGL_ApplyVertexBufferBindings(
+@@ -3096,6 +3345,92 @@ static void OPENGL_ApplyVertexBufferBindings(
  		baseVertex != renderer->ldBaseVertex ||
  		renderer->effectApplied	)
  	{
@@ -322,7 +329,7 @@ index 20b6090..68c10ff 100644
 +			{
 +				buffer = (OpenGLBuffer*) bindings[0].vertexBuffer;
 +				BindVertexBuffer(renderer, buffer->handle);
-+				basePtr = (uint8_t*) (size_t) (
++				basePtr = (uint8_t*) (size_t) (buffer->streamOffset +
 +					vertexDeclaration->vertexStride *
 +					(bindings[0].vertexOffset + baseVertex)
 +				);
@@ -386,7 +393,7 @@ index 20b6090..68c10ff 100644
  		/* There's this weird case where you can have overlapping
  		 * vertex usage/index combinations. It seems like the first
  		 * attrib gets priority, so whenever a duplicate attribute
-@@ -3187,6 +3515,7 @@ static void OPENGL_ApplyVertexBufferBindings(
+@@ -3191,6 +3526,7 @@ static void OPENGL_ApplyVertexBufferBindings(
  				}
  			}
  		}
@@ -394,7 +401,7 @@ index 20b6090..68c10ff 100644
  		OPENGL_INTERNAL_FlushGLVertexAttributes(renderer);
  
  		renderer->ldBaseVertex = baseVertex;
-@@ -3642,40 +3971,66 @@ static void OPENGL_INTERNAL_CreateBackbuffer(
+@@ -3646,40 +3982,69 @@ static void OPENGL_INTERNAL_CreateBackbuffer(
  				renderer->backbuffer->opengl.handle
  			);
  
@@ -436,7 +443,10 @@ index 20b6090..68c10ff 100644
 +					renderer->backbuffer->opengl.texture,
 +					0
  				);
-+				renderer->glBindTexture(renderer->textures[0]->target, renderer->textures[0]->handle);
++				if (renderer->textures[0] != NULL)
++				{
++					renderer->glBindTexture(renderer->textures[0]->target, renderer->textures[0]->handle);
++				}
  			}
  			else
  			{
@@ -487,7 +497,7 @@ index 20b6090..68c10ff 100644
  
  			if (renderer->backbuffer->depthFormat == FNA3D_DEPTHFORMAT_NONE)
  			{
-@@ -3796,35 +4151,69 @@ static void OPENGL_INTERNAL_CreateBackbuffer(
+@@ -3800,35 +4165,80 @@ static void OPENGL_INTERNAL_CreateBackbuffer(
  			}
  
  			/* Update our color attachment to the new resolution. */
@@ -509,7 +519,10 @@ index 20b6090..68c10ff 100644
 +					renderer->glDeleteRenderbuffers(1, &renderer->backbuffer->opengl.colorAttachment);
 +					renderer->backbuffer->opengl.colorAttachment = 0;
 +				}
-+				renderer->glGenTextures(1, &renderer->backbuffer->opengl.texture);
++				if (renderer->backbuffer->opengl.texture == 0)
++				{
++					renderer->glGenTextures(1, &renderer->backbuffer->opengl.texture);
++				}
 +				renderer->glBindTexture(GL_TEXTURE_2D, renderer->backbuffer->opengl.texture);
 +				renderer->glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
 +				renderer->glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
@@ -519,19 +532,27 @@ index 20b6090..68c10ff 100644
 +					GL_TEXTURE_2D, 0, GL_RGBA8,
 +					renderer->backbuffer->width, renderer->backbuffer->height,
 +					0, GL_RGBA, GL_UNSIGNED_BYTE, NULL
- 				);
++				);
 +				renderer->glFramebufferTexture2D(
 +					GL_FRAMEBUFFER,
 +					GL_COLOR_ATTACHMENT0,
 +					GL_TEXTURE_2D,
 +					renderer->backbuffer->opengl.texture,
 +					0
-+				);
-+				renderer->glBindTexture(renderer->textures[0]->target, renderer->textures[0]->handle);
+ 				);
++				if (renderer->textures[0] != NULL)
++				{
++					renderer->glBindTexture(renderer->textures[0]->target, renderer->textures[0]->handle);
++				}
  			}
  			else
  			{
 -				renderer->glRenderbufferStorage(
++				if (renderer->backbuffer->opengl.texture != 0)
++				{
++					renderer->glDeleteTextures(1, &renderer->backbuffer->opengl.texture);
++					renderer->backbuffer->opengl.texture = 0;
++				}
 +				if (renderer->backbuffer->opengl.colorAttachment == 0)
 +				{
 +					renderer->glGenRenderbuffers(1, &renderer->backbuffer->opengl.colorAttachment);
@@ -578,7 +599,7 @@ index 20b6090..68c10ff 100644
  
  			/* Generate/Delete depth/stencil attachment, if needed */
  			if (parameters->depthStencilFormat == FNA3D_DEPTHFORMAT_NONE)
-@@ -3939,7 +4328,10 @@ static void OPENGL_INTERNAL_DisposeBackbuffer(OpenGLRenderer *renderer)
+@@ -3943,14 +4353,20 @@ static void OPENGL_INTERNAL_DisposeBackbuffer(OpenGLRenderer *renderer)
  
  	BindFramebuffer(renderer, renderer->realBackbufferFBO);
  	renderer->glDeleteFramebuffers(1, &GLBACKBUFFER.handle);
@@ -586,49 +607,21 @@ index 20b6090..68c10ff 100644
 +	if (GLBACKBUFFER.colorAttachment != 0)
 +	{
 +		renderer->glDeleteRenderbuffers(1, &GLBACKBUFFER.colorAttachment);
++		GLBACKBUFFER.colorAttachment = 0;
 +	}
  	if (GLBACKBUFFER.depthStencilAttachment != 0)
  	{
  		renderer->glDeleteRenderbuffers(1, &GLBACKBUFFER.depthStencilAttachment);
-@@ -6994,7 +7386,11 @@ static uint8_t OPENGL_PrepareWindowAttributes(uint32_t *flags)
- 		SDL_GL_SetAttribute(SDL_GL_RETAINED_BACKING, 0);
- 		SDL_GL_SetAttribute(SDL_GL_ACCELERATED_VISUAL, 1);
- 		SDL_GL_SetAttribute(SDL_GL_CONTEXT_MAJOR_VERSION, 3);
-+#ifdef __ANDROID__
-+		SDL_GL_SetAttribute(SDL_GL_CONTEXT_MINOR_VERSION, 2);
-+#else
- 		SDL_GL_SetAttribute(SDL_GL_CONTEXT_MINOR_VERSION, 0);
-+#endif
- 		SDL_GL_SetAttribute(
- 			SDL_GL_CONTEXT_PROFILE_MASK,
- 			SDL_GL_CONTEXT_PROFILE_ES
-@@ -7098,6 +7494,25 @@ FNA3D_Device* OPENGL_CreateDevice(
- 				(SDL_Window*) presentationParameters->deviceWindowHandle
- 			);
- 		}
-+		if (renderer->context == NULL && (profileMask & SDL_GL_CONTEXT_PROFILE_ES) != 0)
-+		{
-+			SDL_GL_SetAttribute(SDL_GL_CONTEXT_MAJOR_VERSION, 3);
-+			SDL_GL_SetAttribute(SDL_GL_CONTEXT_MINOR_VERSION, 0);
-+			if (wantNoError)
-+			{
-+				SDL_GL_SetAttribute(SDL_GL_CONTEXT_NO_ERROR, 1);
-+				renderer->context = SDL_GL_CreateContext(
-+					(SDL_Window*) presentationParameters->deviceWindowHandle
-+				);
-+			}
-+			if (renderer->context == NULL)
-+			{
-+				SDL_GL_SetAttribute(SDL_GL_CONTEXT_NO_ERROR, 0);
-+				renderer->context = SDL_GL_CreateContext(
-+					(SDL_Window*) presentationParameters->deviceWindowHandle
-+				);
-+			}
-+		}
- 		if (renderer->context == NULL && (profileMask & SDL_GL_CONTEXT_PROFILE_CORE) != 0)
- 		{
- 			SDL_GL_SetAttribute(SDL_GL_CONTEXT_MAJOR_VERSION, 3);
-@@ -7435,10 +7850,14 @@ FNA3D_Device* OPENGL_CreateDevice(
++		GLBACKBUFFER.depthStencilAttachment = 0;
+ 	}
+ 	if (GLBACKBUFFER.texture != 0)
+ 	{
+ 		renderer->glDeleteTextures(1, &GLBACKBUFFER.texture);
++		GLBACKBUFFER.texture = 0;
+ 	}
+ 	GLBACKBUFFER.handle = 0;
+ 
+@@ -7538,10 +7954,14 @@ FNA3D_Device* OPENGL_CreateDevice(
  	MOJOSHADER_glMakeContextCurrent(renderer->shaderContext);
  	FNA3D_LogInfo("MojoShader Profile: %s", renderer->shaderProfile);
  
