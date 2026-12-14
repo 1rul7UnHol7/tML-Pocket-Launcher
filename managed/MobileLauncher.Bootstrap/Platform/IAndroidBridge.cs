@@ -78,6 +78,10 @@ public interface IAndroidBridge
         CancellationToken cancellationToken = default) =>
         ValueTask.FromResult(AndroidLauncherAction.Cancel);
 
+    void DrainLauncherActions()
+    {
+    }
+
     void PumpEvents();
 
     AndroidEventQueue Events { get; }
