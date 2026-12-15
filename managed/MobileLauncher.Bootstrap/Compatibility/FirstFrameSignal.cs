@@ -45,6 +45,7 @@ public sealed class FirstFrameSignal(Action notify)
     private int _rendererReadyFrames;
     private int _readyFrames;
     private int _fallbackFrames;
+    private bool _inSplash;
     private int _highestPercent = 35;
     private string _lastDetail = string.Empty;
     private long _lastReportTicks;
@@ -56,6 +57,8 @@ public sealed class FirstFrameSignal(Action notify)
         {
             return result;
         }
+
+        SignalRendererReadyIfNeeded();
 
         if (!IsReadyToDismiss(out bool immediateDismiss))
         {
@@ -128,6 +131,18 @@ public sealed class FirstFrameSignal(Action notify)
         }
     }
 
+    private void SignalRendererReadyIfNeeded()
+    {
+        if (Volatile.Read(ref _rendererReadySignaled) != 0) return;
+        if (++_rendererReadyFrames < RequiredReadyFrames) return;
+        // Two successful presents already prove the Vulkan/GLES driver initialized cleanly,
+        // so clear Turnip's launch-pending marker and activate CPU/GPU boost before splash/mod load.
+        if (Interlocked.CompareExchange(ref _rendererReadySignaled, 1, 0) == 0)
+        {
+            try { _bridge?.SetStartupStatus(RendererReadyTitle, string.Empty, -1); } catch { }
+        }
+    }
+
     private bool IsReadyToDismiss(out bool immediateDismiss)
     {
         immediateDismiss = false;
@@ -140,20 +155,10 @@ public sealed class FirstFrameSignal(Action notify)
         try
         {
             bool showSplash = _showSplashField?.GetValue(null) is true;
+            _inSplash = showSplash;
             if (showSplash)
             {
-                _rendererReadyFrames = 0;
                 return false;
-            }
-
-            // Signal renderer-ready as soon as splash finishes so Turnip crash attribution
-            // records first-frame success before mod loading begins.
-            if (Volatile.Read(ref _rendererReadySignaled) == 0 && ++_rendererReadyFrames >= RequiredReadyFrames)
-            {
-                if (Interlocked.CompareExchange(ref _rendererReadySignaled, 1, 0) == 0)
-                {
-                    try { _bridge?.SetStartupStatus(RendererReadyTitle, string.Empty, -1); } catch { }
-                }
             }
 
             bool gameMenu = _gameMenuField?.GetValue(null) is not false;
@@ -194,8 +199,8 @@ public sealed class FirstFrameSignal(Action notify)
     private void ReportSplashProgressThrottled()
     {
         if (_bridge is null || !_reflectionAvailable) return;
-        // Once renderer is ready (mod loading phase), ModLoadUiSyncPatch owns status updates.
-        if (Volatile.Read(ref _rendererReadySignaled) != 0) return;
+        // Once splash finishes (mod loading phase), ModLoadUiSyncPatch owns status updates.
+        if (!_inSplash) return;
         long now = Stopwatch.GetTimestamp();
         if (_lastReportTicks != 0 &&
             (now - _lastReportTicks) * 1000L / Stopwatch.Frequency < ProgressReportIntervalMs)

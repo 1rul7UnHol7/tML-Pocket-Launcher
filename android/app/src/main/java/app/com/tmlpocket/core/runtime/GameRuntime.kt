@@ -167,7 +167,7 @@ object GameRuntime {
         setEnvironment("TML_PERF_SWAPPY", if (swappyEnabled) "1" else "0")
         setEnvironment("TML_PERF_SWAPPY_VK", "1")
         val fasterModLoading = preferences.optBoolean("modLoadFastPath", true)
-        setEnvironment("TML_FAST_MOD_LOAD", if (fasterModLoading) "1" else "0")
+        setEnvironment("TML_FAST_MOD_LOAD", "0")
         setEnvironment("TML_PERF_MOD_LOAD", if (fasterModLoading) "1" else "0")
         AndroidBridge.setPerformanceProfile(performanceProfile)
         AndroidBridge.setAdpfEnabled(adpfEnabled)
@@ -242,9 +242,15 @@ object GameRuntime {
         val supportsAstc = applyRendererSelection(context, preferences, performanceProfile, diagnose, engine)
         val supportsCas = engine == Fna3dVersion.CURRENT && supportsAstc
         val worldUpscaleFilter = if (requestedUpscaleFilter == "cas" && !supportsCas) "smooth" else requestedUpscaleFilter
+        val backbufferCasEnabled = shouldEnableBackbufferCas(
+            worldUpscaleFilter = worldUpscaleFilter,
+            renderResolutionPercent = renderResolution,
+            useCustomResolution = useCustomResolution,
+            fixed1080p = fixed1080p,
+        )
         setEnvironment("TML_WORLD_UPSCALE_FILTER", worldUpscaleFilter)
         setEnvironment("FNA3D_BACKBUFFER_SCALE_NEAREST", if (worldUpscaleFilter == "crisp") "1" else "0")
-        setEnvironment("FNA3D_BACKBUFFER_CAS", if (worldUpscaleFilter == "cas") "1" else "0")
+        setEnvironment("FNA3D_BACKBUFFER_CAS", if (backbufferCasEnabled) "1" else "0")
         val isVulkanDirect = preferences.optString("rendererPlugin", "native") == RendererSelection.VULKAN
         setEnvironment(
             "FNA3D_SHADER_LOW_PRECISION",
@@ -268,8 +274,13 @@ object GameRuntime {
         setEnvironment("TML_TEXTURE_MEMORY_SAVING", if (textureMemorySaving) "1" else "0")
         setEnvironment("TML_ASTC_ORIGINALS_ON_DISK", if (textureMemorySaving && preferences.optBoolean("textureOriginalsOnDisk", true)) "1" else "0")
         if (textureMemorySaving) {
-            val textureCache = File(context.cacheDir, "astc-6x6-v1")
-            setEnvironment("TML_ASTC_CACHE", if (textureCache.isDirectory || textureCache.mkdirs()) textureCache.absolutePath else "")
+            val textureCache = File(context.cacheDir, astcCacheDirName(engine))
+            if (textureCache.isDirectory || textureCache.mkdirs()) {
+                if (engine == Fna3dVersion.CURRENT) cleanOrphanAstcFiles(textureCache)
+                setEnvironment("TML_ASTC_CACHE", textureCache.absolutePath)
+            } else {
+                setEnvironment("TML_ASTC_CACHE", "")
+            }
         }
         setEnvironment("SDL_TOUCH_MOUSE_EVENTS", "0")
         setEnvironment("SDL_MOUSE_TOUCH_EVENTS", "0")
@@ -302,6 +313,30 @@ object GameRuntime {
             }
             error(strings.getString(R.string.runtime_coreclr_failure, result, detail))
         }
+    }
+
+    internal fun astcCacheDirName(engine: Fna3dVersion): String =
+        if (engine == Fna3dVersion.CURRENT) "astc-6x6-v1" else "astc-6x6-legacy-v1"
+
+    internal fun shouldEnableBackbufferCas(
+        worldUpscaleFilter: String,
+        renderResolutionPercent: Int,
+        useCustomResolution: Boolean,
+        fixed1080p: Boolean,
+    ): Boolean {
+        if (worldUpscaleFilter != "cas") return false
+        return useCustomResolution || fixed1080p || renderResolutionPercent < 100
+    }
+
+    internal fun cleanOrphanAstcFiles(cacheDir: File): Int {
+        val orphans = cacheDir.listFiles { file ->
+            file.isFile && (file.name.endsWith(".ta4") || file.name.endsWith(".ta8"))
+        } ?: return 0
+        var removed = 0
+        for (file in orphans) {
+            if (runCatching { file.delete() }.getOrDefault(false)) removed++
+        }
+        return removed
     }
 
     internal fun autoManagedHeapLimitMiB(totalMemBytes: Long, availMemBytes: Long = 0L): Int {
@@ -552,7 +587,12 @@ object GameRuntime {
             setEnvironment("FD_DEV_FEATURES", devFeatures.joinToString(":"))
         }
         val enabled = TurnipDriver.enable(context, selectedDriver)
-        if (!enabled) clearTurnipEnvironment()
+        if (!enabled) {
+            clearTurnipEnvironment()
+            TurnipDriver.lastFallbackReason?.let { reason ->
+                AndroidBridge.showToast(reason, 1)
+            }
+        }
         return enabled
     }
 

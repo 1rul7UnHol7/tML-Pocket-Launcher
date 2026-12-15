@@ -269,8 +269,19 @@ impl SchedulingState {
 }
 
 static SCHED_STATE: Mutex<SchedulingState> = Mutex::new(SchedulingState::new());
+static ACTIVE_GAME_TID: AtomicI32 = AtomicI32::new(0);
 static TARGET_FPS: AtomicI32 = AtomicI32::new(0);
 static PAUSED: AtomicBool = AtomicBool::new(false);
+
+fn is_performance_profile() -> bool {
+    let profile = env::var("TML_PERFORMANCE_PROFILE").ok();
+    let legacy_mode = env::var("TML_CPU_SCHEDULING").ok();
+    match profile.as_deref() {
+        Some("high") | Some("max") => true,
+        Some(_) => false,
+        None => legacy_mode.as_deref() == Some("performance"),
+    }
+}
 
 #[no_mangle]
 pub extern "C" fn rs_perf_cpu_configure_game_thread() {
@@ -283,13 +294,13 @@ pub extern "C" fn rs_perf_cpu_configure_game_thread() {
         return;
     }
     state.game_tid = tid;
+    ACTIVE_GAME_TID.store(tid, Ordering::Release);
 
     let mut allowed = CpuSet::zero();
     if unsafe { sched_getaffinity(0, size_of::<CpuSet>(), &mut allowed) } != 0 {
         return;
     }
 
-    let mut candidates = allowed;
     let selection = env::var("TML_GAME_CORES").ok();
     match selection.as_deref() {
         None | Some("profile") => apply_profile(),
@@ -299,7 +310,6 @@ pub extern "C" fn rs_perf_cpu_configure_game_thread() {
                 return;
             };
             if requested.count() > 0 && state.apply_mask(&requested) {
-                candidates = requested;
                 log::info("Applied custom game-thread CPU affinity");
             } else {
                 log::warn("Selected cores unavailable; using system scheduling");
@@ -321,8 +331,9 @@ pub extern "C" fn rs_perf_cpu_configure_game_thread() {
     if unsafe { sched_getaffinity(0, size_of::<CpuSet>(), &mut baseline) } != 0 {
         return;
     }
-    let Some(scores) = read_core_scores(&candidates, "cpu_capacity")
-        .or_else(|| read_core_scores(&candidates, "cpufreq/cpuinfo_max_freq"))
+    // Derive economical cores from the post-profile baseline mask so high/max never pulls in LITTLE cores.
+    let Some(scores) = read_core_scores(&baseline, "cpu_capacity")
+        .or_else(|| read_core_scores(&baseline, "cpufreq/cpuinfo_max_freq"))
     else {
         return;
     };
@@ -398,6 +409,99 @@ pub extern "C" fn rs_perf_cpu_pause_scheduling(pause: bool) {
     PAUSED.store(pause, Ordering::Release);
     if pause {
         state.restore_baseline();
+    }
+}
+
+#[no_mangle]
+pub extern "C" fn tml_cpu_pin_loader_thread(saved_mask_out: *mut u64) -> c_int {
+    if !saved_mask_out.is_null() {
+        unsafe { *saved_mask_out = 0 };
+    }
+    let self_tid = unsafe { gettid() };
+    if self_tid == ACTIVE_GAME_TID.load(Ordering::Acquire) {
+        return 0;
+    }
+
+    let selection = env::var("TML_GAME_CORES").ok();
+    if selection.as_deref() == Some("system") {
+        return 0;
+    }
+
+    let mut allowed = CpuSet::zero();
+    if unsafe { sched_getaffinity(0, size_of::<CpuSet>(), &mut allowed) } != 0 {
+        return 0;
+    }
+
+    let target = match selection.as_deref() {
+        None | Some("profile") => {
+            if !is_performance_profile() {
+                return 0;
+            }
+            let Some(scores) = read_core_scores(&allowed, "cpu_capacity")
+                .or_else(|| read_core_scores(&allowed, "cpufreq/cpuinfo_max_freq"))
+            else {
+                return 0;
+            };
+            let Some(perf) = select_performance_cores(&scores) else {
+                return 0;
+            };
+            perf
+        }
+        Some(custom) => {
+            let Some(req) = parse_custom_cpu_list(custom, &allowed) else {
+                return 0;
+            };
+            if req.count() == 0 {
+                return 0;
+            }
+            req
+        }
+    };
+
+    let mut saved: u64 = 0;
+    let limit = CPU_SETSIZE.min(64);
+    for cpu in 0..limit {
+        if allowed.is_set(cpu) {
+            saved |= 1u64 << cpu;
+        }
+    }
+    if saved == 0 {
+        return 0;
+    }
+
+    if unsafe { sched_setaffinity(0, size_of::<CpuSet>(), &target) } != 0 {
+        let err = std::io::Error::last_os_error();
+        log::warn(&format!(
+            "CPU scheduling: loader thread {self_tid} affinity failed: {err}"
+        ));
+        return 0;
+    }
+    if !saved_mask_out.is_null() {
+        unsafe { *saved_mask_out = saved };
+    }
+    let count = target.count();
+    log::info(&format!(
+        "CPU scheduling: loader thread {self_tid} restricted to {count} performance cores"
+    ));
+    1
+}
+
+#[no_mangle]
+pub extern "C" fn tml_cpu_restore_thread_affinity(saved_mask: u64) {
+    if saved_mask == 0 {
+        return;
+    }
+    let mut restored = CpuSet::zero();
+    let limit = CPU_SETSIZE.min(64);
+    for cpu in 0..limit {
+        if (saved_mask & (1u64 << cpu)) != 0 {
+            restored.set(cpu);
+        }
+    }
+    if restored.count() > 0 {
+        unsafe {
+            let _ = sched_setaffinity(0, size_of::<CpuSet>(), &restored);
+        }
     }
 }
 
