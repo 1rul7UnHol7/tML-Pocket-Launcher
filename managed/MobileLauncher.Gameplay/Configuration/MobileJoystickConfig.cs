@@ -45,6 +45,8 @@ public class MobileJoystickConfig
 			MobileControlsSession.Logger.Warn("Could not read mobile controls settings", error);
 			config = new MobileJoystickConfig();
 		}
+		// Discard the retired setting instead of round-tripping it as extension data.
+		config.Extra?.Remove("CursorThickness");
 		// Previous profiles serialized both defaults. Migrate each size independently.
 		if (config.CursorSizeVersion < 1) {
 			if (config.AimReticleSize == 28f) config.AimReticleSize = DefaultCursorSize;
@@ -231,9 +233,6 @@ public class MobileJoystickConfig
 	[JsonProperty]
 	private int CursorSizeVersion { get; set; }
 
-	internal const int DefaultCursorThickness = 36;
-	public int CursorThickness { get; set; } = DefaultCursorThickness;
-
 	internal const float DefaultCursorSize = 36f;
 
 	public float AimReticleSize { get; set; } = DefaultCursorSize;
@@ -263,7 +262,6 @@ public class MobileJoystickConfig
 		CursorSensitivity = float.IsFinite(CursorSensitivity) ? Math.Clamp(CursorSensitivity, .25f, 3f) : 1f;
 		CrosshairSensitivity = float.IsFinite(CrosshairSensitivity) ? Math.Clamp(CrosshairSensitivity, .25f, 3f) : CursorSensitivity;
 		CursorOpacity = Math.Clamp(CursorOpacity, .4f, 1f);
-		CursorThickness = Math.Clamp(CursorThickness, 0, 100);
 		AimReticleSize = Math.Clamp(AimReticleSize, 12f, 80f);
 		AimCrosshairSize = Math.Clamp(AimCrosshairSize, 12f, 80f);
 		StatusTextOffsetX = float.IsFinite(StatusTextOffsetX) ? Math.Clamp(StatusTextOffsetX, -.5f, .5f) : 0f;

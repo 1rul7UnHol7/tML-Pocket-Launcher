@@ -667,8 +667,8 @@ abstract class GameHostActivity : Activity(), InputManager.InputDeviceListener {
 
         if (startupVisible) {
             bootModLoadActive = snapshot.active
-            val detail = snapshot.readableDetail()
             if (snapshot.active) {
+                val detail = ensureModReloadOverlay().localizedDetail(snapshot)
                 recordStartupDetail(detail)
                 overlay?.recordDetail(detail)
                 if (snapshot.percent in 0..100) {

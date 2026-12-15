@@ -31,9 +31,30 @@ public sealed partial class MobileExternalUiSystem
 	}
 
 	private static readonly ConditionalWeakTable<Type, SlotShape> slotShapes = new();
+	internal static bool LooksLikeSlot(UIElement element) => slotShapes.GetValue(element.GetType(), static type => new SlotShape(type)).Matches;
+
+	// A cell drawn by a UIElement may only poll ItemSlot.Handle in DrawSelf. Never
+	// retry a rejected event as a draw click. Choose one path before picking up.
+	private static readonly string[] slotEvents = { "LeftMouseDown", "LeftClick", "LeftMouseUp" };
+	private static readonly FieldInfo[] slotHandlers = Array.ConvertAll(slotEvents, name => typeof(UIElement).GetField("On" + name, Flags));
+	internal static bool UsesSlotEvents(StorageHit hit)
+	{
+		if (hit.Rule != null) return true;
+		for (var e = hit.Element; e != null; e = e.Parent) {
+			for (int i = 0; i < slotEvents.Length; ++i) {
+				if (slotHandlers[i] == null || slotHandlers[i].GetValue(e) != null ||
+					e.GetType().GetMethod(slotEvents[i], Flags, [typeof(UIMouseEvent)])?.DeclaringType != typeof(UIElement)) return true;
+			}
+			if (e == hit.Root) break;
+		}
+		return false;
+	}
 	internal sealed record StorageRule(Type Slot, bool WholeBagStack, bool ReturnOverflow);
 	private static readonly Dictionary<Type, StorageRule> storageRules = new();
-	internal readonly record struct StorageHit(UIElement Root, UIState State, UIElement Element, Vector2 Point, StorageRule Rule);
+	internal readonly record struct StorageHit(UIElement Root, UIState State, UIElement Element, UIElement Slot, Vector2 Point, float Scale, StorageRule Rule)
+	{
+		internal bool SameSlot(StorageHit other) => ReferenceEquals(Root, other.Root) && ReferenceEquals(State, other.State) && ReferenceEquals(Slot, other.Slot);
+	}
 
 	internal static bool HasBagStoragePanel => drawingRoots.Exists(IsBagStoragePanel) || visibleRoots.Exists(panel =>
 		!finishedLayers.Contains(panel.LayerName) && layerOrder.ContainsKey(panel.LayerName) && IsBagStoragePanel(panel));
@@ -47,14 +68,15 @@ public sealed partial class MobileExternalUiSystem
 	internal static StorageHit? StorageSlotAt(Vector2 screenPoint)
 	{
 		if (FrontmostPanel(screenPoint, out var hit, out var point) is not { } top) return null;
+		if (CellAt(screenPoint) is { } drawn && drawn.Layer != top.LayerName) return null;
 		var state = top.Interface?.CurrentState;
 		if (state != null && (IsMagicStorageState(state) || ReferenceEquals(state, RecipeBrowserRoot))) return null;
 		storageRules.TryGetValue(top.Root.GetType(), out var rule);
 		for (var element = hit; element != null; element = element.Parent) {
 			if (element.IgnoresMouseInteraction || IsViewportContainer(element, top.Root, top.Scale)) break;
-			bool slot = rule == null ? slotShapes.GetValue(element.GetType(), static type => new SlotShape(type)).Matches
+			bool slot = rule == null ? LooksLikeSlot(element)
 				: rule.Slot?.IsInstanceOfType(element) == true;
-			if (slot) return new(top.Root, state, hit, point, rule);
+			if (slot) return new(top.Root, state, hit, element, point, top.Scale, rule);
 			if (element == top.Root) break;
 		}
 		return null;
@@ -98,32 +120,46 @@ public partial class MobileInventorySystem
 {
 	private bool DropOnStorageSlot(Vector2 position)
 	{
-		if (MobileExternalUiSystem.StorageSlotAt(position) is not { } target) return false;
+		var native = MobileExternalUiSystem.StorageSlotAt(position);
+		var silky = native.HasValue ? null : MobileExternalUiSystem.SilkySlotAt(position);
+		if (!native.HasValue && !silky.HasValue) return QueueCellDrop(position);
+		var target = native.GetValueOrDefault();
+		if (native.HasValue && MobileExternalUiSystem.CellAt(position).HasValue && !MobileExternalUiSystem.UsesSlotEvents(target))
+			return QueueCellDrop(position);
+		if (MobileModPopupTouch.Busy || queuedDrop != null || Main.mapFullscreen || Main.ingameOptionsWindow || Main.inFancyUI) return true;
 		var source = dragSource.Value;
+		bool split = dragAmount > 0 && dragAmount < dragStack;
+		if (silky.HasValue && (!ReferenceEquals(source.Items, Main.LocalPlayer.inventory) || (uint)source.Index >= 50
+			|| source.Context != ItemSlot.Context.InventoryItem || Main.ingameOptionsWindow || Main.inFancyUI)) return true;
 		if (target.Rule is { } rule && (!ReferenceEquals(source.Items, Main.LocalPlayer.inventory)
 			|| rule.WholeBagStack && (source.Context != ItemSlot.Context.InventoryItem || dragAmount != 0))) return true;
-		if (source.Locked || !Main.mouseItem.IsAir || Main.LocalPlayer.itemAnimation != 0 || Main.LocalPlayer.itemTime != 0
+		if (!Main.hasFocus || !Active || Main.hideUI || Main.LocalPlayer.HasLockedInventory() || source.Locked || !Main.mouseItem.IsAir || Main.LocalPlayer.itemAnimation != 0 || Main.LocalPlayer.itemTime != 0
 			|| !ReferenceEquals(source.Item, dragItem) || source.Item.IsAir || source.Item.stack != dragStack
 			|| source.Item.type != dragType || source.Item.prefix != dragPrefix) return true;
 		int x = Main.mouseX, y = Main.mouseY, cursor = Main.cursorOverride;
 		bool left = Main.mouseLeft, release = Main.mouseLeftRelease;
 		try {
 			Main.cursorOverride = 0;
-			if (dragAmount > 0 && dragAmount < dragStack) Main.mouseItem = ItemLoader.TransferWithLimit(source.Item, dragAmount);
+			if (split) Main.mouseItem = ItemLoader.TransferWithLimit(source.Item, dragAmount);
 			else NativeTouchClick(() => ItemSlot.LeftClick(source.Items, source.Context, source.Index));
 			if (Main.mouseItem.IsAir) return true;
-			Main.mouseX = (int)target.Point.X;
-			Main.mouseY = (int)target.Point.Y;
-			Main.mouseLeft = Main.mouseLeftRelease = true;
-			var evt = new UIMouseEvent(target.Element, target.Point);
-			target.Element.LeftMouseDown(evt);
-			Main.mouseLeft = false;
-			if (StillOverSlot()) {
-				target.Element.LeftMouseUp(evt);
-				if (StillOverSlot()) target.Element.LeftClick(evt);
-			}
+			// A pickup callback can rebuild the grid. Do not dispatch to a detached cell.
 			bool StillOverSlot() => MobileExternalUiSystem.StorageSlotAt(position) is { } hit
-				&& ReferenceEquals(hit.Root, target.Root) && ReferenceEquals(hit.Element, target.Element);
+				&& target.SameSlot(hit) && ReferenceEquals(hit.Element, target.Element);
+			if (silky is { } slot) MobileExternalUiSystem.DispatchSilkyDrop(slot, position, split);
+			else if (StillOverSlot()) {
+				using var scale = new MobileUiScale.ModScope(true, drawnScale: target.Scale);
+				var down = new MobileModPopupTouch.Sample(MobileSpriteLayerLayout.NativeScreenPoint(target.Root, position), MobileModPopupTouch.Phase.Down, target.State);
+				var evt = new UIMouseEvent(target.Element, target.Point);
+				using (new MobileModPopupTouch.PointerScope(down, target.Scale, target.State, syntheticClick: true))
+					target.Element.LeftMouseDown(evt);
+				// Match UserInterface.HandleClick: click while released, then notify
+				// LastDown of mouse-up, even when the click rebuilt the element tree.
+				using var up = new MobileModPopupTouch.PointerScope(down with { Phase = MobileModPopupTouch.Phase.Up },
+					target.Scale, target.State, syntheticClick: true);
+				try { if (StillOverSlot() && target.Element.ContainsPoint(target.Point)) target.Element.LeftClick(evt); }
+				finally { target.Element.LeftMouseUp(evt); }
+			}
 		} finally {
 			Main.mouseX = x; Main.mouseY = y;
 			Main.mouseLeft = left; Main.mouseLeftRelease = release;
@@ -146,14 +182,24 @@ public partial class MobileInventorySystem
 			|| Instance.inventoryToolsOpen || Instance.recipeDetailsBounds.Contains(point.ToPoint()) && Instance.recipeDetailsOpen
 			|| MobileExternalUiSystem.BlocksInventory(point)) return -1;
 		foreach (var slot in Instance.gestureSlots)
-			if (ReferenceEquals(slot.Items, Main.LocalPlayer.inventory) && (uint)slot.Index < 50 && slot.Bounds.Contains(point.ToPoint())) return slot.Index;
+			if (!slot.Locked && ReferenceEquals(slot.Items, Main.LocalPlayer.inventory) && (uint)slot.Index < 50 && slot.Bounds.Contains(point.ToPoint())) return slot.Index;
 		return -1;
 	}
 
 	internal static void FinishStorageWithdrawal(int index, Vector2 position)
 	{
-		if (index < 0 || Main.mouseItem.IsAir || BagSlotAt(position) != index) return;
-		Instance.NativeTouchClick(() => ItemSlot.LeftClick(Main.LocalPlayer.inventory, ItemSlot.Context.InventoryItem, index));
+		if ((uint)index >= 50 || Main.mouseItem.IsAir || BagSlotAt(position) != index || Main.LocalPlayer.HasLockedInventory()
+			|| Instance.dragSource.HasValue || Main.hideUI || Main.ingameOptionsWindow || Main.mapFullscreen) return;
+		var inventory = Main.LocalPlayer.inventory;
+		var destination = inventory[index];
+		// Never swap an unrelated stack onto the cursor during a deferred drop.
+		if (!destination.IsAir && (destination.type != Main.mouseItem.type || destination.prefix != Main.mouseItem.prefix
+			|| destination.stack >= destination.maxStack || !ItemLoader.CanStack(destination, Main.mouseItem))) return;
+		int cursor = Main.cursorOverride;
+		try {
+			Main.cursorOverride = 0;
+			Instance.NativeTouchClick(() => ItemSlot.LeftClick(inventory, ItemSlot.Context.InventoryItem, index));
+		} finally { Main.cursorOverride = cursor; }
 		Recipe.FindRecipes();
 	}
 }

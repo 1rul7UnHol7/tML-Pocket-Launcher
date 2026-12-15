@@ -12,6 +12,9 @@ import app.com.tmlpocket.feature.renderers.Fna3dVersion
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
+import java.nio.file.Files
+import java.nio.file.LinkOption
+import app.com.tmlpocket.feature.installation.GameInstances
 import java.util.Locale
 
 internal fun resolveLauncherThemeStyle(style: String?): String = when (style) {
@@ -72,10 +75,18 @@ class LauncherSettings(private val context: Context) {
                 }
                 // Clear legacy mirrored fastModLoad (skip-eager-JIT); no UI toggle exists for it.
                 result.put("fastModLoad", false)
-                if (RESOLUTION_FIELDS.none(result::has)) {
-                    result.put("customResolutionEnabled", true)
-                    result.put("customResolutionWidth", DEFAULT_CUSTOM_RESOLUTION_WIDTH)
-                    result.put("customResolutionHeight", DEFAULT_CUSTOM_RESOLUTION_HEIGHT)
+                val savedSize = runCatching {
+                    readGameResolution(GameInstances.renderResolutionFile(GameStorage(context).instances().userData()))
+                }.getOrNull()
+                if (savedSize != null) {
+                    val fixed = savedSize == (2400 to 1080)
+                    result.put("fixed1080p", fixed)
+                    result.put("customResolutionEnabled", !fixed)
+                    result.put("customResolutionWidth", savedSize.first)
+                    result.put("customResolutionHeight", savedSize.second)
+                } else if (RESOLUTION_FIELDS.none(result::has)) {
+                    result.put("fixed1080p", true)
+                    result.put("customResolutionEnabled", false)
                 }
                 if (!result.has("glesDiscardTargets")) {
                     result.put("glesDiscardTargets", true)
@@ -272,6 +283,8 @@ class LauncherSettings(private val context: Context) {
                 scoped.put("performanceProfile", result.getString("performanceProfile"))
             }
             instances.savePreferences(scoped)
+            // Only an explicit launcher resolution change supersedes the in-game choice.
+            if (resolutionTouched) Files.deleteIfExists(GameInstances.renderResolutionFile(instances.userData()).toPath())
         }
         val global = runCatching { JSONObject(storage.getString("preferences", "{}") ?: "{}") }.getOrDefault(JSONObject())
         for (key in patch.keys()) if (key !in INSTANCE_FIELDS) global.put(key, result.get(key))
@@ -281,6 +294,17 @@ class LauncherSettings(private val context: Context) {
     }
 
     companion object {
+        internal fun readGameResolution(file: File): Pair<Int, Int>? {
+            if (!Files.isRegularFile(file.toPath(), LinkOption.NOFOLLOW_LINKS) || file.length() !in 1L..32L) return null
+            val parts = file.readText().trim().split('x')
+            if (parts.size != 2) return null
+            val width = parts[0].toIntOrNull() ?: return null
+            val height = parts[1].toIntOrNull() ?: return null
+            if (width !in MIN_CUSTOM_RESOLUTION_WIDTH..MAX_CUSTOM_RESOLUTION_WIDTH ||
+                height !in MIN_CUSTOM_RESOLUTION_HEIGHT..MAX_CUSTOM_RESOLUTION_HEIGHT || width < height) return null
+            return width to height
+        }
+
         internal const val DEFAULT_CUSTOM_RESOLUTION_WIDTH = 1600
         internal const val DEFAULT_CUSTOM_RESOLUTION_HEIGHT = 720
         const val MIN_CUSTOM_RESOLUTION_WIDTH = 640

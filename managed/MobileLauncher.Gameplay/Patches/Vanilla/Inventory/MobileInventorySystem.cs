@@ -339,7 +339,7 @@ public partial class MobileInventorySystem : MobileSystem
 			else if (touchInput || MobileTouchInput.UsingTouch && hasTouch) touchCursorPosition = pointer;
 		}
 		if (pointerCancelled) { pendingTouchPress = null; pointerPressed = pointerReleased = false; CancelInventoryGesture(); }
-		if (MobileJoystickInput.InventoryInteractRepeat || MobileJoystickInput.WasActionPressed(MobileControlAction.Interact) && !MobileJoystickInput.InteractDragCommitted)
+		if (MobileJoystickInput.InventoryInteractRepeat || MobileJoystickInput.WasActionPressed(MobileControlAction.Interact))
 			RightClickSelectedItem();
 		if (Active && HitArea(pointer)) Main.LocalPlayer.mouseInterface = true;
 	}

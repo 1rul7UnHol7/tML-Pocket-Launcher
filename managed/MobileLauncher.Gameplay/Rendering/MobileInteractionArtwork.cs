@@ -11,6 +11,7 @@ internal static class MobileInteractionArtwork
 {
 	internal static NPC TargetNpc()
 	{
+		if (MobileWorldInteraction.CombatRight) return null;
 		int index = Main.LocalPlayer.talkNPC;
 		if (index < 0 && MobileInteractionTarget.HasAim)
 			return MobileInteractionTarget.NpcAt(MobileWorldInteraction.ToWorld(MobileJoystickInput.TouchAimPosition));
@@ -32,7 +33,7 @@ internal static class MobileInteractionArtwork
 
 	internal static Item TargetItem()
 	{
-		if (Main.playerInventory) return null;
+		if (MobileWorldInteraction.CombatRight || Main.playerInventory) return null;
 		int type = MobileInteractionTarget.HasAim ? MobileInteractionTarget.ItemAtAim()
 			: Main.LocalPlayer.cursorItemIconEnabled ? Main.LocalPlayer.cursorItemIconID : 0;
 		if (!MobileInteractionTarget.HasAim && type <= 0 && Main.HasSmartInteractTarget && WorldGen.InWorld(Main.SmartInteractX, Main.SmartInteractY)) {

@@ -14,11 +14,20 @@ internal static partial class MobileJoystickInput
 	private static bool manualAimOnly;
 	private static MobileAimMode? lastAimSetting;
 
+	// A modded holdout (e.g. Photon Ripper) can have axe power but use the mouse
+	// distance for its charged attack. Decide before the first use, not from player.channel.
+	internal static bool IsGridTool(Item item)
+	{
+		if (item.pick <= 0 && item.axe <= 0 && item.hammer <= 0) return false;
+		if (item.type < ItemID.Count || !item.channel || item.damage <= 0 || item.shoot <= 0) return true;
+		return ContentSamples.ProjectilesByType.TryGetValue(item.shoot, out var shot)
+			&& shot.aiStyle == ProjAIStyleID.Drill;
+	}
+
 	private static AimCategory HeldCategory {
 		get {
 			if (Main.gameMenu || GetHeldItem() is not { IsAir: false } item) return AimCategory.Other;
-			// Picks and axes often deal damage. Furniture and throwable weapons can also have damage.
-			if (item.pick > 0 || item.axe > 0 || item.hammer > 0 || item.fishingPole > 0) return AimCategory.Tool;
+			if (IsGridTool(item) || item.fishingPole > 0) return AimCategory.Tool;
 			if (item.createTile >= 0 || item.createWall > 0 || item.tileWand >= 0) return AimCategory.Placeable;
 			if (item.damage > 0) return AimCategory.Weapon;
 			return item.useStyle > 0 && !item.consumable ? AimCategory.Tool : AimCategory.Other;
@@ -32,7 +41,7 @@ internal static partial class MobileJoystickInput
 		ContentSamples.ProjectilesByType.TryGetValue(item.shoot, out var shot);
 		if (shot?.aiStyle == ProjAIStyleID.Hook) return .425f;
 		if (item.fishingPole > 0) return .30f;
-		if (item.pick > 0 || item.axe > 0 || item.hammer > 0 || item.createTile >= 0 || item.createWall > 0 || item.tileWand >= 0) return 0f;
+		if (IsGridTool(item) || item.createTile >= 0 || item.createWall > 0 || item.tileWand >= 0) return 0f;
 		if (item.damage == 0 && shot == null && item.useStyle > 0 && !item.consumable) return 0f;
 		return .30f;
 	}
@@ -40,8 +49,10 @@ internal static partial class MobileJoystickInput
 	internal static bool CategoryPlacement => MobileJoystickConfig.Instance?.AimMode == MobileAimMode.ByCategory && HeldCategory == AimCategory.Placeable;
 	internal static bool PlaceButtonUsesLeft => CategoryPlacement;
 	public static bool AimOnlyMode => manualAimOnly;
+	internal static bool FullWeaponCursor => HeldCategory == AimCategory.Weapon;
 
-	public static bool SmartCursorEnabled => HeldCategory switch {
+	public static bool SmartCursorEnabled => !AimOnlyMode && PreferredSmartCursor;
+	private static bool PreferredSmartCursor => HeldCategory switch {
 		AimCategory.Weapon => MobileJoystickConfig.Instance?.WeaponSmartCursor ?? true,
 		AimCategory.Tool => MobileJoystickConfig.Instance?.ToolSmartCursor ?? true,
 		AimCategory.Placeable => MobileJoystickConfig.Instance?.PlaceableSmartCursor ?? false,
@@ -51,7 +62,7 @@ internal static partial class MobileJoystickInput
 	private static void ToggleSmartCursor()
 	{
 		var config = MobileJoystickConfig.Instance;
-		bool enabled = !SmartCursorEnabled;
+		bool enabled = !PreferredSmartCursor;
 		var category = HeldCategory;
 		switch (category) {
 			case AimCategory.Weapon: config.WeaponSmartCursor = enabled; break;

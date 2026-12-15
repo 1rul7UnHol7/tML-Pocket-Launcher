@@ -545,6 +545,7 @@ public partial class MobileMenuSystem : MobileSystem
 	private void Quit()
 	{
 		if (!Save()) return;
+		MobileInventorySystem.CancelCellDrop();
 		SteamedWraps.StopPlaytimeTracking();
 		SystemLoader.PreSaveAndQuit();
 		forceClose = true;
@@ -2335,12 +2336,13 @@ public partial class MobileMenuSystem : MobileSystem
 		bindingCategory = BindingCategory.Basic;
 		bindingPage = 0;
 		selectedModKeys.Clear();
+		StartKeyboardDraft(null);
 		if (SelectedCustomControl() is { } selected) {
 			var (action, key) = selected.Launcher == null && selected.Kind == MobileCustomControlKind.Joystick && radialSlot >= 0
 				? (MobileControlAction.Unbound, "") : EditorBinding(selected, radialSlot);
 			if (action == MobileControlAction.KeyboardKey) {
 				bindingCategory = BindingCategory.Keyboard;
-				bindingPage = Math.Max(0, Array.IndexOf(MobileKeyboardBindings.Names, key)) / BindingsPerPage;
+				StartKeyboardDraft(key);
 			}
 			else if (action == MobileControlAction.ModKeybind) {
 				bindingCategory = BindingCategory.Mod;
@@ -2412,6 +2414,7 @@ public partial class MobileMenuSystem : MobileSystem
 
 	private void DrawActionPicker(SpriteBatch sb, int width, int height)
 	{
+		if (bindingCategory == BindingCategory.Keyboard) { DrawKeyboardPicker(sb, width, height); return; }
 		Rectangle panel = new((width - (int)(590 * layout.Scale)) / 2, (height - (int)(450 * layout.Scale)) / 2,
 			(int)(590 * layout.Scale), (int)(450 * layout.Scale));
 		sb.Draw(TextureAssets.MagicPixel.Value, new Rectangle(0, 0, width, height), Color.Black * .28f);
@@ -2421,9 +2424,9 @@ public partial class MobileMenuSystem : MobileSystem
 		DrawBindingCategory(sb, panel, BindingCategory.Mod, "ModKeybinds");
 		DrawBindingCategory(sb, panel, BindingCategory.Keyboard, "FullKeyboard");
 		var modPages = bindingCategory == BindingCategory.Mod ? ModBindingPages : null;
-		string[] keys = bindingCategory == BindingCategory.Keyboard ? MobileKeyboardBindings.Names : Array.Empty<string>();
+		if (bindingCategory == BindingCategory.Keyboard) return;
 		// The last action needs its own button so it remains tappable while editing.
-		int total = bindingCategory == BindingCategory.Basic ? BindingActions.Length - (selectedRadialSlot >= 0 ? 1 : 0) : keys.Length;
+		int total = bindingCategory == BindingCategory.Basic ? BindingActions.Length - (selectedRadialSlot >= 0 ? 1 : 0) : 0;
 		int pages = modPages?.Count ?? Math.Max(1, (total + BindingsPerPage - 1) / BindingsPerPage);
 		if (released && !consumed && pages > 1 && panel.Contains(clickPressPosition.ToPoint())) {
 			Vector2 swipe = clickReleasePosition - clickPressPosition;
@@ -2451,12 +2454,8 @@ public partial class MobileMenuSystem : MobileSystem
 				continue;
 			}
 			Rectangle option = PropertyAt(panel, 8 + column * columnStep, 83 + row * 40, columnStep - columnGap, 36);
-			MobileControlAction action = bindingCategory switch {
-				BindingCategory.Mod => MobileControlAction.ModKeybind,
-				BindingCategory.Keyboard => MobileControlAction.KeyboardKey,
-				_ => BindingActions[offset + i]
-			};
-			string key = cells?[i].Key ?? (bindingCategory == BindingCategory.Keyboard ? keys[offset + i] : string.Empty);
+			MobileControlAction action = bindingCategory == BindingCategory.Mod ? MobileControlAction.ModKeybind : BindingActions[offset + i];
+			string key = cells?[i].Key ?? string.Empty;
 			bool active = action == MobileControlAction.ModKeybind ? selectedModKeys.Contains(key) : selectedAction == action && key == selectedKey;
 			string material = action is MobileControlAction.Grapple or MobileControlAction.QuickMount ? "EditorActionGreen"
 				: action == MobileControlAction.Unbound ? "EditorActionUnbound"

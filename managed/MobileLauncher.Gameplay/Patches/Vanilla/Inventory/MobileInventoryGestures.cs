@@ -242,6 +242,7 @@ public partial class MobileInventorySystem
 
 	private void CancelInventoryGesture()
 	{
+		CancelCellDrop();
 		pendingOffer = null;
 		lastTappedSlot = null;
 		lastTappedItem = null;
@@ -394,6 +395,8 @@ public partial class MobileInventorySystem
 				if (IsSelectedEquipment(slot) && !slot.Item.IsAir) return slot;
 		if (leftPage == 0 && (uint)selectedSlot < 50)
 			return new(Main.LocalPlayer.inventory, ItemSlot.Context.InventoryItem, selectedSlot, layout.Inventory(selectedSlot), false);
+		if (rightPage == 2 && selectedSlot is >= 50 and < 58)
+			return new(Main.LocalPlayer.inventory, SelectedBagContext, selectedSlot, layout.CoinAmmo(selectedSlot), false);
 		return null;
 	}
 
@@ -427,14 +430,17 @@ public partial class MobileInventorySystem
 	{
 		if (!Active) return;
 		// Let Magic Storage handle its own right press, including single-item withdrawal and network sync.
-		bool atCursor = (MobileJoystickInput.InventoryInteractRepeat || MobileJoystickInput.HasInteractAim) && MobileJoystickInput.InteractTapUsesCursor;
-		Vector2 point = MobileJoystickInput.InteractAimPosition;
+		Vector2? cursor = MobileJoystickInput.InventoryRightCursor;
+		bool atCursor = cursor.HasValue;
+		Vector2 point = cursor.GetValueOrDefault();
 		Rectangle bounds = default;
 		bool magic = !atCursor && ResolveSelectedMagicItem(false, out bounds) != null;
 		InventoryGestureSlot? target = atCursor ? SlotUnderRightClick(point) : magic ? null : SelectedNativeSlot();
 		bool overPanel = atCursor && (HitArea(point) || MobileExternalUiSystem.BlocksInventory(point));
-		if (!magic && !target.HasValue && !overPanel) return;
+		// Only a visible cursor outside the panels may pass this press to the world.
+		if (atCursor && !target.HasValue && !overPanel) return;
 		selectedItemRightHeld = true;
+		if (!magic && !target.HasValue && !overPanel) return;
 		if (MobileJoystickInput.InventoryInteractRepeat) MobileJoystickInput.InventoryInteractRepeated = true;
 		if (touchId >= 0 || dragSource.HasValue || splitSource.HasValue || inventoryToolsOpen || infoPanelOpen || loadoutOpen
 			|| craftingCategoryOpen || magicDragFinger >= 0 || magicScrollFinger >= 0 || magicDragPendingDrop) return;
@@ -447,7 +453,7 @@ public partial class MobileInventorySystem
 		bool canRightClick = CanRightClickItem(slot.Item, out bool needsShift);
 		if (itemDetailsSource is { } source && source.SameSlot(slot) && ReferenceEquals(source.Item, itemDetailsItem)) {
 			// Mod tooltip hooks can read Mouse.GetState even for items without a CanRightClick action.
-			selectedRightPointer = slot.Bounds.Center.ToVector2();
+			selectedRightPointer = cursor ?? slot.Bounds.Center.ToVector2();
 			if (Main.mouseItem.IsAir && slot.Item.ModItem != null && !canRightClick && slot.Item.maxStack == 1) return;
 		}
 		pendingRightSlot = slot;
@@ -463,9 +469,9 @@ public partial class MobileInventorySystem
 		bag.pendingRightSlot = null;
 		bag.pendingRightShift = false;
 		if (!Active) return;
-		bool atCursor = (MobileJoystickInput.InventoryInteractRepeat || MobileJoystickInput.HasInteractAim) && MobileJoystickInput.InteractTapUsesCursor;
-		Vector2 point = atCursor ? MobileJoystickInput.InteractAimPosition : pending.Bounds.Center.ToVector2();
-		var target = atCursor ? bag.SlotUnderRightClick(point) : bag.SelectedNativeSlot();
+		Vector2? cursor = MobileJoystickInput.InventoryRightCursor;
+		Vector2 point = cursor ?? pending.Bounds.Center.ToVector2();
+		var target = cursor.HasValue ? bag.SlotUnderRightClick(point) : bag.SelectedNativeSlot();
 		if (target is not { } current || !current.SameSlot(pending) || current.Context != pending.Context
 			|| current.Locked || !ReferenceEquals(current.Item, bag.pendingRightItem)) return;
 		MobileMouseButtons.RightClickInventorySlot(current.Items, current.Context, current.Index, point, withShift);
@@ -641,6 +647,7 @@ public partial class MobileInventorySystem
 			Rectangle queryBounds = MobileExternalUiSystem.ItemSearchBounds(pointer);
 			if (queryBounds.IsEmpty) queryBounds = MobileExternalUiSystem.QueryDropBounds(pointer);
 			if (queryBounds.IsEmpty) queryBounds = MobileExternalUiSystem.MagicStorageDropBounds(pointer);
+			if (queryBounds.IsEmpty && MobileExternalUiSystem.CellAt(pointer) is { } cell) queryBounds = cell.Bounds;
 			if (!queryBounds.IsEmpty) Border(queryBounds, Color.Gold);
 			else DrawTrashDropPreview();
 			preview = dragItem;

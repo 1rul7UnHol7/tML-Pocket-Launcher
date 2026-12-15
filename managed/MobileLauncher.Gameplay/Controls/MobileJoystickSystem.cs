@@ -95,6 +95,7 @@ public partial class MobileJoystickSystem : MobileSystem
 			MobileControlsSession.Get<MobileInventorySystem>().ReadPointer();
 		MobileModPopupTouch.Update();
 		MobileWorldInteraction.UpdateInput();
+		MobileWorldInteraction.SyncDirectionalCross();
 		MobileTargetLock.SampleCursor();
 		MobileJoystickInput.ApplyGameplayTriggers();
 		// Apply the chord after ordinary right-click handling, which can suppress left-click.
@@ -135,7 +136,7 @@ public partial class MobileJoystickSystem : MobileSystem
 
 	private static bool HideNativeCursor => !PlayerInput.UsingGamepad && !MobileTouchInput.UsingKeyboardMouse
 		&& (MobileJoystickInput.EnabledThisFrame && !Main.mapFullscreen && !Main.hideUI && !MobileMenuSystem.DrawingEditorHud
-			&& (MobileJoystickInput.ShowTouchCrosshair || MobileJoystickInput.GrappleOwnsCursor || MobileJoystickInput.KeepPrecisionAim)
+			&& (MobileJoystickInput.ShowTouchCrosshair || MobileJoystickInput.GrappleOwnsCursor || MobileJoystickInput.AimOnlyWorld || MobileJoystickInput.KeepPrecisionAim)
 			|| !InputDeviceHud.MouseVisible && (MobileJoystickConfig.Instance?.ShowMouseCursor != true || MobileJoystickInput.AimOnlyWorld || MobileJoystickInput.HasButtonAimContact));
 	private static bool drawTitleCursor;
 	private static bool CanDrawNativeCursor => !HideNativeCursor && (!Main.gameMenu || drawTitleCursor);
@@ -171,13 +172,13 @@ public partial class MobileJoystickSystem : MobileSystem
 		MobileJoystickInput.DrawnCursor = null;
 		MobilePrecisionMagnifier.BeginCursorFrame();
 		MobileHotbarDrawn = false;
-		if (MobileWorldInteraction.CombatRight) {
-			// NPC chat and interactive projectiles also consume mouse clicks during drawing.
-			bool right = Main.mouseRight;
+		if (MobileWorldInteraction.MaskWorldClickInUi) {
+			// Keep simulation input intact, but never replay a world press in the HUD.
+			bool right = Main.mouseRight, release = Main.mouseRightRelease;
 			try {
-				Main.mouseRight = false;
+				Main.mouseRight = Main.mouseRightRelease = false;
 				orig(main, time);
-			} finally { Main.mouseRight = right; }
+			} finally { Main.mouseRight = right; Main.mouseRightRelease = release; }
 		} else orig(main, time);
 		bool inventoryControls = ShowInventoryControls;
 		bool drawFinalControls = !controlsDrawnInLayer && (inventoryControls || DrawWorldControlsLast);
@@ -393,20 +394,16 @@ public partial class MobileJoystickSystem : MobileSystem
 			DrawTexture(spriteBatch, GetButtonTexture(button), button.Center, button.Radius * 2f, active ? Color.White : color);
 		}
 
-		bool showAimOnlyCross = inventoryOverlay ? MobileJoystickInput.AimOnlyWorld && MobileJoystickInput.AimOnlyStickHeld : MobileJoystickInput.AimOnlyMode;
-		if (MobileJoystickInput.GrappleOwnsCursor && !editingHud && !Main.mapFullscreen) {
-			Vector2 cursor = MobileJoystickInput.GrappleCursor;
+		// One world marker per frame. Small direction previews cannot draw the
+		// building grid, acquire a target, or replace the resting stick position.
+		if (!editingHud && !Main.mapFullscreen && !MobileWorldInteraction.ShowMagnifier
+			&& (!inventoryOverlay || MobileJoystickInput.ShowTouchCrosshair)
+			&& MobileJoystickInput.WorldMarker is { } cursor) {
 			MobileJoystickInput.DrawnCursor = cursor;
-			MobilePrecisionMagnifier.DrawRing(spriteBatch, cursor, MobilePrecisionMagnifier.MarkerScale);
-		} else if (showAimOnlyCross && !MobileJoystickInput.InteractDragging && !editingHud && !Main.mapFullscreen) {
-			Vector2 cursor = MobileJoystickInput.AimOnlyCursor;
-			MobileJoystickInput.DrawnCursor = cursor;
-			if (MobileJoystickInput.CategoryPlacement) MobilePrecisionMagnifier.DrawAimMarker(spriteBatch, cursor, MobilePrecisionMagnifier.MarkerScale);
-			else MobilePrecisionMagnifier.DrawPrecisionCross(spriteBatch, cursor, cursor, MobilePrecisionMagnifier.MarkerScale, Vector2.One);
-		} else if (MobileJoystickInput.ShowTouchCrosshair || !inventoryOverlay && !editingHud && !Main.mapFullscreen && MobileJoystickInput.KeepPrecisionAim) {
-			Vector2 crosshairPosition = MobileJoystickInput.TouchCrosshairPosition;
-			MobileJoystickInput.DrawnCursor = crosshairPosition;
-			MobilePrecisionMagnifier.DrawAimMarker(spriteBatch, crosshairPosition, MobilePrecisionMagnifier.MarkerScale);
+			float scale = MobilePrecisionMagnifier.MarkerScale;
+			if (!MobileJoystickInput.DirectionalCursor) MobilePrecisionMagnifier.DrawAimMarker(spriteBatch, cursor, scale);
+			else if (MobileJoystickInput.DirectionUsesRing) MobilePrecisionMagnifier.DrawRing(spriteBatch, cursor, scale);
+			else MobilePrecisionMagnifier.DrawWorldCross(spriteBatch, cursor, scale);
 		}
 
 		foreach (var radial in MobileJoystickInput.ActiveRadials) {
@@ -541,9 +538,11 @@ public partial class MobileJoystickSystem : MobileSystem
 	internal static void DrawButtonItemIcon(SpriteBatch spriteBatch, Item item, Vector2 center, float maxSize, Color color)
 	{
 		if (item is { IsAir: false } && maxSize > 0f) {
-			// ItemSlot limits the native frame before multiplying by scale. Normalize its
-			// longest edge to one unit so small and animated items fill the button glyph.
-			MobileItemDrawing.DrawIcon(item, ItemSlot.Context.InventoryItem, spriteBatch, center, maxSize, 1f, color);
+			// A procedural ModItem (e.g. CWR's rune or pilot chart) may use a 1px
+			// placeholder but draw a full 32px icon in PreDrawInInventory. Give those
+			// hooks a slot scale, never a pixel count. Keep vanilla glyphs fitted.
+			float units = item.ModItem?.Texture is "InnoVault/Assets/placeholder2" or "InnoVault/Assets/placeholder" ? 32f : 1f;
+			MobileItemDrawing.DrawIcon(item, ItemSlot.Context.InventoryItem, spriteBatch, center, maxSize / units, units, color);
 		}
 	}
 

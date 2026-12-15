@@ -203,6 +203,7 @@ object GameRuntime {
         if (useVulkanMailbox) {
             Log.i(TAG, "Vulkan MAILBOX fallback enabled (frameRateCap=$frameRateCap, hyperOs=$hyperOs, model=${Build.MODEL}, SDK=${Build.VERSION.SDK_INT})")
         }
+        setEnvironment("TML_RENDER_RESOLUTION_PATH", GameInstances.renderResolutionFile(File(prepared.userDataDirectory)).absolutePath)
         val renderResolution = preferences.optInt("renderResolutionPercent", 100)
             .coerceIn(LauncherSettings.MIN_RENDER_RESOLUTION_PERCENT, LauncherSettings.MAX_RENDER_RESOLUTION_PERCENT)
         val customWidth = preferences.optInt("customResolutionWidth", 0)

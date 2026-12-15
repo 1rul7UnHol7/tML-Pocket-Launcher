@@ -77,6 +77,8 @@ internal static class MobileUiScale
 		return Math.Min(byScreen, Math.Min(2f, Main.instance.UIScaleMax));
 	}
 
+	internal static float CurrentModScale => modContext ? Main.UIScale : EffectiveModScale;
+	internal static float GameplayLayerScale => ScreenMaxScale() * SliderValue;
 	internal static float ModLayerScale => ScreenMaxScale() * MobileJoystickConfig.Instance.ModUiScale;
 	internal static float EffectiveModScale => MobileJoystickConfig.Instance?.EnableMobileControls == true ? ModLayerScale : Main.UIScale;
 
@@ -87,19 +89,25 @@ internal static class MobileUiScale
 		private readonly float scale;
 		private readonly Matrix matrix;
 		private readonly int width, height, x, y, lastX, lastY;
-		internal ModScope(bool enable, bool setInput = true, bool fullScreenPage = false, float menuScale = 0f)
+		internal ModScope(bool enable, bool setInput = true, bool fullScreenPage = false, float drawnScale = 0f)
 		{
-			active = enable && !modContext && (!Main.gameMenu || fullScreenPage) && MobileJoystickConfig.Instance?.EnableMobileControls == true;
+			bool explicitScale = float.IsFinite(drawnScale) && drawnScale > 0;
+			active = enable && (!modContext || explicitScale && drawnScale != Main.UIScale)
+				&& (!Main.gameMenu || fullScreenPage) && MobileJoystickConfig.Instance?.EnableMobileControls == true;
 			if (!active) return;
 			previous = modContext;
 			scale = Main.UIScale; matrix = Main.UIScaleMatrix;
 			width = Main.screenWidth; height = Main.screenHeight;
 			x = Main.mouseX; y = Main.mouseY; lastX = Main.lastMouseX; lastY = Main.lastMouseY;
 			modContext = true;
-			float effective = menuScale > 0 ? menuScale : ModLayerScale;
+			float effective = explicitScale ? drawnScale : ModLayerScale;
 			MobileItemDrawing.UiScaleUsed(null) = effective;
 			MobileItemDrawing.UiMatrix(null) = Matrix.CreateScale(effective, effective, 1f);
 			if (setInput) PlayerInput.SetZoom_UI();
+			else if (explicitScale) {
+				Main.screenWidth = (int)(PlayerInput.RealScreenWidth * (1f / effective));
+				Main.screenHeight = (int)(PlayerInput.RealScreenHeight * (1f / effective));
+			}
 		}
 		public void Dispose()
 		{
