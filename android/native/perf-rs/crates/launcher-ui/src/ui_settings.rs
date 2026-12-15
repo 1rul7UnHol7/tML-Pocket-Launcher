@@ -1491,7 +1491,7 @@ fn draw_control_canvas(
         let nrad = if node.is_rect { (4.0 * dp).min(nh * 0.25) } else { nw.min(nh) * 0.5 };
 
         if node.thumb_id != 0 && atlas.has_thumb(node.thumb_id) {
-            list.thumb(nr, node.thumb_id, Rgba(1.0, 1.0, 1.0, alpha), nrad, 2.0, false);
+            list.thumb(nr, node.thumb_id, Rgba(1.0, 1.0, 1.0, alpha), 0.0, 2.0, false);
         } else {
             let bg = Rgba::from_argb_hex(node.bg_argb);
             let st = Rgba::from_argb_hex(node.stroke_argb);

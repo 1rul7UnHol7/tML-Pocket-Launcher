@@ -53,7 +53,7 @@ internal fun LauncherApp(
     cfg: RustSettingsState? = null,
     store: RustStoreState? = null,
 ) {
-    LauncherTheme(ui.preferences) {
+    LauncherTheme(ui.preferences, ui.launcherFontVersion) {
         val hasTransientOverlay = ui.rustOverlayCustomize ||
             lib?.hasComposeOverlay == true ||
             cfg?.hasComposeOverlay == true ||
@@ -319,6 +319,7 @@ private fun RustTransientOverlays(
         if (cfg.overlayCustomResolution) {
             RustCustomResolutionDialog(ui) { cfg.overlayCustomResolution = false }
         }
+        cfg.appearanceSheet?.let { sheet -> AppearanceSheet(ui, sheet) { cfg.appearanceSheet = null } }
         cfg.overlaySpritesheetBg?.let { isBg ->
             val ctx = LocalContext.current
             val ver = if (isBg) ui.loadingBackgroundVersion else ui.loadingArtworkVersion

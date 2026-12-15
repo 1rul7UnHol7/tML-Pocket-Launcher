@@ -546,15 +546,23 @@ fn build_catalog(
             if is_visible_y(y, item_h, body_rect, dp) {
                 list.glass(glass_spec(state, palette, r, card_r, power, 0.9, Rgba::TRANSPARENT, 0.0));
 
-                let dl_w = measure_pill_w(atlas, &cat.s_download_btn, 12.0 * dp, true, dp);
+                let active = !item.task_status.is_empty();
+                let label = if active { &item.task_status } else { &cat.s_download_btn };
+                let dl_w = measure_pill_w(atlas, label, 12.0 * dp, true, dp) + if active { 0.0 } else { 18.0 * dp };
                 let dl_r = Rect::new(r.right() - 14.0 * dp - dl_w, r.y + (item_h - 36.0 * dp) * 0.5, dl_w, 36.0 * dp);
                 let p_dl = ctrl.push_hit(
                     1300 + i as u32,
                     dl_r,
-                    format!("confirm:catalog.download:{}\x1ftModLoader {}\x1f{}\x1f{}\x1f0", item.id, item.tag, item.confirm_msg, cat.s_download_btn),
+                    if active { String::from("nav:downloads") } else { format!("confirm:catalog.download:{}\x1ftModLoader {}\x1f{}\x1f{}\x1f0", item.id, item.tag, item.confirm_msg, cat.s_download_btn) },
                     true,
                 );
-                draw_pill_button(state, palette, dl_r, &cat.s_download_btn, Some(icon_id::DOWNLOAD), PillStyle::Primary, true, p_dl, dp, atlas, list);
+                draw_pill_button(state, palette, dl_r, label, if active { None } else { Some(icon_id::DOWNLOAD) },
+                    PillStyle::Primary, true, p_dl, dp, atlas, list);
+                if active && item.task_percent >= 0 {
+                    let w = (r.w - 28.0 * dp) * item.task_percent.clamp(0, 100) as f32 / 100.0;
+                    list.rect_rounded(Rect::new(r.x + 14.0 * dp, r.bottom() - 5.0 * dp, w, 3.0 * dp),
+                        dp, 2.0, palette.primary);
+                }
 
                 let tx = r.x + 14.0 * dp;
                 let max_tw = (dl_r.x - tx - 10.0 * dp).max(80.0 * dp);

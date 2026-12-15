@@ -9,6 +9,7 @@ import android.graphics.Paint
 import android.graphics.PorterDuff
 import android.graphics.PorterDuffColorFilter
 import android.graphics.Typeface
+import app.com.tmlpocket.feature.launcher.LauncherAppIcon
 import android.text.Layout
 import android.text.StaticLayout
 import android.text.TextPaint
@@ -19,6 +20,7 @@ import androidx.core.content.ContextCompat
 import app.com.tmlpocket.R
 import app.com.tmlpocket.feature.game.GameCrashReports
 import app.com.tmlpocket.feature.launcher.launcherThemeStyle
+import app.com.tmlpocket.feature.launcher.launcherThemeMode
 import app.com.tmlpocket.feature.patches.PatchRepository
 import org.json.JSONArray
 import org.json.JSONObject
@@ -31,7 +33,7 @@ import kotlin.math.ceil
 
 /**
  * Thin JNI bridge to `libtml_ui.so` (`tml-launcher-ui-rs` OpenGL ES 3.0 Liquid Glass UI engine).
- * Implements binary state protocol v4 covering 100% of Launcher screens (Home, Library, Settings,
+ * Implements binary state protocol v5 covering 100% of Launcher screens (Home, Library, Settings,
  * Controls, Logs, Activity, News, Store, Workshop, Downloads, Mod Projects, First-Run Notice, Crash Report).
  */
 internal object RustUiBridge {
@@ -123,7 +125,6 @@ internal object RustUiBridge {
             IconResource(15, R.drawable.launcher_close, true, ico),
             IconResource(16, R.drawable.launcher_reset, true, ico),
             IconResource(17, R.drawable.launcher_wallpaper, true, ico),
-            IconResource(18, R.drawable.launcher_forest, false, 0),
             IconResource(19, R.drawable.launcher_terraria, false, logo),
             IconResource(20, R.drawable.launcher_tmodloader, false, logo),
             IconResource(21, R.drawable.library_steam_brand, true, logo),
@@ -144,9 +145,10 @@ internal object RustUiBridge {
         )
     }
 
-    fun uploadAllIcons(context: Context, handle: Long, density: Float) {
+    fun uploadAllIcons(context: Context, handle: Long, density: Float, logoOnly: Boolean = false) {
         if (!isLoaded || handle == 0L) return
         for (item in iconResources(density)) {
+            if (logoOnly && item.id != 35) continue
             runCatching {
                 val bmp = if (item.monochrome) {
                     val d = ContextCompat.getDrawable(context, item.resId)?.mutate() ?: return@runCatching
@@ -158,7 +160,12 @@ internal object RustUiBridge {
                     b
                 } else {
                     val opts = BitmapFactory.Options().apply { inPreferredConfig = Bitmap.Config.ARGB_8888 }
-                    val decoded = BitmapFactory.decodeResource(context.resources, item.resId, opts) ?: return@runCatching
+                    val appIcon = item.id == 35
+                    val drawable = if (appIcon) LauncherAppIcon.inAppDrawableRes(LauncherAppIcon.readSavedPreset(context)) else item.resId
+                    val custom = if (appIcon) LauncherAppIcon.loadCustomBitmap(context) else null
+                    // The launcher owns the cached bitmap. Only recycle our private copy.
+                    val decoded = custom?.copy(Bitmap.Config.ARGB_8888, false)
+                        ?: BitmapFactory.decodeResource(context.resources, drawable, opts) ?: return@runCatching
                     if (item.sizePx > 0 && (decoded.width > item.sizePx * 2 || decoded.height > item.sizePx * 2)) {
                         val scaled = Bitmap.createScaledBitmap(decoded, item.sizePx, item.sizePx, true)
                         if (scaled !== decoded) decoded.recycle()
@@ -213,7 +220,7 @@ internal object RustUiBridge {
         return out
     }
 
-    fun servicePendingTextRequests(handle: Long, paint: TextPaint): Boolean {
+    fun servicePendingTextRequests(handle: Long, paint: TextPaint, font: Typeface): Boolean {
         if (!isLoaded || handle == 0L) return false
         var uploadedAny = false
         while (true) {
@@ -235,7 +242,7 @@ internal object RustUiBridge {
             paint.flags = Paint.ANTI_ALIAS_FLAG or Paint.SUBPIXEL_TEXT_FLAG
             paint.color = Color.WHITE
             paint.textSize = fontPx.coerceIn(8f, 220f)
-            paint.typeface = if (bold) Typeface.DEFAULT_BOLD else Typeface.DEFAULT
+            paint.typeface = if (bold) Typeface.create(font, Typeface.BOLD) else font
 
             val maxW = maxWidthQ.coerceIn(1, 4092)
             val layoutAlign = when (align) {
@@ -355,7 +362,7 @@ internal object RustUiBridge {
     }
 
     /**
-     * Packs the complete launcher snapshot into binary protocol v4.
+     * Packs the complete launcher snapshot into binary protocol v5.
      */
     fun packState(
         context: Context,
@@ -380,7 +387,7 @@ internal object RustUiBridge {
             "liquid" -> 0
             else -> 2
         }
-        val dark = when (prefs.optString("theme")) {
+        val dark = when (prefs.launcherThemeMode) {
             "dark", "tml" -> true
             "light" -> false
             else -> systemDark
@@ -588,8 +595,9 @@ internal object RustUiBridge {
         val topImportLabel = if (page == "manage" || page == "textures") ui.t("导入") else ""
         val returnToGameLabel = if (ui.returnToGame != null) ui.t("返回游戏") else ""
 
-        // Header v4
-        w.u8(4)
+        // Protocol v5: font atlas identity and per-release download progress.
+        w.u8(5)
+        w.u64(RustLibraryState.thumbHash("font:${prefs.optString("launcherFont", "system")}:${ui.launcherFontVersion}"))
         w.u8(skinCode)
         w.bool(dark)
         w.bool(prefs.optBoolean("motion", true))
@@ -975,6 +983,17 @@ internal object RustUiBridge {
             w.bool(preview)
             w.bool(isCurrent)
             w.str(confirmMsg)
+            val queue = ui.storeDownloads
+            val task = queue?.matching("download", params("id" to id))
+            val live = task?.let { queue.liveTask(it.id) }
+            val percent = live?.optInt("progress", -1)?.takeIf { it >= 0 } ?: task?.savedProgress ?: -1
+            w.str(when (task?.status) {
+                "queued" -> ui.t("排队中")
+                "paused" -> ui.t("已暂停")
+                "running" -> if (percent >= 0) "${percent.coerceAtMost(100)}%" else ui.t("下载中")
+                else -> ""
+            })
+            w.i32(percent.coerceIn(-1, 100))
         }
     }
 

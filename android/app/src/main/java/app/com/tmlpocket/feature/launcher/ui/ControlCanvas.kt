@@ -285,29 +285,20 @@ private val glyphs =
         "PhoneSwapGlyph",
     )
 
-@Composable
-private fun ControlFace(c: JSONObject, label: String, textures: JSONObject?, opacity: Float) {
+internal data class ControlArtwork(
+    val source: String?,
+    val base: String,
+    val wheelGlyph: String?,
+    val glyph: String,
+    val modButton: Boolean,
+)
+
+// Keep the editor and the Rust layout picker on the same texture lookup rules.
+internal fun controlArtwork(c: JSONObject, textures: JSONObject?): ControlArtwork {
     val data = c.paint
     val stick = c.kind == 0
     val action = c.index("Action", gameActions)
     val toolbar = c.kind == 1 && action in listOf(13, 14, 16, 37, 48)
-    val defaultShape = if (c.kind == 4 || toolbar) "RECTANGLE" else "CIRCLE"
-    val style = data?.optString("shape", defaultShape) ?: defaultShape
-    val shape =
-        when (style) {
-            "RECTANGLE" ->
-                if (toolbar && data == null) RectangleShape else {
-                    val radius = (data?.num("cornerRadius", 8f) ?: 8f).coerceIn(0f, 80f).dp
-                    val side = data?.optString("cornerSide", "ALL")
-                    fun corner(horizontal: String, vertical: String) =
-                        if (side == null || side == "ALL" || side == horizontal || side == vertical) radius else 0.dp
-                    androidx.compose.foundation.shape.AbsoluteRoundedCornerShape(
-                        topLeft = corner("LEFT", "TOP"), topRight = corner("RIGHT", "TOP"),
-                        bottomLeft = corner("LEFT", "BOTTOM"), bottomRight = corner("RIGHT", "BOTTOM"))
-                }
-            "POLYGON" -> GenericControlPolygon(data?.optJSONArray("polygonPoints").objects())
-            else -> CircleShape
-        }
     val custom =
         c.optString("CustomTexture").takeIf {
             !c.isNull("CustomTexture") && data?.optBoolean("paintOverTexture") != true && it.isNotBlank()
@@ -351,6 +342,33 @@ private fun ControlFace(c: JSONObject, label: String, textures: JSONObject?, opa
             action == 42 -> "MouseLeftAndRightGlyph"
             else -> glyphs.getOrNull(action).orEmpty()
         }
+    return ControlArtwork(source, base, wheelGlyph, glyph, modButton)
+}
+
+@Composable
+private fun ControlFace(c: JSONObject, label: String, textures: JSONObject?, opacity: Float) {
+    val data = c.paint
+    val stick = c.kind == 0
+    val action = c.index("Action", gameActions)
+    val toolbar = c.kind == 1 && action in listOf(13, 14, 16, 37, 48)
+    val defaultShape = if (c.kind == 4 || toolbar) "RECTANGLE" else "CIRCLE"
+    val style = data?.optString("shape", defaultShape) ?: defaultShape
+    val shape =
+        when (style) {
+            "RECTANGLE" ->
+                if (toolbar && data == null) RectangleShape else {
+                    val radius = (data?.num("cornerRadius", 8f) ?: 8f).coerceIn(0f, 80f).dp
+                    val side = data?.optString("cornerSide", "ALL")
+                    fun corner(horizontal: String, vertical: String) =
+                        if (side == null || side == "ALL" || side == horizontal || side == vertical) radius else 0.dp
+                    androidx.compose.foundation.shape.AbsoluteRoundedCornerShape(
+                        topLeft = corner("LEFT", "TOP"), topRight = corner("RIGHT", "TOP"),
+                        bottomLeft = corner("LEFT", "BOTTOM"), bottomRight = corner("RIGHT", "BOTTOM"))
+                }
+            "POLYGON" -> GenericControlPolygon(data?.optJSONArray("polygonPoints").objects())
+            else -> CircleShape
+        }
+    val (source, base, wheelGlyph, glyph, modButton) = controlArtwork(c, textures)
     val fill =
         Color(data?.optLong("bgColor", 0xff263d4c) ?: 0xff263d4c)
             .copy(alpha = (data?.num("opacity", .8f) ?: .8f).coerceIn(0f, 1f))

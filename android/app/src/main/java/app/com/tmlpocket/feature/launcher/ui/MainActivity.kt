@@ -211,7 +211,10 @@ class MainActivity : ComponentActivity() {
         if (RustUiBridge.isLoaded) {
             val rv = RustLauncherView(this, ::handleRustUiAction) {
                 if (::rustLib.isInitialized) rustLib.resetThumbCache()
-                if (::rustCfg.isInitialized) rustCfg.resetThumbCache()
+                if (::rustCfg.isInitialized) {
+                    rustCfg.resetThumbCache()
+                    if (ui.page == "controls") rustCfg.onPageVisible("controls", ui)
+                }
                 if (::rustStore.isInitialized) rustStore.resetThumbCache()
             }
             rustView = rv
@@ -222,6 +225,37 @@ class MainActivity : ComponentActivity() {
         }
         composeView = cv
         root.addView(cv, lp)
+        val playIntro = savedInstanceState == null && intent.action == Intent.ACTION_MAIN &&
+            ui.preferences.optBoolean("launcherIntro", true)
+        var startAngle by mutableStateOf(0f)
+        if (Build.VERSION.SDK_INT >= 31) {
+            splashScreen.setOnExitAnimationListener { splash ->
+                if (!playIntro) {
+                    splash.remove()
+                    return@setOnExitAnimationListener
+                }
+                // Match the five linear turns in launch_intro_turn before removing the system layer.
+                val start = splash.iconAnimationStart
+                val duration = splash.iconAnimationDuration?.toMillis() ?: 0L
+                if (start != null && duration > 0L) {
+                    val elapsed = java.time.Duration.between(start, java.time.Instant.now()).toMillis()
+                    startAngle = (elapsed.coerceIn(0L, duration) * 1800f / duration) % 360f
+                }
+                splash.remove()
+            }
+        }
+        // Keep Rust rendering underneath the one-shot splash, including during its fade.
+        if (playIntro) {
+            val intro = ComposeView(this)
+            intro.setContent {
+                LauncherIntro(true, startAngle) { visible ->
+                    if (!visible) androidx.compose.runtime.LaunchedEffect(Unit) {
+                        intro.post { root.removeView(intro) }
+                    }
+                }
+            }
+            root.addView(intro, lp)
+        }
         val searchEdit = EditText(this).apply {
             alpha = 0f
             background = null
@@ -380,6 +414,8 @@ class MainActivity : ComponentActivity() {
                     ui.settingSection,
                     st.optString("activeInstance"),
                     st.optLong("packageRevision"),
+                    ui.preferences.optString("controlTextureSource", "drawn"),
+                    st.optJSONArray("installedTerraria").objects().any { it.optBoolean("hasPeTextures") },
                     st.optBoolean("storageGranted"),
                     rustLib.gamesCatalogExpanded,
                     st.optJSONArray("mods")?.length() ?: 0,
@@ -411,6 +447,7 @@ class MainActivity : ComponentActivity() {
                 rustLib.thumbRevision
                 rustCfg.thumbRevision
                 rustStore.thumbRevision
+                ui.launcherIconVersion
                 ui.loadingArtworkVersion
                 ui.loadingBackgroundVersion
                 ui.wallpaperVersion
@@ -454,7 +491,8 @@ class MainActivity : ComponentActivity() {
                 rustBackCallback.isEnabled = owns
                 composeView?.visibility = if (owns) View.GONE else View.VISIBLE
                 if (owns && bytes != null) {
-                    rustView?.updateState(bytes)
+                    rustView?.updateState(bytes, ui.preferences.optString("launcherFont", "system"),
+                        ui.launcherFontVersion, ui.launcherIconVersion)
                 }
                 rustView?.setRenderPaused(!owns)
             }
@@ -750,7 +788,10 @@ class MainActivity : ComponentActivity() {
                 else -> ui.rustLocalModal = "exit"
             }
             action == "returnToGame" -> ui.returnToGame?.invoke()
-            action == "nav:home" -> ui.goHome()
+            action == "nav:home" -> {
+                if (ui.guidedSetupStage == GuidedSetupStage.ChooseTml) ui.cancelGuidedSetup()
+                ui.goHome()
+            }
             action == "nav:games" -> ui.navigate("games")
             action == "nav:games_terraria" -> {
                 ui.gameTab = "terraria"
@@ -811,6 +852,10 @@ class MainActivity : ComponentActivity() {
             }
             action == "runtime.openSetup" -> ui.openRuntimeSetup()
             action == "runtime.dismissSetup" -> ui.dismissRuntimeSetup()
+            action == "runtime.component:10" || action == "runtime.component:11" ->
+                ui.startDotnetRuntimeDownload(action.substringAfter(':'), selectForGame = false)
+            action in setOf("settings.font", "settings.icon", "settings.loading") ->
+                rustCfg.appearanceSheet = action.substringAfter('.')
             action == "runtime.download:10" -> ui.startDotnetRuntimeDownload("10")
             action == "runtime.download:11" -> ui.startDotnetRuntimeDownload("11")
             action == "cancel" -> {

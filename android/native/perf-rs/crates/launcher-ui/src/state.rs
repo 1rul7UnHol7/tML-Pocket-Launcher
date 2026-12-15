@@ -1,4 +1,4 @@
-//! Binary-decoded UI state snapshot (protocol v4) and theme palettes matching `LauncherTheme.kt`.
+//! Binary-decoded UI state snapshot (protocol v5) and theme palettes matching `LauncherTheme.kt`.
 //! Supports Phase 1 (Home/.NET), Phase 2 (Library), Phase 3 (Settings/Controls/Logs/Activity/News),
 //! and Phase 4 (Store/Workshop/Downloads/ModProjects/Notice/Crash).
 
@@ -73,7 +73,6 @@ pub mod icon_id {
     pub const CLOSE: u8 = 15;
     pub const RESET: u8 = 16;
     pub const WALLPAPER: u8 = 17;
-    pub const FOREST_BANNER: u8 = 18;
     pub const TERRARIA_LOGO: u8 = 19;
     pub const TML_LOGO: u8 = 20;
     pub const STEAM_BRAND: u8 = 21;
@@ -217,6 +216,8 @@ pub struct ReleaseItem {
     pub is_preview: bool,
     pub is_current: bool,
     pub confirm_msg: String,
+    pub task_status: String,
+    pub task_percent: i32,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -899,6 +900,7 @@ pub enum LibraryPayload {
 #[derive(Clone, Debug)]
 pub struct UiState {
     pub skin: Skin,
+    pub font_key: u64,
     pub dark: bool,
     pub motion: bool,
     pub liquid_clear: bool,
@@ -1010,7 +1012,8 @@ pub struct UiState {
 impl Default for UiState {
     fn default() -> Self {
         Self {
-            skin: Skin::Liquid,
+            skin: Skin::Tml,
+            font_key: 0,
             dark: true,
             motion: true,
             liquid_clear: true,
@@ -1198,6 +1201,8 @@ fn decode_catalog(r: &mut BinReader<'_>) -> Option<CatalogState> {
             is_preview: r.read_bool()?,
             is_current: r.read_bool()?,
             confirm_msg: r.read_str()?,
+            task_status: r.read_str()?,
+            task_percent: r.read_i32()?,
         });
     }
     Some(CatalogState {
@@ -1458,11 +1463,12 @@ impl UiState {
     pub fn decode(bytes: &[u8]) -> Option<Self> {
         let mut r = BinReader::new(bytes);
         let version = r.read_u8()?;
-        if version != 4 {
+        if version != 5 {
             return None;
         }
 
         let mut st = UiState::default();
+        st.font_key = r.read_u64()?;
         st.skin = match r.read_u8()? {
             1 => Skin::Tml,
             2 => Skin::Default,
@@ -2379,5 +2385,51 @@ impl UiState {
         }
 
         Some(st)
+    }
+}
+
+#[cfg(test)]
+mod protocol_tests {
+    use super::*;
+
+    #[test]
+    fn versions_keep_the_font_key_and_each_download_status() {
+        fn string(buf: &mut Vec<u8>, value: &str) {
+            buf.extend_from_slice(&(value.len() as u32).to_le_bytes());
+            buf.extend_from_slice(value.as_bytes());
+        }
+        let mut buf = vec![5];
+        buf.extend_from_slice(&1234u64.to_le_bytes());
+        buf.extend_from_slice(&[1, 1, 1, 1]); // Terraria, dark, motion, clear
+        buf.extend_from_slice(&[0; 9 * 4]); // appearance parameters and four colors
+        buf.extend_from_slice(&[3, 0]); // versions, no modal
+        string(&mut buf, "tModLoader");
+        buf.extend_from_slice(&[1, 1, 0]); // back, rail, tabs
+        for _ in 0..6 { string(&mut buf, ""); }
+        buf.extend_from_slice(&[0; 11]); // runtime flags, two versions and progress
+        for text in ["Versions", "Two releases", ""] { string(&mut buf, text); }
+        buf.extend_from_slice(&[0; 7]);
+        for _ in 0..16 { string(&mut buf, ""); }
+        buf.push(0);
+        buf.extend_from_slice(&2u32.to_le_bytes());
+        for (id, status, percent) in [("one", "45%", 45_i32), ("two", "", -1_i32)] {
+            for text in [id, "v1", "release", "", ""] { string(&mut buf, text); }
+            buf.extend_from_slice(&[0, 0]);
+            string(&mut buf, "install");
+            string(&mut buf, status);
+            buf.extend_from_slice(&percent.to_le_bytes());
+        }
+        let state = UiState::decode(&buf).expect("valid catalog");
+        assert_eq!(state.font_key, 1234);
+        assert_eq!(state.skin, Skin::Tml);
+        assert!(state.dark);
+        let LibraryPayload::Catalog(cat) = state.library else { panic!("expected versions") };
+        assert_eq!(cat.items[0].task_percent, 45);
+        assert_eq!(cat.items[0].task_status, "45%");
+        assert_eq!(cat.items[1].id, "two");
+        assert!(cat.items[1].task_status.is_empty());
+        assert_eq!(cat.items[1].task_percent, -1);
+        buf.pop();
+        assert!(UiState::decode(&buf).is_none());
     }
 }

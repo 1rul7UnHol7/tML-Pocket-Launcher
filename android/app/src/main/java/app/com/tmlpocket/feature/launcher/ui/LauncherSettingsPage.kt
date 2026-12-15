@@ -170,7 +170,7 @@ private fun SettingAction(ui: LauncherUi, label: String, click: () -> Unit) {
 }
 
 @Composable
-private fun SettingsSheet(
+internal fun SettingsSheet(
     ui: LauncherUi,
     title: String,
     description: String,
@@ -184,7 +184,7 @@ private fun SettingsSheet(
                 Text(ui.t(title), Modifier.weight(1f), style = MaterialTheme.typography.titleLarge)
                 PackButton("×", accessibility = ui.t("关闭"), click = close)
             }
-            Text(ui.t(description), color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 13.sp)
+            if (description.isNotEmpty()) Text(ui.t(description), color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 13.sp)
             Column(
                 Modifier.weight(1f).then(if (scroll) Modifier.verticalScroll(rememberScrollState()) else Modifier),
                 verticalArrangement = Arrangement.spacedBy(8.dp),

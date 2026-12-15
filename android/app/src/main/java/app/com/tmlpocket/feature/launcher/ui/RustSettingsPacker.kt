@@ -8,6 +8,8 @@ import app.com.tmlpocket.feature.launcher.EngineEffectsConfig
 import app.com.tmlpocket.feature.launcher.LauncherSettings
 import app.com.tmlpocket.feature.launcher.LoadingArtwork
 import app.com.tmlpocket.feature.launcher.launcherThemeStyle
+import app.com.tmlpocket.feature.launcher.launcherThemeMode
+import app.com.tmlpocket.core.runtime.DotnetRuntime
 import app.com.tmlpocket.feature.renderers.Fna3dVersion
 import app.com.tmlpocket.core.runtime.GameRuntime
 import org.json.JSONArray
@@ -30,11 +32,17 @@ internal object RustSettingsPacker {
         val flag: String = "",
     )
     private val searchHits = listOf(
+        SearchHit("性能与运行", "后台加载模组", "切到其他应用时继续加载模组。开启后，部分设备的系统帧率监测可能无法显示。下次启动游戏时生效。", "background mod loading system fps monitor"),
+        SearchHit("性能与运行", "C# 组件运行时", "Steam、GOG、模组编译和 C# 分析", "dotnet .net runtime 10 11 csharp", flag = "adv"),
+        SearchHit("游戏渲染", "画面放大滤镜", "CAS 锐化（清晰边缘）", "upscale filter smooth crisp sharp pixel"),
+        SearchHit("游戏渲染", "低精度着色器 mediump（实验，省 GPU）", "GLES 离屏渲染优化（实验）", "gles shader precision"),
+        SearchHit("外观", "启动器字体", "自定义应用内图标", "launcher font icon ttf otf 图标"),
+        SearchHit("外观", "加载界面自定义", "加载背景音乐", "loading audio music progress orbit timer 进度条 颜色 环绕 计时器"),
         SearchHit("性能与运行", "性能模式", "省电、均衡、高性能、极致性能（CPU 调度、ADPF 与温控）", "performance profile cpu adpf thermal power saving balanced high max fps battery heat"),
-        SearchHit("性能与运行", "内部渲染分辨率", "独立调节渲染分辨率（25%–100% 档位滑块、2400×1080、1600×720、自定义）", "resolution 1600x720 720p 1080p scale custom 25% 40% 55% 70% 85% 100% slider"),
-        SearchHit("性能与运行", "游戏帧率上限", "按实例保存，重启游戏后生效。", "fps cap frame rate 60 120 unlimited"),
-        SearchHit("性能与运行", "解锁高刷新率", "请求屏幕支持的最高刷新率", "refresh rate 90hz 120hz 120fps"),
-        SearchHit("性能与运行", "渲染模式", "OpenGL ES 3、SDL GPU Vulkan 或 MobileGlues 渲染插件", "renderer fna3d sdl3 vulkan opengl gles mobileglues plugin"),
+        SearchHit("游戏渲染", "内部渲染分辨率", "独立调节渲染分辨率（25%–100% 档位滑块、2400×1080、1600×720、自定义）", "resolution 1600x720 720p 1080p scale custom 25% 40% 55% 70% 85% 100% slider"),
+        SearchHit("游戏渲染", "游戏帧率上限", "按实例保存，重启游戏后生效。", "fps cap frame rate 60 120 unlimited"),
+        SearchHit("游戏渲染", "解锁高刷新率", "请求屏幕支持的最高刷新率", "refresh rate 90hz 120hz 120fps"),
+        SearchHit("游戏渲染", "渲染模式", "OpenGL ES 3、SDL GPU Vulkan 或 MobileGlues 渲染插件", "renderer fna3d sdl3 vulkan opengl gles mobileglues plugin"),
         SearchHit("性能与运行", ".NET 堆内存上限", "自定义 CoreCLR 托管堆内存上限（仅 64 位）", "heap limit ram allocator memory xmx dotnet coreclr"),
         SearchHit("性能与运行", "游戏特效与流畅度", "按手机配置选择低配、中配、高配或旗舰，自定义粒子上限、光照速度与流畅度开关", "game effects speed preset low mid high flagship particles dust lighting thermal cull custom perfconfig", flag = "effects"),
         SearchHit("性能与运行", "设备与内存信息", "查看机型、内存与模组负载，并提供建议内存配置", "device model specs ram memory mods recommended", flag = "adv"),
@@ -43,9 +51,9 @@ internal object RustSettingsPacker {
         SearchHit("性能与运行", "Swappy 帧步调控制", "控制垂直同步与呈现节奏，关闭可直出渲染", "swappy frame pacing vsync fps stutter", flag = "adv"),
         SearchHit("性能与运行", "模组加速加载", "加速模组预编译与资源加载，缩短大型模组启动时间（默认开启）", "faster mod loading fast mod load parallel lazy jit preload startup boot speed", flag = "adv"),
         SearchHit("性能与运行", ".NET 运行时", "按实例选择 .NET 10 / .NET 11 运行时", "dotnet runtime 10 11", flag = "adv"),
-        SearchHit("性能与运行", "FNA3D 渲染引擎版本", "按实例保存，重启游戏后生效。版本号对应启动器版本。", "fna3d engine version 0.1.16 0.1.17", flag = "adv"),
-        SearchHit("性能与运行", "节省纹理内存（实验）", "ASTC 纹理压缩以减少显存和内存占用", "astc texture compression memory", flag = "adv"),
-        SearchHit("性能与运行", "纹理备份存到磁盘（实验）", "将纹理备份写入磁盘缓存以节省常驻内存", "texture originals disk cache", flag = "adv"),
+        SearchHit("游戏渲染", "FNA3D 渲染引擎版本", "按实例保存，重启游戏后生效。版本号对应启动器版本。", "fna3d engine version 0.1.16 0.1.17"),
+        SearchHit("游戏渲染", "节省纹理内存（实验）", "ASTC 纹理压缩以减少显存和内存占用", "astc texture compression memory"),
+        SearchHit("游戏渲染", "纹理备份存到磁盘（实验）", "将纹理备份写入磁盘缓存以节省常驻内存", "texture originals disk cache"),
         SearchHit("性能与运行", "停止限制子进程", "Android 开发者选项子进程限制检查", "child process phantom developer options", flag = "adv"),
         SearchHit("性能与运行", "Discord 游戏状态", "游玩时在 Discord 显示当前生态、Boss 与联机状态", "discord rpc rich presence", flag = "adv"),
         SearchHit("性能与运行", "启动参数", "高级命令行启动参数", "launch args arguments", flag = "adv"),
@@ -208,7 +216,7 @@ internal object RustSettingsPacker {
             "storage" -> "存储"
             "about" -> "关于"
             else -> when (ui.settingSection) {
-                "性能与运行", "游戏渲染" -> "性能与运行"
+                "游戏渲染" -> "游戏渲染"
                 "控制", "触控与输入", "游戏补丁" -> "控制"
                 "外观" -> "外观"
                 "存储" -> "存储"
@@ -218,6 +226,7 @@ internal object RustSettingsPacker {
         }
         val cats = if (standalone) emptyList() else listOf(
             Triple("性能与运行", 31, ""),
+            Triple("游戏渲染", 17, ""),
             Triple("外观", 4, ""),
             Triple("控制", 32, ""),
             Triple("存储", 12, ""),
@@ -236,7 +245,7 @@ internal object RustSettingsPacker {
             w.bool(query.isEmpty() && activeSection == id)
         }
 
-        // Patches are now integrated directly into the Controls section for a cleaner 5-category Settings workspace.
+        // Patch settings are integrated into Controls.
         w.bool(false)
 
         val panels = mutableListOf<PanelOut>()
@@ -244,7 +253,8 @@ internal object RustSettingsPacker {
             buildSearchResults(ui, query, panels)
         } else {
             when (activeSection) {
-                "性能与运行" -> buildPerformanceAndDisplay(context, ui, cfg, panels)
+                "性能与运行" -> buildPerformance(ui, cfg, panels)
+                "游戏渲染" -> buildRendering(context, ui, panels)
                 "外观" -> buildAppearance(context, ui, cfg, panels)
                 "控制" -> buildControlsAndPatches(ui, cfg, panels)
                 "存储" -> buildStorage(ui, cfg, panels)
@@ -258,6 +268,8 @@ internal object RustSettingsPacker {
 
     private fun buildSearchResults(ui: LauncherUi, keyword: String, out: MutableList<PanelOut>) {
         val matched = searchHits.filter { hit ->
+            if (hit.title == "后台加载模组" && Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return@filter false
+            if (hit.title == "C# 组件运行时" && (ui.state.optJSONArray("dotnetRuntimes")?.length() ?: 0) <= 1) return@filter false
             listOf(hit.title, hit.desc, ui.t(hit.title), ui.t(hit.desc), hit.keywords).any { it.contains(keyword, true) }
         }
         val p = PanelOut(title = ui.t("搜索结果"))
@@ -281,7 +293,140 @@ internal object RustSettingsPacker {
     private fun fmtMiB(mib: Int): String =
         if (mib >= 1024) String.format(Locale.ROOT, "%.1f GB", mib / 1024.0) else "$mib MB"
 
-    private fun buildPerformanceAndDisplay(context: Context, ui: LauncherUi, cfg: RustSettingsState, out: MutableList<PanelOut>) {
+    private fun buildRendering(context: Context, ui: LauncherUi, out: MutableList<PanelOut>) {
+        val p = ui.preferences
+        // --- Panel 2: Display & Graphics (Resolution, FPS, High Refresh, Renderer) ---
+        val rendererOpts = ui.state.optJSONArray("renderers").objects()
+        val renderers = rendererOpts.associate { it.getString("identity") to it.getString("displayName") }
+            .ifEmpty { linkedMapOf("native" to "系统原生 OpenGL ES 3", "vulkan" to "SDL GPU · Vulkan") }
+        val renderer = p.optString("rendererPlugin", "native").takeIf { it in renderers } ?: "native"
+        val isAngle = rendererOpts.any { it.optString("identity") == renderer && it.optString("backend") == "angle" }
+        val dxvk = rendererOpts.any { it.optString("identity") == renderer && it.optString("backend") == "dxvk" }
+        val engine = Fna3dVersion.find(p.optString("fna3dVersion")) ?: Fna3dVersion.CURRENT
+        val supportsAstc = renderer == "native" || isAngle || (renderer == "vulkan" && engine.supportsVulkanAstc)
+
+        val dispPanel = PanelOut(title = ui.t("显示"))
+        val customEn = p.optBoolean("customResolutionEnabled")
+        val fixed1080 = p.optBoolean("fixed1080p")
+        val pct = p.optInt("renderResolutionPercent", 100).coerceIn(25, 100)
+        val cw = p.optInt("customResolutionWidth").takeIf { it in LauncherSettings.MIN_CUSTOM_RESOLUTION_WIDTH..LauncherSettings.MAX_CUSTOM_RESOLUTION_WIDTH } ?: LauncherSettings.DEFAULT_CUSTOM_RESOLUTION_WIDTH
+        val ch = p.optInt("customResolutionHeight").takeIf { it in LauncherSettings.MIN_CUSTOM_RESOLUTION_HEIGHT..LauncherSettings.MAX_CUSTOM_RESOLUTION_HEIGHT } ?: LauncherSettings.DEFAULT_CUSTOM_RESOLUTION_HEIGHT
+        val dm = context.resources.displayMetrics
+        val (effW, effH) = computeEffectiveResolution(dm.widthPixels, dm.heightPixels, pct, fixed1080, customEn, cw, ch)
+        val is1600 = customEn && cw == LauncherSettings.DEFAULT_CUSTOM_RESOLUTION_WIDTH && ch == LauncherSettings.DEFAULT_CUSTOM_RESOLUTION_HEIGHT
+        val stagePct = listOf(25, 40, 55, 70, 85, 100)
+        val resPresets = stagePct.map { v -> ChipOut("$v%", "res.percent:$v", !customEn && !fixed1080 && nearestResolutionStageIndex(pct) == stagePct.indexOf(v)) } +
+            listOf(
+                ChipOut("1600×720", "res.1600", is1600),
+                ChipOut("2400×1080", "res.1080p", !customEn && fixed1080),
+                ChipOut(if (customEn && !is1600) "${cw}×${ch}" else ui.t("自定义"), "res.custom", customEn && !is1600),
+            )
+        dispPanel.blocks.add(
+            BlockOut.SliderBlock(
+                id = 103,
+                title = ui.t("内部渲染分辨率"),
+                value = pct,
+                min = 25,
+                max = 100,
+                step = 15,
+                valueText = "${effW}×${effH}",
+                unit = "%",
+                actionPrefix = "slider:res",
+                editAction = "res.custom",
+                presets = resPresets,
+            ),
+        )
+        val filters = linkedMapOf("smooth" to "平滑（柔和）", "crisp" to "锐利像素（点采样）")
+        if (engine == Fna3dVersion.CURRENT && (renderer == "native" || renderer == "vulkan" || isAngle)) {
+            filters["cas"] = "CAS 锐化（清晰边缘）"
+        }
+        val filter = p.optString("worldUpscaleFilter").takeIf { it in filters } ?: "smooth"
+        dispPanel.blocks.add(BlockOut.ChipsRow(ui.t("画面放大滤镜"), chips = filters.map { (id, label) ->
+            ChipOut(ui.t(label), "pref.set:worldUpscaleFilter=$id", filter == id)
+        }))
+        val fpsCap = p.optString("gameFrameRateCap", "60")
+        dispPanel.blocks.add(
+            BlockOut.ChipsRow(
+                title = ui.t("游戏帧率上限"),
+                chips = listOf("60" to "60 FPS", "120" to "120 FPS", "0" to ui.t("无限制")).map { (id, lbl) ->
+                    ChipOut(lbl, "pref.int:gameFrameRateCap=$id", fpsCap == id)
+                },
+            ),
+        )
+        val highHz = p.optBoolean("highRefreshRate", true)
+        dispPanel.blocks.add(BlockOut.ToggleRow(ui.t("解锁高刷新率"), ui.t("请求屏幕支持的最高刷新率"), highHz, action = "pref.bool:highRefreshRate=${if (highHz) 0 else 1}"))
+
+        val plugins = ui.state.optJSONArray("rendererPlugins").objects()
+        val rendererChips = renderers.map { (id, lbl) -> ChipOut(ui.t(lbl), "pref.set:rendererPlugin=$id", renderer == id) }
+        dispPanel.blocks.add(BlockOut.ChipsRow(title = ui.t("渲染模式"), chips = rendererChips))
+        if (plugins.isNotEmpty()) {
+            dispPanel.blocks.add(
+                BlockOut.ActionRow(
+                    title = ui.t("渲染器插件"),
+                    buttons = listOf(BtnOut(ui.t("管理"), "settings.rendererPlugins")),
+                ),
+            )
+        }
+        out.add(dispPanel)
+
+        val driversPanel = PanelOut(title = ui.t("游戏渲染"))
+        // Advanced Rendering & Drivers
+        if (!dxvk) {
+            driversPanel.blocks.add(
+                BlockOut.ChipsRow(
+                    title = ui.t("FNA3D 渲染引擎版本"),
+                    chips = Fna3dVersion.entries.map { v ->
+                        ChipOut(if (v == Fna3dVersion.CURRENT) ui.t("当前版本") else "v${v.id}", "pref.set:fna3dVersion=${v.id}", engine == v)
+                    },
+                ),
+            )
+        }
+        if (supportsAstc) {
+            val astc = p.optBoolean("textureMemorySaving", false)
+            driversPanel.blocks.add(BlockOut.ToggleRow(ui.t("节省纹理内存（实验）"), ui.t("支持 ASTC 的设备可压缩游戏和模组纹理。首次启动可能较慢，贴图细节可能略有变化。重启游戏后生效。"), astc, action = "pref.bool:textureMemorySaving=${if (astc) 0 else 1}"))
+            val disk = p.optBoolean("textureOriginalsOnDisk", true)
+            driversPanel.blocks.add(BlockOut.ToggleRow(ui.t("纹理备份存到磁盘（实验）"), checked = disk, action = "pref.bool:textureOriginalsOnDisk=${if (disk) 0 else 1}"))
+        }
+        if (renderer == "native" || isAngle) {
+            if (engine == Fna3dVersion.CURRENT) {
+                val low = p.optBoolean("shaderLowPrecision", false)
+                driversPanel.blocks.add(BlockOut.ToggleRow(ui.t("低精度着色器 mediump（实验，省 GPU）"),
+                    checked = low, action = "pref.bool:shaderLowPrecision=${if (low) 0 else 1}"))
+            }
+            val gles = p.optBoolean("glesDiscardTargets", false)
+            driversPanel.blocks.add(BlockOut.ToggleRow(ui.t("GLES 离屏渲染优化（实验）"), checked = gles, action = "pref.bool:glesDiscardTargets=${if (gles) 0 else 1}"))
+        }
+        if (renderer == "vulkan" || dxvk) {
+            val compat = ui.state.optBoolean("customVulkanSupported")
+            val drivers = linkedMapOf("system" to ui.t("系统驱动（默认）"))
+            if (compat) drivers["turnip"] = ui.t("Turnip（实验性，仅兼容 Adreno）")
+            if (compat) ui.state.optJSONArray("customVulkanDrivers").objects().forEach { drivers[it.getString("id")] = it.getString("name") }
+            val selDrv = p.optString("vulkanDriver", "system").takeIf { it in drivers } ?: "system"
+            driversPanel.blocks.add(BlockOut.ChipsRow(ui.t("Vulkan 驱动"), chips = drivers.map { (id, lbl) -> ChipOut(lbl, "pref.set:vulkanDriver=$id", selDrv == id) }))
+            if (compat && selDrv != "system") {
+                val sysmem = p.optBoolean("turnipSysmem", false)
+                driversPanel.blocks.add(BlockOut.ToggleRow(ui.t("Turnip 系统内存渲染（实验）"), checked = sysmem, action = "pref.bool:turnipSysmem=${if (sysmem) 0 else 1}"))
+            }
+            if (compat) {
+                val btns = mutableListOf(BtnOut(ui.t("导入驱动 ZIP"), "import:vulkan-driver", enabled = !ui.state.optBoolean("busy")))
+                if (selDrv != "system" && selDrv != "turnip") btns.add(BtnOut(ui.t("删除"), "turnip.delete:$selDrv", style = 3))
+                driversPanel.blocks.add(BlockOut.ActionRow(ui.t("自定义 Vulkan 驱动"), buttons = btns))
+            }
+            if (renderer == "vulkan") {
+                val vdiag = p.optBoolean("vulkanDiagnostics", false)
+                driversPanel.blocks.add(BlockOut.ToggleRow(ui.t("Vulkan 性能日志"), checked = vdiag, action = "pref.bool:vulkanDiagnostics=${if (vdiag) 0 else 1}"))
+            }
+        }
+        val armed = ui.state.optBoolean("renderDiagnosticsArmed")
+        driversPanel.blocks.add(BlockOut.ToggleRow(ui.t("仅诊断下次游戏启动"), checked = armed, action = "renderDiag.arm:${if (armed) 0 else 1}"))
+        if (ui.state.optBoolean("hasRenderReport")) {
+            driversPanel.blocks.add(BlockOut.ActionRow(ui.t("最近一次渲染诊断"), buttons = listOf(BtnOut(ui.t("导出报告"), "renderDiag.share"))))
+        }
+
+        out.add(driversPanel)
+    }
+
+    private fun buildPerformance(ui: LauncherUi, cfg: RustSettingsState, out: MutableList<PanelOut>) {
         val p = ui.preferences
         val deviceInfo = ui.state.optJSONObject("deviceInfo")
 
@@ -332,72 +477,6 @@ internal object RustSettingsPacker {
         }
         if (curProf.warn.isNotEmpty()) perfPanel.blocks.add(BlockOut.Banner(ui.t(curProf.warn), tone = 2))
         out.add(perfPanel)
-
-        // --- Panel 2: Display & Graphics (Resolution, FPS, High Refresh, Renderer) ---
-        val rendererOpts = ui.state.optJSONArray("renderers").objects()
-        val renderers = rendererOpts.associate { it.getString("identity") to it.getString("displayName") }
-            .ifEmpty { linkedMapOf("native" to "系统原生 OpenGL ES 3", "vulkan" to "SDL GPU · Vulkan") }
-        val renderer = p.optString("rendererPlugin", "native").takeIf { it in renderers } ?: "native"
-        val isAngle = rendererOpts.any { it.optString("identity") == renderer && it.optString("backend") == "angle" }
-        val dxvk = rendererOpts.any { it.optString("identity") == renderer && it.optString("backend") == "dxvk" }
-        val engine = Fna3dVersion.find(p.optString("fna3dVersion")) ?: Fna3dVersion.CURRENT
-        val supportsAstc = renderer == "native" || isAngle || (renderer == "vulkan" && engine.supportsVulkanAstc)
-
-        val dispPanel = PanelOut(title = ui.t("显示"))
-        val customEn = p.optBoolean("customResolutionEnabled")
-        val fixed1080 = p.optBoolean("fixed1080p")
-        val pct = p.optInt("renderResolutionPercent", 100).coerceIn(25, 100)
-        val cw = p.optInt("customResolutionWidth").takeIf { it in LauncherSettings.MIN_CUSTOM_RESOLUTION_WIDTH..LauncherSettings.MAX_CUSTOM_RESOLUTION_WIDTH } ?: LauncherSettings.DEFAULT_CUSTOM_RESOLUTION_WIDTH
-        val ch = p.optInt("customResolutionHeight").takeIf { it in LauncherSettings.MIN_CUSTOM_RESOLUTION_HEIGHT..LauncherSettings.MAX_CUSTOM_RESOLUTION_HEIGHT } ?: LauncherSettings.DEFAULT_CUSTOM_RESOLUTION_HEIGHT
-        val dm = context.resources.displayMetrics
-        val (effW, effH) = computeEffectiveResolution(dm.widthPixels, dm.heightPixels, pct, fixed1080, customEn, cw, ch)
-        val is1600 = customEn && cw == LauncherSettings.DEFAULT_CUSTOM_RESOLUTION_WIDTH && ch == LauncherSettings.DEFAULT_CUSTOM_RESOLUTION_HEIGHT
-        val stagePct = listOf(25, 40, 55, 70, 85, 100)
-        val resPresets = stagePct.map { v -> ChipOut("$v%", "res.percent:$v", !customEn && !fixed1080 && nearestResolutionStageIndex(pct) == stagePct.indexOf(v)) } +
-            listOf(
-                ChipOut("1600×720", "res.1600", is1600),
-                ChipOut("2400×1080", "res.1080p", !customEn && fixed1080),
-                ChipOut(if (customEn && !is1600) "${cw}×${ch}" else ui.t("自定义"), "res.custom", customEn && !is1600),
-            )
-        dispPanel.blocks.add(
-            BlockOut.SliderBlock(
-                id = 103,
-                title = ui.t("内部渲染分辨率"),
-                value = pct,
-                min = 25,
-                max = 100,
-                step = 15,
-                valueText = "${effW}×${effH}",
-                unit = "%",
-                actionPrefix = "slider:res",
-                editAction = "res.custom",
-                presets = resPresets,
-            ),
-        )
-        val fpsCap = p.optString("gameFrameRateCap", "60")
-        dispPanel.blocks.add(
-            BlockOut.ChipsRow(
-                title = ui.t("游戏帧率上限"),
-                chips = listOf("60" to "60 FPS", "120" to "120 FPS", "0" to ui.t("无限制")).map { (id, lbl) ->
-                    ChipOut(lbl, "pref.int:gameFrameRateCap=$id", fpsCap == id)
-                },
-            ),
-        )
-        val highHz = p.optBoolean("highRefreshRate", true)
-        dispPanel.blocks.add(BlockOut.ToggleRow(ui.t("解锁高刷新率"), ui.t("请求屏幕支持的最高刷新率"), highHz, action = "pref.bool:highRefreshRate=${if (highHz) 0 else 1}"))
-
-        val plugins = ui.state.optJSONArray("rendererPlugins").objects()
-        val rendererChips = renderers.map { (id, lbl) -> ChipOut(ui.t(lbl), "pref.set:rendererPlugin=$id", renderer == id) }
-        dispPanel.blocks.add(BlockOut.ChipsRow(title = ui.t("渲染模式"), chips = rendererChips))
-        if (plugins.isNotEmpty()) {
-            dispPanel.blocks.add(
-                BlockOut.ActionRow(
-                    title = ui.t("渲染器插件"),
-                    buttons = listOf(BtnOut(ui.t("管理"), "settings.rendererPlugins")),
-                ),
-            )
-        }
-        out.add(dispPanel)
 
         // --- Panel 3: Memory & Game Effects (Essential everyday controls) ---
         val mobilePerfOn = ui.state.optJSONArray("patches").objects().any { it.optString("id") == "mobile-perf" && it.optBoolean("enabled") }
@@ -500,6 +579,14 @@ internal object RustSettingsPacker {
                 )
             }
         }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            val background = p.optBoolean("backgroundModLoading", false)
+            memPanel.blocks.add(BlockOut.ToggleRow(
+                ui.t("后台加载模组"),
+                ui.t("切到其他应用时继续加载模组。开启后，部分设备的系统帧率监测可能无法显示。下次启动游戏时生效。"),
+                background, action = "pref.bool:backgroundModLoading=${if (background) 0 else 1}",
+            ))
+        }
         out.add(memPanel)
 
         // --- Panel 4: Advanced & Power-User Settings (Collapsed by default for normal users!) ---
@@ -512,24 +599,36 @@ internal object RustSettingsPacker {
         if (cfg.advancedSettingsExpanded) {
             // Runtime & GC
             val supported = ui.state.optJSONArray("dotnetRuntimes") ?: JSONArray()
-            if (supported.length() > 1) {
-                val selRt = p.optString("dotnetRuntime", "10")
-                val selDlSupported = if (selRt == "11") ui.state.optBoolean("net11DownloadSupported") else ui.state.optBoolean("net10DownloadSupported")
-                val selInstalled = if (selRt == "11") ui.state.optBoolean("net11Installed") else ui.state.optBoolean("net10Installed")
-                val rtChips = (0 until supported.length()).map { i ->
-                    val ver = supported.getString(i)
-                    val inst = if (ver == "11") ui.state.optBoolean("net11Installed") else ui.state.optBoolean("net10Installed")
-                    ChipOut(if (inst) ".NET $ver ✓" else ".NET $ver", "pref.set:dotnetRuntime=$ver", selRt == ver)
+            if (supported.length() == 1) {
+                advPanel.blocks.add(BlockOut.ActionRow(ui.t(".NET 运行时"), ".NET ${supported.getString(0)}"))
+            } else if (supported.length() > 1) {
+                fun runtimeChoice(component: Boolean) {
+                    val key = if (component) "componentRuntime" else "dotnetRuntime"
+                    val selected = p.optString(key, if (component) DotnetRuntime.FOLLOW_GAME else supported.getString(0))
+                    val chips = buildList {
+                        if (component) add(ChipOut(ui.t("跟随游戏"), "pref.set:$key=${DotnetRuntime.FOLLOW_GAME}", selected == DotnetRuntime.FOLLOW_GAME))
+                        for (i in 0 until supported.length()) {
+                            val version = supported.getString(i)
+                            val installed = ui.state.optBoolean("net${version}Installed")
+                            add(ChipOut(if (installed) ".NET $version ✓" else ".NET $version", "pref.set:$key=$version", selected == version))
+                        }
+                    }
+                    advPanel.blocks.add(BlockOut.ChipsRow(
+                        ui.t(if (component) "C# 组件运行时" else ".NET 运行时"),
+                        detail = if (component) ui.t("所有实例共用，适用于 Steam、GOG、模组编译和 C# 分析。切换后请完全退出并重新打开启动器。") else "",
+                        chips = chips,
+                    ))
+                    if (selected != DotnetRuntime.FOLLOW_GAME && ui.state.optBoolean("net${selected}DownloadSupported") &&
+                        !ui.state.optBoolean("net${selected}Installed")) {
+                        val action = if (component) "runtime.component:$selected" else "runtime.download:$selected"
+                        val active = ui.state.optString("operation") == "runtime.download$selected" && ui.state.optBoolean("busy")
+                        advPanel.blocks.add(BlockOut.ActionRow(".NET $selected", buttons = listOf(
+                            BtnOut(ui.t(if (active) "下载中" else "下载运行时"), action, style = 1, enabled = !ui.state.optBoolean("busy")),
+                        )))
+                    }
                 }
-                advPanel.blocks.add(BlockOut.ChipsRow(ui.t(".NET 运行时"), chips = rtChips))
-                if (selDlSupported && !selInstalled) {
-                    advPanel.blocks.add(
-                        BlockOut.ActionRow(
-                            title = ".NET $selRt",
-                            buttons = listOf(BtnOut(ui.t("下载运行时"), "runtime.download:$selRt", style = 1, enabled = !ui.state.optBoolean("busy"))),
-                        ),
-                    )
-                }
+                runtimeChoice(false)
+                runtimeChoice(true)
             }
             advPanel.blocks.add(
                 BlockOut.ChipsRow(
@@ -577,54 +676,6 @@ internal object RustSettingsPacker {
             if (deviceInfo?.optBoolean("kgslAvailable") == true) {
                 val gh = p.optBoolean("gpuHighClock", false)
                 advPanel.blocks.add(BlockOut.ToggleRow(ui.t("Adreno GPU 高频（实验）"), checked = gh, action = "pref.bool:gpuHighClock=${if (gh) 0 else 1}"))
-            }
-
-            // Advanced Rendering & Drivers
-            if (!dxvk) {
-                advPanel.blocks.add(
-                    BlockOut.ChipsRow(
-                        title = ui.t("FNA3D 渲染引擎版本"),
-                        chips = Fna3dVersion.entries.map { v ->
-                            ChipOut(if (v == Fna3dVersion.CURRENT) ui.t("当前版本") else "v${v.id}", "pref.set:fna3dVersion=${v.id}", engine == v)
-                        },
-                    ),
-                )
-            }
-            if (supportsAstc) {
-                val astc = p.optBoolean("textureMemorySaving", false)
-                advPanel.blocks.add(BlockOut.ToggleRow(ui.t("节省纹理内存（实验）"), ui.t("支持 ASTC 的设备可压缩游戏和模组纹理。首次启动可能较慢，贴图细节可能略有变化。重启游戏后生效。"), astc, action = "pref.bool:textureMemorySaving=${if (astc) 0 else 1}"))
-                val disk = p.optBoolean("textureOriginalsOnDisk", true)
-                advPanel.blocks.add(BlockOut.ToggleRow(ui.t("纹理备份存到磁盘（实验）"), checked = disk, action = "pref.bool:textureOriginalsOnDisk=${if (disk) 0 else 1}"))
-            }
-            if (renderer == "native" || isAngle) {
-                val gles = p.optBoolean("glesDiscardTargets", false)
-                advPanel.blocks.add(BlockOut.ToggleRow(ui.t("GLES 离屏渲染优化（实验）"), checked = gles, action = "pref.bool:glesDiscardTargets=${if (gles) 0 else 1}"))
-            }
-            if (renderer == "vulkan" || dxvk) {
-                val compat = ui.state.optBoolean("customVulkanSupported")
-                val drivers = linkedMapOf("system" to ui.t("系统驱动（默认）"))
-                if (compat) drivers["turnip"] = ui.t("Turnip（实验性，仅兼容 Adreno）")
-                if (compat) ui.state.optJSONArray("customVulkanDrivers").objects().forEach { drivers[it.getString("id")] = it.getString("name") }
-                val selDrv = p.optString("vulkanDriver", "system").takeIf { it in drivers } ?: "system"
-                advPanel.blocks.add(BlockOut.ChipsRow(ui.t("Vulkan 驱动"), chips = drivers.map { (id, lbl) -> ChipOut(lbl, "pref.set:vulkanDriver=$id", selDrv == id) }))
-                if (compat && selDrv != "system") {
-                    val sysmem = p.optBoolean("turnipSysmem", false)
-                    advPanel.blocks.add(BlockOut.ToggleRow(ui.t("Turnip 系统内存渲染（实验）"), checked = sysmem, action = "pref.bool:turnipSysmem=${if (sysmem) 0 else 1}"))
-                }
-                if (compat) {
-                    val btns = mutableListOf(BtnOut(ui.t("导入驱动 ZIP"), "import:vulkan-driver", enabled = !ui.state.optBoolean("busy")))
-                    if (selDrv != "system" && selDrv != "turnip") btns.add(BtnOut(ui.t("删除"), "turnip.delete:$selDrv", style = 3))
-                    advPanel.blocks.add(BlockOut.ActionRow(ui.t("自定义 Vulkan 驱动"), buttons = btns))
-                }
-                if (renderer == "vulkan") {
-                    val vdiag = p.optBoolean("vulkanDiagnostics", false)
-                    advPanel.blocks.add(BlockOut.ToggleRow(ui.t("Vulkan 性能日志"), checked = vdiag, action = "pref.bool:vulkanDiagnostics=${if (vdiag) 0 else 1}"))
-                }
-            }
-            val armed = ui.state.optBoolean("renderDiagnosticsArmed")
-            advPanel.blocks.add(BlockOut.ToggleRow(ui.t("仅诊断下次游戏启动"), checked = armed, action = "renderDiag.arm:${if (armed) 0 else 1}"))
-            if (ui.state.optBoolean("hasRenderReport")) {
-                advPanel.blocks.add(BlockOut.ActionRow(ui.t("最近一次渲染诊断"), buttons = listOf(BtnOut(ui.t("导出报告"), "renderDiag.share"))))
             }
 
             // System, Extras & Device Info
@@ -960,7 +1011,7 @@ internal object RustSettingsPacker {
         val curLang = p.optString("language", "system")
         panel.blocks.add(BlockOut.ChipsRow(ui.t("界面语言"), chips = langs.map { (k, v) -> ChipOut(v, "pref.set:language=$k", curLang == k) }))
 
-        val curTheme = p.optString("theme", "system")
+        val curTheme = p.launcherThemeMode
         panel.blocks.add(
             BlockOut.ChipsRow(
                 ui.t("主题模式"),
@@ -1008,6 +1059,11 @@ internal object RustSettingsPacker {
             panel.blocks.add(BlockOut.SliderBlock(106, ui.t("高光强度"), value = hl, min = 0, max = 100, step = 5, valueText = "$hl%", unit = "%", actionPrefix = "slider:liquidHighlight"))
         }
 
+        panel.blocks.add(BlockOut.ActionRow(ui.t("界面外观"), buttons = listOf(
+            BtnOut(ui.t("启动器字体"), "settings.font"), BtnOut(ui.t("TMLP 图标"), "settings.icon"),
+        )))
+        val intro = p.optBoolean("launcherIntro", true)
+        panel.blocks.add(BlockOut.ToggleRow(ui.t("启动器进入动画"), checked = intro, action = "pref.bool:launcherIntro=${if (intro) 0 else 1}"))
         val curOrient = p.optString("orientation", "landscape")
         panel.blocks.add(
             BlockOut.ChipsRow(
@@ -1077,6 +1133,14 @@ internal object RustSettingsPacker {
             bgBtns.add(BtnOut(ui.t("恢复主题背景"), "artwork.restore:1", style = 2, enabled = !cfg.loadingArtworkBusy))
         }
         bgPanel.blocks.add(BlockOut.ActionRow(ui.t("游戏加载背景"), bgDetail, buttons = bgBtns))
+        if (LoadingArtwork.isCustomVideo(context, background = true)) {
+            val audio = p.optBoolean("loadingBackgroundVideoAudio", false)
+            bgPanel.blocks.add(BlockOut.ToggleRow(ui.t("播放加载背景视频音频"), checked = audio,
+                action = "pref.bool:loadingBackgroundVideoAudio=${if (audio) 0 else 1}"))
+        }
+        bgPanel.blocks.add(BlockOut.ActionRow(ui.t("加载界面自定义"), buttons = listOf(
+            BtnOut(ui.t("设置"), "settings.loading", style = 1),
+        )))
         out.add(bgPanel)
     }
 
@@ -1282,9 +1346,9 @@ internal object RustSettingsPacker {
         w.str(ui.t("导出"))
         w.str(ui.t("复制文件"))
         w.str(ui.t("删除"))
-        w.str(ui.t("控件纹理"))
-        w.str(ui.t("默认纹理"))
-        w.str(ui.t(if (canPe) "PE 纹理" else "PE 纹理（需先转换）"))
+        w.str(ui.t("界面与控件纹理"))
+        w.str(ui.t("PC 纹理"))
+        w.str(ui.t(if (canPe) "PE 纹理" else "PE 纹理（需先导入手机版资源）"))
         w.str(ui.t("显示游戏背景"))
         w.str(ui.t("布局说明"))
         w.str(ui.t("在游戏的自定义布局中选中控件，点「更多属性」即可调整。"))
@@ -1310,8 +1374,7 @@ internal object RustSettingsPacker {
             val uiScale = 1.05f * prefScale
             val isCustom = preview.index("ControlLayout", listOf("Simple", "Advanced", "Custom"), 1) == 2
             val baseOpacity = if (cfg.controlShowBg) preview.num("Opacity", 0.78f) else 1f
-            visibleControls(preview, aspect, uiScale)
-                .filter { it.launcherData?.optBoolean("isVisible", true) != false }
+            preview.previewControls()
                 .map { c ->
                     var b = controlBounds(c, preview, aspect, uiScale)
                     if (!isCustom) {
@@ -1322,7 +1385,7 @@ internal object RustSettingsPacker {
                     val data = c.paint
                     val k = c.kind
                     val act = c.index("Action", gameActions)
-                    val toolbar = k == 1 && act in listOf(13, 14, 16, 37)
+                    val toolbar = k == 1 && act in listOf(13, 14, 16, 37, 48)
                     val shapeStr = data?.optString("shape", if (k == 4 || toolbar) "RECTANGLE" else "CIRCLE") ?: if (k == 4 || toolbar) "RECTANGLE" else "CIRCLE"
                     val defaultFill = when {
                         k == 0 -> 0xB8243648L
@@ -1341,7 +1404,8 @@ internal object RustSettingsPacker {
         } else emptyList()
 
         w.i32(nodes.size)
-        for ((b, mid, style) in nodes) {
+        for ((index, node) in nodes.withIndex()) {
+            val (b, mid, style) = node
             w.f32(b.x)
             w.f32(b.y)
             w.f32(b.width)
@@ -1353,7 +1417,7 @@ internal object RustSettingsPacker {
             w.i32(style.second)
             w.f32(style.third.first)
             w.f32(style.third.second)
-            w.u64(0L)
+            w.u64(cfg.controlThumbs[index] ?: 0L)
         }
     }
 

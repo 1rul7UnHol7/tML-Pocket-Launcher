@@ -117,6 +117,9 @@ pub unsafe extern "C" fn tml_ui_set_state(engine: *mut RustUiEngine, data: *cons
     let slice = core::slice::from_raw_parts(data, len as usize);
     if let Some(state) = UiState::decode(slice) {
         let e = &mut *engine;
+        if e.controller.state.font_key != state.font_key {
+            e.atlas.reset_text_cache();
+        }
         let screen_changed = state.screen_mode != e.controller.state.screen_mode;
         e.controller.apply_state(state);
         if screen_changed {
