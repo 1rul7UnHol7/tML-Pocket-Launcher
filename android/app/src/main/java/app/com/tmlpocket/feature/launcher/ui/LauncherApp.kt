@@ -389,6 +389,29 @@ private fun RustTransientOverlays(
                 confirmButton = { TextButton(onClick = { cfg.overlayNotice = false }) { Text(ui.t("关闭")) } },
             )
         }
+        if (cfg.overlayChannelReleases) {
+            val ctx = LocalContext.current
+            val gateTick = PreviewGateState.gateVersion
+            val unlocked = remember(gateTick) { PreviewKeyManager.isUnlocked(ctx) }
+            ReleasesAndLogsSheet(
+                ui = ui,
+                initialTab = if (BuildConfig.IS_PREVIEW && unlocked) "preview" else "stable",
+                previewUnlocked = unlocked,
+                onRequestUnlock = { cfg.overlayPreviewUnlock = true },
+                onRevoked = { PreviewGateState.notifyChanged() },
+                onClose = { cfg.overlayChannelReleases = false },
+            )
+        }
+        if (cfg.overlayPreviewUnlock) {
+            UnlockPreviewDialog(
+                ui = ui,
+                onDismiss = { cfg.overlayPreviewUnlock = false },
+                onUnlocked = {
+                    cfg.overlayPreviewUnlock = false
+                    PreviewGateState.notifyChanged()
+                },
+            )
+        }
     }
 
     // ---- Phase 4 Transient Overlays (Steam Cloud Import) ----

@@ -192,8 +192,9 @@ object GameRuntime {
         // Recompiling a hooked method on ARMv7 can leave its Thumb entry invalid.
         val tiering = if (android.os.Process.is64Bit()) "1" else "0"
         setEnvironment("DOTNET_TieredCompilation", tiering)
-        // Keep QuickJitForLoops disabled so hot game/mod loops compile straight to optimized Tier 1.
-        setEnvironment("DOTNET_TC_QuickJitForLoops", "0")
+        // Enable QuickJitForLoops (CoreCLR default since .NET 7) so pre-JIT compiles loop methods
+        // in Tier 0 during mod load and Tiered PGO + OSR upgrades hot gameplay loops asynchronously.
+        setEnvironment("DOTNET_TC_QuickJitForLoops", tiering)
         setEnvironment("DOTNET_TieredPGO", tiering)
         val frameRateCap = preferences.getInt("gameFrameRateCap")
         val hyperOs = isHyperOs()

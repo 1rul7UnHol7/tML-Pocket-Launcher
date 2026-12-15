@@ -116,6 +116,8 @@ internal class RustSettingsState(
     var overlayControlNew by mutableStateOf(false)
     var overlayControlFileMode by mutableStateOf<String?>(null) // "import" | "export"
     var overlayNotice by mutableStateOf(false)
+    var overlayChannelReleases by mutableStateOf(false)
+    var overlayPreviewUnlock by mutableStateOf(false)
 
     val hasComposeOverlay: Boolean
         get() = overlayRendererPlugins ||
@@ -125,7 +127,9 @@ internal class RustSettingsState(
             overlayFlowSettings ||
             overlayControlNew ||
             overlayControlFileMode != null ||
-            overlayNotice
+            overlayNotice ||
+            overlayChannelReleases ||
+            overlayPreviewUnlock
 
     var thumbRevision by mutableIntStateOf(0)
 

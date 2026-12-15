@@ -160,6 +160,39 @@ class MainActivity : ComponentActivity() {
     private val wallpaperImagePicker = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) importWallpaperImageFromRust(uri)
     }
+    private val launcherIconPicker = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) {
+            ui.run {
+                try {
+                    withContext(Dispatchers.IO) {
+                        app.com.tmlpocket.feature.launcher.LauncherAppIcon.importCustom(this@MainActivity, uri)
+                    }
+                    ui.launcherIconVersion++
+                } catch (e: app.com.tmlpocket.feature.launcher.LauncherAppIcon.InvalidFile) {
+                    ui.notify(ui.t(e.messageKey))
+                } catch (_: Exception) {
+                    ui.notify(ui.t("图标文件导入失败"))
+                }
+            }
+        }
+    }
+    private val launcherFontPicker = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) {
+            ui.run {
+                try {
+                    withContext(Dispatchers.IO) {
+                        app.com.tmlpocket.feature.launcher.LauncherFont.import(this@MainActivity, uri)
+                    }
+                    ui.launcherFontVersion++
+                    ui.save("launcherFont", "custom")
+                } catch (e: app.com.tmlpocket.feature.launcher.LauncherFont.InvalidFile) {
+                    ui.notify(ui.t(e.messageKey))
+                } catch (_: Exception) {
+                    ui.notify(ui.t("字体文件导入失败"))
+                }
+            }
+        }
+    }
     private val rustBackCallback = object : OnBackPressedCallback(false) {
         override fun handleOnBackPressed() {
             if (activeSearchKey.isNotEmpty()) {
@@ -418,6 +451,8 @@ class MainActivity : ComponentActivity() {
                 ui.loadingArtworkVersion
                 ui.loadingBackgroundVersion
                 ui.wallpaperVersion
+                ui.launcherIconVersion
+                ui.launcherFontVersion
                 ui.history.size
                 ui.storeDownloads?.tasks?.toList()
                 ui.storeDownloads?.simultaneousDownloads
@@ -1460,6 +1495,44 @@ class MainActivity : ComponentActivity() {
             action.startsWith("slider:liquidHighlight:") -> {
                 action.removePrefix("slider:liquidHighlight:").toIntOrNull()?.let { ui.save("liquidHighlight", it.coerceIn(0, 100)) }
             }
+            action.startsWith("slider:loadMusicVol:") -> {
+                action.removePrefix("slider:loadMusicVol:").toIntOrNull()?.let { ui.save("loadingMusicVolume", it.coerceIn(0, 100)) }
+            }
+            action.startsWith("slider:loadArtScale:") -> {
+                action.removePrefix("slider:loadArtScale:").toIntOrNull()?.let { ui.save("loadingArtworkScale", it.coerceIn(50, 160)) }
+            }
+            action.startsWith("slider:loadOrbitScale:") -> {
+                action.removePrefix("slider:loadOrbitScale:").toIntOrNull()?.let { ui.save("loadingOrbitScale", it.coerceIn(75, 135)) }
+            }
+            action.startsWith("loadbar.color:") -> {
+                val parts = action.removePrefix("loadbar.color:").split('|', limit = 2)
+                val sHex = parts.getOrNull(0).orEmpty()
+                val eHex = parts.getOrNull(1).orEmpty()
+                ui.action(
+                    "settings.save",
+                    params("preferences" to params("loadingBarColor" to sHex, "loadingBarColorEnd" to eHex)),
+                )
+            }
+            action.startsWith("icon.preset:") -> {
+                val chosen = action.removePrefix("icon.preset:")
+                ui.save("launcherIcon", chosen)
+                app.com.tmlpocket.feature.launcher.LauncherAppIcon.applyLauncherAlias(this, chosen)
+                ui.launcherIconVersion++
+            }
+            action == "icon.pick" -> launcherIconPicker.launch(arrayOf("image/png", "image/jpeg", "image/webp"))
+            action == "icon.clear" -> {
+                if (app.com.tmlpocket.feature.launcher.LauncherAppIcon.clearCustom(this)) {
+                    ui.launcherIconVersion++
+                }
+            }
+            action == "font.pick" -> launcherFontPicker.launch(arrayOf("*/*"))
+            action == "font.clear" -> {
+                if (app.com.tmlpocket.feature.launcher.LauncherFont.clear(this)) {
+                    ui.launcherFontVersion++
+                    if (ui.preferences.optString("launcherFont") == "custom") ui.save("launcherFont", "system")
+                }
+            }
+            action == "about.channels" -> rustCfg.overlayChannelReleases = true
             action.startsWith("artwork.spritesheet:") -> {
                 rustCfg.overlaySpritesheetBg = action.removePrefix("artwork.spritesheet:") == "1"
             }

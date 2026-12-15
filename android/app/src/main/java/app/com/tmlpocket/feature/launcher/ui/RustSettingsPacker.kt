@@ -391,7 +391,7 @@ internal object RustSettingsPacker {
             }
             dispPanel.blocks.add(
                 BlockOut.SliderBlock(
-                    id = 104,
+                    id = 107,
                     title = ui.t("UI 分辨率"),
                     value = uiPct,
                     min = LauncherSettings.MIN_UI_RESOLUTION_PERCENT,
@@ -404,6 +404,14 @@ internal object RustSettingsPacker {
                 ),
             )
         }
+        val drs = p.optBoolean("dynamicResolutionScale", false)
+        dispPanel.blocks.add(
+            BlockOut.ToggleRow(
+                ui.t("动态分辨率缩放 DRS（实验，仅缩放世界）"),
+                checked = drs,
+                action = "pref.bool:dynamicResolutionScale=${if (drs) 0 else 1}",
+            ),
+        )
         val supportsCas = engine == Fna3dVersion.CURRENT && supportsAstc
         val curFilter = when (p.optString("worldUpscaleFilter", "smooth").lowercase()) {
             "crisp" -> "crisp"
@@ -1066,6 +1074,44 @@ internal object RustSettingsPacker {
         )
         val motion = p.optBoolean("motion", true)
         panel.blocks.add(BlockOut.ToggleRow(ui.t("界面动效"), ui.t("减少动态效果，保留操作反馈。"), motion, action = "pref.bool:motion=${if (motion) 0 else 1}"))
+        val intro = p.optBoolean("launcherIntro", true)
+        panel.blocks.add(BlockOut.ToggleRow(ui.t("启动器进入动画"), checked = intro, action = "pref.bool:launcherIntro=${if (intro) 0 else 1}"))
+
+        val iconPreset = app.com.tmlpocket.feature.launcher.LauncherAppIcon.resolvePreset(p.optString("launcherIcon", ""))
+        panel.blocks.add(
+            BlockOut.ChipsRow(
+                ui.t("TMLP 图标"),
+                chips = listOf(
+                    app.com.tmlpocket.feature.launcher.LauncherAppIcon.CLASSIC to "经典（绿树）",
+                    app.com.tmlpocket.feature.launcher.LauncherAppIcon.PREVIEW to "金树图标",
+                ).map { (id, lbl) -> ChipOut(ui.t(lbl), "icon.preset:$id", iconPreset == id) },
+            ),
+        )
+        val hasCustomIcon = app.com.tmlpocket.feature.launcher.LauncherAppIcon.custom(context).isFile
+        val iconBtns = mutableListOf(BtnOut(ui.t("选择图片"), "icon.pick"))
+        if (hasCustomIcon) iconBtns.add(BtnOut(ui.t("恢复默认图标"), "icon.clear", style = 3))
+        panel.blocks.add(BlockOut.ActionRow(ui.t("自定义应用内图标"), buttons = iconBtns))
+
+        val hasCustomFont = app.com.tmlpocket.feature.launcher.LauncherFont.custom(context).isFile
+        val rawFont = p.optString("launcherFont", "system")
+        val selFont = if (rawFont == "custom" && !hasCustomFont) "system" else rawFont
+        val fontOptions = mutableListOf(
+            "system" to "系统默认",
+            "sans" to "无衬线",
+            "serif" to "衬线体",
+            "mono" to "等宽体",
+            "cursive" to "手写体",
+        )
+        if (hasCustomFont) fontOptions.add("custom" to "自定义字体")
+        panel.blocks.add(
+            BlockOut.ChipsRow(
+                ui.t("启动器字体"),
+                chips = fontOptions.map { (id, lbl) -> ChipOut(ui.t(lbl), "pref.set:launcherFont=$id", selFont == id) },
+            ),
+        )
+        val fontBtns = mutableListOf(BtnOut(ui.t("选择 TTF/OTF"), "font.pick"))
+        if (hasCustomFont) fontBtns.add(BtnOut(ui.t("恢复默认字体"), "font.clear", style = 3))
+        panel.blocks.add(BlockOut.ActionRow(ui.t("导入自定义字体"), buttons = fontBtns))
         out.add(panel)
 
         // Panel 2: Background & Loading Screen (combined cleanly!)
@@ -1126,6 +1172,151 @@ internal object RustSettingsPacker {
             bgBtns.add(BtnOut(ui.t("恢复主题背景"), "artwork.restore:1", style = 2, enabled = !cfg.loadingArtworkBusy))
         }
         bgPanel.blocks.add(BlockOut.ActionRow(ui.t("游戏加载背景"), bgDetail, buttons = bgBtns))
+
+        if (LoadingArtwork.isCustomVideo(context, background = true)) {
+            val bgVidAudio = p.optBoolean("loadingBackgroundVideoAudio", false)
+            bgPanel.blocks.add(
+                BlockOut.ToggleRow(
+                    ui.t("播放加载背景视频音频"),
+                    checked = bgVidAudio,
+                    action = "pref.bool:loadingBackgroundVideoAudio=${if (bgVidAudio) 0 else 1}",
+                ),
+            )
+        }
+        val musicVol = p.optInt("loadingMusicVolume", 75).coerceIn(0, 100)
+        bgPanel.blocks.add(
+            BlockOut.SliderBlock(
+                id = 108,
+                title = ui.t("加载音乐音量"),
+                value = musicVol,
+                min = 0,
+                max = 100,
+                step = 5,
+                valueText = "$musicVol%",
+                unit = "%",
+                actionPrefix = "slider:loadMusicVol",
+                presets = listOf(0, 50, 75, 100).map { v -> ChipOut("$v%", "pref.int:loadingMusicVolume=$v", musicVol == v) },
+            ),
+        )
+        val muteGameMusic = p.optBoolean("loadingMuteGameMusic", true)
+        bgPanel.blocks.add(
+            BlockOut.ToggleRow(
+                ui.t("加载时静音 tML 原生音乐"),
+                checked = muteGameMusic,
+                action = "pref.bool:loadingMuteGameMusic=${if (muteGameMusic) 0 else 1}",
+            ),
+        )
+        if (!animRemoved) {
+            val artScale = p.optInt("loadingArtworkScale", 100).coerceIn(50, 160)
+            bgPanel.blocks.add(
+                BlockOut.SliderBlock(
+                    id = 109,
+                    title = ui.t("加载动画大小"),
+                    value = artScale,
+                    min = 50,
+                    max = 160,
+                    step = 5,
+                    valueText = "$artScale%",
+                    unit = "%",
+                    actionPrefix = "slider:loadArtScale",
+                    presets = listOf(75, 100, 125, 150).map { v -> ChipOut("$v%", "pref.int:loadingArtworkScale=$v", artScale == v) },
+                ),
+            )
+        }
+        val orbitStyle = p.optString("loadingOrbitStyle", "classic")
+        bgPanel.blocks.add(
+            BlockOut.ChipsRow(
+                ui.t("模组图标环绕样式"),
+                chips = listOf(
+                    "classic" to "经典环绕",
+                    "ophanim2" to "3D 圣轮 (双环)",
+                    "ophanim3" to "3D 圣轮 (三环)",
+                    "off" to "不显示",
+                ).map { (id, lbl) -> ChipOut(ui.t(lbl), "pref.set:loadingOrbitStyle=$id", orbitStyle == id) },
+            ),
+        )
+        if (orbitStyle != "off") {
+            val orbitSpeed = p.optString("loadingOrbitSpeed", "normal")
+            bgPanel.blocks.add(
+                BlockOut.ChipsRow(
+                    ui.t("环绕旋转速度"),
+                    chips = listOf("slow" to "舒缓", "normal" to "标准", "fast" to "疾速").map { (id, lbl) ->
+                        ChipOut(ui.t(lbl), "pref.set:loadingOrbitSpeed=$id", orbitSpeed == id)
+                    },
+                ),
+            )
+            val orbitIcons = p.optInt("loadingOrbitIcons", 8).coerceIn(4, 12)
+            bgPanel.blocks.add(
+                BlockOut.ChipsRow(
+                    ui.t("环绕模组数量"),
+                    chips = listOf(4, 6, 8, 10, 12).map { n ->
+                        ChipOut(n.toString(), "pref.int:loadingOrbitIcons=$n", orbitIcons == n)
+                    },
+                ),
+            )
+            val orbitScale = p.optInt("loadingOrbitScale", 100).coerceIn(75, 135)
+            bgPanel.blocks.add(
+                BlockOut.SliderBlock(
+                    id = 110,
+                    title = ui.t("环绕轨道大小"),
+                    value = orbitScale,
+                    min = 75,
+                    max = 135,
+                    step = 5,
+                    valueText = "$orbitScale%",
+                    unit = "%",
+                    actionPrefix = "slider:loadOrbitScale",
+                    presets = listOf(85, 100, 115, 130).map { v -> ChipOut("$v%", "pref.int:loadingOrbitScale=$v", orbitScale == v) },
+                ),
+            )
+            val ringGlow = p.optBoolean("loadingRingGlow", true)
+            bgPanel.blocks.add(
+                BlockOut.ToggleRow(
+                    ui.t("轨道光效与星点"),
+                    checked = ringGlow,
+                    action = "pref.bool:loadingRingGlow=${if (ringGlow) 0 else 1}",
+                ),
+            )
+        }
+        val showStages = p.optBoolean("loadingShowStages", true)
+        bgPanel.blocks.add(
+            BlockOut.ToggleRow(
+                ui.t("五段式加载进度条"),
+                checked = showStages,
+                action = "pref.bool:loadingShowStages=${if (showStages) 0 else 1}",
+            ),
+        )
+        val showTimer = p.optBoolean("loadingShowTimer", true)
+        bgPanel.blocks.add(
+            BlockOut.ToggleRow(
+                ui.t("显示加载计时器"),
+                checked = showTimer,
+                action = "pref.bool:loadingShowTimer=${if (showTimer) 0 else 1}",
+            ),
+        )
+        val barStart = p.optString("loadingBarColor", "")
+        val barEnd = p.optString("loadingBarColorEnd", "")
+        val barPresets = listOf(
+            Triple("主题默认", "", ""),
+            Triple("樱粉", "#ff8ec7", "#60d5ff"),
+            Triple("深海蓝", "#3b82f6", "#22d3ee"),
+            Triple("翡翠绿", "#10b981", "#a3e635"),
+            Triple("耀阳金", "#f59e0b", "#fde047"),
+            Triple("绯红", "#ef4444", "#fb923c"),
+            Triple("星紫", "#8b5cf6", "#ec4899"),
+        )
+        bgPanel.blocks.add(
+            BlockOut.ChipsRow(
+                ui.t("加载进度条颜色"),
+                chips = barPresets.map { (lbl, sHex, eHex) ->
+                    ChipOut(
+                        ui.t(lbl),
+                        "loadbar.color:$sHex|$eHex",
+                        barStart.equals(sHex, ignoreCase = true) && barEnd.equals(eHex, ignoreCase = true),
+                    )
+                },
+            ),
+        )
         out.add(bgPanel)
     }
 
@@ -1212,6 +1403,7 @@ internal object RustSettingsPacker {
                 ui.t("版本与更新"),
                 buttons = listOf(
                     BtnOut(ui.t("检查更新"), "about.checkUpdate", style = 1),
+                    BtnOut(ui.t("版本与日志"), "about.channels"),
                     BtnOut(ui.t("公告"), "nav:news"),
                 ),
             ),
