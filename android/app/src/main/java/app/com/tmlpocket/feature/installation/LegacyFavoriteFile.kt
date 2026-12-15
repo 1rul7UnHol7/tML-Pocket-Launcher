@@ -10,7 +10,7 @@ import org.json.JSONObject
 import org.json.JSONTokener
 
 /** Terraria.IO.FavoritesFile keys local saves by type and filename including extension. */
-internal class SaveFavorites(data: File) {
+internal class LegacyFavoriteFile(data: File) {
     private val path = data.toPath().resolve("favorites.json")
     private val SaveKind.group get() = if (this == SaveKind.PLAYER) "Player" else "World"
 
@@ -33,20 +33,8 @@ internal class SaveFavorites(data: File) {
         }
     }
 
-    private fun names(root: JSONObject, kind: SaveKind): Set<String> {
-        val group = root.optJSONObject(kind.group) ?: return emptySet()
-        return group.keys().asSequence().filter { group.getBoolean(it) }.toSet()
-    }
-
-    fun list(kind: SaveKind) = names(read(), kind)
-
-    fun checkDeletable(entries: List<SaveEntry>) {
-        val root = read()
-        check(entries.none { root.optJSONObject(it.kind.group)?.optBoolean(it.fileName) == true }) { PROTECTED }
-    }
-
     // Called under the instance save lock. Re-read to preserve changes made in the game.
-    fun update(kind: SaveKind, changes: Map<String, Boolean>, ready: () -> Unit): Set<String> {
+    fun update(kind: SaveKind, changes: Map<String, Boolean>, ready: () -> Unit) {
         val root = read()
         val group = root.optJSONObject(kind.group) ?: JSONObject().also { root.put(kind.group, it) }
         for ((name, value) in changes) group.put(name, value)
@@ -60,11 +48,9 @@ internal class SaveFavorites(data: File) {
         } finally {
             Files.deleteIfExists(temp)
         }
-        return names(root, kind)
     }
 
     companion object {
-        const val PROTECTED = "请先取消收藏再删除"
         private const val MAX_BYTES = 4 * 1024 * 1024
     }
 }

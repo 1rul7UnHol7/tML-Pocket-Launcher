@@ -18,7 +18,6 @@ import android.view.Surface
 import androidx.core.content.ContextCompat
 import app.com.tmlpocket.R
 import app.com.tmlpocket.feature.game.GameCrashReports
-import app.com.tmlpocket.feature.installation.SaveKind
 import app.com.tmlpocket.feature.launcher.launcherThemeStyle
 import app.com.tmlpocket.feature.patches.PatchRepository
 import org.json.JSONArray
@@ -54,8 +53,6 @@ internal object RustUiBridge {
         "instances",
         "manage",
         "packs",
-        "players",
-        "worlds",
         "textures",
         "backups",
         "files",
@@ -398,8 +395,6 @@ internal object RustUiBridge {
                 "instances" -> 5
                 "manage" -> 6
                 "packs" -> 7
-                "players" -> 8
-                "worlds" -> 9
                 "textures" -> 10
                 "backups" -> 11
                 "files" -> 12
@@ -587,8 +582,6 @@ internal object RustUiBridge {
             manageSection -> listOf(
                 Triple("nav:manage", ui.t("模组管理"), page == "manage" || page == "textures"),
                 Triple("nav:packs", ui.t("模组包"), page == "packs"),
-                Triple("nav:players", ui.t("角色存档"), page == "players"),
-                Triple("nav:worlds", ui.t("世界存档"), page == "worlds"),
             )
             else -> emptyList()
         }
@@ -679,7 +672,6 @@ internal object RustUiBridge {
             5 -> packInstances(w, ui)
             6 -> packMods(w, ui, lib)
             7 -> packPacks(w, ui, lib)
-            8, 9 -> packSaves(w, ui, lib, isPlayer = screenMode == 8)
             10 -> packTextures(w, ui, lib)
             11 -> packBackups(w, ui, lib)
             12 -> packFiles(w, ui)
@@ -1201,54 +1193,6 @@ internal object RustUiBridge {
             w.str(ui.t("{count} 个模组 · 启用清单预设").replace("{count}", modIds.size.toString()))
             w.i32(modIds.size)
             w.str(modIds.joinToString("\n"))
-        }
-    }
-
-    private fun packSaves(w: BinWriter, ui: LauncherUi, lib: RustLibraryState, isPlayer: Boolean) {
-        val state = ui.state
-        val inst = state.optJSONArray("instances").objects().firstOrNull { it.optString("id") == state.optString("activeInstance") }
-        val rawName = inst?.optString("name").orEmpty().ifBlank { "默认实例" }
-        val instName = if (rawName == "默认实例") ui.t(rawName) else rawName
-        val entries = if (lib.savesKind == (if (isPlayer) SaveKind.PLAYER else SaveKind.WORLD)) lib.savesEntries else emptyList()
-        val selected = lib.savesSelected
-        val editable = lib.savesBusyOp.isEmpty() && !lib.savesLoading && !state.optBoolean("busy") && !state.optBoolean("gameRunning")
-        val statusLine = when {
-            lib.savesBusyOp.isNotEmpty() -> lib.savesBusyOp
-            lib.savesLoading -> ui.t("正在读取存档…")
-            entries.isEmpty() -> ui.t(if (isPlayer) "当前实例没有角色存档。" else "当前实例没有世界存档。")
-            else -> "${ui.t(if (isPlayer) "角色" else "世界")} · ${entries.size}"
-        }
-        val selectedNames = entries.filter { it.fileName in selected }.joinToString("\n") { it.fileName }
-        val df = DateFormat.getDateTimeInstance(DateFormat.SHORT, DateFormat.SHORT)
-
-        w.bool(isPlayer)
-        w.bool(lib.savesLoading || lib.savesBusyOp.isNotEmpty())
-        w.bool(editable)
-        w.bool(entries.isNotEmpty() && selected.size == entries.size)
-        w.i32(selected.size)
-        w.str("${ui.t("当前实例")} · $instName")
-        w.str(if (isPlayer) ".plr · .tplr" else ".wld · .twld")
-        w.str(statusLine)
-        w.str(lib.savesFeedback)
-        w.str(lib.savesError)
-        w.str(ui.t("导入"))
-        w.str(ui.t("删除"))
-        w.str(ui.t("刷新"))
-        w.str(ui.t("全选当前列表"))
-        w.str(ui.t("取消全选"))
-        w.str("${ui.t("确认删除")} (${selected.size})")
-        w.str(ui.t("将永久删除以下存档及其关联文件。") + "\n\n" + selectedNames)
-
-        w.i32(entries.size)
-        for (entry in entries) {
-            val prev = lib.savesPreviews[entry.fileName]
-            val dispName = prev?.name?.takeIf { it.isNotBlank() } ?: entry.name
-            val detail = "${entry.fileName} · ${librarySize(entry.size)} · ${df.format(Date(entry.modified))}"
-            w.str(entry.fileName)
-            w.str(dispName)
-            w.str(detail)
-            w.bool(entry.fileName in selected)
-            w.u64(lib.savesThumbIds[entry.fileName] ?: 0L)
         }
     }
 

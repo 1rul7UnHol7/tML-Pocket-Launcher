@@ -70,6 +70,9 @@ object AndroidBridge {
         return app.com.tmlpocket.core.runtime.DedicatedServerService.launch(activity, arguments)
     }
 
+    @JvmStatic fun pickDocuments(directory: String, limitMiB: Int): Int =
+        (currentActivity() as? GameHostActivity)?.pickDocuments(directory, limitMiB) ?: -1
+
     @JvmStatic fun pickInventoryPng(buffer: ByteArray): Int =
         (currentActivity() as? GameHostActivity)?.pickInventoryPng(buffer) ?: -1
 

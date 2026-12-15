@@ -47,7 +47,6 @@ internal class LauncherUi(
     var wallpaperVersion by mutableIntStateOf(0)
     var launcherFontVersion by mutableIntStateOf(0)
     var launcherIconVersion by mutableIntStateOf(0)
-    var saveImportRevision by mutableIntStateOf(0)
     var updateCheck by mutableIntStateOf(0)
     val history = mutableStateListOf<SessionEntry>()
     private var previousMessage = ""

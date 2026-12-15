@@ -23,7 +23,7 @@ namespace MobileJoystick;
 // The original select states own loading, migration, compatibility and all save
 // operations. This view changes presentation and routes completed gestures to
 // their original event handlers. No independent save-file implementation.
-public class MobileSelectionSystem : MobileSystem
+public partial class MobileSelectionSystem : MobileSystem
 {
 	private const BindingFlags Hidden = BindingFlags.Instance | BindingFlags.NonPublic;
 	private static readonly FieldInfo PlayerList = typeof(UICharacterSelect).GetField("_playerList", Hidden | BindingFlags.Public);
@@ -63,7 +63,7 @@ public class MobileSelectionSystem : MobileSystem
 	{
 		if (Main.dedServ) return;
 		On_UserInterface.Draw -= DrawNative; On_UserInterface.Update -= UpdateNative; On_Main.DrawMenu -= DrawMenu;
-		clip.Dispose(); previews.Clear(); methods.Clear();
+		ResetManagement(); clip.Dispose(); previews.Clear(); methods.Clear();
 	}
 	private void DrawNative(On_UserInterface.orig_Draw orig, UserInterface self, SpriteBatch sb, GameTime time)
 	{ if (self != Main.MenuUI || !Active) orig(self, sb, time); }
@@ -81,22 +81,23 @@ public class MobileSelectionSystem : MobileSystem
 		items = list._items.Where(i => i is UICharacterListItem or UIWorldListItem).ToList();
 		if (selected != null && !items.Contains(selected)) selected = null;
 		if (selected == null && items.Count > 0) selected = items[0];
-		maximumScroll = Math.Max(0, items.Sum(CardHeight) + Math.Max(0, items.Count - 1) * 5 - layout.List.Height / layout.Scale);
+		maximumScroll = Math.Max(0, VisibleItems.Sum(CardHeight) + Math.Max(0, VisibleItems.Count() - 1) * 5 - layout.List.Height / layout.Scale);
 		scroll = Math.Clamp(scroll, 0, maximumScroll);
 	}
-	private int CardHeight(UIElement item) => layout.CardHeight(item == selected);
+	private int CardHeight(UIElement item) => layout.CardHeight(!managing && item == selected);
 	private void CancelPress() { down = dragging = false; touchId = pressAction = -1; pressedItem = null; waitForRelease = true; }
 	public override void PostUpdateInput()
 	{
-		if (!Enabled || !IsSelection) { state = null; nativeView = false; previews.Clear(); CancelPress(); return; }
+		if (!Enabled || !IsSelection) { if (managing || inspection != null) ResetManagement(); state = null; nativeView = false; previews.Clear(); CancelPress(); return; }
 		layout = new(PlayerInput.RealScreenWidth, PlayerInput.RealScreenHeight, IsHostBrowser, Main.MenuUI.CurrentState is UIWorldSelect);
 		if (state != Main.MenuUI.CurrentState) {
-			state = Main.MenuUI.CurrentState; nativeView = false; selected = null; scroll = 0; previews.Clear(); CancelPress();
+			ResetManagement(); state = Main.MenuUI.CurrentState; nativeView = false; selected = null; scroll = 0; previews.Clear(); CancelPress();
 		}
 		RefreshItems();
-		if (!Main.hasFocus || MobileTitleEditor.Active) { CancelPress(); return; }
+		FinishImport();
+		if (picker != null || !Main.hasFocus || MobileTitleEditor.Active) { CancelPress(); return; }
 		bool escape = Keyboard.GetState().IsKeyDown(Keys.Escape);
-		if (escape && !escapeDown && !nativeView) { escapeDown = escape; InvokeState("GoBackClick"); return; }
+		if (escape && !escapeDown && !nativeView) { escapeDown = escape; if (inspection != null) CloseInspection(); else if (managing) BackFromManagement(); else InvokeState("GoBackClick"); return; }
 		escapeDown = escape;
 		bool previous = down;
 		down = MobileTouchInput.ReadUiPointer(ref touchId, ref pointer, out bool cancelled);
@@ -104,12 +105,12 @@ public class MobileSelectionSystem : MobileSystem
 		int delta = mouse.ScrollWheelValue - wheel; wheel = mouse.ScrollWheelValue;
 		if (waitForRelease) { if (!down) waitForRelease = false; return; }
 		if (cancelled) { CancelPress(); return; }
-		if (!nativeView && layout.List.Contains(pointer.ToPoint()) && delta != 0) scroll = Math.Clamp(scroll - delta / 120f * 48, 0, maximumScroll);
+		if (inspection == null && !nativeView && layout.List.Contains(pointer.ToPoint()) && delta != 0) scroll = Math.Clamp(scroll - delta / 120f * 48, 0, maximumScroll);
 		if (down && !previous) {
 			origin = lastPointer = pointer; dragging = false;
 			(pressAction, pressedItem) = Hit(pointer);
 		}
-		if (down && !nativeView && layout.List.Contains(origin.ToPoint())) {
+		if (inspection == null && down && !nativeView && layout.List.Contains(origin.ToPoint())) {
 			if (Vector2.DistanceSquared(origin, pointer) > 64 * layout.Scale * layout.Scale) dragging = true;
 			if (dragging) scroll = Math.Clamp(scroll + (lastPointer.Y - pointer.Y) / layout.Scale, 0, maximumScroll);
 		}
@@ -125,19 +126,32 @@ public class MobileSelectionSystem : MobileSystem
 	{
 		if (layout.Native.Contains(point.ToPoint())) return (-1, null);
 		if (nativeView) return (-1, null);
+		if (inspection != null) return (InspectionHit(point), null);
 		if (IsHostBrowser) {
             var browser = new MobileMultiplayerLayout(PlayerInput.RealScreenWidth, PlayerInput.RealScreenHeight);
             if (browser.JoinTab.Contains(point.ToPoint())) return (9, null);
         }
-        if (layout.Back.Contains(point.ToPoint())) return (0, null);
-		if (layout.New.Contains(point.ToPoint())) return (1, null);
+		if (managing) {
+			if (confirming) {
+				if (layout.Back.Contains(point.ToPoint())) return (11, null);
+				if (layout.New.Contains(point.ToPoint())) return (15, null);
+				return (-1, null);
+			}
+			for (int i = 0; i < 5; i++) if (Tool(i).Contains(point.ToPoint())) return (11 + i, null);
+		} else {
+			if (ManageButton.Contains(point.ToPoint()) && !IsHostBrowser) return (10, null);
+			if (layout.Back.Contains(point.ToPoint())) return (0, null);
+			if (layout.New.Contains(point.ToPoint())) return (1, null);
+		}
 		if (!layout.List.Contains(point.ToPoint())) return (-1, null);
 		float top = -scroll;
-		foreach (UIElement item in items) {
-			bool expanded = item == selected;
+		foreach (UIElement item in VisibleItems) {
+			bool expanded = !managing && item == selected;
 			Rectangle card = layout.Card(top, expanded); top += CardHeight(item) + 5;
 			if (!card.Contains(point.ToPoint())) continue;
+			if (managing) return (16, item);
 			if (expanded) {
+				if (!IsHostBrowser && DetailsButton(card).Contains(point.ToPoint())) return (17, item);
 				if (layout.Play(card).Contains(point.ToPoint())) return (4, item);
 				for (int i = 0; i < (item is UIWorldListItem ? 4 : 3); i++) if (layout.Action(card, i).Contains(point.ToPoint())) return (5 + i, item);
 			}
@@ -162,6 +176,8 @@ public class MobileSelectionSystem : MobileSystem
 	}
 	private void Execute(int action, UIElement item)
 	{
+		if (action >= 17) { Inspect(action, item); return; }
+		if (action >= 10) { Manage(action, item); return; }
 		if (action == 9) { MobileMultiplayerSystem.ShowBrowser(); CancelPress(); return; }
 		if (action == 0) { InvokeState("GoBackClick"); return; }
 		if (action == 1) { InvokeState(state is UICharacterSelect ? "NewCharacterClick" : "NewWorldClick"); return; }
@@ -196,22 +212,28 @@ public class MobileSelectionSystem : MobileSystem
 		if (IsHostBrowser) MobileMultiplayerSystem.DrawFrame(new(PlayerInput.RealScreenWidth, PlayerInput.RealScreenHeight), true);
 		else {
 			Nine("MultiplayerPanel", layout.Panel, Color.White);
-			Nine("MultiplayerTitle", layout.Title, Color.White); Label(state is UICharacterSelect ? T("SelectPlayer") : T("SelectWorld"), layout.Title, 1.5f, display: true);
+			Nine("MultiplayerTitle", layout.Title, Color.White);
+			if (!managing && inspection == null) Label(state is UICharacterSelect ? T("SelectPlayer") : T("SelectWorld"), layout.Title, 1.5f, display: true);
 		}
-		Button(T("Back"), layout.Back, 1.2f, "Back");
-		Button(T("New"), layout.New, 1.2f, "+");
+		if (inspection != null) { DrawInspection(); return; }
+		if (managing) DrawManagement();
+		else {
+			Button(T("Back"), layout.Back, 1.2f, "Back");
+			if (!IsHostBrowser) Button(T("ManageSaves"), ManageButton, 1f);
+			Button(T("New"), layout.New, 1.2f, "+");
+		}
 		Main.spriteBatch.Draw(TextureAssets.MagicPixel.Value, layout.At(367, 474, 546, 2), new Color(12, 20, 42, 150));
 		Rectangle oldClip = Main.instance.GraphicsDevice.ScissorRectangle;
 		Main.spriteBatch.End(); Main.instance.GraphicsDevice.ScissorRectangle = layout.List;
 		Main.spriteBatch.Begin(SpriteSortMode.Deferred, BlendState.AlphaBlend, SamplerState.LinearClamp, DepthStencilState.None, clip);
 		try {
 			float top = -scroll;
-			foreach (UIElement item in items) {
-				bool expanded = selected == item;
+			foreach (UIElement item in VisibleItems) {
+				bool expanded = !managing && selected == item;
 				Rectangle card = layout.Card(top, expanded); top += CardHeight(item) + 5;
 				if (card.Intersects(layout.List)) DrawCard(item, card, time);
 			}
-			if (items.Count == 0) Label(T("CreateASaveToStart"), layout.List, 1);
+			if (items.Count == 0) Label(T(managing ? "SavesEmpty" : "CreateASaveToStart"), layout.List, 1);
 		} finally { Main.spriteBatch.End(); Main.instance.GraphicsDevice.ScissorRectangle = oldClip; Begin(); }
 		if (maximumScroll <= 0) return;
 		int height = Math.Max(12, (int)(layout.List.Height * (layout.List.Height / layout.Scale) / (layout.List.Height / layout.Scale + maximumScroll)));
@@ -219,8 +241,8 @@ public class MobileSelectionSystem : MobileSystem
 	}
 	private void DrawCard(UIElement item, Rectangle card, GameTime time)
 	{
-		bool expanded = selected == item;
-		Nine(expanded ? "SelectionSelected" : "SelectionNormal", card, Color.White);
+		bool expanded = !managing && selected == item;
+		Nine((expanded || managing && marked.Contains(Data(item).Path)) ? "SelectionSelected" : "SelectionNormal", card, Color.White);
 		bool isWorld = item is UIWorldListItem;
 		Rectangle picture = layout.CardAt(card, 8, 8, 76, isWorld ? 70 : 76);
 		if (!isWorld) Nine("PreviewFrame", picture, Color.White);
@@ -242,8 +264,9 @@ public class MobileSelectionSystem : MobileSystem
 			Main.spriteBatch.Draw(icon, picture.Center.ToVector2(), null, Color.White, 0, icon.Size() / 2, fit, SpriteEffects.None, 0);
 		}
 		Label(name, layout.CardAt(card, 96, 9, 385, 30), 1.25f, false, display: true);
-		Icon("Images/UI/ButtonFavorite" + (favorite ? "Active" : "Inactive"), layout.CardAt(card, 489, 9, 22, 22), favorite ? Color.White : Color.White * .5f);
+		if (!managing || !CanMark(Data(item))) Icon("Images/UI/ButtonFavorite" + (favorite ? "Active" : "Inactive"), layout.CardAt(card, 489, 9, 22, 22), favorite ? Color.White : Color.White * .5f);
 		Main.spriteBatch.Draw(TextureAssets.MagicPixel.Value, layout.CardAt(card, 86, 40, 430, 2), new Color(63, 91, 100));
+		if (managing) { DrawMark(item, card); return; }
 		if (item is UICharacterListItem) {
 			DrawCharacterResources((UICharacterListItem)item, layout.CardAt(card, 96, 51, 194, 26));
 			Info(difficulty, layout.CardAt(card, 296, 51, 110, 26), difficultyColor);
@@ -261,6 +284,7 @@ public class MobileSelectionSystem : MobileSystem
 			if (i == 1 && !favorite) actions[i] = "ButtonFavoriteInactive";
 			Icon("Images/UI/" + actions[i], Inset(r, 5 * layout.Scale), i == 0 && favorite ? Color.White * .3f : Color.White);
 		}
+		if (!IsHostBrowser) Button(T("SaveDetails"), DetailsButton(card), 1f);
 		Button(IsHostBrowser ? T("Host") : T("Play"), layout.Play(card), 1.15f, "Images/UI/ButtonPlay");
 	}
 	private void DrawCharacterResources(UICharacterListItem player, Rectangle bounds)

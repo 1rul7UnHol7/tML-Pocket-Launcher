@@ -25,7 +25,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.unit.dp
-import app.com.tmlpocket.feature.installation.SaveKind
 import java.util.Locale
 import kotlinx.coroutines.CancellationException
 import org.json.JSONArray

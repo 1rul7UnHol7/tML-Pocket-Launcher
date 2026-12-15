@@ -3,22 +3,12 @@ package app.com.tmlpocket.feature.launcher.ui
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
-import android.net.Uri
-import android.provider.OpenableColumns
 import android.util.Base64
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import app.com.tmlpocket.R
-import app.com.tmlpocket.feature.installation.GamePackageInstaller
-import app.com.tmlpocket.feature.installation.GameStorage
-import app.com.tmlpocket.feature.installation.SaveDocument
-import app.com.tmlpocket.feature.installation.SaveEntry
-import app.com.tmlpocket.feature.installation.SaveKind
-import app.com.tmlpocket.feature.installation.SavePreview
-import app.com.tmlpocket.feature.installation.SavePreviewReader
-import app.com.tmlpocket.feature.installation.SaveRepository
 import app.com.tmlpocket.feature.releases.ReleaseOrder
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -27,7 +17,6 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
-import java.io.File
 
 /**
  * Holds reactive async data & local UI filter/sort/selection state for all Phase 2 Rust Library
@@ -41,8 +30,6 @@ internal class RustLibraryState(
     private val uploadThumb: (thumbId: Long, w: Int, h: Int, rgba: ByteArray) -> Unit,
 ) {
     private val appContext = context.applicationContext
-    private val storage = GameStorage(appContext)
-    private val saveRepo = SaveRepository(appContext, storage)
     private val catalogPrefs = appContext.getSharedPreferences("launcher-catalog", Context.MODE_PRIVATE)
     private val uploadedThumbs = HashSet<Long>()
 
@@ -87,18 +74,6 @@ internal class RustLibraryState(
     // ---- Mod Packs ----
     var packsQuery by mutableStateOf("")
     var packsSort by mutableStateOf("name")
-
-    // ---- Saves (Players & Worlds) ----
-    var savesKind by mutableStateOf<SaveKind?>(null)
-    var savesEntries by mutableStateOf<List<SaveEntry>>(emptyList())
-    var savesPreviews by mutableStateOf<Map<String, SavePreview>>(emptyMap())
-    var savesThumbIds by mutableStateOf<Map<String, Long>>(emptyMap())
-    var savesSelected by mutableStateOf<Set<String>>(emptySet())
-    var savesLoading by mutableStateOf(false)
-    var savesBusyOp by mutableStateOf("")
-    var savesError by mutableStateOf("")
-    var savesFeedback by mutableStateOf("")
-    private var savesLoadedInstance = ""
 
     // ---- Local Textures ----
     var texturesQuery by mutableStateOf("")
@@ -151,7 +126,6 @@ internal class RustLibraryState(
     fun resetThumbCache() {
         uploadedThumbs.clear()
         modsIconsLoadedKey = ""
-        savesLoadedInstance = ""
         texturesLoadedInstance = ""
     }
 
@@ -170,16 +144,6 @@ internal class RustLibraryState(
             "manage" -> {
                 ensureModIcons(ui)
                 ensureModUpdateChecks(ui, force = false)
-            }
-            "players" -> {
-                if (savesKind != SaveKind.PLAYER || savesLoadedInstance != instance) {
-                    loadSaves(ui, SaveKind.PLAYER)
-                }
-            }
-            "worlds" -> {
-                if (savesKind != SaveKind.WORLD || savesLoadedInstance != instance) {
-                    loadSaves(ui, SaveKind.WORLD)
-                }
             }
             "textures" -> {
                 if (texturesLoadedInstance != instance && !texturesLoading) {
@@ -388,125 +352,6 @@ internal class RustLibraryState(
             "size" -> "updated"
             "updated" -> "updates"
             else -> "name"
-        }
-    }
-
-    fun loadSaves(ui: LauncherUi, kind: SaveKind) {
-        val id = ui.state.optString("activeInstance")
-        val inst = ui.state.optJSONArray("instances").objects().firstOrNull { it.optString("id") == id }
-        val dirStr = inst?.optString("directory").orEmpty()
-        savesKind = kind
-        savesLoadedInstance = id
-        savesSelected = emptySet()
-        savesError = ""
-        savesFeedback = ""
-        if (dirStr.isBlank()) {
-            savesEntries = emptyList()
-            savesError = ui.t("无法读取当前实例。")
-            return
-        }
-        val userData = File(dirStr)
-        val versionId = inst?.libraryString("versionId")?.ifBlank { null }
-        savesLoading = true
-        scope.launch {
-            try {
-                val (list, content, cache) = withContext(Dispatchers.IO) {
-                    val entries = saveRepo.list(kind)
-                    val contentRoot = GamePackageInstaller(storage.packageRoot).installation(versionId)?.contentRoot
-                    val texCache = SavePreviewReader.textureCache(contentRoot, appContext.noBackupFilesDir)
-                    Triple(entries, contentRoot, texCache)
-                }
-                savesEntries = list
-                savesLoading = false
-                // Decode character / world preview bitmaps asynchronously and upload to Rust GPU cache.
-                val previewMap = mutableMapOf<String, SavePreview>()
-                val thumbMap = mutableMapOf<String, Long>()
-                for (entry in list) {
-                    val prev = withContext(Dispatchers.IO) {
-                        runCatching { SavePreviewReader.read(entry.file, content, cache) }.getOrNull()
-                    }
-                    if (prev != null) {
-                        previewMap[entry.fileName] = prev
-                        val bmp = prev.icon
-                        if (bmp != null) {
-                            val tid = thumbHash("save:${kind.name}:${entry.fileName}:${entry.modified}")
-                            if (uploadBitmapAsThumb(tid, bmp, 96)) {
-                                thumbMap[entry.fileName] = tid
-                            }
-                        }
-                    }
-                }
-                savesPreviews = previewMap
-                savesThumbIds = thumbMap
-                thumbRevision++
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                savesError = e.localizedMessage ?: ui.t("操作失败，请刷新后重试。")
-                savesLoading = false
-            }
-        }
-    }
-
-    fun importSaveUris(ui: LauncherUi, uris: List<Uri>) {
-        val kind = savesKind ?: return
-        if (uris.isEmpty() || savesBusyOp.isNotEmpty()) return
-        val id = ui.state.optString("activeInstance")
-        val dirStr = ui.state.optJSONArray("instances").objects().firstOrNull { it.optString("id") == id }?.optString("directory").orEmpty()
-        if (dirStr.isBlank()) return
-        savesBusyOp = ui.t("正在导入…")
-        savesFeedback = ""
-        scope.launch {
-            try {
-                val count = withContext(Dispatchers.IO) {
-                    val cr = appContext.contentResolver
-                    val docs = uris.map { uri ->
-                        var name = uri.lastPathSegment?.substringAfterLast('/').orEmpty()
-                        var size: Long? = null
-                        cr.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE), null, null, null)?.use { c ->
-                            if (c.moveToFirst()) {
-                                val ni = c.getColumnIndex(OpenableColumns.DISPLAY_NAME)
-                                if (ni >= 0 && !c.isNull(ni)) name = c.getString(ni)
-                                val si = c.getColumnIndex(OpenableColumns.SIZE)
-                                if (si >= 0 && !c.isNull(si)) size = c.getLong(si)
-                            }
-                        }
-                        SaveDocument(name, size) {
-                            requireNotNull(cr.openInputStream(uri)) { "无法读取所选文件：$name" }
-                        }
-                    }
-                    saveRepo.importDocuments(kind, docs)
-                }
-                savesFeedback = "${ui.t("已导入存档数")} · $count"
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                savesFeedback = ui.t(e.localizedMessage ?: "操作失败，请刷新后重试。")
-            } finally {
-                savesBusyOp = ""
-                loadSaves(ui, kind)
-            }
-        }
-    }
-
-    fun deleteSelectedSaves(ui: LauncherUi) {
-        val kind = savesKind ?: return
-        val targets = savesEntries.filter { it.fileName in savesSelected }
-        if (targets.isEmpty() || savesBusyOp.isNotEmpty()) return
-        savesBusyOp = ui.t("正在删除…")
-        savesFeedback = ""
-        scope.launch {
-            try {
-                withContext(Dispatchers.IO) { saveRepo.deleteConfirmed(targets) }
-                savesFeedback = "${ui.t("已删除存档数")} · ${targets.size}"
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                savesFeedback = ui.t(e.localizedMessage ?: "操作失败，请刷新后重试。")
-            } finally {
-                savesBusyOp = ""
-                loadSaves(ui, kind)
-            }
         }
     }
 

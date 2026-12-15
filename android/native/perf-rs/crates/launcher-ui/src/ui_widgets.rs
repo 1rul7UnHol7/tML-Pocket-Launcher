@@ -547,32 +547,6 @@ pub fn draw_toggle_switch(
     }
 }
 
-/// Crisp rounded checkbox for Save Manager multi-select.
-pub fn draw_checkbox(
-    palette: &ThemePalette,
-    rect: Rect,
-    checked: bool,
-    enabled: bool,
-    dp: f32,
-    list: &mut DrawList,
-) {
-    let alpha = if enabled { 1.0 } else { 0.45 };
-    let r = 6.0 * dp;
-    if checked {
-        list.rect_rounded(rect, r, 2.0, palette.primary.with_alpha(alpha));
-        list.icon(center_square(rect, 13.0 * dp), icon_id::CHECK, palette.on_primary.with_alpha(alpha));
-    } else {
-        list.rect_bordered(
-            rect,
-            r,
-            2.0,
-            palette.on_surface.with_alpha(0.04 * alpha),
-            palette.on_surface_variant.with_alpha(0.55 * alpha),
-            1.5 * dp,
-        );
-    }
-}
-
 #[allow(clippy::too_many_arguments)]
 pub fn draw_badge(
     rect: Rect,

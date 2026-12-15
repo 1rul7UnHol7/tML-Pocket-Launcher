@@ -22,7 +22,7 @@ import app.com.tmlpocket.feature.installation.GamePackageInstaller
 import app.com.tmlpocket.feature.installation.GameInstances
 import app.com.tmlpocket.feature.installation.GameStorage
 import app.com.tmlpocket.feature.installation.SaveBackupRepository
-import app.com.tmlpocket.feature.installation.SaveRepository
+import app.com.tmlpocket.feature.installation.LegacyFavoriteMigration
 import app.com.tmlpocket.feature.installation.SaveKind
 import app.com.tmlpocket.feature.installation.MobileTerrariaPackage
 import app.com.tmlpocket.feature.installation.MobileTerrariaConverter
@@ -848,7 +848,6 @@ internal class LauncherController(private val context: Context) {
                     "backups.list",
                     "backups.restore",
                     "backups.import",
-                    "saves.import",
                     "backups.export",
                     "backups.exportCurrent",
                     "backups.delete",
@@ -914,12 +913,9 @@ internal class LauncherController(private val context: Context) {
                 "backups.create" -> backups.create(cancelled)
                 "backups.delete" -> { backups.delete(params.getString("id")); true }
                 "backups.restore" -> backups.restore(params.getString("id"), cancelled)
-                "saves.import", "backups.import" -> {
+                "backups.import" -> {
                     val selected = fileBrowser.repository().selection("backup-import", params.getJSONArray("files"))
-                    val count = if (name == "saves.import") {
-                        check(instances.activeId() == params.getString("instance")) { "当前实例已更改，请重新选择存档。" }
-                        SaveRepository(context, gameStorage).importSelection(selected, cancelled)
-                    } else backups.importSelection(selected, cancelled)
+                    val count = backups.importSelection(selected, cancelled)
                     JSONObject().put("files", count)
                 }
                 "backups.exportCurrent" -> {
@@ -1287,7 +1283,7 @@ internal class LauncherController(private val context: Context) {
         launchProgress("resources", "正在检查游戏资源…")
         AssetBootstrap.requireInstalledRuntime(context, settings.read().optString("dotnetRuntime"))
         backups.recover()
-        val saves = SaveRepository(context, gameStorage)
+        val saves = LegacyFavoriteMigration(context, gameStorage)
         for (kind in SaveKind.values()) {
             try { saves.migrateFavorites(gameStorage.userData(), kind) }
             catch (e: Exception) { Log.w("tMLPocketLauncher", "Deferred favorite migration for $kind", e) }

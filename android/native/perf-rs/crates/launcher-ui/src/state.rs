@@ -23,8 +23,6 @@ pub enum ScreenMode {
     Instances = 5,
     ManageMods = 6,
     Packs = 7,
-    Players = 8,
-    Worlds = 9,
     Textures = 10,
     Backups = 11,
     Files = 12,
@@ -398,37 +396,6 @@ pub struct PacksState {
     pub s_apply_msg: String,
     pub s_delete_msg: String,
     pub items: Vec<PackItem>,
-}
-
-#[derive(Clone, Debug, Default)]
-pub struct SaveItem {
-    pub file_name: String,
-    pub display_name: String,
-    pub detail: String,
-    pub selected: bool,
-    pub thumb_id: u64,
-}
-
-#[derive(Clone, Debug, Default)]
-pub struct SavesState {
-    pub is_player: bool,
-    pub loading: bool,
-    pub editable: bool,
-    pub all_selected: bool,
-    pub selected_count: i32,
-    pub header_title: String,
-    pub header_ext: String,
-    pub status_line: String,
-    pub feedback: String,
-    pub error: String,
-    pub s_import: String,
-    pub s_delete: String,
-    pub s_refresh: String,
-    pub s_select_all: String,
-    pub s_deselect_all: String,
-    pub s_delete_title: String,
-    pub s_delete_msg: String,
-    pub items: Vec<SaveItem>,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -914,7 +881,6 @@ pub enum LibraryPayload {
     Instances(InstancesState),
     Mods(ModsState),
     Packs(PacksState),
-    Saves(SavesState),
     Textures(TexturesState),
     Backups(BackupsState),
     Files(FilesState),
@@ -1520,8 +1486,6 @@ impl UiState {
             5 => ScreenMode::Instances,
             6 => ScreenMode::ManageMods,
             7 => ScreenMode::Packs,
-            8 => ScreenMode::Players,
-            9 => ScreenMode::Worlds,
             10 => ScreenMode::Textures,
             11 => ScreenMode::Backups,
             12 => ScreenMode::Files,
@@ -1923,56 +1887,6 @@ impl UiState {
                     s_empty_title,
                     s_empty_desc,
                     s_apply_msg,
-                    s_delete_msg,
-                    items,
-                });
-            }
-            ScreenMode::Players | ScreenMode::Worlds => {
-                let is_player = r.read_bool()?;
-                let loading = r.read_bool()?;
-                let editable = r.read_bool()?;
-                let all_selected = r.read_bool()?;
-                let selected_count = r.read_i32()?;
-                let header_title = r.read_str()?;
-                let header_ext = r.read_str()?;
-                let status_line = r.read_str()?;
-                let feedback = r.read_str()?;
-                let error = r.read_str()?;
-                let s_import = r.read_str()?;
-                let s_delete = r.read_str()?;
-                let s_refresh = r.read_str()?;
-                let s_select_all = r.read_str()?;
-                let s_deselect_all = r.read_str()?;
-                let s_delete_title = r.read_str()?;
-                let s_delete_msg = r.read_str()?;
-                let count = (r.read_u32()? as usize).min(512);
-                let mut items = Vec::with_capacity(count);
-                for _ in 0..count {
-                    items.push(SaveItem {
-                        file_name: r.read_str()?,
-                        display_name: r.read_str()?,
-                        detail: r.read_str()?,
-                        selected: r.read_bool()?,
-                        thumb_id: r.read_u64()?,
-                    });
-                }
-                st.library = LibraryPayload::Saves(SavesState {
-                    is_player,
-                    loading,
-                    editable,
-                    all_selected,
-                    selected_count,
-                    header_title,
-                    header_ext,
-                    status_line,
-                    feedback,
-                    error,
-                    s_import,
-                    s_delete,
-                    s_refresh,
-                    s_select_all,
-                    s_deselect_all,
-                    s_delete_title,
                     s_delete_msg,
                     items,
                 });

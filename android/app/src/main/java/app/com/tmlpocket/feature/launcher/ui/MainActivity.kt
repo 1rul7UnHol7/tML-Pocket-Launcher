@@ -36,7 +36,6 @@ import app.com.tmlpocket.feature.game.GameLayoutEditor
 import app.com.tmlpocket.feature.game.GameCrashReports
 import app.com.tmlpocket.feature.installation.GameStorage
 import app.com.tmlpocket.feature.installation.MobileTerrariaChannel
-import app.com.tmlpocket.feature.installation.SaveKind
 import app.com.tmlpocket.feature.launcher.LauncherController
 import app.com.tmlpocket.feature.launcher.LauncherDiagnostics
 import app.com.tmlpocket.feature.launcher.LauncherSettings
@@ -142,9 +141,6 @@ class MainActivity : ComponentActivity() {
     private var inlineSearchOnChange: ((String) -> Unit)? = null
     private var inlineSearchOnSubmit: (() -> Unit)? = null
     private var workshopSearchDebounceJob: Job? = null
-    private val saveImportPicker = registerForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
-        if (::rustLib.isInitialized && uris.isNotEmpty()) rustLib.importSaveUris(ui, uris)
-    }
     private val modProjectTreePicker = registerForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
         if (uri != null && ::rustStore.isInitialized) rustStore.importModProjectTree(ui, uri)
     }
@@ -775,8 +771,6 @@ class MainActivity : ComponentActivity() {
             action == "nav:versions" -> ui.navigate("versions")
             action == "nav:installed-versions" -> ui.navigate("installed-versions")
             action == "nav:packs" -> ui.navigate("packs")
-            action == "nav:players" -> ui.navigate("players")
-            action == "nav:worlds" -> ui.navigate("worlds")
             action == "nav:textures" -> ui.navigate("textures")
             action == "nav:backups" -> ui.navigate("backups")
             action == "nav:files" -> ui.navigate("files")
@@ -1106,21 +1100,6 @@ class MainActivity : ComponentActivity() {
             action.startsWith("packs.export:") -> {
                 val name = action.removePrefix("packs.export:")
                 rustLib.overlayExportPack = ui.state.optJSONArray("packs").objects().firstOrNull { it.optString("name") == name }
-            }
-
-            // ---- Phase 2: Saves (Players & Worlds) ----
-            action == "saves.import" -> saveImportPicker.launch(arrayOf("*/*"))
-            action == "saves.deleteSelected" -> rustLib.deleteSelectedSaves(ui)
-            action == "saves.refresh" -> {
-                rustLib.loadSaves(ui, if (ui.page == "worlds") SaveKind.WORLD else SaveKind.PLAYER)
-            }
-            action == "saves.toggleSelectAll" -> {
-                val all = rustLib.savesEntries.map { it.fileName }.toSet()
-                rustLib.savesSelected = if (rustLib.savesSelected.size == all.size && all.isNotEmpty()) emptySet() else all
-            }
-            action.startsWith("saves.toggle:") -> {
-                val fn = action.removePrefix("saves.toggle:")
-                rustLib.savesSelected = if (fn in rustLib.savesSelected) rustLib.savesSelected - fn else rustLib.savesSelected + fn
             }
 
             // ---- Phase 2: Local Textures ----
@@ -1810,9 +1789,6 @@ class MainActivity : ComponentActivity() {
     private fun resumeLauncher() {
         if (!ui.state.has("appVersion") && !ui.state.optBoolean("busy")) ui.action("state")
         controller.launcherResumed()
-        if (!ui.state.optBoolean("gameRunning")) crashWorker.execute {
-            runCatching { app.com.tmlpocket.feature.installation.PlayerFiles.warm(gameStorage.userData()) }
-        }
         controller.resumeStores()
         controller.refreshRendererCatalog()
         checkGameCrash()

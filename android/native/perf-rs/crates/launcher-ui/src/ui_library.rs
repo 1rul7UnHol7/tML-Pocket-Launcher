@@ -4,7 +4,6 @@
 //! - Game Instances
 //! - Local Mod Manager (Sticky toolbar + Cards/Compact grid + dynamic `.tmod` icons + live toggles)
 //! - Mod Packs
-//! - Save Manager (Players & Worlds with dynamic preview thumbnails & multi-select)
 //! - Local Resource Packs (Textures)
 //! - Save Backups
 //! - File Import Hub
@@ -84,7 +83,6 @@ pub fn build_library_body(
         LibraryPayload::Instances(ins) => build_instances(ctrl, state, ins, palette, body_rect, dp, atlas, list),
         LibraryPayload::Mods(m) => build_mods(ctrl, state, m, palette, body_rect, portrait, dp, atlas, list),
         LibraryPayload::Packs(p) => build_packs(ctrl, state, p, palette, body_rect, dp, atlas, list),
-        LibraryPayload::Saves(s) => build_saves(ctrl, state, s, palette, body_rect, dp, atlas, list),
         LibraryPayload::Textures(t) => build_textures(ctrl, state, t, palette, body_rect, dp, atlas, list),
         LibraryPayload::Backups(b) => build_backups(ctrl, state, b, palette, body_rect, dp, atlas, list),
         LibraryPayload::Files(f) => build_files(ctrl, state, f, palette, body_rect, portrait, dp, atlas, list),
@@ -1119,117 +1117,6 @@ fn build_packs(
             draw_pill_button(state, palette, r_del, &packs.s_delete, None, PillStyle::Destructive, packs.ready, p, dp, atlas, list);
         }
         y += card_h + 8.0 * dp;
-    }
-
-    y - start_y + 12.0 * dp
-}
-
-// ---------------------------------------------------------------------------
-// 7. Save Manager (Players & Worlds)
-// ---------------------------------------------------------------------------
-
-#[allow(clippy::too_many_arguments)]
-fn build_saves(
-    ctrl: &mut UiController,
-    state: &UiState,
-    saves: &SavesState,
-    palette: &ThemePalette,
-    body_rect: Rect,
-    dp: f32,
-    atlas: &mut TextureAtlas,
-    list: &mut DrawList,
-) -> f32 {
-    let liquid = state.skin == Skin::Liquid;
-    let card_r = if liquid { 22.0 * dp } else { 12.0 * dp };
-    let power = if liquid { 4.0 } else { 2.0 };
-    let start_y = body_rect.y - ctrl.scroll_y;
-    let mut y = start_y;
-
-    let pad = 14.0 * dp;
-    let mut flow = FlowRow::new(body_rect.x + pad, body_rect.right() - pad, y + 54.0 * dp, 34.0 * dp, 8.0 * dp, 6.0 * dp);
-    let r_imp = flow.place(measure_pill_w(atlas, &saves.s_import, 12.0 * dp, true, dp));
-    let del_lbl = if saves.selected_count > 0 {
-        format!("{} ({})", saves.s_delete, saves.selected_count)
-    } else {
-        saves.s_delete.clone()
-    };
-    let r_del = flow.place(measure_pill_w(atlas, &del_lbl, 12.0 * dp, true, dp));
-    let r_ref = flow.place(measure_pill_w(atlas, &saves.s_refresh, 12.0 * dp, true, dp));
-    let sel_lbl = if saves.all_selected { &saves.s_deselect_all } else { &saves.s_select_all };
-    let r_sel = if !saves.items.is_empty() {
-        Some(flow.place(measure_pill_w(atlas, sel_lbl, 12.0 * dp, false, dp)))
-    } else {
-        None
-    };
-
-    let extra_h = 24.0 * dp + if !saves.feedback.is_empty() || !saves.error.is_empty() { 22.0 * dp } else { 0.0 };
-    let hdr_h = (flow.bottom() - y) + extra_h + 10.0 * dp;
-    let hdr_r = Rect::new(body_rect.x, y, body_rect.w, hdr_h);
-    if is_visible_y(y, hdr_h, body_rect, dp) {
-        list.glass(glass_spec(state, palette, hdr_r, card_r, power, 1.05, Rgba::TRANSPARENT, 0.0));
-        list.text(atlas, &saves.header_title, hdr_r.x + pad, hdr_r.y + 11.0 * dp, 14.5 * dp, true, hdr_r.w - pad * 2.0, 1, 0, palette.on_surface);
-        list.text(atlas, &saves.header_ext, hdr_r.x + pad, hdr_r.y + 32.0 * dp, 11.5 * dp, false, hdr_r.w - pad * 2.0, 1, 0, palette.on_surface_variant);
-
-        let p = ctrl.push_hit(2400, r_imp, "saves.import", saves.editable);
-        draw_pill_button(state, palette, r_imp, &saves.s_import, Some(icon_id::PLUS), PillStyle::Primary, saves.editable, p, dp, atlas, list);
-        let can_del = saves.editable && saves.selected_count > 0;
-        let p = ctrl.push_hit(
-            2401,
-            r_del,
-            format!("confirm:saves.deleteSelected\x1f{}\x1f{}\x1f{}\x1f1", saves.s_delete_title, saves.s_delete_msg, saves.s_delete),
-            can_del,
-        );
-        draw_pill_button(state, palette, r_del, &del_lbl, Some(icon_id::TRASH), PillStyle::Destructive, can_del, p, dp, atlas, list);
-        let p = ctrl.push_hit(2402, r_ref, "saves.refresh", !saves.loading);
-        draw_pill_button(state, palette, r_ref, &saves.s_refresh, Some(icon_id::RESET), PillStyle::Normal, !saves.loading, p, dp, atlas, list);
-        if let Some(rs) = r_sel {
-            let p = ctrl.push_hit(2403, rs, "saves.toggleSelectAll", saves.editable);
-            draw_pill_button(state, palette, rs, sel_lbl, None, PillStyle::Normal, saves.editable, p, dp, atlas, list);
-        }
-
-        let mut sy = flow.bottom() + 8.0 * dp;
-        if !saves.error.is_empty() {
-            list.text(atlas, &saves.error, hdr_r.x + pad, sy, 12.0 * dp, false, hdr_r.w - pad * 2.0, 2, 0, palette.error);
-            sy += 20.0 * dp;
-        }
-        if !saves.status_line.is_empty() {
-            list.text(atlas, &saves.status_line, hdr_r.x + pad, sy, 12.0 * dp, false, hdr_r.w - pad * 2.0, 1, 0, palette.on_surface_variant);
-            sy += 20.0 * dp;
-        }
-        if !saves.feedback.is_empty() {
-            list.text(atlas, &saves.feedback, hdr_r.x + pad, sy, 12.0 * dp, true, hdr_r.w - pad * 2.0, 1, 0, palette.primary);
-        }
-    }
-    y += hdr_h + 8.0 * dp;
-
-    let fallback_ico = if saves.is_player { icon_id::USER } else { icon_id::WALLPAPER };
-    for (i, item) in saves.items.iter().enumerate() {
-        let row_h = 68.0 * dp;
-        let r = Rect::new(body_rect.x, y, body_rect.w, row_h);
-        if is_visible_y(y, row_h, body_rect, dp) {
-            let p = ctrl.push_hit(2500 + i as u32, r, format!("saves.toggle:{}", item.file_name), saves.editable);
-            let tint = if item.selected { palette.primary.with_alpha(if state.dark { 0.16 } else { 0.10 }) } else { Rgba::TRANSPARENT };
-            list.glass(glass_spec(state, palette, r, card_r, power, 0.9, tint, p));
-
-            let ico_sz = 42.0 * dp;
-            let ico_r = Rect::new(r.x + 14.0 * dp, r.y + (row_h - ico_sz) * 0.5, ico_sz, ico_sz);
-            list.rect_rounded(ico_r, 10.0 * dp, power, palette.selected.with_alpha(0.65));
-            if atlas.has_thumb(item.thumb_id) {
-                list.thumb(ico_r, item.thumb_id, Rgba::WHITE, 10.0 * dp, power, false);
-            } else {
-                list.icon(center_square(ico_r, 22.0 * dp), fallback_ico, palette.primary);
-            }
-
-            let cb_sz = 22.0 * dp;
-            let cb_r = Rect::new(r.right() - 16.0 * dp - cb_sz, r.y + (row_h - cb_sz) * 0.5, cb_sz, cb_sz);
-            draw_checkbox(palette, cb_r, item.selected, saves.editable, dp, list);
-
-            let tx = ico_r.right() + 12.0 * dp;
-            let tw = (cb_r.x - tx - 10.0 * dp).max(60.0 * dp);
-            list.text(atlas, &item.display_name, tx, r.y + 13.0 * dp, 14.0 * dp, true, tw, 1, 0, palette.on_surface);
-            list.text(atlas, &item.detail, tx, r.y + 36.0 * dp, 11.5 * dp, false, tw, 1, 0, palette.on_surface_variant);
-        }
-        y += row_h + 7.0 * dp;
     }
 
     y - start_y + 12.0 * dp

@@ -1159,6 +1159,22 @@ UI: {
 	Search: Search
 	Seed: Seed
 	SelectAHeadThenClickARoom: Select a head, then click a room
+	ManageSaves: "Manage"
+	ManagePlayers: "Manage characters"
+	ManageWorlds: "Manage worlds"
+	SavesImport: "Import"
+	SavesRefresh: "Refresh"
+	SavesAll: "Select all"
+	SavesClear: "Clear"
+	SavesDelete: "Delete"
+	SavesConfirm: "Permanently delete these {0} saves and related files?"
+	SavesPicking: "Selecting files…"
+	SavesImported: "Imported {0} saves"
+	SavesImportFailed: "Check file format and duplicate names"
+	SavesDeleted: "Deleted {0} saves"
+	SavesDeleteFailed: "Only {0} deleted. Refresh to check."
+	SavesEmpty: "No saves. Tap Import to add files."
+	SaveDetails: Details
 	SelectPlayer: Select Player
 	SelectWorld: Select World
 	Sell: Sell
