@@ -2127,11 +2127,8 @@ class MainActivity : ComponentActivity() {
                             )
                             val modsDir = plan.optString("modsDir")
                             ui.launchModsDir = modsDir
-                            val musicStartMs = if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) {
-                                val pos = launchMusicPlayer?.currentPositionMs() ?: 0
-                                stopLaunchMusicNow()
-                                pos
-                            } else 0
+                            val musicStartMs = launchMusicPlayer?.currentPositionMs() ?: 0
+                            stopLaunchMusicNow()
                             try {
                                 startActivity(
                                     Intent(this, GameActivity::class.java)

@@ -3,7 +3,9 @@ package app.com.tmlpocket.feature.renderers
 import java.io.File
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -49,5 +51,18 @@ class TurnipDriverElfAlignmentTest {
 
         val garbage = temp.newFile("garbage.so").apply { writeBytes(ByteArray(128)) }
         assertFalse(TurnipDriver.isElfAlignedForPageSize(garbage, 16384L))
+    }
+
+    @Test
+    fun pendingTokenChangesAcrossApkVersionOrReinstall() {
+        val base = TurnipDriver.buildPendingToken("HONOR/PGT-AN10:17", 1040438, 1_700_000_000_000L)
+        val sameInstall = TurnipDriver.buildPendingToken("HONOR/PGT-AN10:17", 1040438, 1_700_000_000_000L)
+        val newerVersion = TurnipDriver.buildPendingToken("HONOR/PGT-AN10:17", 1040439, 1_700_000_000_000L)
+        val reinstalledPreview = TurnipDriver.buildPendingToken("HONOR/PGT-AN10:17", 1040438, 1_700_000_123_456L)
+
+        assertEquals(base, sameInstall)
+        assertNotEquals(base, newerVersion)
+        assertNotEquals(base, reinstalledPreview)
+        assertNotEquals("HONOR/PGT-AN10:17:vk11", base)
     }
 }

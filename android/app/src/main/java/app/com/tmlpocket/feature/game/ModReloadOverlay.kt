@@ -66,7 +66,7 @@ internal class ModReloadOverlay(
     private val onFinished: () -> Unit,
 ) : AbstractComposeView(activity) {
 
-    private enum class Mode { IDLE, BOOT_CANCEL_ONLY, RELOAD, REVEAL_EXIT }
+    private enum class Mode { IDLE, COLD_BOOT, BOOT_CANCEL_ONLY, RELOAD, REVEAL_EXIT }
 
     private val preferences = LauncherSettings(activity).read()
     private val skin = preferences.launcherThemeStyle
@@ -86,6 +86,11 @@ internal class ModReloadOverlay(
     private var mode by mutableStateOf(Mode.IDLE)
     private var snapshot by mutableStateOf(ModLoadSnapshot())
     private var lastDisplayPercent by mutableIntStateOf(0)
+    private var coldBootDetail by mutableStateOf("")
+    private var coldBootBgVideoAudio by mutableStateOf(false)
+    private var coldBootBgVideoVol by mutableStateOf(0f)
+    private var coldBootCancelVisible by mutableStateOf(false)
+    private var coldBootActive by mutableStateOf(false)
     private var cancellingLocal by mutableStateOf(false)
     private var bootSkippable by mutableStateOf(false)
     private var exitFast by mutableStateOf(false)
@@ -95,6 +100,54 @@ internal class ModReloadOverlay(
 
     val isReloadActive: Boolean
         get() = mode == Mode.RELOAD
+
+    fun startColdBoot(detail: String, percent: Int, bgVideoAudio: Boolean, bgVideoVol: Float) {
+        if (disposed) return
+        coldBootDetail = detail
+        coldBootBgVideoAudio = bgVideoAudio
+        coldBootBgVideoVol = bgVideoVol
+        coldBootCancelVisible = false
+        coldBootActive = true
+        snapshot = ModLoadSnapshot()
+        lastDisplayPercent = percent.coerceIn(0, 100)
+        cancellingLocal = false
+        bootSkippable = false
+        mode = Mode.COLD_BOOT
+        visibility = VISIBLE
+    }
+
+    fun updateColdBootStatus(detail: String, percent: Int) {
+        if (disposed || mode != Mode.COLD_BOOT) return
+        if (detail.isNotBlank()) coldBootDetail = detail
+        if (percent in 0..100) {
+            lastDisplayPercent = maxOf(lastDisplayPercent, percent)
+        }
+    }
+
+    fun updateColdBootModLoad(next: ModLoadSnapshot, cancelling: Boolean) {
+        if (disposed) return
+        if (mode != Mode.COLD_BOOT) {
+            coldBootActive = true
+            mode = Mode.COLD_BOOT
+        } else if (!snapshot.isShaderStage && next.isShaderStage && !cancelling) {
+            cancellingLocal = false
+        }
+        snapshot = next
+        if (next.percent in 0..100) {
+            lastDisplayPercent = maxOf(lastDisplayPercent, next.percent)
+        }
+        coldBootCancelVisible = true
+        bootSkippable = next.isShaderStage
+        if (cancelling) cancellingLocal = true
+        visibility = VISIBLE
+    }
+
+    fun clearColdBootCancel() {
+        if (disposed) return
+        cancellingLocal = false
+        bootSkippable = false
+        coldBootCancelVisible = false
+    }
 
     fun showBootCancel(cancelling: Boolean, skippable: Boolean = false) {
         if (disposed) return
@@ -165,6 +218,16 @@ internal class ModReloadOverlay(
 
     fun startColdBootReveal(fast: Boolean) {
         if (disposed) return
+        if (mode == Mode.COLD_BOOT) {
+            if (!fast) lastDisplayPercent = 100
+            coldBootCancelVisible = false
+            exitFast = fast
+            exitIsColdBoot = false
+            exitNonce++
+            mode = Mode.REVEAL_EXIT
+            visibility = VISIBLE
+            return
+        }
         exitFast = fast
         exitIsColdBoot = true
         exitNonce++
@@ -216,7 +279,13 @@ internal class ModReloadOverlay(
                     exiting = mode == Mode.REVEAL_EXIT,
                     exitFast = exitFast,
                     exitNonce = exitNonce,
+                    isColdBoot = coldBootActive,
+                    bootDetail = coldBootDetail,
+                    showCancel = if (coldBootActive) coldBootCancelVisible else true,
+                    bgVideoAudio = coldBootBgVideoAudio,
+                    bgVideoVol = coldBootBgVideoVol,
                     onExitDone = {
+                        coldBootActive = false
                         mode = Mode.IDLE
                         visibility = GONE
                         onFinished()
@@ -234,12 +303,17 @@ internal class ModReloadOverlay(
         exiting: Boolean,
         exitFast: Boolean,
         exitNonce: Int,
+        isColdBoot: Boolean,
+        bootDetail: String,
+        showCancel: Boolean,
+        bgVideoAudio: Boolean,
+        bgVideoVol: Float,
         onExitDone: () -> Unit,
     ) {
         val liquid = skin == "liquid"
         val colors = MaterialTheme.colorScheme
-        val alphaAnim = remember { Animatable(0f) }
-        val scaleAnim = remember { Animatable(0.98f) }
+        val alphaAnim = remember { Animatable(if (isColdBoot) 1f else 0f) }
+        val scaleAnim = remember { Animatable(if (isColdBoot) 1f else 0.98f) }
 
         LaunchedEffect(exiting, exitNonce) {
             if (!exiting) {
@@ -291,25 +365,58 @@ internal class ModReloadOverlay(
             label = "reloadProgress",
         )
         val displayPercent = (animatedFraction * 100f).roundToInt().coerceIn(0, 100)
-        val counterText = if (snap.index > 0 && snap.total > 0) "${snap.index}/${snap.total}" else ""
-        val subDetailText = listOf(snap.stageLabel, snap.sub).filter { it.isNotBlank() }.joinToString(" · ")
-            .ifBlank { "Reloading mods..." }
+        val counterText = if (snap.active && snap.index > 0 && snap.total > 0) "${snap.index}/${snap.total}" else ""
+        val titleText = if (snap.active) snap.displayTitle() else bootDetail.ifBlank { "Starting..." }
+        val subDetailText = if (snap.active) {
+            listOf(snap.stageLabel, snap.sub).filter { it.isNotBlank() }.joinToString(" · ")
+                .ifBlank { "Loading mods..." }
+        } else {
+            ""
+        }
 
         Box(
             modifier = Modifier
                 .fillMaxSize()
                 .alpha(alphaAnim.value)
-                .background(
-                    Brush.radialGradient(
-                        colors = listOf(
-                            Color(0xA6080C1A),
-                            Color(0x73080C1A),
-                            Color(0xA6080C1A),
-                        )
-                    )
-                ),
+                .background(if (isColdBoot) Color(0xFF080C1A) else Color.Transparent),
             contentAlignment = Alignment.Center,
         ) {
+            if (isColdBoot) {
+                AndroidView(
+                    modifier = Modifier.fillMaxSize(),
+                    factory = {
+                        LoadingArtwork.view(
+                            it,
+                            skin,
+                            motion,
+                            background = true,
+                            playAudio = bgVideoAudio,
+                            volume = bgVideoVol,
+                        )
+                    },
+                    onRelease = { view ->
+                        if (view is android.webkit.WebView) view.destroy()
+                        (view as? android.widget.ImageView)?.let { image ->
+                            LoadingArtwork.releaseSpritesheetView(image)
+                            (image.drawable as? android.graphics.drawable.AnimatedImageDrawable)?.stop()
+                        }
+                    },
+                )
+            }
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(
+                        Brush.radialGradient(
+                            colors = listOf(
+                                Color(0xA6080C1A),
+                                Color(0x73080C1A),
+                                Color(0xA6080C1A),
+                            )
+                        )
+                    ),
+                contentAlignment = Alignment.Center,
+            ) {
             // Subtle elapsed timer top-left (optional)
             if (config.showTimer) {
                 val mm = elapsedSeconds / 60
@@ -359,19 +466,19 @@ internal class ModReloadOverlay(
                     Spacer(Modifier.height(10.dp))
                 }
                 SegmentedModProgressBlock(
-                    title = snap.displayTitle(),
+                    title = titleText,
                     counterText = counterText,
                     subDetail = subDetailText,
                     percent = displayPercent,
                     fraction = animatedFraction,
-                    modLoad = snap.copy(active = true),
+                    modLoad = if (snap.active) snap.copy(active = true) else null,
                     skin = skin,
-                    showStages = config.showStages,
+                    showStages = config.showStages && snap.active,
                     config = config,
                 )
             }
 
-            if (!exiting) {
+            if (!exiting && showCancel) {
                 BootCancelPill(
                     cancelling = cancelling,
                     skippable = snap.isShaderStage,
@@ -383,6 +490,7 @@ internal class ModReloadOverlay(
                         }
                     },
                 )
+            }
             }
         }
     }
