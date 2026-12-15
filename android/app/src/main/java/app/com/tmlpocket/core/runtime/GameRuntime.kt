@@ -264,8 +264,13 @@ object GameRuntime {
         setEnvironment("TML_TEXTURE_MEMORY_SAVING", if (textureMemorySaving) "1" else "0")
         setEnvironment("TML_ASTC_ORIGINALS_ON_DISK", if (textureMemorySaving && preferences.optBoolean("textureOriginalsOnDisk", true)) "1" else "0")
         if (textureMemorySaving) {
-            val textureCache = File(context.cacheDir, "astc-6x6-v1")
-            setEnvironment("TML_ASTC_CACHE", if (textureCache.isDirectory || textureCache.mkdirs()) textureCache.absolutePath else "")
+            val textureCache = File(context.cacheDir, astcCacheDirName(engine))
+            if (textureCache.isDirectory || textureCache.mkdirs()) {
+                if (engine == Fna3dVersion.CURRENT) cleanOrphanAstcFiles(textureCache)
+                setEnvironment("TML_ASTC_CACHE", textureCache.absolutePath)
+            } else {
+                setEnvironment("TML_ASTC_CACHE", "")
+            }
         }
         setEnvironment("SDL_TOUCH_MOUSE_EVENTS", "0")
         setEnvironment("SDL_MOUSE_TOUCH_EVENTS", "0")
@@ -295,6 +300,20 @@ object GameRuntime {
             val hint = recordStartupFailure(context, result, forStore = false)
             error(strings.getString(R.string.runtime_coreclr_failure, result, detail, hint))
         }
+    }
+
+    internal fun astcCacheDirName(engine: Fna3dVersion): String =
+        if (engine == Fna3dVersion.CURRENT) "astc-6x6-v1" else "astc-6x6-legacy-v1"
+
+    internal fun cleanOrphanAstcFiles(cacheDir: File): Int {
+        val orphans = cacheDir.listFiles { file ->
+            file.isFile && (file.name.endsWith(".ta4") || file.name.endsWith(".ta8"))
+        } ?: return 0
+        var removed = 0
+        for (file in orphans) {
+            if (runCatching { file.delete() }.getOrDefault(false)) removed++
+        }
+        return removed
     }
 
     internal fun autoManagedHeapLimitMiB(totalMemBytes: Long, availMemBytes: Long = 0L): Int {
@@ -560,7 +579,12 @@ object GameRuntime {
             setEnvironment("FD_DEV_FEATURES", devFeatures.joinToString(":"))
         }
         val enabled = TurnipDriver.enable(context, selectedDriver)
-        if (!enabled) clearTurnipEnvironment()
+        if (!enabled) {
+            clearTurnipEnvironment()
+            TurnipDriver.lastFallbackReason?.let { reason ->
+                AndroidBridge.showToast(reason, 1)
+            }
+        }
         return enabled
     }
 

@@ -1,6 +1,8 @@
 using System;
+using System.Collections;
 using System.Collections.Generic;
 using System.Diagnostics;
+using System.Reflection;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using System.Security.Cryptography;
@@ -19,6 +21,11 @@ namespace MobileJoystick;
 
 internal sealed class PlayerPreviewCapture
 {
+    private static readonly FieldInfo DamageDataField =
+        typeof(Player).GetField("damageData", BindingFlags.Instance | BindingFlags.NonPublic);
+    private static readonly FieldInfo PlayerLoaderPlayersField =
+        typeof(PlayerLoader).GetField("players", BindingFlags.Static | BindingFlags.NonPublic);
+
     private readonly Player player;
     private readonly Item[][] banks;
     private readonly Dictionary<int, string> textures = new();
@@ -74,7 +81,7 @@ internal sealed class PlayerPreviewCapture
                 if (item == null || item.IsAir) { count--; continue; }
                 string mod = item.ModItem?.Mod?.DisplayNameClean ?? "Terraria";
                 string name = item.Name, tip = "";
-                try { name = item.AffixName(); tip = Tooltip(item.Clone()); } catch { /* use base tooltip below */ }
+                try { name = item.AffixName(); tip = CanEvaluateLiveTooltip() ? Tooltip(item.Clone()) : ""; } catch { /* use base tooltip below */ }
                 if (string.IsNullOrWhiteSpace(tip) || tip.Contains("{0")) {
                     try {
                         var resolved = PlayerPreviewCatalog.BaseTooltip(item);
@@ -87,6 +94,18 @@ internal sealed class PlayerPreviewCapture
             if (Stopwatch.GetElapsedTime(started).TotalMilliseconds >= 2) break;
         }
         return false;
+    }
+
+    private bool CanEvaluateLiveTooltip()
+    {
+        var local = Main.LocalPlayer;
+        if (local == null) return false;
+        int loaderModPlayers = (PlayerLoaderPlayersField?.GetValue(null) as ICollection)?.Count ?? 0;
+        int expectedModPlayers = Math.Max(player.ModPlayers.Length, loaderModPlayers);
+        if (local.ModPlayers.Length < expectedModPlayers) return false;
+        if (DamageDataField?.GetValue(local) is Array damageData && damageData.Length < DamageClassLoader.DamageClassCount)
+            return false;
+        return true;
     }
 
     private static string Limit(string value, int count) => value == null ? "" : value.Length <= count ? value : value[..count];

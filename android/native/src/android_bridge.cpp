@@ -324,6 +324,7 @@ Java_app_com_tmlpocket_core_platform_NativeCoreClr_nativeRegisterBridgeActivity(
 extern "C" bool gpu_clock_pin_set(bool on);
 namespace {
 std::mutex gpu_clock_mutex;
+bool gpu_clock_initialized = false;
 bool gpu_clock_enabled = false;
 bool gpu_clock_paused = false;
 bool gpu_clock_hot = false;
@@ -372,6 +373,7 @@ Java_app_com_tmlpocket_core_platform_NativeCoreClr_nativeClearBridgeActivity(
 #if defined(__aarch64__)
     {
         std::lock_guard guard(gpu_clock_mutex);
+        gpu_clock_initialized = false;
         gpu_clock_enabled = false;
         sync_gpu_clock();
     }
@@ -595,10 +597,29 @@ extern "C" int tml_pocket_bridge_show_toast(const char* message, int long_durati
     return call_string_int(&BridgeMethods::show_toast, "showToast", "(Ljava/lang/String;I)I", message, long_duration);
 }
 
+static void activate_game_performance_controls() {
+    // Runs on the game main thread so configure_game_thread_scheduling pins the render/game TID.
+    mobile_launcher::configure_game_thread_scheduling();
+#if defined(__aarch64__)
+    {
+        std::lock_guard guard(gpu_clock_mutex);
+        if (!gpu_clock_initialized) {
+            gpu_clock_initialized = true;
+            const char* setting = std::getenv("TML_GPU_HIGH_CLOCK");
+            gpu_clock_enabled = setting && std::strcmp(setting, "1") == 0;
+            sync_gpu_clock();
+        }
+    }
+#endif
+}
+
 extern "C" int tml_pocket_bridge_set_startup_status(
     const char* title,
     const char* detail,
     int progress_percent) {
+    if (title != nullptr && std::strcmp(title, "__renderer_ready__") == 0) {
+        activate_game_performance_controls();
+    }
     return call_two_string_int(
         &BridgeMethods::set_startup_status,
         "setStartupStatus",
@@ -720,16 +741,8 @@ extern "C" int tml_pocket_bridge_recent_process_pss_kib() {
 }
 
 extern "C" int tml_pocket_bridge_hide_startup_status() {
-    // Called synchronously by the game loop after its first presented frame.
-    mobile_launcher::configure_game_thread_scheduling();
-#if defined(__aarch64__)
-    {
-        std::lock_guard guard(gpu_clock_mutex);
-        const char* setting = std::getenv("TML_GPU_HIGH_CLOCK");
-        gpu_clock_enabled = setting && std::strcmp(setting, "1") == 0;
-        sync_gpu_clock();
-    }
-#endif
+    // Idempotent fallback in case __renderer_ready__ was bypassed.
+    activate_game_performance_controls();
     JNIEnv* env = mobile_launcher_get_env();
     if (env == nullptr) return -1;
     const int result = call_int(env, &BridgeMethods::hide_startup_status, "hideStartupStatus", "()I", nullptr);

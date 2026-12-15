@@ -9,6 +9,7 @@ import android.os.Process
 import android.system.Os
 import android.system.OsConstants
 import android.util.Log
+import app.com.tmlpocket.BuildConfig
 import app.com.tmlpocket.feature.launcher.EngineEffectsConfig
 import java.io.BufferedInputStream
 import java.io.File
@@ -23,6 +24,8 @@ object TurnipDriver {
     @Volatile private var libraryLoaded = false
     @Volatile private var turboRequested = false
     @Volatile private var activeMarker: File? = null
+    @Volatile var lastFallbackReason: String? = null
+        private set
 
     private val pageSizeBytes: Long by lazy { Os.sysconf(OsConstants._SC_PAGESIZE) }
 
@@ -79,12 +82,22 @@ object TurnipDriver {
         if (id == "turnip") File(File(context.codeCacheDir, DRIVER_TAG), ".launch-pending")
         else File(context.codeCacheDir, "$id.launch-pending")
 
-    private fun pendingToken(): String = "${Build.FINGERPRINT}:vk11"
+    internal fun buildPendingToken(fingerprint: String, versionCode: Int, lastUpdateTime: Long): String =
+        "$fingerprint:vk11:vc$versionCode:$lastUpdateTime"
 
-    fun markFirstFrame() {
+    private fun pendingToken(context: Context): String {
+        val lastUpdateTime = runCatching {
+            context.packageManager.getPackageInfo(context.packageName, 0).lastUpdateTime
+        }.getOrDefault(0L)
+        return buildPendingToken(Build.FINGERPRINT, BuildConfig.VERSION_CODE, lastUpdateTime)
+    }
+
+    fun clearPendingLaunch() {
         runCatching { activeMarker?.delete() }
         activeMarker = null
     }
+
+    fun markFirstFrame() = clearPendingLaunch()
 
     fun clearCrashFallback(context: Context, id: String) {
         if (id == "turnip" || ImportedVulkanDrivers(context).find(id) != null) {
@@ -150,13 +163,19 @@ object TurnipDriver {
     }
 
     fun enable(context: Context, id: String): Boolean {
+        lastFallbackReason = null
         if (!compatible || id == "system") return false
-        val imported = if (id == "turnip") null else ImportedVulkanDrivers(context).find(id) ?: return false
+        val imported = if (id == "turnip") null else ImportedVulkanDrivers(context).find(id)
+        if (id != "turnip" && imported == null) {
+            lastFallbackReason = "Selected custom Vulkan driver was not found; using system Vulkan."
+            return false
+        }
         val dir = imported?.library?.parentFile ?: File(context.codeCacheDir, DRIVER_TAG)
         val pending = pendingMarker(context, id)
-        val token = pendingToken()
+        val token = pendingToken(context)
         if (pending.isFile && runCatching { pending.readText().trim() == token }.getOrDefault(false)) {
             Log.w(TAG, "Vulkan driver '$id' crashed before first frame on previous launch; falling back to system Vulkan")
+            lastFallbackReason = "Custom Vulkan driver fell back to system Vulkan after an incomplete previous launch. Re-select it in Settings to retry."
             return false
         }
         val driver = imported?.library ?: File(dir, "libvulkan_freedreno.so")
@@ -180,6 +199,7 @@ object TurnipDriver {
             }
             if (pageSizeBytes > 4096L && !isElfAlignedForPageSize(driver, pageSizeBytes)) {
                 Log.w(TAG, "Vulkan driver '$id' is not ${pageSizeBytes / 1024} KiB ELF-aligned; falling back to system Vulkan")
+                lastFallbackReason = "Custom Vulkan driver is not ${pageSizeBytes / 1024} KiB aligned; using system Vulkan."
                 return false
             }
             // Turnip reads Mesa options during the Vulkan probe. Preserve explicit overrides.
@@ -193,13 +213,18 @@ object TurnipDriver {
             runCatching { pending.writeText(token) }
             val ok = prepare(context.applicationInfo.nativeLibraryDir + "/", dir.absolutePath + "/", driver.name)
             libraryLoaded = ok
-            if (ok) activeMarker = pending else runCatching { pending.delete() }
+            if (ok) activeMarker = pending else {
+                runCatching { pending.delete() }
+                lastFallbackReason = "Custom Vulkan driver failed to initialize; using system Vulkan."
+            }
             ok
         } catch (failure: LinkageError) {
             Log.w(TAG, "Turnip loader unavailable", failure)
+            lastFallbackReason = "Custom Vulkan driver loader unavailable; using system Vulkan."
             false
         } catch (failure: Exception) {
             Log.w(TAG, "Turnip driver unavailable", failure)
+            lastFallbackReason = "Custom Vulkan driver unavailable; using system Vulkan."
             false
         }
     }

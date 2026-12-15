@@ -581,6 +581,7 @@ abstract class GameHostActivity : Activity(), InputManager.InputDeviceListener {
 
     fun recordUserExit() {
         userRequestedExit = true
+        app.com.tmlpocket.feature.renderers.TurnipDriver.clearPendingLaunch()
         crashSession?.let { GameCrashReports.userExit(this, it) }
     }
 
@@ -626,6 +627,7 @@ abstract class GameHostActivity : Activity(), InputManager.InputDeviceListener {
     private fun cancelActiveModLoad() {
         if (!bridgeAttached || modLoadCancelSent) return
         modLoadCancelSent = true
+        app.com.tmlpocket.feature.renderers.TurnipDriver.clearPendingLaunch()
         modReloadOverlay?.markCancelling()
         // AndroidLauncherAction.Cancel == 3
         AndroidBridge.postLauncherAction(3)
@@ -1253,6 +1255,7 @@ abstract class GameHostActivity : Activity(), InputManager.InputDeviceListener {
         banner.translationY = (if (vertical == Gravity.BOTTOM) -yOffset else yOffset).toFloat()
         banner.removeCallbacks(hideNoticeBanner)
         banner.message = message
+        banner.bringToFront()
         banner.visibility = View.VISIBLE
         banner.requestLayout()
         banner.postDelayed(hideNoticeBanner, if (duration != 0) 3500L else 2000L)
