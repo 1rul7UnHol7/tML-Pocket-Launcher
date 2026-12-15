@@ -325,6 +325,26 @@ index 68596a7..cf576e8 100644
  		MOJOSHADER_deleteEffect(effectData);
  	}
  	SDL_free(gpuEffect);
+@@ -5547,8 +5683,8 @@ static bool SDLGPU_INTERNAL_ComputeShaderParamBytes(
+ 		val = &effect->params[p].value;
+ 		if (val->type.parameter_class == MOJOSHADER_SYMCLASS_OBJECT)
+ 		{
+-			continue;
++			return false;
+ 		}
+ 		if (val->type.parameter_class == MOJOSHADER_SYMCLASS_STRUCT)
+ 		{
+ 			return false;
+@@ -5578,8 +5714,8 @@ static bool SDLGPU_INTERNAL_ComputeShaderParamBytes(
+ 		val = &effect->params[p].value;
+ 		if (val->type.parameter_class == MOJOSHADER_SYMCLASS_OBJECT)
+ 		{
+-			continue;
++			return false;
+ 		}
+ 		if (val->type.parameter_class == MOJOSHADER_SYMCLASS_STRUCT)
+ 		{
+ 			return false;
 @@ -6230,6 +6366,24 @@ static FNA3D_Device* SDLGPU_CreateDevice(
  	renderer->presentMutex = SDL_CreateMutex();
  	renderer->diagnostics = SDL_GetHintBoolean("TML_VULKAN_DIAGNOSTICS", false);

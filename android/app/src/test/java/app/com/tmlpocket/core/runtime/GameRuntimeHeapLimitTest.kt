@@ -1,10 +1,17 @@
 package app.com.tmlpocket.core.runtime
 
+import app.com.tmlpocket.feature.renderers.Fna3dVersion
+import java.io.File
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertTrue
+import org.junit.Rule
 import org.junit.Test
+import org.junit.rules.TemporaryFolder
 
 class GameRuntimeHeapLimitTest {
+    @get:Rule val temp = TemporaryFolder()
     private val mib = 1024L * 1024L
 
     @Test
@@ -24,5 +31,38 @@ class GameRuntimeHeapLimitTest {
         // 4 GB phone (3600 MiB total) stays safe within total - 2 GiB floor.
         val limit4Gb = GameRuntime.autoManagedHeapLimitMiB(3600L * mib, 1200L * mib)
         assertEquals(1536, limit4Gb)
+    }
+
+    @Test
+    fun astcCacheDirectoryIsolatesCurrentAndLegacyEngines() {
+        val currentDir = GameRuntime.astcCacheDirName(Fna3dVersion.CURRENT)
+        val v017Dir = GameRuntime.astcCacheDirName(Fna3dVersion.V017)
+        val v016Dir = GameRuntime.astcCacheDirName(Fna3dVersion.V016)
+        assertEquals("astc-6x6-v1", currentDir)
+        assertEquals("astc-6x6-legacy-v1", v017Dir)
+        assertEquals("astc-6x6-legacy-v1", v016Dir)
+        assertNotEquals(currentDir, v017Dir)
+    }
+
+    @Test
+    fun cleanOrphanAstcFilesDeletesOnlyTa4AndTa8() {
+        val dir = temp.newFolder("astc-6x6-v1")
+        val keep = File(dir, "128x128-0123456789abcdef0123456789abcdef.ta6").apply { writeBytes(byteArrayOf(1)) }
+        val ta4 = File(dir, "64x64-deadbeef.ta4").apply { writeBytes(byteArrayOf(2)) }
+        val ta8 = File(dir, "256x256-cafebabe.ta8").apply { writeBytes(byteArrayOf(3)) }
+
+        assertEquals(2, GameRuntime.cleanOrphanAstcFiles(dir))
+        assertTrue(keep.isFile)
+        assertFalse(ta4.isFile)
+        assertFalse(ta8.isFile)
+    }
+
+    @Test
+    fun backbufferCasSkipsNative1To1Backbuffer() {
+        assertFalse(GameRuntime.shouldEnableBackbufferCas("cas", 100, false, false))
+        assertTrue(GameRuntime.shouldEnableBackbufferCas("cas", 75, false, false))
+        assertTrue(GameRuntime.shouldEnableBackbufferCas("cas", 100, true, false))
+        assertTrue(GameRuntime.shouldEnableBackbufferCas("cas", 100, false, true))
+        assertFalse(GameRuntime.shouldEnableBackbufferCas("smooth", 75, false, false))
     }
 }

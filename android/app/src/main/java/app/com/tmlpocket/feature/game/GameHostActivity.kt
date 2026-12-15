@@ -377,6 +377,19 @@ abstract class GameHostActivity : Activity(), InputManager.InputDeviceListener {
             if (!bgVideoAudio && bootMusicVol > 0.001f) {
                 bootMusicPlayer = LoadingMusicPlayer(this, bootMusicVol, intent.getIntExtra("musicStartMs", 0))
             }
+        } else {
+            val bootMusicVol = preferences.optInt("loadingMusicVolume", 75).coerceIn(0, 100) / 100f
+            val bgVideoAudio = preferences.optBoolean("loadingBackgroundVideoAudio", false) &&
+                LoadingArtwork.isCustomVideo(this, background = true)
+            ensureModReloadOverlay().startColdBoot(
+                detail = strings.getString(R.string.launch_prepare),
+                percent = startupLastPercent,
+                bgVideoAudio = bgVideoAudio,
+                bgVideoVol = bootMusicVol,
+            )
+            if (!bgVideoAudio && bootMusicVol > 0.001f) {
+                bootMusicPlayer = LoadingMusicPlayer(this, bootMusicVol, intent.getIntExtra("musicStartMs", 0))
+            }
         }
         updateStartupStatus(strings.getString(R.string.launch_prepare), 26)
         AndroidBridge.attach(this)
@@ -542,6 +555,7 @@ abstract class GameHostActivity : Activity(), InputManager.InputDeviceListener {
         startupProgressBar?.progress = startupLastPercent
         startupPercentText?.text = "$startupLastPercent%"
         startupStatusText?.text = displayDetail
+        modReloadOverlay?.updateColdBootStatus(displayDetail, startupLastPercent)
         launchProgress?.send(
             0,
             Bundle().apply {
@@ -580,6 +594,7 @@ abstract class GameHostActivity : Activity(), InputManager.InputDeviceListener {
 
     fun recordUserExit() {
         userRequestedExit = true
+        app.com.tmlpocket.feature.renderers.TurnipDriver.clearPendingLaunch()
         crashSession?.let { GameCrashReports.userExit(this, it) }
     }
 
@@ -625,6 +640,7 @@ abstract class GameHostActivity : Activity(), InputManager.InputDeviceListener {
     private fun cancelActiveModLoad() {
         if (!bridgeAttached || modLoadCancelSent) return
         modLoadCancelSent = true
+        app.com.tmlpocket.feature.renderers.TurnipDriver.clearPendingLaunch()
         modReloadOverlay?.markCancelling()
         // AndroidLauncherAction.Cancel == 3
         AndroidBridge.postLauncherAction(3)
@@ -661,12 +677,23 @@ abstract class GameHostActivity : Activity(), InputManager.InputDeviceListener {
                 startupProgressBar?.progress = startupLastPercent
                 startupPercentText?.text = "$startupLastPercent%"
                 startupStatusText?.text = detail
-                ensureModReloadOverlay().showBootCancel(
-                    cancelling = snapshot.cancelling || modLoadCancelSent,
-                    skippable = snapshot.isShaderStage,
-                )
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                    ensureModReloadOverlay().updateColdBootModLoad(
+                        snapshot,
+                        cancelling = snapshot.cancelling || modLoadCancelSent,
+                    )
+                } else {
+                    ensureModReloadOverlay().showBootCancel(
+                        cancelling = snapshot.cancelling || modLoadCancelSent,
+                        skippable = snapshot.isShaderStage,
+                    )
+                }
             } else {
-                modReloadOverlay?.hideBootCancel()
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                    modReloadOverlay?.clearColdBootCancel()
+                } else {
+                    modReloadOverlay?.hideBootCancel()
+                }
             }
             launchProgress?.send(0, snapshot.toBundle())
             return
@@ -695,12 +722,9 @@ abstract class GameHostActivity : Activity(), InputManager.InputDeviceListener {
         bootMusicPlayer?.fadeOutAndRelease(if (fastReveal) 140L else 360L)
         bootMusicPlayer = null
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-            // Paint a theme-matched reveal veil over sdlSurface, unhide the already-rendering
-            // Terraria Main Menu underneath, then smoothly fade + scale the veil away.
             coldBootRevealing = true
             ensureModReloadOverlay().startColdBootReveal(fast = fastReveal)
             updateGameWindowVisibility()
-            setTranslucent(false)
             if (highRefreshRateEnabled != false && GameRuntime.isHyperOs()) {
                 window.decorView.post { requestHighRefresh() }
             }
@@ -1004,6 +1028,7 @@ abstract class GameHostActivity : Activity(), InputManager.InputDeviceListener {
                 else {
                     failureDismissed = dismissed
                     startupVisible = true
+                    releaseModReloadOverlay()
                     ensureOverlay().failed(detail) {
                         dismissed.countDown()
                         finish()
@@ -1070,6 +1095,10 @@ abstract class GameHostActivity : Activity(), InputManager.InputDeviceListener {
     fun showLibraryLoadError(detail: String?) {
         if (!failed) crashSession?.let { GameCrashReports.failed(this, it, IllegalStateException(detail)) }
         failed = true
+        launchProgress?.send(RESULT_FADE_MUSIC, Bundle().apply { putBoolean("fast", true) })
+        bootMusicPlayer?.releaseNow()
+        bootMusicPlayer = null
+        releaseModReloadOverlay()
         ensureOverlay().failed(detail.orEmpty()) { finish() }
     }
 
@@ -1192,6 +1221,7 @@ abstract class GameHostActivity : Activity(), InputManager.InputDeviceListener {
         banner.translationY = (if (vertical == Gravity.BOTTOM) -yOffset else yOffset).toFloat()
         banner.removeCallbacks(hideNoticeBanner)
         banner.message = message
+        banner.bringToFront()
         banner.visibility = View.VISIBLE
         banner.requestLayout()
         banner.postDelayed(hideNoticeBanner, if (duration != 0) 3500L else 2000L)
