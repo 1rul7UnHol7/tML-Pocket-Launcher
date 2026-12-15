@@ -1,4 +1,4 @@
-//! Binary-decoded UI state snapshot (protocol v4) and theme palettes matching `LauncherTheme.kt`.
+//! Binary-decoded UI state snapshot (protocol v5) and theme palettes matching `LauncherTheme.kt`.
 //! Supports Phase 1 (Home/.NET), Phase 2 (Library), Phase 3 (Settings/Controls/Logs/Activity/News),
 //! and Phase 4 (Store/Workshop/Downloads/ModProjects/Notice/Crash).
 
@@ -23,8 +23,6 @@ pub enum ScreenMode {
     Instances = 5,
     ManageMods = 6,
     Packs = 7,
-    Players = 8,
-    Worlds = 9,
     Textures = 10,
     Backups = 11,
     Files = 12,
@@ -75,7 +73,6 @@ pub mod icon_id {
     pub const CLOSE: u8 = 15;
     pub const RESET: u8 = 16;
     pub const WALLPAPER: u8 = 17;
-    pub const FOREST_BANNER: u8 = 18;
     pub const TERRARIA_LOGO: u8 = 19;
     pub const TML_LOGO: u8 = 20;
     pub const STEAM_BRAND: u8 = 21;
@@ -219,6 +216,8 @@ pub struct ReleaseItem {
     pub is_preview: bool,
     pub is_current: bool,
     pub confirm_msg: String,
+    pub task_status: String,
+    pub task_percent: i32,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -398,37 +397,6 @@ pub struct PacksState {
     pub s_apply_msg: String,
     pub s_delete_msg: String,
     pub items: Vec<PackItem>,
-}
-
-#[derive(Clone, Debug, Default)]
-pub struct SaveItem {
-    pub file_name: String,
-    pub display_name: String,
-    pub detail: String,
-    pub selected: bool,
-    pub thumb_id: u64,
-}
-
-#[derive(Clone, Debug, Default)]
-pub struct SavesState {
-    pub is_player: bool,
-    pub loading: bool,
-    pub editable: bool,
-    pub all_selected: bool,
-    pub selected_count: i32,
-    pub header_title: String,
-    pub header_ext: String,
-    pub status_line: String,
-    pub feedback: String,
-    pub error: String,
-    pub s_import: String,
-    pub s_delete: String,
-    pub s_refresh: String,
-    pub s_select_all: String,
-    pub s_deselect_all: String,
-    pub s_delete_title: String,
-    pub s_delete_msg: String,
-    pub items: Vec<SaveItem>,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -914,7 +882,6 @@ pub enum LibraryPayload {
     Instances(InstancesState),
     Mods(ModsState),
     Packs(PacksState),
-    Saves(SavesState),
     Textures(TexturesState),
     Backups(BackupsState),
     Files(FilesState),
@@ -933,6 +900,7 @@ pub enum LibraryPayload {
 #[derive(Clone, Debug)]
 pub struct UiState {
     pub skin: Skin,
+    pub font_key: u64,
     pub dark: bool,
     pub motion: bool,
     pub liquid_clear: bool,
@@ -1044,7 +1012,8 @@ pub struct UiState {
 impl Default for UiState {
     fn default() -> Self {
         Self {
-            skin: Skin::Liquid,
+            skin: Skin::Tml,
+            font_key: 0,
             dark: true,
             motion: true,
             liquid_clear: true,
@@ -1232,6 +1201,8 @@ fn decode_catalog(r: &mut BinReader<'_>) -> Option<CatalogState> {
             is_preview: r.read_bool()?,
             is_current: r.read_bool()?,
             confirm_msg: r.read_str()?,
+            task_status: r.read_str()?,
+            task_percent: r.read_i32()?,
         });
     }
     Some(CatalogState {
@@ -1492,11 +1463,12 @@ impl UiState {
     pub fn decode(bytes: &[u8]) -> Option<Self> {
         let mut r = BinReader::new(bytes);
         let version = r.read_u8()?;
-        if version != 4 {
+        if version != 5 {
             return None;
         }
 
         let mut st = UiState::default();
+        st.font_key = r.read_u64()?;
         st.skin = match r.read_u8()? {
             1 => Skin::Tml,
             2 => Skin::Default,
@@ -1520,8 +1492,6 @@ impl UiState {
             5 => ScreenMode::Instances,
             6 => ScreenMode::ManageMods,
             7 => ScreenMode::Packs,
-            8 => ScreenMode::Players,
-            9 => ScreenMode::Worlds,
             10 => ScreenMode::Textures,
             11 => ScreenMode::Backups,
             12 => ScreenMode::Files,
@@ -1923,56 +1893,6 @@ impl UiState {
                     s_empty_title,
                     s_empty_desc,
                     s_apply_msg,
-                    s_delete_msg,
-                    items,
-                });
-            }
-            ScreenMode::Players | ScreenMode::Worlds => {
-                let is_player = r.read_bool()?;
-                let loading = r.read_bool()?;
-                let editable = r.read_bool()?;
-                let all_selected = r.read_bool()?;
-                let selected_count = r.read_i32()?;
-                let header_title = r.read_str()?;
-                let header_ext = r.read_str()?;
-                let status_line = r.read_str()?;
-                let feedback = r.read_str()?;
-                let error = r.read_str()?;
-                let s_import = r.read_str()?;
-                let s_delete = r.read_str()?;
-                let s_refresh = r.read_str()?;
-                let s_select_all = r.read_str()?;
-                let s_deselect_all = r.read_str()?;
-                let s_delete_title = r.read_str()?;
-                let s_delete_msg = r.read_str()?;
-                let count = (r.read_u32()? as usize).min(512);
-                let mut items = Vec::with_capacity(count);
-                for _ in 0..count {
-                    items.push(SaveItem {
-                        file_name: r.read_str()?,
-                        display_name: r.read_str()?,
-                        detail: r.read_str()?,
-                        selected: r.read_bool()?,
-                        thumb_id: r.read_u64()?,
-                    });
-                }
-                st.library = LibraryPayload::Saves(SavesState {
-                    is_player,
-                    loading,
-                    editable,
-                    all_selected,
-                    selected_count,
-                    header_title,
-                    header_ext,
-                    status_line,
-                    feedback,
-                    error,
-                    s_import,
-                    s_delete,
-                    s_refresh,
-                    s_select_all,
-                    s_deselect_all,
-                    s_delete_title,
                     s_delete_msg,
                     items,
                 });
@@ -2465,5 +2385,51 @@ impl UiState {
         }
 
         Some(st)
+    }
+}
+
+#[cfg(test)]
+mod protocol_tests {
+    use super::*;
+
+    #[test]
+    fn versions_keep_the_font_key_and_each_download_status() {
+        fn string(buf: &mut Vec<u8>, value: &str) {
+            buf.extend_from_slice(&(value.len() as u32).to_le_bytes());
+            buf.extend_from_slice(value.as_bytes());
+        }
+        let mut buf = vec![5];
+        buf.extend_from_slice(&1234u64.to_le_bytes());
+        buf.extend_from_slice(&[1, 1, 1, 1]); // Terraria, dark, motion, clear
+        buf.extend_from_slice(&[0; 9 * 4]); // appearance parameters and four colors
+        buf.extend_from_slice(&[3, 0]); // versions, no modal
+        string(&mut buf, "tModLoader");
+        buf.extend_from_slice(&[1, 1, 0]); // back, rail, tabs
+        for _ in 0..6 { string(&mut buf, ""); }
+        buf.extend_from_slice(&[0; 11]); // runtime flags, two versions and progress
+        for text in ["Versions", "Two releases", ""] { string(&mut buf, text); }
+        buf.extend_from_slice(&[0; 7]);
+        for _ in 0..16 { string(&mut buf, ""); }
+        buf.push(0);
+        buf.extend_from_slice(&2u32.to_le_bytes());
+        for (id, status, percent) in [("one", "45%", 45_i32), ("two", "", -1_i32)] {
+            for text in [id, "v1", "release", "", ""] { string(&mut buf, text); }
+            buf.extend_from_slice(&[0, 0]);
+            string(&mut buf, "install");
+            string(&mut buf, status);
+            buf.extend_from_slice(&percent.to_le_bytes());
+        }
+        let state = UiState::decode(&buf).expect("valid catalog");
+        assert_eq!(state.font_key, 1234);
+        assert_eq!(state.skin, Skin::Tml);
+        assert!(state.dark);
+        let LibraryPayload::Catalog(cat) = state.library else { panic!("expected versions") };
+        assert_eq!(cat.items[0].task_percent, 45);
+        assert_eq!(cat.items[0].task_status, "45%");
+        assert_eq!(cat.items[1].id, "two");
+        assert!(cat.items[1].task_status.is_empty());
+        assert_eq!(cat.items[1].task_percent, -1);
+        buf.pop();
+        assert!(UiState::decode(&buf).is_none());
     }
 }

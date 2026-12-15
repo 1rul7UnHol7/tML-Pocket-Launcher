@@ -117,6 +117,9 @@ pub unsafe extern "C" fn tml_ui_set_state(engine: *mut RustUiEngine, data: *cons
     let slice = core::slice::from_raw_parts(data, len as usize);
     if let Some(state) = UiState::decode(slice) {
         let e = &mut *engine;
+        if e.controller.state.font_key != state.font_key {
+            e.atlas.reset_text_cache();
+        }
         let screen_changed = state.screen_mode != e.controller.state.screen_mode;
         e.controller.apply_state(state);
         if screen_changed {
@@ -144,14 +147,6 @@ pub unsafe extern "C" fn tml_ui_back(engine: *mut RustUiEngine) -> i32 {
         return 0;
     }
     if (*engine).controller.on_back() { 1 } else { 0 }
-}
-
-#[no_mangle]
-pub unsafe extern "C" fn tml_ui_clear_text_cache(engine: *mut RustUiEngine) {
-    if engine.is_null() {
-        return;
-    }
-    (*engine).atlas.reset_text_cache();
 }
 
 /// Phase A of a frame: advance animations & build layout/draw list.

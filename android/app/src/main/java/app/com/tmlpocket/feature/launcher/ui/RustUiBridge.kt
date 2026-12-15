@@ -9,6 +9,7 @@ import android.graphics.Paint
 import android.graphics.PorterDuff
 import android.graphics.PorterDuffColorFilter
 import android.graphics.Typeface
+import app.com.tmlpocket.feature.launcher.LauncherAppIcon
 import android.text.Layout
 import android.text.StaticLayout
 import android.text.TextPaint
@@ -18,9 +19,8 @@ import android.view.Surface
 import androidx.core.content.ContextCompat
 import app.com.tmlpocket.R
 import app.com.tmlpocket.feature.game.GameCrashReports
-import app.com.tmlpocket.feature.installation.SaveKind
-import app.com.tmlpocket.feature.launcher.LauncherAppIcon
 import app.com.tmlpocket.feature.launcher.launcherThemeStyle
+import app.com.tmlpocket.feature.launcher.launcherThemeMode
 import app.com.tmlpocket.feature.patches.PatchRepository
 import org.json.JSONArray
 import org.json.JSONObject
@@ -33,7 +33,7 @@ import kotlin.math.ceil
 
 /**
  * Thin JNI bridge to `libtml_ui.so` (`tml-launcher-ui-rs` OpenGL ES 3.0 Liquid Glass UI engine).
- * Implements binary state protocol v4 covering 100% of Launcher screens (Home, Library, Settings,
+ * Implements binary state protocol v5 covering 100% of Launcher screens (Home, Library, Settings,
  * Controls, Logs, Activity, News, Store, Workshop, Downloads, Mod Projects, First-Run Notice, Crash Report).
  */
 internal object RustUiBridge {
@@ -55,8 +55,6 @@ internal object RustUiBridge {
         "instances",
         "manage",
         "packs",
-        "players",
-        "worlds",
         "textures",
         "backups",
         "files",
@@ -86,7 +84,6 @@ internal object RustUiBridge {
     @JvmStatic external fun nativeSetState(handle: Long, stateBytes: ByteArray): Boolean
     @JvmStatic external fun nativeTouch(handle: Long, action: Int, x: Float, y: Float)
     @JvmStatic external fun nativeBack(handle: Long): Boolean
-    @JvmStatic external fun nativeClearTextCache(handle: Long)
     @JvmStatic external fun nativePrepareFrame(handle: Long, dtSecs: Float): Boolean
     @JvmStatic external fun nativeRenderFrame(handle: Long, rebuildLayout: Boolean)
     @JvmStatic external fun nativePollTextRequest(handle: Long): ByteArray?
@@ -128,7 +125,6 @@ internal object RustUiBridge {
             IconResource(15, R.drawable.launcher_close, true, ico),
             IconResource(16, R.drawable.launcher_reset, true, ico),
             IconResource(17, R.drawable.launcher_wallpaper, true, ico),
-            IconResource(18, R.drawable.launcher_forest, false, 0),
             IconResource(19, R.drawable.launcher_terraria, false, logo),
             IconResource(20, R.drawable.launcher_tmodloader, false, logo),
             IconResource(21, R.drawable.library_steam_brand, true, logo),
@@ -145,12 +141,14 @@ internal object RustUiBridge {
             IconResource(32, R.drawable.launcher_joystick, true, ico),
             IconResource(33, R.drawable.launcher_layout, true, ico),
             IconResource(34, R.drawable.launcher_copy, true, ico),
+            IconResource(35, R.drawable.launcher_pocket_launcher, false, logo),
         )
     }
 
-    fun uploadAllIcons(context: Context, handle: Long, density: Float) {
+    fun uploadAllIcons(context: Context, handle: Long, density: Float, logoOnly: Boolean = false) {
         if (!isLoaded || handle == 0L) return
         for (item in iconResources(density)) {
+            if (logoOnly && item.id != 35) continue
             runCatching {
                 val bmp = if (item.monochrome) {
                     val d = ContextCompat.getDrawable(context, item.resId)?.mutate() ?: return@runCatching
@@ -162,7 +160,12 @@ internal object RustUiBridge {
                     b
                 } else {
                     val opts = BitmapFactory.Options().apply { inPreferredConfig = Bitmap.Config.ARGB_8888 }
-                    val decoded = BitmapFactory.decodeResource(context.resources, item.resId, opts) ?: return@runCatching
+                    val appIcon = item.id == 35
+                    val drawable = if (appIcon) LauncherAppIcon.inAppDrawableRes(LauncherAppIcon.readSavedPreset(context)) else item.resId
+                    val custom = if (appIcon) LauncherAppIcon.loadCustomBitmap(context) else null
+                    // The launcher owns the cached bitmap. Only recycle our private copy.
+                    val decoded = custom?.copy(Bitmap.Config.ARGB_8888, false)
+                        ?: BitmapFactory.decodeResource(context.resources, drawable, opts) ?: return@runCatching
                     if (item.sizePx > 0 && (decoded.width > item.sizePx * 2 || decoded.height > item.sizePx * 2)) {
                         val scaled = Bitmap.createScaledBitmap(decoded, item.sizePx, item.sizePx, true)
                         if (scaled !== decoded) decoded.recycle()
@@ -179,45 +182,6 @@ internal object RustUiBridge {
                 }
             }.onFailure { Log.w(TAG, "Failed to upload icon ${item.id}", it) }
         }
-        uploadAppIcon(context, handle, density)
-    }
-
-    fun uploadAppIcon(context: Context, handle: Long, density: Float) {
-        if (!isLoaded || handle == 0L) return
-        val logo = (48f * density).toInt().coerceIn(64, 144)
-        runCatching {
-            val custom = LauncherAppIcon.loadCustomBitmap(context)
-            val owned: Bitmap?
-            val src: Bitmap = if (custom != null) {
-                if (custom.width > logo * 2 || custom.height > logo * 2) {
-                    val scaled = Bitmap.createScaledBitmap(custom, logo, logo, true)
-                    owned = if (scaled !== custom) scaled else null
-                    scaled
-                } else {
-                    owned = null
-                    custom
-                }
-            } else {
-                val resId = LauncherAppIcon.inAppDrawableRes(LauncherAppIcon.readSavedPreset(context))
-                val opts = BitmapFactory.Options().apply { inPreferredConfig = Bitmap.Config.ARGB_8888 }
-                val decoded = BitmapFactory.decodeResource(context.resources, resId, opts) ?: return@runCatching
-                val scaled = if (decoded.width > logo * 2 || decoded.height > logo * 2) {
-                    Bitmap.createScaledBitmap(decoded, logo, logo, true).also {
-                        if (it !== decoded) decoded.recycle()
-                    }
-                } else {
-                    decoded
-                }
-                owned = scaled
-                scaled
-            }
-            try {
-                val rgba = bitmapToStraightRgba(src, pureWhiteAlpha = false)
-                nativeUploadIcon(handle, 35, src.width, src.height, rgba)
-            } finally {
-                owned?.recycle()
-            }
-        }.onFailure { Log.w(TAG, "Failed to upload app icon 35", it) }
     }
 
     internal fun bitmapToStraightRgba(bmp: Bitmap, pureWhiteAlpha: Boolean): ByteArray {
@@ -256,12 +220,7 @@ internal object RustUiBridge {
         return out
     }
 
-    fun servicePendingTextRequests(
-        handle: Long,
-        paint: TextPaint,
-        normalTypeface: Typeface = Typeface.DEFAULT,
-        boldTypeface: Typeface = Typeface.DEFAULT_BOLD,
-    ): Boolean {
+    fun servicePendingTextRequests(handle: Long, paint: TextPaint, font: Typeface): Boolean {
         if (!isLoaded || handle == 0L) return false
         var uploadedAny = false
         while (true) {
@@ -283,7 +242,7 @@ internal object RustUiBridge {
             paint.flags = Paint.ANTI_ALIAS_FLAG or Paint.SUBPIXEL_TEXT_FLAG
             paint.color = Color.WHITE
             paint.textSize = fontPx.coerceIn(8f, 220f)
-            paint.typeface = if (bold) boldTypeface else normalTypeface
+            paint.typeface = if (bold) Typeface.create(font, Typeface.BOLD) else font
 
             val maxW = maxWidthQ.coerceIn(1, 4092)
             val layoutAlign = when (align) {
@@ -403,7 +362,7 @@ internal object RustUiBridge {
     }
 
     /**
-     * Packs the complete launcher snapshot into binary protocol v4.
+     * Packs the complete launcher snapshot into binary protocol v5.
      */
     fun packState(
         context: Context,
@@ -428,7 +387,7 @@ internal object RustUiBridge {
             "liquid" -> 0
             else -> 2
         }
-        val dark = when (prefs.optString("theme")) {
+        val dark = when (prefs.launcherThemeMode) {
             "dark", "tml" -> true
             "light" -> false
             else -> systemDark
@@ -443,8 +402,6 @@ internal object RustUiBridge {
                 "instances" -> 5
                 "manage" -> 6
                 "packs" -> 7
-                "players" -> 8
-                "worlds" -> 9
                 "textures" -> 10
                 "backups" -> 11
                 "files" -> 12
@@ -632,16 +589,15 @@ internal object RustUiBridge {
             manageSection -> listOf(
                 Triple("nav:manage", ui.t("模组管理"), page == "manage" || page == "textures"),
                 Triple("nav:packs", ui.t("模组包"), page == "packs"),
-                Triple("nav:players", ui.t("角色存档"), page == "players"),
-                Triple("nav:worlds", ui.t("世界存档"), page == "worlds"),
             )
             else -> emptyList()
         }
         val topImportLabel = if (page == "manage" || page == "textures") ui.t("导入") else ""
         val returnToGameLabel = if (ui.returnToGame != null) ui.t("返回游戏") else ""
 
-        // Header v4
-        w.u8(4)
+        // Protocol v5: font atlas identity and per-release download progress.
+        w.u8(5)
+        w.u64(RustLibraryState.thumbHash("font:${prefs.optString("launcherFont", "system")}:${ui.launcherFontVersion}"))
         w.u8(skinCode)
         w.bool(dark)
         w.bool(prefs.optBoolean("motion", true))
@@ -724,7 +680,6 @@ internal object RustUiBridge {
             5 -> packInstances(w, ui)
             6 -> packMods(w, ui, lib)
             7 -> packPacks(w, ui, lib)
-            8, 9 -> packSaves(w, ui, lib, isPlayer = screenMode == 8)
             10 -> packTextures(w, ui, lib)
             11 -> packBackups(w, ui, lib)
             12 -> packFiles(w, ui)
@@ -1028,6 +983,17 @@ internal object RustUiBridge {
             w.bool(preview)
             w.bool(isCurrent)
             w.str(confirmMsg)
+            val queue = ui.storeDownloads
+            val task = queue?.matching("download", params("id" to id))
+            val live = task?.let { queue.liveTask(it.id) }
+            val percent = live?.optInt("progress", -1)?.takeIf { it >= 0 } ?: task?.savedProgress ?: -1
+            w.str(when (task?.status) {
+                "queued" -> ui.t("排队中")
+                "paused" -> ui.t("已暂停")
+                "running" -> if (percent >= 0) "${percent.coerceAtMost(100)}%" else ui.t("下载中")
+                else -> ""
+            })
+            w.i32(percent.coerceIn(-1, 100))
         }
     }
 
@@ -1246,54 +1212,6 @@ internal object RustUiBridge {
             w.str(ui.t("{count} 个模组 · 启用清单预设").replace("{count}", modIds.size.toString()))
             w.i32(modIds.size)
             w.str(modIds.joinToString("\n"))
-        }
-    }
-
-    private fun packSaves(w: BinWriter, ui: LauncherUi, lib: RustLibraryState, isPlayer: Boolean) {
-        val state = ui.state
-        val inst = state.optJSONArray("instances").objects().firstOrNull { it.optString("id") == state.optString("activeInstance") }
-        val rawName = inst?.optString("name").orEmpty().ifBlank { "默认实例" }
-        val instName = if (rawName == "默认实例") ui.t(rawName) else rawName
-        val entries = if (lib.savesKind == (if (isPlayer) SaveKind.PLAYER else SaveKind.WORLD)) lib.savesEntries else emptyList()
-        val selected = lib.savesSelected
-        val editable = lib.savesBusyOp.isEmpty() && !lib.savesLoading && !state.optBoolean("busy") && !state.optBoolean("gameRunning")
-        val statusLine = when {
-            lib.savesBusyOp.isNotEmpty() -> lib.savesBusyOp
-            lib.savesLoading -> ui.t("正在读取存档…")
-            entries.isEmpty() -> ui.t(if (isPlayer) "当前实例没有角色存档。" else "当前实例没有世界存档。")
-            else -> "${ui.t(if (isPlayer) "角色" else "世界")} · ${entries.size}"
-        }
-        val selectedNames = entries.filter { it.fileName in selected }.joinToString("\n") { it.fileName }
-        val df = DateFormat.getDateTimeInstance(DateFormat.SHORT, DateFormat.SHORT)
-
-        w.bool(isPlayer)
-        w.bool(lib.savesLoading || lib.savesBusyOp.isNotEmpty())
-        w.bool(editable)
-        w.bool(entries.isNotEmpty() && selected.size == entries.size)
-        w.i32(selected.size)
-        w.str("${ui.t("当前实例")} · $instName")
-        w.str(if (isPlayer) ".plr · .tplr" else ".wld · .twld")
-        w.str(statusLine)
-        w.str(lib.savesFeedback)
-        w.str(lib.savesError)
-        w.str(ui.t("导入"))
-        w.str(ui.t("删除"))
-        w.str(ui.t("刷新"))
-        w.str(ui.t("全选当前列表"))
-        w.str(ui.t("取消全选"))
-        w.str("${ui.t("确认删除")} (${selected.size})")
-        w.str(ui.t("将永久删除以下存档及其关联文件。") + "\n\n" + selectedNames)
-
-        w.i32(entries.size)
-        for (entry in entries) {
-            val prev = lib.savesPreviews[entry.fileName]
-            val dispName = prev?.name?.takeIf { it.isNotBlank() } ?: entry.name
-            val detail = "${entry.fileName} · ${librarySize(entry.size)} · ${df.format(Date(entry.modified))}"
-            w.str(entry.fileName)
-            w.str(dispName)
-            w.str(detail)
-            w.bool(entry.fileName in selected)
-            w.u64(lib.savesThumbIds[entry.fileName] ?: 0L)
         }
     }
 

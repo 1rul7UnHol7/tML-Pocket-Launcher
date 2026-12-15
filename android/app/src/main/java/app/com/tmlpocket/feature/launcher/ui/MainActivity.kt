@@ -36,7 +36,6 @@ import app.com.tmlpocket.feature.game.GameLayoutEditor
 import app.com.tmlpocket.feature.game.GameCrashReports
 import app.com.tmlpocket.feature.installation.GameStorage
 import app.com.tmlpocket.feature.installation.MobileTerrariaChannel
-import app.com.tmlpocket.feature.installation.SaveKind
 import app.com.tmlpocket.feature.launcher.LauncherController
 import app.com.tmlpocket.feature.launcher.LauncherDiagnostics
 import app.com.tmlpocket.feature.launcher.LauncherSettings
@@ -142,9 +141,6 @@ class MainActivity : ComponentActivity() {
     private var inlineSearchOnChange: ((String) -> Unit)? = null
     private var inlineSearchOnSubmit: (() -> Unit)? = null
     private var workshopSearchDebounceJob: Job? = null
-    private val saveImportPicker = registerForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
-        if (::rustLib.isInitialized && uris.isNotEmpty()) rustLib.importSaveUris(ui, uris)
-    }
     private val modProjectTreePicker = registerForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
         if (uri != null && ::rustStore.isInitialized) rustStore.importModProjectTree(ui, uri)
     }
@@ -248,7 +244,10 @@ class MainActivity : ComponentActivity() {
         if (RustUiBridge.isLoaded) {
             val rv = RustLauncherView(this, ::handleRustUiAction) {
                 if (::rustLib.isInitialized) rustLib.resetThumbCache()
-                if (::rustCfg.isInitialized) rustCfg.resetThumbCache()
+                if (::rustCfg.isInitialized) {
+                    rustCfg.resetThumbCache()
+                    if (ui.page == "controls") rustCfg.onPageVisible("controls", ui)
+                }
                 if (::rustStore.isInitialized) rustStore.resetThumbCache()
             }
             rustView = rv
@@ -259,6 +258,37 @@ class MainActivity : ComponentActivity() {
         }
         composeView = cv
         root.addView(cv, lp)
+        val playIntro = savedInstanceState == null && intent.action == Intent.ACTION_MAIN &&
+            ui.preferences.optBoolean("launcherIntro", true)
+        var startAngle by mutableStateOf(0f)
+        if (Build.VERSION.SDK_INT >= 31) {
+            splashScreen.setOnExitAnimationListener { splash ->
+                if (!playIntro) {
+                    splash.remove()
+                    return@setOnExitAnimationListener
+                }
+                // Match the five linear turns in launch_intro_turn before removing the system layer.
+                val start = splash.iconAnimationStart
+                val duration = splash.iconAnimationDuration?.toMillis() ?: 0L
+                if (start != null && duration > 0L) {
+                    val elapsed = java.time.Duration.between(start, java.time.Instant.now()).toMillis()
+                    startAngle = (elapsed.coerceIn(0L, duration) * 1800f / duration) % 360f
+                }
+                splash.remove()
+            }
+        }
+        // Keep Rust rendering underneath the one-shot splash, including during its fade.
+        if (playIntro) {
+            val intro = ComposeView(this)
+            intro.setContent {
+                LauncherIntro(true, startAngle) { visible ->
+                    if (!visible) androidx.compose.runtime.LaunchedEffect(Unit) {
+                        intro.post { root.removeView(intro) }
+                    }
+                }
+            }
+            root.addView(intro, lp)
+        }
         val searchEdit = EditText(this).apply {
             alpha = 0f
             background = null
@@ -417,6 +447,8 @@ class MainActivity : ComponentActivity() {
                     ui.settingSection,
                     st.optString("activeInstance"),
                     st.optLong("packageRevision"),
+                    ui.preferences.optString("controlTextureSource", "drawn"),
+                    st.optJSONArray("installedTerraria").objects().any { it.optBoolean("hasPeTextures") },
                     st.optBoolean("storageGranted"),
                     rustLib.gamesCatalogExpanded,
                     st.optJSONArray("mods")?.length() ?: 0,
@@ -443,21 +475,16 @@ class MainActivity : ComponentActivity() {
             }
         }
         lifecycleScope.launch {
-            var lastRustFontKey: String? = null
-            var lastRustIconKey: String? = null
             snapshotFlow {
                 // Observe thumbnail uploads, download queue changes & loading artwork version bumps so Rust redraws immediately.
                 rustLib.thumbRevision
                 rustCfg.thumbRevision
                 rustStore.thumbRevision
+                ui.launcherIconVersion
+                ui.launcherFontVersion
                 ui.loadingArtworkVersion
                 ui.loadingBackgroundVersion
                 ui.wallpaperVersion
-                ui.launcherIconVersion
-                ui.launcherFontVersion
-                val fontStyle = ui.preferences.optString("launcherFont", "system")
-                val fontKey = "$fontStyle:${ui.launcherFontVersion}"
-                val iconKey = "${ui.preferences.optString("launcherIcon", "")}:${ui.launcherIconVersion}"
                 ui.history.size
                 ui.storeDownloads?.tasks?.toList()
                 ui.storeDownloads?.simultaneousDownloads
@@ -496,26 +523,14 @@ class MainActivity : ComponentActivity() {
                 } else {
                     null
                 }
-                Triple(owns to bytes, fontStyle to fontKey, iconKey)
-            }.collect { (screenState, fontState, iconKey) ->
-                val (owns, bytes) = screenState
-                val (fontStyle, fontKey) = fontState
-                if (fontKey != lastRustFontKey) {
-                    lastRustFontKey = fontKey
-                    val normal = app.com.tmlpocket.feature.launcher.LauncherFont.resolveTypeface(this@MainActivity, fontStyle, bold = false)
-                    val bold = app.com.tmlpocket.feature.launcher.LauncherFont.resolveTypeface(this@MainActivity, fontStyle, bold = true)
-                    rustView?.setFont(normal, bold)
-                }
-                if (iconKey != lastRustIconKey) {
-                    val wasSet = lastRustIconKey != null
-                    lastRustIconKey = iconKey
-                    if (wasSet) rustView?.refreshAppIcon()
-                }
+                owns to bytes
+            }.collect { (owns, bytes) ->
                 rustOwnsScreen = owns
                 rustBackCallback.isEnabled = owns
                 composeView?.visibility = if (owns) View.GONE else View.VISIBLE
                 if (owns && bytes != null) {
-                    rustView?.updateState(bytes)
+                    rustView?.updateState(bytes, ui.preferences.optString("launcherFont", "system"),
+                        ui.launcherFontVersion, ui.launcherIconVersion)
                 }
                 rustView?.setRenderPaused(!owns)
             }
@@ -811,7 +826,10 @@ class MainActivity : ComponentActivity() {
                 else -> ui.rustLocalModal = "exit"
             }
             action == "returnToGame" -> ui.returnToGame?.invoke()
-            action == "nav:home" -> ui.goHome()
+            action == "nav:home" -> {
+                if (ui.guidedSetupStage == GuidedSetupStage.ChooseTml) ui.cancelGuidedSetup()
+                ui.goHome()
+            }
             action == "nav:games" -> ui.navigate("games")
             action == "nav:games_terraria" -> {
                 ui.gameTab = "terraria"
@@ -832,8 +850,6 @@ class MainActivity : ComponentActivity() {
             action == "nav:versions" -> ui.navigate("versions")
             action == "nav:installed-versions" -> ui.navigate("installed-versions")
             action == "nav:packs" -> ui.navigate("packs")
-            action == "nav:players" -> ui.navigate("players")
-            action == "nav:worlds" -> ui.navigate("worlds")
             action == "nav:textures" -> ui.navigate("textures")
             action == "nav:backups" -> ui.navigate("backups")
             action == "nav:files" -> ui.navigate("files")
@@ -874,6 +890,10 @@ class MainActivity : ComponentActivity() {
             }
             action == "runtime.openSetup" -> ui.openRuntimeSetup()
             action == "runtime.dismissSetup" -> ui.dismissRuntimeSetup()
+            action == "runtime.component:10" || action == "runtime.component:11" ->
+                ui.startDotnetRuntimeDownload(action.substringAfter(':'), selectForGame = false)
+            action in setOf("settings.font", "settings.icon", "settings.loading") ->
+                rustCfg.appearanceSheet = action.substringAfter('.')
             action == "runtime.download:10" -> ui.startDotnetRuntimeDownload("10")
             action == "runtime.download:11" -> ui.startDotnetRuntimeDownload("11")
             action == "cancel" -> {
@@ -1163,21 +1183,6 @@ class MainActivity : ComponentActivity() {
             action.startsWith("packs.export:") -> {
                 val name = action.removePrefix("packs.export:")
                 rustLib.overlayExportPack = ui.state.optJSONArray("packs").objects().firstOrNull { it.optString("name") == name }
-            }
-
-            // ---- Phase 2: Saves (Players & Worlds) ----
-            action == "saves.import" -> saveImportPicker.launch(arrayOf("*/*"))
-            action == "saves.deleteSelected" -> rustLib.deleteSelectedSaves(ui)
-            action == "saves.refresh" -> {
-                rustLib.loadSaves(ui, if (ui.page == "worlds") SaveKind.WORLD else SaveKind.PLAYER)
-            }
-            action == "saves.toggleSelectAll" -> {
-                val all = rustLib.savesEntries.map { it.fileName }.toSet()
-                rustLib.savesSelected = if (rustLib.savesSelected.size == all.size && all.isNotEmpty()) emptySet() else all
-            }
-            action.startsWith("saves.toggle:") -> {
-                val fn = action.removePrefix("saves.toggle:")
-                rustLib.savesSelected = if (fn in rustLib.savesSelected) rustLib.savesSelected - fn else rustLib.savesSelected + fn
             }
 
             // ---- Phase 2: Local Textures ----
@@ -1910,9 +1915,6 @@ class MainActivity : ComponentActivity() {
     private fun resumeLauncher() {
         if (!ui.state.has("appVersion") && !ui.state.optBoolean("busy")) ui.action("state")
         controller.launcherResumed()
-        if (!ui.state.optBoolean("gameRunning")) crashWorker.execute {
-            runCatching { app.com.tmlpocket.feature.installation.PlayerFiles.warm(gameStorage.userData()) }
-        }
         controller.resumeStores()
         controller.refreshRendererCatalog()
         checkGameCrash()

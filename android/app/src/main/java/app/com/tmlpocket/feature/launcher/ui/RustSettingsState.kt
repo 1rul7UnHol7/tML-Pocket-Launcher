@@ -71,6 +71,45 @@ internal class RustSettingsState(
     var controlBgThumbId by mutableLongStateOf(0L)
     private var loadedControlPackInstance = ""
     private var bgThumbUploaded = false
+    private var listingJob: Job? = null
+    private var previewJob: Job? = null
+    private var artworkJob: Job? = null
+    private var artworkKey = ""
+    var controlThumbs by mutableStateOf<Map<Int, Long>>(emptyMap())
+        private set
+
+    private fun clearArtwork() {
+        artworkJob?.cancel()
+        artworkKey = ""
+        controlThumbs = emptyMap()
+    }
+
+    fun refreshControlArtwork(ui: LauncherUi) {
+        val preview = controlPreview ?: return
+        val key = controlArtKey(ui)
+        if (artworkKey == key) return
+        clearArtwork()
+        artworkKey = key
+        artworkJob = scope.launch {
+            try {
+                val textures = ui.request("controls.art") as JSONObject
+                val images = withContext(Dispatchers.Default) { renderControlThumbnails(preview, textures, key) }
+                if (!isActive || key != controlArtKey(ui) || controlPreview !== preview) return@launch
+                for (image in images.values) uploadThumb(image.id, image.width, image.height, image.rgba)
+                controlThumbs = images.mapValues { it.value.id }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                artworkKey = ""
+                controlError = e.localizedMessage.orEmpty()
+            }
+        }
+    }
+
+    private fun controlArtKey(ui: LauncherUi) = listOf(
+        ui.state.optString("activeInstance"), controlSelectedId, ui.preferences.optString("controlTextureSource", "drawn"),
+        ui.state.optString("packageRevision"), ui.state.optJSONArray("installedTerraria").objects().any { it.optBoolean("hasPeTextures") },
+    ).joinToString(":")
 
     // ---- Diagnostic Logs state ----
     var logsRawText by mutableStateOf("")
@@ -108,6 +147,7 @@ internal class RustSettingsState(
     private var startupUpdateChecked = false
 
     // ---- Transient Compose Overlays (Phase 3 specialized dialogs/pickers) ----
+    var appearanceSheet by mutableStateOf<String?>(null)
     var overlayRendererPlugins by mutableStateOf(false)
     var overlayCustomResolution by mutableStateOf(false)
     var overlaySpritesheetBg by mutableStateOf<Boolean?>(null)
@@ -120,7 +160,7 @@ internal class RustSettingsState(
     var overlayPreviewUnlock by mutableStateOf(false)
 
     val hasComposeOverlay: Boolean
-        get() = overlayRendererPlugins ||
+        get() = appearanceSheet != null || overlayRendererPlugins ||
             overlayCustomResolution ||
             overlaySpritesheetBg != null ||
             overlayTintDialog ||
@@ -134,6 +174,7 @@ internal class RustSettingsState(
     var thumbRevision by mutableIntStateOf(0)
 
     fun resetThumbCache() {
+        clearArtwork()
         bgThumbUploaded = false
         controlBgThumbId = 0L
     }
@@ -176,6 +217,8 @@ internal class RustSettingsState(
                 if (controlShowBg) ensureControlWorldBgThumb()
                 if (loadedControlPackInstance != instance || controlListing == null) {
                     loadControlPacks(ui)
+                } else {
+                    refreshControlArtwork(ui)
                 }
             }
             "logs" -> {
@@ -274,19 +317,28 @@ internal class RustSettingsState(
 
     fun loadControlPacks(ui: LauncherUi) {
         val instance = ui.state.optString("activeInstance")
+        listingJob?.cancel()
+        if (loadedControlPackInstance != instance) {
+            previewJob?.cancel()
+            clearArtwork()
+            controlListing = null
+            controlPreview = null
+            controlSelectedId = ""
+        }
         loadedControlPackInstance = instance
         controlLoading = true
         controlError = ""
-        scope.launch {
+        listingJob = scope.launch {
             try {
                 val res = ui.request("controls.packs.list") as JSONObject
+                if (!isActive || instance != ui.state.optString("activeInstance")) return@launch
                 applyControlListing(res, ui)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
                 controlError = e.localizedMessage.orEmpty()
             } finally {
-                controlLoading = false
+                if (isActive) controlLoading = false
             }
         }
     }
@@ -326,15 +378,20 @@ internal class RustSettingsState(
             .firstOrNull { it in ids } ?: ids.firstOrNull().orEmpty()
         controlListing = res
         controlSelectedId = nextSel
-        if (nextSel.isNotEmpty()) loadControlPreview(ui, nextSel)
-        else controlPreview = null
+        loadControlPreview(ui, nextSel)
     }
 
     private fun loadControlPreview(ui: LauncherUi, id: String) {
+        previewJob?.cancel()
+        clearArtwork()
+        controlPreview = null
         if (id.isBlank()) return
-        scope.launch {
+        previewJob = scope.launch {
             try {
-                controlPreview = ui.request("controls.packs.preview", params("id" to id)) as JSONObject
+                val preview = ui.request("controls.packs.preview", params("id" to id)) as JSONObject
+                if (!isActive || id != controlSelectedId) return@launch
+                controlPreview = preview
+                refreshControlArtwork(ui)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {

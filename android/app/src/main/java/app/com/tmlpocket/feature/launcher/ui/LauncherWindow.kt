@@ -14,7 +14,7 @@ internal val mainRail = listOf(
 internal fun mainRailRoute(page: String): String = when (page) {
     "steam", "gog", "instances", "versions", "installed-versions" -> "games"
     "workshop", "workshop-resources", "mod-projects" -> "mods"
-    "textures", "packs", "players", "worlds" -> "manage"
+    "textures", "packs" -> "manage"
     "about", "storage", "logs", "backups", "patches", "files" -> "settings"
     else -> page
 }

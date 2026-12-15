@@ -104,6 +104,8 @@ add_library(libvgmstream STATIC
 )
 set_target_properties(libvgmstream PROPERTIES PREFIX "" POSITION_INDEPENDENT_CODE ON C_VISIBILITY_PRESET hidden)
 target_compile_definitions(libvgmstream PRIVATE VGM_USE_VORBIS)
+# The FSB5 subset omits codecs and layouts referenced only by unused upstream functions.
+target_compile_options(libvgmstream PRIVATE "$<$<CONFIG:Debug>:-ffunction-sections;-fdata-sections>")
 target_include_directories(libvgmstream PRIVATE
     "${VGM_SRC}"
     "${VGM_SRC}/base"
@@ -171,5 +173,6 @@ target_include_directories(terraria_converter PRIVATE "${mobile_vgmstream_SOURCE
 target_link_libraries(terraria_converter PRIVATE tml_converter_rs libvgmstream vorbis ogg m z $<$<BOOL:${ANDROID}>:dl>)
 target_link_options(terraria_converter PRIVATE
     "-Wl,--exclude-libs,ALL"
+    "$<$<CONFIG:Debug>:-Wl,--gc-sections>"
     "$<$<NOT:$<CONFIG:Debug>>:-flto=thin;-Wl,--gc-sections;-Wl,--icf=safe>"
 )

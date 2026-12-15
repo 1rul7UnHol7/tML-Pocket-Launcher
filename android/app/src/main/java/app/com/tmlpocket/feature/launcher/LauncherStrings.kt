@@ -65,11 +65,7 @@ internal class LauncherStrings(private val resources: Resources) {
         @Volatile private var cached: Bundle? = null
 
         private val extraEnglish: Map<String, String> = mapOf(
-            // Manage section (Mods, Packs, Players, Worlds, Textures, Files)
-            "角色管理" to "Players",
-            "地图管理" to "Worlds",
-            "角色存档" to "Players",
-            "世界存档" to "Worlds",
+            // Manage section (Mods, Packs, Textures, Files)
             "搜索已安装模组" to "Search installed mods",
             "体积" to "Size",
             "最近更新" to "Recently Updated",
@@ -80,21 +76,13 @@ internal class LauncherStrings(private val resources: Resources) {
             "可在模组浏览器下载，或点击右上角导入本地 .tmod 文件。" to "Download from the Mod Browser or tap Import in the top-right to add local .tmod files.",
             "将启用当前实例中的所有本地模组。" to "All local mods in the current instance will be enabled.",
             "将禁用当前实例中的所有本地模组。" to "All local mods in the current instance will be disabled.",
-            "正在读取存档…" to "Loading saves…",
-            "当前实例没有角色存档。" to "No player saves in the current instance.",
-            "当前实例没有世界存档。" to "No world saves in the current instance.",
-            "将永久删除以下存档及其关联文件。" to "The following saves and their associated files will be permanently deleted.",
             "无法读取当前实例。" to "Cannot read current instance.",
             "正在删除…" to "Deleting…",
-            "已删除存档数" to "Saves deleted",
-            "已导入存档数" to "Saves imported",
             "导入存档" to "Import Saves",
-            "角色、地图、ZIP 或文件夹" to "Players, worlds, ZIP, or folder",
             "存档已导入。" to "Saves imported.",
             "Vulkan 驱动已导入并设为当前驱动。" to "Vulkan driver imported and selected.",
             "最多可选择 100 项" to "You can select up to 100 items",
             "导入存档 · ZIP 或文件夹" to "Import Saves · ZIP or folder",
-            "可多选 .plr、.wld 和配套文件。ZIP 或文件夹请另行导入，会覆盖同名存档。" to "Select multiple .plr, .wld, and companion files. Import ZIPs or folders separately; matching names will be overwritten.",
             "仅导入 Players 和 Worlds 中的存档，同名文件会被覆盖。" to "Only saves in Players and Worlds will be imported; matching filenames will be overwritten.",
             "缺失" to "Missing",
             "版本不足" to "Outdated",
@@ -168,7 +156,6 @@ internal class LauncherStrings(private val resources: Resources) {
             "中" to "Medium",
             "大" to "Large",
             "世界预览" to "World Preview",
-            "世界存档已损坏或格式不受支持。" to "World save is corrupted or unsupported.",
             "复制种子" to "Copy Seed",
             "已复制种子" to "Seed copied",
             "游戏全图配色" to "In-game Map Palette",

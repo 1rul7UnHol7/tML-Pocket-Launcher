@@ -3,6 +3,7 @@ package app.com.tmlpocket.feature.launcher.ui
 import android.annotation.SuppressLint
 import android.content.Context
 import android.graphics.Typeface
+import app.com.tmlpocket.feature.launcher.LauncherFont
 import android.os.Handler
 import android.os.HandlerThread
 import android.os.Looper
@@ -29,8 +30,10 @@ internal class RustLauncherView(
     private val renderHandler = Handler(renderThread.looper)
     private val density = context.resources.displayMetrics.density.coerceAtLeast(1f)
     private val textPaint = TextPaint()
-    private var normalTypeface: Typeface = Typeface.DEFAULT
-    private var boldTypeface: Typeface = Typeface.DEFAULT_BOLD
+    private var font = Typeface.DEFAULT
+    private var fontStyle = "system"
+    private var fontRevision = 0
+    private var iconRevision = 0
 
     private var handle: Long = 0L
     private var surfaceAttached = false
@@ -54,11 +57,7 @@ internal class RustLauncherView(
         lastFrameNanos = frameTimeNanos
 
         val needsText = RustUiBridge.nativePrepareFrame(handle, dt)
-        val uploaded = if (needsText) {
-            RustUiBridge.servicePendingTextRequests(handle, textPaint, normalTypeface, boldTypeface)
-        } else {
-            false
-        }
+        val uploaded = if (needsText) RustUiBridge.servicePendingTextRequests(handle, textPaint, font) else false
         RustUiBridge.nativeRenderFrame(handle, uploaded)
         drainActionsOnRenderThread()
         scheduleNextFrameOnRenderThread()
@@ -76,9 +75,26 @@ internal class RustLauncherView(
         }
     }
 
-    fun updateState(stateBytes: ByteArray) {
+    fun updateState(stateBytes: ByteArray, style: String, fontVersion: Int, iconVersion: Int) {
         if (!RustUiBridge.isLoaded) return
         renderHandler.post {
+            if (style != fontStyle || fontVersion != fontRevision) {
+                fontStyle = style
+                fontRevision = fontVersion
+                font = when (style) {
+                    "sans" -> Typeface.SANS_SERIF
+                    "serif" -> Typeface.SERIF
+                    "mono" -> Typeface.MONOSPACE
+                    "cursive" -> Typeface.create("cursive", Typeface.NORMAL)
+                    "custom" -> runCatching { Typeface.createFromFile(LauncherFont.custom(context)) }.getOrNull() ?: Typeface.DEFAULT
+                    else -> Typeface.DEFAULT
+                }
+            }
+            if (iconVersion != iconRevision) {
+                iconRevision = iconVersion
+                if (surfaceAttached && handle != 0L) RustUiBridge.uploadAllIcons(context, handle, density, logoOnly = true)
+                else iconsUploaded = false
+            }
             latestState = stateBytes
             if (handle != 0L) {
                 RustUiBridge.nativeSetState(handle, stateBytes)
@@ -100,32 +116,6 @@ internal class RustLauncherView(
             } else {
                 if (pendingThumbs.size >= 160) pendingThumbs.removeFirst()
                 pendingThumbs.addLast(PendingThumb(thumbId, width, height, rgba))
-            }
-        }
-    }
-
-    fun setFont(normal: Typeface, bold: Typeface) {
-        if (!RustUiBridge.isLoaded) return
-        renderHandler.post {
-            normalTypeface = normal
-            boldTypeface = bold
-            if (handle != 0L && surfaceAttached) {
-                RustUiBridge.nativeClearTextCache(handle)
-                if (!renderPaused) {
-                    scheduleNextFrameOnRenderThread()
-                }
-            }
-        }
-    }
-
-    fun refreshAppIcon() {
-        if (!RustUiBridge.isLoaded) return
-        renderHandler.post {
-            if (handle != 0L && surfaceAttached) {
-                RustUiBridge.uploadAppIcon(context.applicationContext, handle, density)
-                if (!renderPaused) {
-                    scheduleNextFrameOnRenderThread()
-                }
             }
         }
     }

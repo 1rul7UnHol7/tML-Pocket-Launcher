@@ -1443,59 +1443,37 @@ impl UiController {
 
         let scale = if compact { 1.0 } else { (rect.h / (270.0 * dp)).clamp(1.0, 1.32) };
         let text_scale = 1.0 + (scale - 1.0) * 0.65;
-        let banner_h = if compact {
-            66.0 * dp
-        } else {
-            (rect.h * 0.30).clamp(if liquid { 72.0 * dp } else { 62.0 * dp }, 168.0 * dp)
-        };
-        let banner_r = Rect::new(rect.x, rect.y, rect.w, banner_h);
-        list.push_scissor(banner_r);
-        let full_cover = Rect::new(rect.x, rect.y, rect.w, banner_h + radius);
-        list.image_cover(full_cover, icon_id::FOREST_BANNER, radius, power);
-        list.vertical_scrim(full_cover, radius, power, Rgba::from_argb_hex(0x2210212e), Rgba::from_argb_hex(0xec0a1a23));
-        list.pop_scissor();
-
-        let eyebrow_px = 11.0 * dp * text_scale;
-        let title_px = 22.0 * dp * text_scale;
-        let banner_pad_x = 14.0 * dp * text_scale;
-        let banner_pad_b = 10.0 * dp * text_scale;
-        let (_, eye_h) = measure_text_w(atlas, &state.s_setup_eyebrow, eyebrow_px, false, banner_r.w * 0.58);
-        let (_, ttl_h) = measure_text_w(atlas, "tModLoader", title_px, true, banner_r.w * 0.62);
-        let title_y = banner_r.bottom() - banner_pad_b - ttl_h;
-        let eye_y = (title_y - 2.0 * dp - eye_h).max(banner_r.y + 8.0 * dp);
-        list.text(atlas, &state.s_setup_eyebrow, banner_r.x + banner_pad_x, eye_y, eyebrow_px, false, banner_r.w * 0.58, 1, 0, Rgba::WHITE.with_alpha(0.9));
-        list.text(atlas, "tModLoader", banner_r.x + banner_pad_x, title_y, title_px, true, banner_r.w * 0.62, 1, 0, Rgba::WHITE);
-
+        let h_pad = 14.0 * dp * text_scale;
+        let header_h = (44.0 * dp * text_scale).min(rect.h * 0.25);
+        let available = (rect.w - 2.0 * h_pad).max(1.0);
         let badge_px = 11.0 * dp * text_scale;
-        let (bw, bh) = measure_text_w(atlas, &state.s_ready_badge, badge_px, true, 150.0 * dp);
-        let pill_w = bw + if liquid { 20.0 * dp * text_scale } else { 14.0 * dp * text_scale };
-        let pill_h = bh + 6.0 * dp * text_scale;
-        let pill_r = Rect::new(banner_r.right() - banner_pad_x - pill_w, banner_r.bottom() - banner_pad_b - pill_h, pill_w, pill_h);
-        list.rect_bordered(pill_r, if liquid { pill_h * 0.5 } else { 4.0 * dp }, 2.0, Rgba::from_argb_hex(0xc90e202a), Rgba::WHITE.with_alpha(0.26), 1.0 * dp);
-        list.text(atlas, &state.s_ready_badge, pill_r.x, pill_r.y + (pill_h - bh) * 0.5, badge_px, true, pill_w, 1, 1, Rgba::WHITE);
-
-        let rows_top = banner_r.bottom();
-        let row_h = ((rect.bottom() - rows_top) / 3.0).max(46.0 * dp);
+        let (bw, bh) = measure_text_w(atlas, &state.s_ready_badge, badge_px, false, available * 0.48);
+        let tw = (available - bw - 8.0 * dp).max(1.0);
+        let title_px = 15.0 * dp * text_scale;
+        let (_, th) = measure_text_w(atlas, &state.s_setup_eyebrow, title_px, true, tw);
+        list.text(atlas, &state.s_setup_eyebrow, rect.x + h_pad, rect.y + (header_h - th) * 0.5,
+            title_px, true, tw, 1, 0, palette.on_surface);
+        list.text(atlas, &state.s_ready_badge, rect.right() - h_pad - bw, rect.y + (header_h - bh) * 0.5,
+            badge_px, false, bw.max(1.0), 1, 0, palette.on_surface_variant);
+        let rows_top = rect.y + header_h;
+        list.rect_rounded(Rect::new(rect.x, rows_top, rect.w, dp), 0.0, 2.0, palette.outline);
+        let row_h = (rect.bottom() - rows_top) / 3.0;
         let rows = [
-            (40u32, "nav:games_terraria", icon_id::TERRARIA_LOGO, false, state.s_terraria_title.as_str(), state.s_terraria_caption.as_str(), state.terraria_ready),
-            (41u32, "nav:versions", icon_id::TML_LOGO, false, state.s_tml_title.as_str(), state.s_tml_caption.as_str(), state.tml_ready),
+            (40u32, "nav:games_terraria", state.s_terraria_title.as_str(), state.s_terraria_caption.as_str(), state.terraria_ready),
+            (41u32, "nav:versions", state.s_tml_title.as_str(), state.s_tml_caption.as_str(), state.tml_ready),
             (
                 42u32,
                 if !state.runtime_ready && (state.net10_supported || state.net11_supported) { "runtime.openSetup" } else { "home.runtimeCheck" },
-                icon_id::PATCH,
-                true,
                 state.s_runtime_title.as_str(),
                 state.s_runtime_caption.as_str(),
                 state.runtime_ready,
             ),
         ];
 
-        let h_pad = (if liquid { 14.0 * dp } else { 12.0 * dp }) * text_scale;
-        let tile_sz = (36.0 * dp * scale).min(52.0 * dp);
         let row_title_px = 13.0 * dp * text_scale;
         let row_cap_px = 11.0 * dp * text_scale;
         let trail_sz = 13.0 * dp * text_scale;
-        for (idx, &(hid, act, ico, tint_ico, title, caption, ok)) in rows.iter().enumerate() {
+        for (idx, &(hid, act, title, caption, ok)) in rows.iter().enumerate() {
             let rr = Rect::new(rect.x, rows_top + row_h * (idx as f32), rect.w, row_h);
             let press = self.push_hit(hid, rr, act, true);
             let b_scale = self.bounce_scale(hid);
@@ -1503,14 +1481,10 @@ impl UiController {
                 let hl = rr.inset(6.0 * dp, 4.0 * dp).scale_centered(b_scale);
                 list.rect_rounded(hl, 16.0 * dp, 2.0, palette.on_surface.with_alpha(if press > 0.0 { 0.10 } else { 0.06 }));
             }
-            let tile_r = Rect::new(rr.x + h_pad, rr.y + (rr.h - tile_sz) * 0.5, tile_sz, tile_sz).scale_centered(b_scale);
-            list.rect_rounded(tile_r, if liquid { 12.0 * dp * text_scale } else { 8.0 * dp }, if liquid { 4.0 } else { 2.0 }, palette.selected.with_alpha(if liquid { 0.65 } else { 1.0 }));
-            list.icon(center_square(tile_r, if tint_ico { tile_r.w * 0.50 } else { tile_r.w * 0.78 }), ico, if tint_ico { palette.primary } else { Rgba::WHITE });
-
             let trail_r = Rect::new(rr.right() - h_pad - trail_sz, rr.y + (rr.h - trail_sz) * 0.5, trail_sz, trail_sz);
             list.icon(trail_r, if ok { icon_id::CHECK } else { icon_id::CHEVRON }, if ok { Rgba::from_rgb_hex(0x86bc75, 1.0) } else { palette.primary });
 
-            let tx = tile_r.right() + 12.0 * dp * text_scale;
+            let tx = rr.x + h_pad;
             let tw = (trail_r.x - 10.0 * dp - tx).max(40.0 * dp);
             let (_, th) = measure_text_w(atlas, title, row_title_px, true, tw);
             let (_, ch) = measure_text_multiline(atlas, caption, row_cap_px, false, tw, 2);

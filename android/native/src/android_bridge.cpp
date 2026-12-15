@@ -888,6 +888,10 @@ extern "C" int tml_pocket_bridge_open_control_properties(const char* token) {
     return delivered;
 }
 
+extern "C" int tml_pocket_bridge_pick_documents(const char* directory, int limit_mib) {
+    return call_string_int(nullptr, "pickDocuments", "(Ljava/lang/String;I)I", directory, limit_mib);
+}
+
 extern "C" int tml_pocket_bridge_pick_inventory_png(unsigned char* buffer, int capacity) {
     if (!buffer || capacity <= 0 || capacity > 128 * 1024) return -1;
     JNIEnv* env = mobile_launcher_get_env();

@@ -47,7 +47,6 @@ internal class LauncherUi(
     var wallpaperVersion by mutableIntStateOf(0)
     var launcherFontVersion by mutableIntStateOf(0)
     var launcherIconVersion by mutableIntStateOf(0)
-    var saveImportRevision by mutableIntStateOf(0)
     var updateCheck by mutableIntStateOf(0)
     val history = mutableStateListOf<SessionEntry>()
     private var previousMessage = ""
@@ -79,7 +78,6 @@ internal class LauncherUi(
     }
     var gameTab by mutableStateOf("terraria")
     var guidedSetupStage by mutableStateOf(GuidedSetupStage.Idle)
-    var showGuidedTmlDialog by mutableStateOf(false)
     val guidedSetupActive get() = guidedSetupStage != GuidedSetupStage.Idle
 
     fun goHome() {
@@ -132,8 +130,8 @@ internal class LauncherUi(
                 request(operation, params("selectAfterInstall" to selectForGame))
                 completeRuntimeSetup()
                 notify(t("已安装 .NET {version} 运行时").replace("{version}", major))
-                if (major == "10" && firstRuntimeInstall && state.libraryString("tml").isEmpty()) {
-                    promptGuidedTmlDownload()
+                if (selectForGame && firstRuntimeInstall && state.libraryString("tml").isEmpty()) {
+                    chooseGuidedTml()
                 }
             } catch (cancelled: CancellationException) {
                 throw cancelled
@@ -187,19 +185,8 @@ internal class LauncherUi(
         navigate("versions")
     }
 
-    fun promptGuidedTmlDownload() {
-        guidedSetupStage = GuidedSetupStage.ChooseTml
-        showGuidedTmlDialog = true
-    }
-
-    fun dismissGuidedTmlDialog() {
-        showGuidedTmlDialog = false
-        cancelGuidedSetup()
-    }
-
     fun onGuidedTmlReady() {
         if (guidedSetupStage != GuidedSetupStage.ChooseTml && guidedSetupStage != GuidedSetupStage.DownloadingTml) return
-        showGuidedTmlDialog = false
         if (state.libraryString("terraria").isNotEmpty() && !state.optBoolean("peContentMismatch")) {
             guidedSetupStage = GuidedSetupStage.Idle
             goHome()
@@ -249,7 +236,6 @@ internal class LauncherUi(
 
     fun cancelGuidedSetup() {
         guidedSetupStage = GuidedSetupStage.Idle
-        showGuidedTmlDialog = false
     }
     var patchScope by mutableStateOf("game")
     var settingSection by mutableStateOf("性能与运行")
@@ -324,6 +310,7 @@ internal class LauncherUi(
     }
     fun back() {
         if (pages.size > 1) pages.removeAt(pages.lastIndex)
+        if (guidedSetupStage == GuidedSetupStage.ChooseTml && page !in setOf("versions", "installed-versions")) cancelGuidedSetup()
     }
     suspend fun request(method: String, params: JSONObject = JSONObject()): Any = dispatch(method, params)
     var lowRamWarning by mutableStateOf<LowRamWarning?>(null)

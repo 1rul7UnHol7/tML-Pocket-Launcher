@@ -111,7 +111,6 @@ internal fun LibraryImportMenu(ui: LauncherUi) {
                     Triple("mod", "导入模组", "本地 .tmod 文件，可多选"),
                     Triple("texture", "导入材质", "Terraria 材质包 ZIP"),
                     Triple("pack", "导入整合包", "启动器模组包清单 JSON"),
-                    Triple("save", "导入存档", "角色、地图、ZIP 或文件夹"),
                 )
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     options.chunked(columns).forEach { row ->
@@ -157,12 +156,8 @@ internal fun LibraryImportButton(ui: LauncherUi, kind: String, label: String = "
 internal fun LibraryImportPicker(ui: LauncherUi, kind: String, dismiss: () -> Unit, onComplete: () -> Unit) {
     val t = ui::t
     val queue = LocalStoreDownloads.current
-    val instance = rememberSaveable(kind) { ui.state.optString("activeInstance") }
     LibraryFilePicker(ui, kind, dismiss) { files, _ ->
-        if (kind == "save") {
-            ui.request("saves.import", params("instance" to instance, "files" to files))
-            ui.saveImportRevision++
-        } else if (kind == "backup-import") ui.request("backups.import", params("files" to files))
+        if (kind == "backup-import") ui.request("backups.import", params("files" to files))
         else {
             val result = ui.request("import", params("kind" to kind, "files" to files))
             if (kind == "pack") {
@@ -176,7 +171,6 @@ internal fun LibraryImportPicker(ui: LauncherUi, kind: String, dismiss: () -> Un
             }
         }
         if (kind != "terraria-steam") ui.notify(t(when (kind) {
-            "save" -> "存档已导入。"
             "backup-import" -> "存档备份已导入。"
             "terraria-gog" -> "GOG 资源已导入并校验，无需登录即可启动。"
             "vulkan-driver" -> "Vulkan 驱动已导入并设为当前驱动。"
@@ -199,7 +193,6 @@ internal fun LibraryFilePicker(
         language = ui.language, t = ui::t, granted = ui.state.optBoolean("storageGranted"),
         rootsRequest = { ui.request("files.roots") as JSONObject },
         listRequest = { request ->
-            if (kind == "save") request.put("kind", "backup-import")
             ui.request("files.list", request) as JSONObject
         },
         requestPermission = { ui.action("files.permission") }, ready = ui.fileOperationReady(kind),
@@ -230,7 +223,7 @@ internal fun SharedFilePicker(
     var pending by remember { mutableStateOf(false) }
     // Preserve tap order when multiple archives contain the same save.
     var selected by remember(kind) { mutableStateOf<Map<Pair<String, String>, Boolean>>(emptyMap()) }
-    val mixed = kind == "backup-import" || kind == "save"
+    val mixed = kind == "backup-import"
     fun toggle(file: Pair<String, String>, directory: Boolean) {
         when {
             file in selected -> selected = selected - file
@@ -287,7 +280,6 @@ internal fun SharedFilePicker(
             "terraria-gog" -> "GOG 安装包 · .sh"
             "image" -> "背景 · PNG / JPG / WebP"
             "vulkan-driver" -> "Vulkan 驱动 · ZIP"
-            "save" -> "角色、地图、ZIP 或文件夹"
             "backup-import" -> "导入存档 · ZIP 或文件夹"
             "backup-export" -> "导出存档备份 · ZIP"
             "export" -> "导出模组包 · JSON"
@@ -346,8 +338,7 @@ internal fun SharedFilePicker(
                     LibraryButton(t("授予文件访问权限"), !pending, onClick = requestPermission)
                 }
             }
-            if (mixed) Text(t(if (kind == "save") "可多选 .plr、.wld 和配套文件。ZIP 或文件夹请另行导入，会覆盖同名存档。"
-                else "仅导入 Players 和 Worlds 中的存档，同名文件会被覆盖。"),
+            if (mixed) Text(t("仅导入 Players 和 Worlds 中的存档，同名文件会被覆盖。"),
                 color = colors.onSurfaceVariant, fontSize = 11.sp)
             if (info) Text(listOf(t(access?.libraryString("restricted").orEmpty()),
                 if (root == "launcher") t("当前目录：{path}").replace("{path}", rootPath) else "").filter { it.isNotBlank() }.joinToString("\n"),

@@ -462,7 +462,7 @@ internal class SaveBackupRepository(private val userData: File, private val back
 
     private fun recoverLocked(data: Path, backups: Path) {
         recoverTransaction(data)
-        SaveFiles(data.toFile()).recover()
+        LegacySaveRecovery(data.toFile()).recover()
         var scanned = 0
         Files.newDirectoryStream(backups).use { entries ->
             for (entry in entries) {

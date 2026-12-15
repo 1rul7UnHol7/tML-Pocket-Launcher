@@ -30,7 +30,7 @@ import org.json.JSONObject
 
 internal val destinations = linkedMapOf(
     "home" to "首页", "games" to "游戏", "instances" to "游戏实例", "versions" to "tModLoader 版本", "installed-versions" to "版本管理",
-    "mods" to "模组", "manage" to "管理", "players" to "角色管理", "worlds" to "地图管理", "packs" to "模组包", "mod-projects" to "开发模组", "textures" to "资源包", "patches" to "游戏补丁",
+    "mods" to "模组", "manage" to "管理", "packs" to "模组包", "mod-projects" to "开发模组", "textures" to "资源包", "patches" to "游戏补丁",
     "steam" to "Steam", "gog" to "GOG", "workshop" to "模组浏览器", "workshop-resources" to "创意工坊资源",
     "downloads" to "下载任务", "controls" to "控制布局包", "files" to "文件浏览器", "backups" to "存档备份",
     "settings" to "设置", "storage" to "游戏目录", "logs" to "诊断日志", "activity" to "操作记录",
@@ -59,7 +59,7 @@ internal fun LauncherApp(
     var previewUnlocked by remember(gateTick) {
         mutableStateOf(!BuildConfig.IS_PREVIEW || PreviewKeyManager.isUnlocked(context))
     }
-    LauncherTheme(ui.preferences) {
+    LauncherTheme(ui.preferences, ui.launcherFontVersion) {
         if (BuildConfig.IS_PREVIEW && !previewUnlocked) {
             Surface(Modifier.fillMaxSize()) {
                 PreviewKeyGateScreen(ui) { previewUnlocked = true }
@@ -331,6 +331,7 @@ private fun RustTransientOverlays(
         if (cfg.overlayCustomResolution) {
             RustCustomResolutionDialog(ui) { cfg.overlayCustomResolution = false }
         }
+        cfg.appearanceSheet?.let { sheet -> AppearanceSheet(ui, sheet) { cfg.appearanceSheet = null } }
         cfg.overlaySpritesheetBg?.let { isBg ->
             val ctx = LocalContext.current
             val ver = if (isBg) ui.loadingBackgroundVersion else ui.loadingArtworkVersion
