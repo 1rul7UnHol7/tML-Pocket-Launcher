@@ -188,5 +188,6 @@ internal class GameInstances(private val root: File) {
         const val DEFAULT = "default"
 
         fun controlTextureSourceFile(userData: File) = File(userData, "mobile-control-texture-source.txt")
+        fun renderResolutionFile(userData: File) = File(userData, "mobile-render-resolution.txt")
     }
 }

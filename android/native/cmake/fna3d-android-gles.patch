@@ -234,7 +234,21 @@ index 87bedb0..053dfe2 100644
  }
  
  static void OPENGL_ResolveTarget(
-@@ -6402,6 +6421,13 @@ FNA3D_Device* OPENGL_CreateDevice(
+@@ -3831,10 +3850,12 @@ static void OPENGL_ReadBackbuffer(
+ 		);
+ 	}
+ 
++	/* FNA rectangles start at the top. GL reads from the bottom.
++	 * The row swap below corrects pixel order only, not the region. */
+ 	renderer->glReadPixels(
+ 		x,
+-		y,
++		renderer->backbuffer->height - y - h,
+ 		w,
+ 		h,
+ 		GL_RGBA,
+ 		GL_UNSIGNED_BYTE,
+@@ -6402,6 +6423,13 @@ FNA3D_Device* OPENGL_CreateDevice(
  	renderer->context = SDL_GL_CreateContext(
  		(SDL_Window*) presentationParameters->deviceWindowHandle
  	);
@@ -248,7 +262,7 @@ index 87bedb0..053dfe2 100644
  
  	/* Check for a possible ES/Core context */
  	SDL_GL_GetAttribute(SDL_GL_CONTEXT_PROFILE_MASK, &flags);
-@@ -6520,6 +6546,11 @@ FNA3D_Device* OPENGL_CreateDevice(
+@@ -6520,6 +6548,11 @@ FNA3D_Device* OPENGL_CreateDevice(
  		FNA3D_LogInfo("glMapBufferRange optimization disabled via FNA3D_OPENGL_USE_MAP_BUFFER_RANGE=0");
  	}
  

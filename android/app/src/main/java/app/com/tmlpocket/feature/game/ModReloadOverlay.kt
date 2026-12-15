@@ -45,6 +45,8 @@ import app.com.tmlpocket.feature.launcher.LoadingMusicPlayer
 import app.com.tmlpocket.feature.launcher.launcherThemeStyle
 import app.com.tmlpocket.feature.launcher.ui.AdaptiveOrbitStage
 import app.com.tmlpocket.feature.launcher.ui.LauncherTheme
+import app.com.tmlpocket.feature.launcher.LauncherStrings
+import app.com.tmlpocket.feature.launcher.ui.localized
 import app.com.tmlpocket.feature.launcher.ui.LoadingUiConfig
 import app.com.tmlpocket.feature.launcher.ui.ModLoadIconLoader
 import app.com.tmlpocket.feature.launcher.ui.ModLoadSnapshot
@@ -68,7 +70,12 @@ internal class ModReloadOverlay(
 
     private enum class Mode { IDLE, COLD_BOOT, BOOT_CANCEL_ONLY, RELOAD, REVEAL_EXIT }
 
-    private val preferences = LauncherSettings(activity).read()
+    private val settings = LauncherSettings(activity)
+    private val preferences = settings.read()
+    private val language = settings.localizedContext(preferences).resources.configuration.locales[0].language
+    private val strings = LauncherStrings(activity.resources)
+    private fun t(source: String) = strings.translate(language, source)
+    internal fun localizedDetail(snapshot: ModLoadSnapshot) = snapshot.localized(::t).readableDetail()
     private val skin = preferences.launcherThemeStyle
     private val motion = preferences.optBoolean("motion", true)
     private val config = LoadingUiConfig.fromPreferences(preferences)
@@ -251,6 +258,7 @@ internal class ModReloadOverlay(
             when {
                 mode == Mode.IDLE -> Unit
                 mode == Mode.BOOT_CANCEL_ONLY -> BootCancelPill(
+                    t = ::t,
                     cancelling = cancellingLocal,
                     skippable = bootSkippable,
                     skin = skin,
@@ -273,7 +281,7 @@ internal class ModReloadOverlay(
                     },
                 )
                 else -> ReloadOverlayContent(
-                    snap = snapshot,
+                    snap = snapshot.localized(::t),
                     percent = lastDisplayPercent,
                     cancelling = cancellingLocal || snapshot.cancelling,
                     exiting = mode == Mode.REVEAL_EXIT,
@@ -366,10 +374,10 @@ internal class ModReloadOverlay(
         )
         val displayPercent = (animatedFraction * 100f).roundToInt().coerceIn(0, 100)
         val counterText = if (snap.active && snap.index > 0 && snap.total > 0) "${snap.index}/${snap.total}" else ""
-        val titleText = if (snap.active) snap.displayTitle() else bootDetail.ifBlank { "Starting..." }
+        val titleText = if (snap.active) snap.displayTitle() else bootDetail.ifBlank { t("正在启动游戏") }
         val subDetailText = if (snap.active) {
             listOf(snap.stageLabel, snap.sub).filter { it.isNotBlank() }.joinToString(" · ")
-                .ifBlank { "Loading mods..." }
+                .ifBlank { if (isColdBoot) t("正在加载模组…") else t("正在重新加载模组…") }
         } else {
             ""
         }
@@ -466,6 +474,7 @@ internal class ModReloadOverlay(
                     Spacer(Modifier.height(10.dp))
                 }
                 SegmentedModProgressBlock(
+                    t = ::t,
                     title = titleText,
                     counterText = counterText,
                     subDetail = subDetailText,
@@ -480,6 +489,7 @@ internal class ModReloadOverlay(
 
             if (!exiting && showCancel) {
                 BootCancelPill(
+                    t = ::t,
                     cancelling = cancelling,
                     skippable = snap.isShaderStage,
                     skin = skin,
@@ -552,6 +562,7 @@ private fun ColdBootRevealVeil(
 
 @Composable
 private fun BootCancelPill(
+    t: (String) -> String,
     cancelling: Boolean,
     skippable: Boolean = false,
     skin: String,
@@ -585,12 +596,12 @@ private fun BootCancelPill(
             contentAlignment = Alignment.Center,
         ) {
             Text(
-                text = when {
-                    skippable && cancelling -> "Skipping..."
-                    skippable -> "Skip"
-                    cancelling -> "Cancelling..."
-                    else -> "Cancel"
-                },
+                text = t(when {
+                    skippable && cancelling -> "正在跳过…"
+                    skippable -> "跳过"
+                    cancelling -> "正在取消…"
+                    else -> "取消"
+                }),
                 color = textColor.copy(alpha = if (cancelling) 0.65f else 1f),
                 fontSize = 12.sp,
                 fontWeight = FontWeight.Medium,

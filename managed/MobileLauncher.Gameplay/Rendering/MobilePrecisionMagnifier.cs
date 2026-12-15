@@ -156,12 +156,15 @@ internal sealed class MobilePrecisionMagnifier : MobileSystem
 	{
 		// The native mouse layer can otherwise leave a second grid at its cached mouse position.
 		if (MobileJoystickInput.EnabledThisFrame && MobileTouchInput.UsingTouch && !PlayerInput.UsingGamepad
-			&& (MobileJoystickInput.ShowTouchCrosshair || MobileJoystickInput.AimOnlyWorld || MobileJoystickInput.HasButtonAimContact)) {
+			&& (MobileJoystickInput.ShowTouchCrosshair || MobileJoystickInput.KeepPrecisionAim || MobileJoystickInput.AimOnlyWorld || MobileJoystickInput.HasButtonAimContact)) {
 			var nativeGrid = layers.Find(layer => layer.Name == "Vanilla: Tile Grid Option");
 			if (nativeGrid != null) nativeGrid.Active = false;
 		}
 		replacesLockLayer = false;
-		if (MobileJoystickInput.ActiveGrapple.Dragging && (MobileJoystickInput.GrappleOwnsCursor || LockedReticleTarget == null)) {
+		if (MobileJoystickInput.DirectionalCursor || MobileWorldInteraction.ShowMagnifier
+			|| MobileJoystickInput.EnabledThisFrame && !PlayerInput.UsingGamepad && !MobileTouchInput.UsingKeyboardMouse
+				&& (MobileJoystickInput.ShowTouchCrosshair || MobileJoystickInput.KeepPrecisionAim || MobileJoystickInput.AimOnlyWorld)
+				&& LockedReticleTarget == null) {
 			var nativeLock = layers.Find(layer => layer.Name == "Vanilla: Gamepad Lock On");
 			if (nativeLock != null) nativeLock.Active = false;
 		} else if (LockedReticleTarget != null) {
@@ -180,14 +183,28 @@ internal sealed class MobilePrecisionMagnifier : MobileSystem
 		layers.Insert(index < 0 ? layers.Count : index, precisionLensLayer);
 	}
 
-	internal static bool UsesPrecisionGrid(Item item, bool smart) => MobileWorldInteraction.IsPrecisionItem(item) && !smart;
+	internal static bool UsesPrecisionGrid(Item item, bool smart) => !smart && MobileJoystickInput.GridAimItem(item);
+
+	private static ulong gridFrame;
+	private static float gridAlpha;
+	private static float GridOpacity()
+	{
+		// The lens and HUD sample the same fade once per update.
+		ulong now = Main.GameUpdateCount;
+		if (now != gridFrame) {
+			float target = .8f * MathHelper.Clamp(1f - Main.LocalPlayer.velocity.Length() / 6f, 0f, 1f);
+			gridAlpha = now == gridFrame + 1 ? MathHelper.Lerp(gridAlpha, target, .2f) : target;
+			gridFrame = now;
+		}
+		return gridAlpha;
+	}
 	internal static float MarkerScale => Math.Min(PlayerInput.RealScreenWidth / 1920f, PlayerInput.RealScreenHeight / 1080f);
 
 	internal static bool UsesHeldItemStyle => MobileJoystickConfig.Instance?.CursorStyle == MobileCursorStyle.HeldItemFlame;
 	private static bool CanReplaceLockMarker => UsesHeldItemStyle && MobileJoystickInput.CanUseWorldItem && !Main.playerInventory
 		&& !Main.gameMenu && !Main.hideUI && Main.hasFocus && !Main.drawingPlayerChat && Main.LocalPlayer.talkNPC < 0
 		&& !Main.LocalPlayer.dead && !Main.LocalPlayer.ghost && !MobileTouchInput.UsingKeyboardMouse && !InputDeviceHud.MouseVisible;
-	private static NPC LockedReticleTarget => CanReplaceLockMarker && MobileJoystickInput.SmartCursorEnabled ? MobileTargetLock.ActiveTarget : null;
+	private static NPC LockedReticleTarget => CanReplaceLockMarker && MobileJoystickInput.SmartCursorEnabled && MobileJoystickInput.FullWeaponCursor ? MobileTargetLock.ActiveTarget : null;
 
 	private static NPC reticleTarget;
 	private static Vector2 transitionStart, reticleWorld;
@@ -195,6 +212,7 @@ internal sealed class MobilePrecisionMagnifier : MobileSystem
 	private static double transitionTime, lastReticleTime = -1, firingSince;
 	private static bool wasFiring;
 	internal static Vector2? DrawnLockCursor { get; private set; }
+	internal static Vector2? VisibleLockCursor => !MobileJoystickInput.DirectionalCursor && LockedReticleTarget != null ? DrawnLockCursor : null;
 	internal static void BeginCursorFrame() => DrawnLockCursor = null;
 
 	private static void ResetReticleTracking()
@@ -232,21 +250,21 @@ internal sealed class MobilePrecisionMagnifier : MobileSystem
 		if (firing && (!wasFiring || !continuous)) firingSince = now;
 		wasFiring = firing;
 		float rotation = firing ? (float)((now - firingSince) % 2.16 / 2.16) * MathHelper.TwoPi : 0f;
-		Vector2 screen = target == null ? point : MobileWorldInteraction.ToScreen(world);
+		Vector2 screen = target == null ? point : MobileJoystickInput.ClampItemCursor(MobileWorldInteraction.ToScreen(world));
 		if (target != null && ratio == Vector2.One && offset == Vector2.Zero) DrawnLockCursor = screen;
 		MobileHeldItemReticle.Draw(batch, screen * ratio + offset, CursorDiameter(config.AimReticleSize, scale) * 2.4f,
-			false, red, currentRadius * Math.Max(ratio.X, ratio.Y), rotation, PulsedOpacity(config));
+			false, red, currentRadius * Math.Max(ratio.X, ratio.Y), rotation, config.CursorOpacity);
 	}
 
-	// Terraria's CursorColor updates both cursorScale and the alpha of cursorColor each tick.
-	private static float PulsedOpacity(MobileJoystickConfig config) => config.CursorOpacity * (Main.cursorColor.A / 255f);
+	// Sample the same tick in the world, magnifier and menus. Never stack the host's cursorScale on top.
+	private static MobileCursorPulse Pulse => new(Main.GameUpdateCount);
 
 	private static void DrawCursorShape(SpriteBatch batch, Vector2 center, float diameter, bool ring)
 	{
 		var config = MobileJoystickConfig.Instance;
 		if (UsesHeldItemStyle) {
 			if (ring) MobileHeldItemReticle.Draw(batch, center, diameter, true, false, 0f, 0f, config.CursorOpacity);
-			else MobileFlameCross.Draw(batch, center, diameter, PulsedOpacity(config));
+			else MobileFlameCross.Draw(batch, center, diameter, config.CursorOpacity);
 			return;
 		}
 		Color fill = Main.mouseColor;
@@ -271,28 +289,24 @@ internal sealed class MobilePrecisionMagnifier : MobileSystem
 	{
 		if (bounds.Width <= 0 || bounds.Height <= 0) return;
 		Vector2 center = bounds.Location.ToVector2() + bounds.Size() * .5f;
-		Color border = new(27, 30, 38);
-		// Reserve room for the paired vanilla preview so each style has the same outer diameter.
-		float diameter = Math.Min(bounds.Height * .84f, bounds.Width * .4f);
+		var pulse = Pulse;
+		// Keep the two centers fixed even when their sprites expand.
+		float baseSize = Math.Min(bounds.Height * .84f, bounds.Width * .4f);
+		Vector2 offset = new(baseSize * .64f, 0f);
+		float diameter = baseSize * pulse.Scale;
 		if (style == MobileCursorStyle.HeldItemFlame) {
-			Vector2 offset = new(diameter * .64f, 0f);
 			MobileHeldItemReticle.Draw(batch, center - offset, diameter, true, false, 0f, 0f);
 			MobileFlameCross.Draw(batch, center + offset, diameter * .78f);
-		} else if (style == MobileCursorStyle.Vanilla) {
-			Vector2 offset = new(diameter * .64f, 0f);
-			NativeControlTheme.DrawCursorShape(batch, center - offset, diameter, true, style, Color.White, border);
-			NativeControlTheme.DrawCursorShape(batch, center + offset, diameter, false, style, Color.White, border);
 		} else {
-			NativeControlTheme.DrawCursorShape(batch, center, diameter, false, style, Color.White, border);
+			Color fill = Color.White, border = new Color(27, 30, 38);
+			NativeControlTheme.DrawCursorShape(batch, center - offset, diameter, true, style, fill, border);
+			NativeControlTheme.DrawCursorShape(batch, center + offset, diameter, false, style, fill, border);
 		}
 	}
 
 	internal static void DrawCursorPreview(SpriteBatch batch, Vector2 ringCenter, Vector2 crossCenter, float diameter)
 	{
-		if (MobileJoystickConfig.Instance?.CursorStyle is MobileCursorStyle.DottedDiagonalCross or MobileCursorStyle.TickedRing) {
-			DrawCursorShape(batch, (ringCenter + crossCenter) * .5f, diameter, ring: false);
-			return;
-		}
+		diameter *= Pulse.Scale;
 		DrawCursorShape(batch, ringCenter, diameter, ring: true);
 		DrawCursorShape(batch, crossCenter, diameter, ring: false);
 	}
@@ -300,7 +314,17 @@ internal sealed class MobilePrecisionMagnifier : MobileSystem
 	// Both world markers follow Terraria's cursor pulse around their aim point.
 	// The configured size is the base diameter (44 = 56 pixels at 1080p).
 	private static float CursorDiameter(float? size, float scale) =>
-		(size ?? MobileJoystickConfig.DefaultCursorSize) * (56f / 44f) * scale * Main.cursorScale;
+		(size ?? MobileJoystickConfig.DefaultCursorSize) * (56f / 44f) * scale * Pulse.Scale;
+
+	internal static void MarkerBounds(bool ring, out Vector2 min, out Vector2 max)
+	{
+		var config = MobileJoystickConfig.Instance;
+		float size = (ring ? config?.AimReticleSize : config?.AimCrosshairSize) ?? MobileJoystickConfig.DefaultCursorSize;
+		// At the largest pulse include the 3px mask border, the flame tips, or the rotating item orbit.
+		float extent = UsesHeldItemStyle ? (ring ? 1.4f : .75f) : 59f / 112f;
+		float inset = MathF.Ceiling(size * (56f / 44f) * MarkerScale * 1.1f * extent);
+		MobileStickMotion.Viewport(new Vector2(PlayerInput.RealScreenWidth, PlayerInput.RealScreenHeight), inset, out min, out max);
+	}
 
 	internal static void DrawRing(SpriteBatch batch, Vector2 marker, float scale)
 	{
@@ -330,7 +354,7 @@ internal sealed class MobilePrecisionMagnifier : MobileSystem
 	internal static void DrawPrecisionCross(SpriteBatch batch, Vector2 point, Vector2 marker, float scale, Vector2 ratio)
 	{
 		if (Main.MouseShowBuildingGrid && UsesPrecisionGrid(Main.LocalPlayer.HeldItem, MobileJoystickInput.SmartCursorEnabled)) {
-			// DrawTileGridOption snaps the grid to tile * 16 + 8. Keep the cross at the unsnapped pointer.
+			// Both touch sources move continuously. Snap only the grid to the selected tile.
 			// SetPointer and PlayerInput.SetZoom_MouseInWorld each truncate to integer mouse coordinates.
 			// Match both steps at tile boundaries, including Terraria's inverted-gravity mouse Y.
 			Vector2 viewport = new(PlayerInput.RealScreenWidth, PlayerInput.RealScreenHeight);
@@ -340,9 +364,15 @@ internal sealed class MobilePrecisionMagnifier : MobileSystem
 			Point tile = (Main.screenPosition + local).ToTileCoordinates();
 			Vector2 tileCenter = MobileWorldInteraction.ToScreen(tile.ToWorldCoordinates());
 			Texture2D grid = TextureAssets.CursorRadial.Value;
-			float opacity = .35f * MathHelper.Clamp(1f - Main.LocalPlayer.velocity.Length() / 6f, 0f, 1f);
-			batch.Draw(grid, marker + (tileCenter - point) * ratio, null, Color.White * opacity,
-				0f, grid.Size() * .5f, Main.GameViewMatrix.Zoom * ratio, SpriteEffects.None, 0f);
+			float opacity = GridOpacity();
+			if (opacity >= 1f / 255f) {
+				Vector2 center = marker + (tileCenter - point) * ratio;
+				Vector2 origin = grid.Size() * .5f;
+				Vector2 zoom = Main.GameViewMatrix.Zoom.X * ratio;
+				// A single white pass keeps the grid light on both bright and dark terrain.
+				batch.Draw(grid, center, null, Color.White * opacity,
+					0f, origin, zoom, SpriteEffects.None, 0f);
+			}
 		}
 		DrawWorldCross(batch, marker, scale);
 	}

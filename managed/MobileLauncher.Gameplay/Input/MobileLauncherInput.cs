@@ -218,7 +218,7 @@ internal static partial class MobileJoystickInput
 		}
 		Vector2 origin = MobileWorldInteraction.ToScreen(Main.LocalPlayer.MountedCenter);
 		Vector2 cursor = MobileTrackpad.Enabled ? MobileTrackpad.ScreenPosition : MobileMouseButtons.LastPointer;
-		touchAimPosition = ClampCursor(cursor + delta);
+		touchAimPosition = CanUseWorldItem && !Main.playerInventory ? ClampItemCursor(cursor + delta) : ClampCursor(cursor + delta);
 		hasTouchAimPosition = true;
 		previousAimOrigin = origin;
 		MobileTrackpad.SetScreenPosition(touchAimPosition);
@@ -231,7 +231,7 @@ internal static partial class MobileJoystickInput
 		if (!hasTouchAimPosition) InitializeTouchAim(Vector2.Zero);
 		touchAimPosition = TouchAimPosition + delta;
 		previousAimOrigin = MobileWorldInteraction.ToScreen(Main.LocalPlayer.MountedCenter);
-		touchAimPosition = Vector2.Clamp(touchAimPosition, Vector2.Zero, new Vector2(PlayerInput.RealScreenWidth - 1, PlayerInput.RealScreenHeight - 1));
+		touchAimPosition = CanUseWorldItem && !Main.playerInventory ? ClampItemCursor(touchAimPosition) : ClampCursor(touchAimPosition);
 	}
 	private static void HoldLauncherDirections(Vector2 offset, JArray keys, float deadzone, MobileCustomControl control)
 	{

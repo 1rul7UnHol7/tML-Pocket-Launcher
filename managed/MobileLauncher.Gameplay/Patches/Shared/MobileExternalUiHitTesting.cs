@@ -13,6 +13,20 @@ public sealed partial class MobileExternalUiSystem
 	private readonly record struct DrawnInterface(UserInterface Interface, UIState State, float Scale, string LayerName);
 	private static List<DrawnInterface> visibleInterfaces = new(), drawingInterfaces = new();
 
+	private readonly struct HitPosition : IDisposable
+	{
+		private readonly int x, y;
+		internal HitPosition(Vector2 point) {
+			x = Main.mouseX; y = Main.mouseY;
+			if (!Program.IsMainThread) return;
+			Main.mouseX = (int)point.X; Main.mouseY = (int)point.Y;
+		}
+		public void Dispose() {
+			if (!Program.IsMainThread) return;
+			Main.mouseX = x; Main.mouseY = y;
+		}
+	}
+
 	private readonly record struct DrawnRoot(UIElement Root, UserInterface Interface, float Scale, string LayerName)
 	{
 		internal bool Available => Root.Parent == null && (Interface != null
@@ -20,8 +34,13 @@ public sealed partial class MobileExternalUiSystem
 
 		internal UIElement Hit(Vector2 screenPoint, out Vector2 point)
 		{
-			point = MobileSpriteLayerLayout.NativeScreenPoint(Root, screenPoint) / Scale;
-			if (!Available) return null;
+			point = default;
+			if (!Available || !float.IsFinite(Scale) || Scale <= 0) return null;
+			// Custom ContainsPoint implementations also inspect Main.UIScale, the viewport
+			// and Main.MouseScreen. The caller can be in inventory or world coordinates.
+			point = MobileModPopupTouch.LocalPoint(MobileSpriteLayerLayout.NativeScreenPoint(Root, screenPoint), Scale);
+			using var scale = new MobileUiScale.ModScope(Program.IsMainThread, setInput: false, drawnScale: Scale);
+			using var pointer = new HitPosition(point);
 			var hit = Root.GetElementAt(point);
 			if (ReferenceEquals(Root, starsDialogueRoot) && hit == starsDialogueArea && hit != null
 				&& !StarsDialogueTextContains(point)) return null;
@@ -46,6 +65,7 @@ public sealed partial class MobileExternalUiSystem
 	private static readonly HashSet<string> finishedLayers = new();
 	private static readonly Dictionary<string, int> layerOrder = new();
 	private static string drawingUiLayer;
+	private static MobileModPopupTouch.Sample? layerSample;
 	private static UserInterface drawingInterface;
 	// A mod can call state.Draw directly while a separate UserInterface dispatches its input.
 	private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<UIState, UserInterface> inputInterfaces = new();
@@ -175,6 +195,7 @@ public sealed partial class MobileExternalUiSystem
 
 	private static void LoadForeignInterfaces()
 	{
+		On_ItemSlot.Draw_SpriteBatch_ItemArray_int_int_Vector2_Color += ObserveSlot;
 		On_GameInterfaceLayer.Draw += DrawInterfaceLayer;
 		On_UserInterface.Draw += RecordDrawnInterface;
 		On_UIElement.Draw += RecordDrawnElement;
@@ -183,6 +204,7 @@ public sealed partial class MobileExternalUiSystem
 	private static void UnloadForeignInterfaces()
 	{
 		if (!Main.dedServ) {
+			On_ItemSlot.Draw_SpriteBatch_ItemArray_int_int_Vector2_Color -= ObserveSlot;
 			On_UserInterface.Draw -= RecordDrawnInterface;
 			On_GameInterfaceLayer.Draw -= DrawInterfaceLayer;
 			On_UIElement.Draw -= RecordDrawnElement;
@@ -228,6 +250,8 @@ public sealed partial class MobileExternalUiSystem
 		ExternalUiLayoutRegistry.ApplyNativeScales();
 		// Inventory may draw before a mod's layer. Use the last completed draw until that layer runs.
 		finishedLayers.Clear();
+		(previousCells, cells) = (cells, previousCells);
+		cells.Clear();
 		(visibleInterfaces, drawingInterfaces) = (drawingInterfaces, visibleInterfaces);
 		drawingInterfaces.Clear();
 		(visibleRoots, drawingRoots) = (drawingRoots, visibleRoots);
@@ -246,6 +270,8 @@ public sealed partial class MobileExternalUiSystem
 		heroClickedField = null;
 		InterfacesCleared?.Invoke();
 		MobileModPopupTouch.Reset();
+		cells.Clear(); previousCells.Clear();
+		MobileInventorySystem.CancelCellDrop();
 		inputSystems.Clear();
 		inputInterfaces.Clear();
 		visibleInterfaces.Clear();
@@ -274,18 +300,32 @@ public sealed partial class MobileExternalUiSystem
 			Main.mouseLeft = Main.mouseRight = Main.mouseLeftRelease = Main.mouseRightRelease = false;
 		}
 		string previous = drawingUiLayer;
-		drawingUiLayer = layer.Active && layer.ScaleType == InterfaceScaleType.UI && !Main.gameMenu
+		var previousSample = layerSample;
+		string oldMod = drawingSlotMod, oldLayer = drawingSlotLayer;
+		drawingUiLayer = layer.Active && (layer.ScaleType == InterfaceScaleType.UI || MobileUiScale.UsesModScale(layer))
+			&& !string.IsNullOrEmpty(layer.Name) && !Main.gameMenu
 			&& MobileJoystickConfig.Instance?.EnableMobileControls == true ? layer.Name : null;
 		try {
 			bool modLayer = MobileUiScale.UsesModScale(layer);
-			using var modScale = new MobileUiScale.ModScope(modLayer);
+			drawingSlotLayer = layer.Name;
+			drawingSlotMod = modLayer && !passive && !Main.gameMenu && Main.playerInventory && !string.IsNullOrEmpty(layer.Name)
+				? MobileMenuSystem.GetLayerModName(layer) : null;
+			using var modScale = new MobileUiScale.ModScope(modLayer,
+				drawnScale: modLayer && layer.ScaleType == InterfaceScaleType.None ? 1f : 0f);
 			// SpriteBatch-only panels often poll their buttons inside the layer's draw callback.
-			using var pointer = new MobileModPopupTouch.PointerScope(modLayer && !passive,
-				layer.ScaleType == InterfaceScaleType.UI ? Main.UIScale : 1f, customPanel: true);
+			var drawInput = layerSample = modLayer && !passive ? MobileModPopupTouch.ForLayer(layer.Name) : null;
+			using var pointer = new MobileModPopupTouch.PointerScope(drawInput,
+				layer.ScaleType == InterfaceScaleType.UI ? Main.UIScale : 1f, null, customPanel: true, receiver: new(layer.Name, null, null));
 			using var spriteScope = MobileSpriteLayerLayout.Begin(layer);
 			if (drawingUiLayer != null && (HasSavedLegacyLayer(drawingUiLayer) || HasSavedSilkyLayout(layer)))
 				MobileSpriteLayerLayout.PreferElementAdapter();
-			bool result = orig(layer);
+			bool result = MobileInventorySystem.DrawWithCellDrop(orig, layer, drawingSlotMod);
+			if (drawingSlotMod != null) {
+				finishedLayers.Add(layer.Name);
+				if (MobileModPopupTouch.Current is { BagIndex: >= 0, Target: null } tap
+					&& tap.Custom.Layer == layer.Name && tap.Custom.Mod == drawingSlotMod)
+					MobileModPopupTouch.CompleteWithdrawal(null);
+			}
 			if (drawingUiLayer != null) { RecordLegacyLayer(layer.Name); finishedLayers.Add(layer.Name); }
 			RecordSilkyLayer(layer);
 			spriteScope.Complete();
@@ -293,6 +333,8 @@ public sealed partial class MobileExternalUiSystem
 		}
 		finally {
 			drawingUiLayer = previous;
+			layerSample = previousSample;
+			drawingSlotMod = oldMod; drawingSlotLayer = oldLayer;
 			if (passive) {
 				Main.mouseLeft = left; Main.mouseRight = right;
 				Main.mouseLeftRelease = leftRelease; Main.mouseRightRelease = rightRelease;
@@ -308,18 +350,22 @@ public sealed partial class MobileExternalUiSystem
 		var state = ui.CurrentState;
 		using var menu = new MobileModMenuLayout(ui);
 		bool page = menu.Active || (IsFullScreenModPage(ui) && MobileJoystickConfig.Instance?.EnableMobileControls == true);
-		using var modScale = new MobileUiScale.ModScope(page, fullScreenPage: page, menuScale: menu.Scale);
+		bool overlay = drawingUiLayer != null && IsForeignState(state);
+		using var modScale = new MobileUiScale.ModScope(page || overlay, fullScreenPage: page, drawnScale: menu.Scale);
 		float scale = Main.UIScale;
 		var previousMatrix = MobileItemDrawing.Transform(batch);
-		bool changeMatrix = page && previousMatrix != Main.UIScaleMatrix;
+		bool changeMatrix = (page || overlay && previousMatrix.M12 == 0 && previousMatrix.M21 == 0
+			&& previousMatrix.M41 == 0 && previousMatrix.M42 == 0 && previousMatrix.M11 == previousMatrix.M22
+			&& previousMatrix.M11 == MobileUiScale.GameplayLayerScale) && previousMatrix != Main.UIScaleMatrix;
 		var sample = page && Main.hasFocus && MobileJoystickConfig.Instance is { EnableMobileControls: true, EnableTouchInput: true }
 			? MobileTouchInput.PointerForPage(state) : null;
 		using var pointer = new MobileModPopupTouch.PointerScope(page ? sample : drawingUiLayer != null && IsForeignState(state)
-			? MobileModPopupTouch.Current : null, scale, state);
+			? MobileModPopupTouch.ForState(state) : null, scale, state);
 		try {
 			if (changeMatrix) MobileItemDrawing.RestartWithTransform(batch, Main.UIScaleMatrix);
-			if (page) RefreshModLayout(ui, menu.NeedsRecalculate);
+			if (page || overlay) RefreshModLayout(ui, menu.NeedsRecalculate);
 			orig(ui, batch, time);
+			if (overlay && ReferenceEquals(ui.CurrentState, state)) MobileModPopupTouch.CompleteWithdrawal(state);
 		}
 		finally {
 			drawingInterface = previous;
@@ -347,6 +393,8 @@ public sealed partial class MobileExternalUiSystem
 	{
 		if (state == null) return false;
 		Type type = state.GetType();
+		if (type == typeof(UIState)) return inputSystems.TryGetValue(state, out _) || updatingSystem?.Mod != null
+			&& !ReferenceEquals(Main.InGameUI?.CurrentState, state) && !ReferenceEquals(Main.MenuUI?.CurrentState, state);
 		if (foreignStateCache.TryGetValue(type, out bool cached)) return cached;
 		Assembly assembly = type.Assembly;
 		bool foreign = !IsBossCursorOverlay(state)
@@ -384,8 +432,11 @@ public sealed partial class MobileExternalUiSystem
 		var ui = InputInterfaceFor(element as UIState);
 		bool managed = ui != null;
 		// UserInterface.Draw already scoped its pointer. Scope directly drawn roots here.
-		using var pointer = new MobileModPopupTouch.PointerScope(!managed || ui != drawingInterface, scale,
-			managed ? (UIState)element : null, customPanel: !managed);
+		// A draw-only root should see the same edge as its layer, even when
+		// multiple updates occurred before this draw.
+		var input = !managed ? layerSample ?? MobileModPopupTouch.Current : ui != drawingInterface ? MobileModPopupTouch.ForState((UIState)element) : null;
+		using var pointer = new MobileModPopupTouch.PointerScope(input, scale,
+			managed ? (UIState)element : null, customPanel: !managed, receiver: new(drawingUiLayer, null, element));
 		orig(element, batch);
 		if (scale <= 0f) return;
 		if (managed) RecordInterface(ui, (UIState)element, scale);
@@ -414,19 +465,40 @@ public sealed partial class MobileExternalUiSystem
 		return best;
 	}
 
+	private static MobileModPopupTouch.Route? PlacedSpriteAt(Vector2 point)
+		=> MobileSpriteLayerLayout.SpriteAt(point, layerOrder, finishedLayers);
+
 	internal static string DropPanelOwner(Vector2 point)
 	{
+		if (CellAt(point) is { } cell) return cell.Mod;
 		if (FrontmostPanel(point, out _, out _) is { } panel) return PanelOwner(panel.Root, panel.LayerName);
 		// These frameworks own their callbacks and cannot accept Terraria slot or query drops.
-		return HitsLegacyView(point) || HitsSilkyPanel(drawingSilkyPanels, point) || HitsSilkyPanel(visibleSilkyPanels, point) ? string.Empty : null;
+		return HitsLegacyView(point) || HitsSilkyPanel(drawingSilkyPanels, point) || HitsSilkyPanel(visibleSilkyPanels, point) ? string.Empty : PlacedSpriteAt(point)?.Mod;
 	}
 
 	internal static UIElement FrontmostModRoot(Vector2 point) => FrontmostPanel(point, out _, out _)?.Root;
-	internal static UIState FrontmostModState(Vector2 point) {
-		var panel = FrontmostPanel(point, out _, out _);
-		return panel?.Interface?.CurrentState ?? (panel?.Root is UIState state && IsWandMenu(state) ? state : null);
+	internal static UIState CapturePanel(Vector2 point, out MobileModPopupTouch.Route route)
+	{
+		route = default;
+		var front = FrontmostPanel(point, out _, out _);
+		if (CellAt(point) is { } cell) {
+			if (cell.State != null) return cell.State;
+			if (front?.LayerName != cell.Layer) {
+				route = new(cell.Layer, cell.Mod, null);
+				return null;
+			}
+		}
+		if (front is { } panel) {
+			if (panel.Interface != null) return panel.Interface.CurrentState;
+			if (panel.Root is UIState state && IsWandMenu(state)) return state;
+			route = new(panel.LayerName, PanelOwner(panel.Root, panel.LayerName), panel.Root);
+		} else if (FrontmostLegacyView(point) is { } legacy) {
+			route = new(legacy.Name, legacy.ModName, null);
+		} else if (PlacedSpriteAt(point) is { } sprite) route = sprite;
+		return null;
 	}
-	internal static bool HitsModPopup(Vector2 point) => HitsForeignInterface(point) || CreateWandUiAt(point) != null;
+	internal static bool HitsModPopup(Vector2 point) => !Main.hideUI && !Main.mapFullscreen && !Main.gameMenu
+		&& (HitsForeignInterface(point) || CellAt(point).HasValue || CreateWandUiAt(point) != null || PlacedSpriteAt(point).HasValue);
 
 	private static int starsTouchTraceCount;
 	internal static void TraceStarsPress(MobileTouchContact contact)
@@ -449,13 +521,13 @@ public sealed partial class MobileExternalUiSystem
 			return false;
 		}
 		foreach (var panel in visibleLegacyBounds)
-			if (panel.Name == drawingUiLayer && panel.ModName != "HEROsMod" && panel.Bounds.Contains(tap.Point.ToPoint())) return true;
+			if (panel.Name == drawingUiLayer && panel.Name == tap.Custom.Layer && panel.ModName != "HEROsMod" && panel.Bounds.Contains(tap.Point.ToPoint())) return true;
 		return false;
 	}
 
 	internal static bool HitsForeignInterface(Vector2 point)
 	{
-		if (!HasAnyForeignPanels || Main.gameMenu || Main.mapFullscreen || MobileJoystickConfig.Instance?.EnableMobileControls != true) return false;
+		if (!HasAnyForeignPanels || Main.hideUI || Main.gameMenu || Main.mapFullscreen || MobileJoystickConfig.Instance?.EnableMobileControls != true) return false;
 		return FrontmostPanel(point, out _, out _).HasValue
 			|| (drawingSilkyPanels.Count > 0 && HitsSilkyPanel(drawingSilkyPanels, point))
 			|| (visibleSilkyPanels.Count > 0 && HitsSilkyPanel(visibleSilkyPanels, point))

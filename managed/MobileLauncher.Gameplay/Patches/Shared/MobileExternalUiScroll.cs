@@ -41,8 +41,9 @@ public sealed partial class MobileExternalUiSystem
 	{
 		foreignPanelTouchActive = false;
 		if (Main.dedServ || Main.gameMenu || Main.mapFullscreen || !Main.hasFocus
-			|| MobileJoystickConfig.Instance?.EnableMobileControls != true
-			|| MobileTrackpad.Enabled) {
+			|| Main.hideUI || Main.ingameOptionsWindow || Main.inFancyUI || MobileChatSystem.IsOpen
+			|| MobileJoystickConfig.Instance is not { EnableMobileControls: true, EnableTouchInput: true }
+			|| MobileTrackpad.Enabled || PlayerInput.UsingGamepad || MobileTouchInput.UsingKeyboardMouse) {
 			ResetForeignTouchScroll();
 			return;
 		}
@@ -61,11 +62,15 @@ public sealed partial class MobileExternalUiSystem
 				if (touch.Id != foreignScrollFinger) continue;
 				found = true;
 				Vector2 pos = MobileJoystickInput.ScaleTouchPosition(touch.Position);
-				if (touch.State is TouchLocationState.Pressed or TouchLocationState.Moved && foreignScrollBar?.Parent != null) {
+				UIElement root = foreignScrollBar;
+				while (root?.Parent != null) root = root.Parent;
+				bool attached = foreignScrollState != null && ReferenceEquals(root, foreignScrollState)
+					&& InputInterfaceFor(foreignScrollState) != null;
+				if (attached && touch.State != TouchLocationState.Invalid) {
 					ApplyForeignScrollbarDrag(pos);
 					SuppressWorldClickThrough();
 				}
-				else {
+				if (!attached || touch.State is TouchLocationState.Invalid or TouchLocationState.Released) {
 					foreignScrollFinger = -1;
 					foreignScrollBar = null;
 					foreignScrollState = null;
@@ -79,9 +84,10 @@ public sealed partial class MobileExternalUiSystem
 			}
 		}
 
-		if (foreignScrollFinger < 0 && (drawingInterfaces.Count > 0 || visibleInterfaces.Count > 0)) {
+		if (foreignScrollFinger < 0 && !MobileModPopupTouch.Captured && (drawingInterfaces.Count > 0 || visibleInterfaces.Count > 0)) {
 			foreach (var touch in touches) {
-				if (touch.State != TouchLocationState.Pressed || MobileJoystickInput.ButtonOwnsContact(touch.Id) || MobileJoystickInput.IsStickFinger(touch.Id)) continue;
+				if (touch.State != TouchLocationState.Pressed || MobileJoystickInput.ButtonOwnsContact(touch.Id) || MobileJoystickInput.IsStickFinger(touch.Id)
+					|| MobileInventorySystem.OwnsContact(touch.Id) || MobileNpcDialogSystem.OwnsContact(touch.Id)) continue;
 				Vector2 pos = MobileJoystickInput.ScaleTouchPosition(touch.Position);
 				if (!TryFindForeignScrollbar(pos, out UIScrollbar bar, out float scale, out var state)) continue;
 				if (!TryReadUiScrollbarMetrics(bar, out float viewPos, out float viewSize, out float maxViewSize, out Rectangle handleRect, includeHandleRect: true))
@@ -171,8 +177,10 @@ public sealed partial class MobileExternalUiSystem
 			var panels = pass == 0 ? drawingInterfaces : visibleInterfaces;
 			for (int i = panels.Count - 1; i >= 0; i--) {
 				var panel = panels[i];
-				if (!ReferenceEquals(panel.Interface.CurrentState, panel.State)) continue;
-				Vector2 uiPoint = MobileSpriteLayerLayout.NativeScreenPoint(panel.State, screenPoint) / panel.Scale;
+				if (!ReferenceEquals(panel.Interface.CurrentState, panel.State) || !layerOrder.ContainsKey(panel.LayerName)
+					|| pass == 1 && finishedLayers.Contains(panel.LayerName)) continue;
+				using var scope = new MobileUiScale.ModScope(true, setInput: false, drawnScale: panel.Scale);
+				Vector2 uiPoint = MobileModPopupTouch.LocalPoint(MobileSpriteLayerLayout.NativeScreenPoint(panel.State, screenPoint), panel.Scale);
 				UIElement hit = panel.State.GetElementAt(uiPoint);
 				if (hit == null) continue;
 				if (!HandlesPanelScroll.Exists(handles => handles(panel.State))) {

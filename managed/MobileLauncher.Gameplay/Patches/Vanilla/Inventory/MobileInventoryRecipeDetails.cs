@@ -162,7 +162,7 @@ public partial class MobileInventorySystem
 		bool edge = mouse.MiddleButton != old.MiddleButton || mouse.RightButton != old.RightButton;
 		bool wheel = PlayerInput.ScrollWheelDelta != 0;
 		if (!wheel && !edge && mouse.MiddleButton == ButtonState.Released && mouse.RightButton == ButtonState.Released) return;
-		if (SelectedItemRightHeld && SelectedRightPointer != source.Bounds.Center.ToVector2()) return;
+		if (SelectedItemRightHeld && (SelectedRightPointer is not { } right || !source.Bounds.Contains(right.ToPoint()))) return;
 		bool hudButton = SelectedItemRightHeld || MobileJoystickInput.IsActionDown(MobileControlAction.MouseMiddle);
 		bool hudWheel = wheel && (MobileJoystickInput.IsActionDown(MobileControlAction.PreviousHotbarSlot)
 			|| MobileJoystickInput.IsActionDown(MobileControlAction.NextHotbarSlot));
@@ -171,7 +171,8 @@ public partial class MobileInventorySystem
 		if (!targetSlot && !hudWheel && !source.Bounds.Contains(cursor) && !bag.recipeDetailsBounds.Contains(cursor)) return;
 
 		bag.detailHudButtonHeld = hudButton;
-		if (targetSlot) MobileMouseButtons.PositionPointer(source.Bounds.Center.ToVector2());
+		if (targetSlot && !SelectedItemRightHeld && !MobileWorldInteraction.UsesRightTrigger)
+			MobileMouseButtons.PositionPointer(source.Bounds.Center.ToVector2());
 		Main.HoverItem = source.Item;
 		Main.hoverItemName = source.Item.HoverName;
 		Main.LocalPlayer.mouseInterface = true;

@@ -200,7 +200,6 @@ internal static class MobileSettingsCatalog
 				Slider("StatusTextOffsetX", () => c.StatusTextOffsetX, v => c.StatusTextOffsetX = v, -.5f, .5f, true);
 				Slider("StatusTextOffsetY", () => c.StatusTextOffsetY, v => c.StatusTextOffsetY = v, -.705f, .295f, true);
 				Slider("StatusTextScale", () => c.StatusTextScale, v => c.StatusTextScale = v, .5f, 2f, true);
-				Slider("CursorThickness", () => c.CursorThickness, v => c.CursorThickness = (int)MathF.Round(v), 0, 100, true, false);
 				Slider("ReticleSize", () => c.AimReticleSize, v => c.AimReticleSize = MathF.Round(v / 2f) * 2f, 12, 80, true, false);
 				Slider("CrosshairSize", () => c.AimCrosshairSize, v => c.AimCrosshairSize = MathF.Round(v / 2f) * 2f, 12, 80, true, false);
 				Slider("AimDistance", () => c.AimDistance, v => c.AimDistance = (int)v, 160, 720, true, false);

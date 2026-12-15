@@ -175,17 +175,25 @@ internal static class MobileMouseButtons
 		bool down = eligible && WorldLeftDown;
 		bool wasDown = lastWorldLeft;
 		lastWorldLeft = down;
-		if (!eligible || !down && !wasDown) { next(main, timer); return; }
+		bool skill = eligible && MobileModKeybinds.OverhaulWorldInput
+			&& !MobileJoystickInput.HasExternalUiTouch && !MobileTouchInput.UsingKeyboardMouse
+			&& !Main.drawingPlayerChat && !Main.editChest && !Main.editSign && !Main.blockInput
+			&& !Main.gamePaused && !MobileCalamityUiSystem.Dragging;
+		if (!eligible || !down && !wasDown && !skill) { next(main, timer); return; }
 
 		var player = Main.LocalPlayer;
-		// CopyInto and mod ProcessTriggers precede SetControls. A captured weapon HUD finger
-		// is marked mouseInterface by the HUD pass, but is a world attack for this update.
-		if (down) {
-			player.mouseInterface = false;
-			Main.blockMouse = false;
+		// ProcessTriggers runs before SetControls, while Onikiri also reads the
+		// same key in PostUpdate. Scope the HUD exemption to this world update.
+		bool restoreHud = skill && !down && player.mouseInterface;
+		if (down || skill) player.mouseInterface = false;
+		if (down) Main.blockMouse = false;
+		try {
+			// The SDL finger on a skill alone must never become an attack.
+			using var mouse = new WorldMouseScope(down, wasDown);
+			next(main, timer);
+		} finally {
+			if (restoreHud) player.mouseInterface = true;
 		}
-		using var mouse = new WorldMouseScope(down, wasDown);
-		next(main, timer);
 	}
 
 	private static MouseState Merge(MouseState state, Buttons buttons)
@@ -213,7 +221,10 @@ internal static class MobileMouseButtons
 		var selectionPoint = MobileInventorySystem.SelectedRightPointer;
 		if (selectionPoint is { } point) PositionPointer(point);
 		active = heldControlButtons | InputDeviceHud.ApplyMouse() | (middle ? Buttons.Middle : Buttons.None) | (both ? Buttons.Left | Buttons.Right : Buttons.None);
-		maskTouchLeft = MobileWorldInteraction.MaskAimTouchMouse;
+		// SDL can keep emulating left while another HUD finger remains down.
+		// A deliberate chord still supplies Buttons.Left, which wins in Merge.
+		maskTouchLeft = MobileWorldInteraction.MaskAimTouchMouse
+			|| MobileTouchInput.UsingTouch && MobileWorldInteraction.RightControlHeld && !PlayerInput.Triggers.Current.MouseLeft;
 		// World interaction already publishes the logical right-click edges, including repeats.
 		// Mirror the hold only in the mouse snapshots so those edges are not recomputed.
 		rightSnapshot = MobileWorldInteraction.RightControlHeld || selectionPoint.HasValue;

@@ -101,11 +101,8 @@ internal static partial class MobileJoystickInput
 			if (contact.Id < 0 || contact.IsReleased || ButtonOwnsContact(contact.Id) || IsRadialContact(contact.Id) || minimap.Contains(point)
 				|| MobileInventorySystem.OwnsContact(contact.Id) || MobileInventorySystem.BlocksControl(contact.Position)
 				|| MobileExternalUiSystem.BlocksInventory(contact.Position) || contact.Id == joystickFingerId
-				|| contact.Id == attackFingerId || TouchesAnyControl(contact)
-				|| hotbar.InventoryButton.Contains(point) || hotbar.SettingsButton.Contains(point)) continue;
-			bool overHotbar = false;
-			for (int slot = 0; slot < 10 && !overHotbar; slot++) overHotbar = hotbar.GetSlot(slot).Contains(point);
-			if (overHotbar) continue;
+				|| contact.Id == attackFingerId || TouchesAnyControl(contact)) continue;
+			if (HotbarVisible && HitsHotbarSlot(hotbar, point)) continue;
 			if (!firstContact.HasValue) firstContact = contact;
 			else { secondContact = contact; break; }
 		}

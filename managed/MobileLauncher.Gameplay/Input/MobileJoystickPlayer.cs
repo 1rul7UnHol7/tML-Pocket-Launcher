@@ -3,7 +3,6 @@ using System.Collections.Generic;
 using Microsoft.Xna.Framework.Input;
 using Terraria;
 using Terraria.GameInput;
-using Terraria.ID;
 using Terraria.ModLoader;
 
 namespace MobileJoystick;
@@ -188,8 +187,7 @@ public class MobileJoystickPlayer
 
 	internal static Vector2 GetTouchAimPointer()
 	{
-		if (MobileJoystickInput.GrappleOwnsCursor) return MobileJoystickInput.GrappleCursor;
-		if (MobileJoystickInput.HasInteractAim) return MobileJoystickInput.InteractAimPosition;
+		if (MobileJoystickInput.HasInteractAim || MobileJoystickInput.GrappleOwnsCursor) return MobileJoystickInput.TouchAimPosition;
 		if (MobileJoystickInput.AimOnlyWorld) return MobileJoystickInput.AimOnlyCursor;
 		Player player = Main.LocalPlayer;
 		MobileJoystickConfig config = MobileJoystickConfig.Instance;
@@ -213,31 +211,6 @@ public class MobileJoystickPlayer
 			cursor = playerScreenCenter + aim * aimDistance * Main.GameViewMatrix.Zoom;
 		}
 
-		return ProjectSmartBuildingAim(cursor);
-	}
-
-	internal static Vector2 ProjectSmartBuildingAim(Vector2 screen)
-	{
-		Player player = Main.LocalPlayer;
-		Item item = player.HeldItem;
-		// Native smart block placement only searches when its input is inside
-		// the reachable rectangle. Preserve the stick's direction at its edge.
-		if (!MobileJoystickInput.SmartCursorEnabled || !Player.SmartCursorSettings.SmartBlocksEnabled
-			|| item.createTile <= -1 || !Main.tileSolid[item.createTile] || Main.tileSolidTop[item.createTile]
-			|| Main.tileFrameImportant[item.createTile] || ItemID.Sets.GrassSeeds[item.type]
-			|| item.type is ItemID.StaffofRegrowth or ItemID.AcornAxe) return screen;
-		Vector2 world = MobileWorldInteraction.ToWorld(screen);
-		Vector2 origin = player.Center;
-		Vector2 delta = world - origin;
-		float left = ((int)(player.position.X / 16f) - Player.tileRangeX - item.tileBoost + 1) * 16f;
-		float right = ((int)(player.Right.X / 16f) + Player.tileRangeX + item.tileBoost) * 16f - 1f;
-		float top = ((int)(player.position.Y / 16f) - Player.tileRangeY - item.tileBoost + 1) * 16f;
-		float bottom = ((int)(player.Bottom.Y / 16f) + Player.tileRangeY + item.tileBoost - 1) * 16f - 1f;
-		float fraction = 1f;
-		if (delta.X > 0) fraction = System.Math.Min(fraction, (right - origin.X) / delta.X);
-		else if (delta.X < 0) fraction = System.Math.Min(fraction, (left - origin.X) / delta.X);
-		if (delta.Y > 0) fraction = System.Math.Min(fraction, (bottom - origin.Y) / delta.Y);
-		else if (delta.Y < 0) fraction = System.Math.Min(fraction, (top - origin.Y) / delta.Y);
-		return MobileWorldInteraction.ToScreen(origin + delta * MathHelper.Clamp(fraction, 0f, 1f));
+		return MobileJoystickInput.ClampItemCursor(cursor);
 	}
 }

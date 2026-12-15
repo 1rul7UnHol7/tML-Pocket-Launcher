@@ -10,26 +10,33 @@ internal static partial class MobileJoystickInput
 	private static int grappleContactThisFrame = int.MinValue;
 	private static Vector2? pendingGrappleDirection;
 	private static bool pendingTapAim;
-	private static Vector2 lastStickAimDirection;
 	private static Vector2 TapGrappleAim(Player player)
 	{
-		Vector2? cursor = MobilePrecisionMagnifier.DrawnLockCursor ?? (HasTouchAimPosition ? TouchCrosshairPosition : DrawnCursor);
-		if (cursor == null && MobileTrackpad.Enabled) cursor = MobileTrackpad.ScreenPosition;
-		if (cursor.HasValue) {
-			Vector2 aim = cursor.Value - MobileWorldInteraction.ToScreen(player.Center);
-			if (aim.LengthSquared() >= 1f) return Vector2.Normalize(aim);
-		}
-		// Smart aim hides its marker on release. A subsequent tap can still use its last direction.
-		if (lastStickAimDirection != Vector2.Zero) return lastStickAimDirection;
+		// The movement stick already applies its dead zone. Gravity, knockback and
+		// the weapon cursor must not steer a tap, even while airborne.
 		if (JoystickVector != Vector2.Zero) return Vector2.Normalize(JoystickVector);
-		Vector2 velocity = new(player.velocity.X, player.velocity.Y * player.gravDir);
-		if (velocity.LengthSquared() > .01f) return Vector2.Normalize(velocity);
 		return player.direction < 0 ? -Vector2.UnitX : Vector2.UnitX;
 	}
 	internal static MobileGrappleControl ActiveGrapple => Grapple;
-	internal static bool GrappleOwnsCursor => Grapple.Dragging && !AimStickHeld;
-	internal static Vector2 GrappleCursor => ClampCursor(MobileWorldInteraction.ToScreen(Main.LocalPlayer.Center)
-		+ Grapple.KnobOffset * (2f * Grapple.Button.Radius));
+	internal static bool DirectionUsesRing => SmartCursorEnabled;
+	internal static Vector2 GrappleCursor => DirectionPreview(Grapple.KnobOffset, Grapple.Button.Radius);
+
+	// Short previews share the equipped grapple pad's reach, even with unequal HUD button sizes.
+	private static Vector2 DirectionPreview(Vector2 knob, float padRadius)
+	{
+		MobilePrecisionMagnifier.MarkerBounds(DirectionUsesRing, out var min, out var max);
+		return Vector2.Clamp(MobileWorldInteraction.ToScreen(Main.LocalPlayer.Center)
+			+ knob * (2f * padRadius), min, max);
+	}
+
+	private static float GrapplePadRadius(float fallback)
+	{
+		if (Grapple.Active) return Grapple.Button.Radius;
+		foreach (var button in Layout.Buttons)
+			if (button.Action == MobileControlAction.Grapple && button.Radius > 0 && IsButtonAvailable(button))
+				return button.Radius;
+		return fallback;
+	}
 	private static bool IsGrappleContact(int id) => (Grapple.Active && Grapple.ContactId == id) || grappleContactThisFrame == id;
 
 	private static void UpdateGrappleControl()
@@ -84,7 +91,7 @@ internal static partial class MobileJoystickInput
 			orig(player);
 			return;
 		}
-		// The aim stick has now processed the release frame's input as well.
+		// The movement stick has now processed the release frame's input as well.
 		Vector2 direction = pendingGrappleDirection.Value;
 		if (pendingTapAim) direction = TapGrappleAim(player);
 		pendingGrappleDirection = null;

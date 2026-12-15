@@ -30,11 +30,13 @@ internal static partial class MobileWorldInteraction
 	private static void UpdateAimOnlyTouch(bool stickHeld)
 	{
 		var touches = MobileJoystickInput.ActiveContacts;
-		// One finger may stay on movement while another taps a tile to place a block.
-		bool movingAndPlacing = MobileJoystickInput.CategoryPlacement && touches.Count == 2
-			&& (MobileJoystickInput.IsFingerOnJoystick(touches[0].Id) || MobileJoystickInput.IsFingerOnJoystick(touches[1].Id));
+		// Count only independent world fingers. A captured HUD finger does not
+		// cancel a tap, while an unclaimed second world finger still can.
+		int allowedFingers = 1;
+		foreach (var touch in touches)
+			if (MobileJoystickInput.IsFingerOnJoystick(touch.Id) || MobileJoystickInput.ButtonOwnsContact(touch.Id)) allowedFingers++;
 		bool available = !MobileJoystickInput.AimOnlyStickHeld && !MobileTouchInput.UsingKeyboardMouse
-			&& (!MobileJoystickInput.HasAnyControlTouch || movingAndPlacing) && !MobileJoystickInput.HasExternalUiTouch
+			&& !MobileJoystickInput.HasExternalUiTouch
 			&& !BlocksItemUseFromPanel && !rawRight;
 		long now = Environment.TickCount64;
 		// NPC hover runs during drawing. Retain the release through catch-up updates.
@@ -55,7 +57,6 @@ internal static partial class MobileWorldInteraction
 			aimTapCandidate = finger.State == TouchLocationState.Pressed;
 		}
 		aimOnlyTouchHeld = true; // Includes SDL's emulated left button on the release sample.
-		int allowedFingers = movingAndPlacing ? 2 : 1;
 		aimTapCandidate &= available && touches.Count <= allowedFingers && MobileTouchInput.GetState().Count <= allowedFingers;
 		if (placementItemType != 0) {
 			// Keep this finger until release. Distance and tap duration do not limit building.

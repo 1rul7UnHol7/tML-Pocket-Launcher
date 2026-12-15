@@ -125,6 +125,23 @@ public sealed partial class MobileExternalUiSystem
 		}
 	}
 
+	private static ExternalUiBounds? FrontmostLegacyView(Vector2 point)
+	{
+		ExternalUiBounds? best = null;
+		int highest = -1;
+		void Check(List<ExternalUiBounds> panels, bool previous) {
+			foreach (var panel in panels) {
+				if (previous && finishedLayers.Contains(panel.Name) || !panel.Bounds.Contains(point.ToPoint())
+					|| !layerOrder.TryGetValue(panel.Name, out int order) || order < highest) continue;
+				best = panel;
+				highest = order;
+			}
+		}
+		Check(visibleLegacyBounds, true);
+		Check(drawingLegacyBounds, false);
+		return best;
+	}
+
 	private static bool HitsLegacyView(Vector2 point, int minLayer = -1)
 	{
 		bool Hit(ExternalUiBounds panel) => layerOrder.TryGetValue(panel.Name, out int order) && order >= minLayer && panel.Bounds.Contains(point.ToPoint());
