@@ -144,18 +144,53 @@ public sealed class ImportedGameCompatibility : IDisposable
             }
 
             _ = int.TryParse(Environment.GetEnvironmentVariable("TML_RENDER_RESOLUTION_PERCENT"), out int renderPercent);
+            bool decoupledWorldScale = Environment.GetEnvironmentVariable("TML_DECOUPLED_WORLD_SCALE") == "1";
             bool fixed1080p = Environment.GetEnvironmentVariable("TML_FIXED_2400_1080") == "1";
             _ = int.TryParse(Environment.GetEnvironmentVariable("TML_CUSTOM_RESOLUTION_WIDTH"), out int customWidth);
             _ = int.TryParse(Environment.GetEnvironmentVariable("TML_CUSTOM_RESOLUTION_HEIGHT"), out int customHeight);
+            _ = int.TryParse(Environment.GetEnvironmentVariable("TML_UI_RESOLUTION_PERCENT"), out int uiPercent);
+            if (uiPercent is < 25 or > 100)
+            {
+                uiPercent = 100;
+            }
             bool hasCustomResolution = customWidth > 0 && customHeight > 0;
             bool hasExplicitResolution = hasCustomResolution || fixed1080p;
-            string resolutionModeLabel = hasCustomResolution
-                ? $"custom({customWidth}x{customHeight})"
-                : fixed1080p
-                    ? "fixed(2400x1080)"
-                    : renderPercent is >= 25 and < 100
-                        ? $"scale({renderPercent}%)"
-                        : "native(100%)";
+            // Decoupled World Scale promises an independent UI: the render-percent slider and custom
+            // resolution only reach DecoupledWorldScalePatch (the world target), while the UI slider
+            // sets the BackBuffer percentage. At 100% the UI stays 1:1 crisp; below that menus and
+            // HUD render smaller and are stretched to the panel, which is the cheap trade for
+            // low-end GPUs (25% = 800x534 on a 3200x2136 panel).
+            int backBufferPercent = decoupledWorldScale ? uiPercent : renderPercent;
+            // True decoupling: a custom/fixed resolution describes the *world* target, so it must not
+            // shrink the BackBuffer; the world target is rendered off-screen by
+            // DecoupledWorldScalePatch and composited over the UI-resolution BackBuffer.
+            bool explicitForBackBuffer = hasExplicitResolution && !decoupledWorldScale;
+            string resolutionModeLabel;
+            if (decoupledWorldScale)
+            {
+                string worldLabel = hasCustomResolution
+                    ? $"{customWidth}x{customHeight}"
+                    : fixed1080p
+                        ? "2400x1080"
+                        : renderPercent is >= 25 and < 100 ? $"{renderPercent}%" : "native";
+                resolutionModeLabel = $"decoupled-ui({uiPercent}%)/world({worldLabel})";
+            }
+            else if (hasCustomResolution)
+            {
+                resolutionModeLabel = $"custom({customWidth}x{customHeight})";
+            }
+            else if (fixed1080p)
+            {
+                resolutionModeLabel = "fixed(2400x1080)";
+            }
+            else if (renderPercent is >= 25 and < 100)
+            {
+                resolutionModeLabel = $"scale({renderPercent}%)";
+            }
+            else
+            {
+                resolutionModeLabel = "native(100%)";
+            }
 
             var mainType = game.GetType("Terraria.Main", throwOnError: true)!;
             var fnaAssembly = mainType.BaseType?.Assembly;
@@ -324,7 +359,7 @@ public sealed class ImportedGameCompatibility : IDisposable
                 }
 
                 bool hasTarget = false;
-                if (hasExplicitResolution)
+                if (explicitForBackBuffer)
                 {
                     if (cachedTargetW <= 0 || cachedTargetH <= 0)
                     {
@@ -344,9 +379,13 @@ public sealed class ImportedGameCompatibility : IDisposable
                     if (rawW != lastDisplayW || rawH != lastDisplayH || cachedTargetW <= 0 || cachedTargetH <= 0)
                     {
                         if (AndroidDisplayResolution.TryResolveTarget(
-                            rawW, rawH, renderPercent, fixed1080p: false, customWidth: 0, customHeight: 0,
+                            rawW, rawH, backBufferPercent, fixed1080p: false, customWidth: 0, customHeight: 0,
                             cachedMinW, cachedMinH, out int resolvedW, out int resolvedH))
                         {
+                            // Decoupled mode keeps the UI BackBuffer at the display size (or the UI
+                            // percent of it). Capping it to 1080p (the old "razor-sharp" trick)
+                            // upscaled the whole UI by 1.6x on 1440p+ panels, which made menus and
+                            // chat text oversized and soft.
                             if (lastDisplayW > 0 && (lastDisplayW != rawW || lastDisplayH != rawH))
                                 AppContext.SetData("MobileLauncher.RenderResolution", null);
                             lastDisplayW = rawW;
@@ -431,6 +470,73 @@ public sealed class ImportedGameCompatibility : IDisposable
                         if (outer) inSetDisplayMode = false;
                     }
                 }, required: true);
+            }
+
+            // Safety net: with Decoupled World Scale + an explicit resolution the BackBuffer must
+            // stay at the resolved UI size (the custom size is only the world render target). If a
+            // device applies its initial display mode before the surface reports its real size, the
+            // BackBuffer can stay at the small world size and the whole UI gets upscaled ~10x.
+            // Re-apply the resolved size a few times when that drift is detected.
+            if (decoupledWorldScale && hasExplicitResolution)
+            {
+                var updateMethod = Find(game, "Terraria.Main", "Update");
+                var updateParameters = updateMethod?.GetParameters();
+                if (updateMethod is not null &&
+                    updateParameters is { Length: 1 } &&
+                    updateParameters[0].ParameterType.FullName == "Microsoft.Xna.Framework.GameTime")
+                {
+                    int ticks = 0;
+                    int repairs = 0;
+                    _hooks.Add(new Hook(updateMethod, (Action<Action<object, object>, object, object>)((orig, self, time) =>
+                    {
+                        orig(self, time);
+                        ticks++;
+
+                        if (inSetDisplayMode || repairs >= 4 || ticks % 90 != 0)
+                        {
+                            return;
+                        }
+
+                        if (!bridge.TryGetDisplaySize(out int displayW, out int displayH))
+                        {
+                            return;
+                        }
+
+                        var graphics = cachedGraphics ?? graphicsField?.GetValue(null);
+                        cachedGraphics ??= graphics;
+                        var device = graphics is null ? null : getGraphicsDevice?.Invoke(graphics);
+                        var pp = device is null ? null : getPresParams?.Invoke(device);
+                        if (pp is null || getBbW is null || getBbH is null)
+                        {
+                            return;
+                        }
+
+                        int bbW = getBbW(pp);
+                        int bbH = getBbH(pp);
+                        // Compare against the resolved target, not the panel: with the decoupled UI
+                        // slider the BackBuffer is intentionally a percentage of the panel, and the
+                        // old panel comparison "repaired" it back to native every 1.5 s.
+                        int expectedW = cachedTargetW > 0 ? cachedTargetW : displayW;
+                        int expectedH = cachedTargetH > 0 ? cachedTargetH : displayH;
+                        if (bbW <= 0 || bbH <= 0 || (bbW == expectedW && bbH == expectedH))
+                        {
+                            return;
+                        }
+
+                        repairs++;
+                        Console.WriteLine(
+                            $"[ImportedGame] BackBuffer {bbW}x{bbH} does not match requested {expectedW}x{expectedH}; re-applying UI resolution.");
+
+                        try
+                        {
+                            setDisplayMode.Invoke(null, new object[] { expectedW, expectedH, true });
+                        }
+                        catch (Exception failure)
+                        {
+                            Console.WriteLine($"[ImportedGame] Native UI re-apply failed: {failure.Message}");
+                        }
+                    })));
+                }
             }
 
             var relogic = Assembly.Load(new AssemblyName("ReLogic"));

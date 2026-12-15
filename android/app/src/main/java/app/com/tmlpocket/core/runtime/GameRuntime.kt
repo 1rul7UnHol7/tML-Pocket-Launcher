@@ -200,10 +200,19 @@ object GameRuntime {
                 customHeight in LauncherSettings.MIN_CUSTOM_RESOLUTION_HEIGHT..LauncherSettings.MAX_CUSTOM_RESOLUTION_HEIGHT &&
                 customWidth >= customHeight
         val fixed1080p = !useCustomResolution && preferences.optBoolean("fixed1080p")
+        val decoupledWorldScale = preferences.optBoolean("decoupledWorldScale", false)
+        val dynamicResolutionScale = preferences.optBoolean("dynamicResolutionScale", false)
+        // Only consulted while Decoupled World Scale is on: it becomes the BackBuffer percentage so
+        // the UI/menu layer can render below native while the world target keeps its own size.
+        val uiResolution = preferences.optInt("uiResolutionPercent", 100)
+            .coerceIn(LauncherSettings.MIN_UI_RESOLUTION_PERCENT, LauncherSettings.MAX_UI_RESOLUTION_PERCENT)
         setEnvironment("TML_RENDER_RESOLUTION_PERCENT", renderResolution.toString())
         setEnvironment("TML_FIXED_2400_1080", if (fixed1080p) "1" else "0")
         setEnvironment("TML_CUSTOM_RESOLUTION_WIDTH", if (useCustomResolution) customWidth.toString() else "0")
         setEnvironment("TML_CUSTOM_RESOLUTION_HEIGHT", if (useCustomResolution) customHeight.toString() else "0")
+        setEnvironment("TML_DECOUPLED_WORLD_SCALE", if (decoupledWorldScale) "1" else "0")
+        setEnvironment("TML_DYNAMIC_RES_SCALE", if (dynamicResolutionScale) "1" else "0")
+        setEnvironment("TML_UI_RESOLUTION_PERCENT", uiResolution.toString())
         val requestedUpscaleFilter = when (preferences.optString("worldUpscaleFilter", "smooth").lowercase()) {
             "crisp", "cas" -> preferences.optString("worldUpscaleFilter").lowercase()
             else -> "smooth"
