@@ -25,6 +25,7 @@
 -keep class app.com.tmlpocket.feature.game.DiscordPresence { *; }
 -keep class app.com.tmlpocket.feature.game.InlineControlName { *; }
 -keep class app.com.tmlpocket.feature.installation.MobileTerrariaConverter { *; }
+-keep class app.com.tmlpocket.feature.launcher.ui.RustUiBridge { *; }
 -keep interface app.com.tmlpocket.feature.installation.MobileTerrariaPackage$Progress { *; }
 -keep class * implements app.com.tmlpocket.feature.installation.MobileTerrariaPackage$Progress {
     boolean update(java.lang.String, int, int);

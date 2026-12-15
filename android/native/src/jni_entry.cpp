@@ -75,6 +75,14 @@ void mobile_launcher_detach_current_thread() {
     // frame and avoids per-frame ART attach/detach churn on API 31-32 ADPF fallback.
 }
 
+extern "C" void* rs_bridge_get_jni_env() {
+    return static_cast<void*>(mobile_launcher_get_env());
+}
+
+extern "C" void rs_bridge_detach_current_thread() {
+    mobile_launcher_detach_current_thread();
+}
+
 extern "C" JNIEXPORT void JNICALL
 Java_app_com_tmlpocket_feature_game_GameHostActivity_nativeSetHardwareInput(JNIEnv*, jobject, jboolean active) {
     std::lock_guard lock(mouse_mutex);

@@ -1,0 +1,229 @@
+package app.com.tmlpocket.feature.launcher.ui
+
+import android.annotation.SuppressLint
+import android.content.Context
+import android.os.Handler
+import android.os.HandlerThread
+import android.os.Looper
+import android.text.TextPaint
+import android.view.Choreographer
+import android.view.MotionEvent
+import android.view.SurfaceHolder
+import android.view.SurfaceView
+import java.util.concurrent.atomic.AtomicBoolean
+
+/**
+ * Hardware-accelerated `SurfaceView` hosting the Rust OpenGL ES 3.0 Liquid Glass UI engine
+ * (`tml-launcher-ui-rs`). Runs all EGL/GLES work on a dedicated VSYNC-driven render thread.
+ */
+@SuppressLint("ViewConstructor")
+internal class RustLauncherView(
+    context: Context,
+    private val onAction: (String) -> Unit,
+    private val onSurfaceReset: () -> Unit = {},
+) : SurfaceView(context), SurfaceHolder.Callback {
+
+    private val mainHandler = Handler(Looper.getMainLooper())
+    private val renderThread = HandlerThread("tml-rust-ui").apply { start() }
+    private val renderHandler = Handler(renderThread.looper)
+    private val density = context.resources.displayMetrics.density.coerceAtLeast(1f)
+    private val textPaint = TextPaint()
+
+    private var handle: Long = 0L
+    private var surfaceAttached = false
+    private var iconsUploaded = false
+    private var renderPaused = false
+    private var lastFrameNanos = 0L
+    private var choreographer: Choreographer? = null
+    private val vsyncScheduled = AtomicBoolean(false)
+    private var latestState: ByteArray? = null
+    private data class PendingThumb(val id: Long, val w: Int, val h: Int, val rgba: ByteArray)
+    private val pendingThumbs = ArrayDeque<PendingThumb>()
+
+    private val frameCallback = Choreographer.FrameCallback { frameTimeNanos ->
+        vsyncScheduled.set(false)
+        if (!surfaceAttached || renderPaused || handle == 0L) return@FrameCallback
+        val dt = if (lastFrameNanos == 0L) {
+            1f / 60f
+        } else {
+            ((frameTimeNanos - lastFrameNanos).coerceIn(1_000_000L, 100_000_000L) / 1_000_000_000f)
+        }
+        lastFrameNanos = frameTimeNanos
+
+        val needsText = RustUiBridge.nativePrepareFrame(handle, dt)
+        val uploaded = if (needsText) RustUiBridge.servicePendingTextRequests(handle, textPaint) else false
+        RustUiBridge.nativeRenderFrame(handle, uploaded)
+        drainActionsOnRenderThread()
+        scheduleNextFrameOnRenderThread()
+    }
+
+    init {
+        holder.addCallback(this)
+        isFocusable = true
+        isFocusableInTouchMode = true
+        if (RustUiBridge.isLoaded) {
+            renderHandler.post {
+                handle = RustUiBridge.nativeCreate(density)
+                choreographer = Choreographer.getInstance()
+            }
+        }
+    }
+
+    fun updateState(stateBytes: ByteArray) {
+        if (!RustUiBridge.isLoaded) return
+        renderHandler.post {
+            latestState = stateBytes
+            if (handle != 0L) {
+                RustUiBridge.nativeSetState(handle, stateBytes)
+                if (surfaceAttached && !renderPaused) {
+                    scheduleNextFrameOnRenderThread()
+                }
+            }
+        }
+    }
+
+    fun uploadThumb(thumbId: Long, width: Int, height: Int, rgba: ByteArray) {
+        if (!RustUiBridge.isLoaded || thumbId == 0L) return
+        renderHandler.post {
+            if (handle != 0L && surfaceAttached) {
+                RustUiBridge.nativeUploadThumb(handle, thumbId, width, height, rgba)
+                if (!renderPaused) {
+                    scheduleNextFrameOnRenderThread()
+                }
+            } else {
+                if (pendingThumbs.size >= 160) pendingThumbs.removeFirst()
+                pendingThumbs.addLast(PendingThumb(thumbId, width, height, rgba))
+            }
+        }
+    }
+
+    fun setRenderPaused(paused: Boolean) {
+        if (!RustUiBridge.isLoaded) return
+        renderHandler.post {
+            if (renderPaused == paused) return@post
+            renderPaused = paused
+            lastFrameNanos = 0L
+            if (!paused && surfaceAttached && handle != 0L) {
+                scheduleNextFrameOnRenderThread()
+            } else if (paused) {
+                choreographer?.removeFrameCallback(frameCallback)
+                vsyncScheduled.set(false)
+            }
+        }
+    }
+
+    fun dispatchBack() {
+        if (!RustUiBridge.isLoaded) return
+        renderHandler.post {
+            if (handle != 0L) {
+                RustUiBridge.nativeBack(handle)
+                drainActionsOnRenderThread()
+            }
+        }
+    }
+
+    fun release() {
+        holder.removeCallback(this)
+        if (!RustUiBridge.isLoaded) {
+            renderThread.quitSafely()
+            return
+        }
+        renderHandler.post {
+            choreographer?.removeFrameCallback(frameCallback)
+            vsyncScheduled.set(false)
+            surfaceAttached = false
+            if (handle != 0L) {
+                RustUiBridge.nativeSetSurface(handle, null)
+                RustUiBridge.nativeDestroy(handle)
+                handle = 0L
+            }
+            renderThread.quitSafely()
+        }
+    }
+
+    override fun surfaceCreated(holder: SurfaceHolder) {
+        if (!RustUiBridge.isLoaded) return
+        val surface = holder.surface
+        renderHandler.post {
+            if (handle == 0L) return@post
+            if (RustUiBridge.nativeSetSurface(handle, surface)) {
+                surfaceAttached = true
+                if (!iconsUploaded) {
+                    RustUiBridge.uploadAllIcons(context.applicationContext, handle, density)
+                    iconsUploaded = true
+                }
+                while (pendingThumbs.isNotEmpty()) {
+                    val t = pendingThumbs.removeFirst()
+                    RustUiBridge.nativeUploadThumb(handle, t.id, t.w, t.h, t.rgba)
+                }
+                latestState?.let { RustUiBridge.nativeSetState(handle, it) }
+                lastFrameNanos = 0L
+                if (!renderPaused) {
+                    scheduleNextFrameOnRenderThread()
+                }
+            }
+        }
+    }
+
+    override fun surfaceChanged(holder: SurfaceHolder, format: Int, width: Int, height: Int) {
+        if (!RustUiBridge.isLoaded) return
+        renderHandler.post {
+            if (handle != 0L && width > 0 && height > 0) {
+                RustUiBridge.nativeResize(handle, width, height, density)
+                if (surfaceAttached && !renderPaused) {
+                    scheduleNextFrameOnRenderThread()
+                }
+            }
+        }
+    }
+
+    override fun surfaceDestroyed(holder: SurfaceHolder) {
+        if (!RustUiBridge.isLoaded) return
+        val latch = java.util.concurrent.CountDownLatch(1)
+        renderHandler.post {
+            choreographer?.removeFrameCallback(frameCallback)
+            vsyncScheduled.set(false)
+            surfaceAttached = false
+            iconsUploaded = false
+            pendingThumbs.clear()
+            if (handle != 0L) {
+                RustUiBridge.nativeSetSurface(handle, null)
+            }
+            mainHandler.post { onSurfaceReset() }
+            latch.countDown()
+        }
+        runCatching { latch.await(400, java.util.concurrent.TimeUnit.MILLISECONDS) }
+    }
+
+    @SuppressLint("ClickableViewAccessibility")
+    override fun onTouchEvent(event: MotionEvent): Boolean {
+        if (!RustUiBridge.isLoaded || renderPaused) return false
+        val act = event.actionMasked
+        if (act !in 0..3) return true
+        val x = event.x
+        val y = event.y
+        renderHandler.post {
+            if (handle != 0L && surfaceAttached && !renderPaused) {
+                RustUiBridge.nativeTouch(handle, act, x, y)
+                drainActionsOnRenderThread()
+                scheduleNextFrameOnRenderThread()
+            }
+        }
+        return true
+    }
+
+    private fun scheduleNextFrameOnRenderThread() {
+        if (surfaceAttached && !renderPaused && handle != 0L && vsyncScheduled.compareAndSet(false, true)) {
+            choreographer?.postFrameCallback(frameCallback)
+        }
+    }
+
+    private fun drainActionsOnRenderThread() {
+        while (handle != 0L) {
+            val act = RustUiBridge.nativePollAction(handle) ?: break
+            if (act.isNotEmpty()) {
+                mainHandler.post { onAction(act) }
+            }
+        }
+    }
+}

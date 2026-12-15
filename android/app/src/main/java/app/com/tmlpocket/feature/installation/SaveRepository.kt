@@ -27,6 +27,14 @@ internal class SaveRepository(context: Context, private val storage: GameStorage
         }
     }
 
+    fun importDocuments(kind: SaveKind, docs: List<SaveDocument>): Int {
+        val data = storage.userData()
+        checkReady(data)
+        return mutate(data) { files, ready ->
+            files.importFiles(kind, docs, ready)
+        }
+    }
+
     fun renamePlayer(entry: SaveEntry, newName: String) = mutate(storage.userData()) { files, ready ->
         require(entry.kind == SaveKind.PLAYER && entry in files.list(SaveKind.PLAYER)) { "存档已更改，请刷新后重新确认。" }
         PlayerDataReader.rename(entry.file, newName, ready)

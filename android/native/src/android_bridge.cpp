@@ -687,6 +687,16 @@ jobject mobile_launcher_get_activity_local_ref(JNIEnv* env) {
     return env->NewLocalRef(g_activity);
 }
 
+extern "C" void* rs_bridge_get_activity_local_ref(void* env) {
+    return static_cast<void*>(mobile_launcher_get_activity_local_ref(static_cast<JNIEnv*>(env)));
+}
+
+extern "C" void rs_bridge_delete_local_ref(void* env, void* obj) {
+    if (env != nullptr && obj != nullptr) {
+        static_cast<JNIEnv*>(env)->DeleteLocalRef(static_cast<jobject>(obj));
+    }
+}
+
 namespace mobile_launcher {
 
 int adpf_java_report_frame_work(
@@ -710,6 +720,16 @@ int adpf_java_report_frame_work(
 }
 
 }  // namespace mobile_launcher
+
+extern "C" int rs_bridge_adpf_java_report_frame_work(
+    std::int32_t tid,
+    std::int64_t target_duration_nanos,
+    std::int64_t actual_duration_nanos) {
+    return mobile_launcher::adpf_java_report_frame_work(
+        tid,
+        target_duration_nanos,
+        actual_duration_nanos);
+}
 
 extern "C" int tml_pocket_bridge_recent_process_pss_kib() {
     JNIEnv* env = mobile_launcher_get_env();

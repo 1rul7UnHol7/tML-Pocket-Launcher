@@ -23,7 +23,6 @@ function(add_legacy_fna3d target version)
     )
         configure_file("${base}/${source}" "${overlay}/${source}" COPYONLY)
     endforeach()
-    configure_file("${CMAKE_CURRENT_FUNCTION_LIST_DIR}/astc_texture.cpp" "${overlay}/astc_texture.cpp" COPYONLY)
     foreach(patch IN LISTS patches)
         execute_process(
             COMMAND "${GIT_EXECUTABLE}" --git-dir=.unused-git-dir apply --ignore-space-change "${patch}"
@@ -38,7 +37,6 @@ function(add_legacy_fna3d target version)
         "${overlay}/src/FNA3D_Driver_SDL.c"
         "${overlay}/src/FNA3D_PipelineCache.c"
         "${base}/src/FNA3D_Image.c"
-        "${overlay}/astc_texture.cpp"
         "${overlay}/MojoShader/mojoshader_opengl.c"
         "${base}/MojoShader/mojoshader.c"
         "${base}/MojoShader/mojoshader_effects.c"
@@ -59,7 +57,8 @@ function(add_legacy_fna3d target version)
         "${overlay}/include" "${base}/include" "${base}/src" "${base}/MojoShader"
         "${CMAKE_CURRENT_FUNCTION_LIST_DIR}"
     )
-    target_link_libraries(${target} PRIVATE SDL3-shared ${astc_target} z)
+    target_link_libraries(${target} PRIVATE SDL3-shared tml_astc_texture)
+    add_dependencies(${target} tml_astc_rs_build)
 endfunction()
 
 add_legacy_fna3d(FNA3D_017 0.1.17)

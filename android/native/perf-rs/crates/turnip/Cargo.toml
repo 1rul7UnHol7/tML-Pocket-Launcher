@@ -1,0 +1,8 @@
+[package]
+name = "tml-turnip-rs"
+version = "0.1.0"
+edition = "2021"
+
+[lib]
+name = "tml_turnip_rs"
+crate-type = ["staticlib", "rlib"]

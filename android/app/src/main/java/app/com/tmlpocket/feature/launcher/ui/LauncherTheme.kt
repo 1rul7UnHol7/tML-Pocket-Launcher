@@ -76,6 +76,10 @@ internal fun LauncherTheme(preferences: JSONObject, fontVersion: Int = 0, conten
             titleLarge = type(18,23,FontWeight.SemiBold), titleMedium = type(15,20,FontWeight.SemiBold),
             titleSmall = type(13,18,FontWeight.SemiBold), bodyLarge = type(14,20), bodyMedium = type(13,18),
             bodySmall = type(12,16),labelLarge = type(13,18,FontWeight.Medium),labelMedium = type(11,15),
-        )) { LauncherGlassHost(preferences) { LauncherPopupHost(preferences) { content() } } }
+        )) {
+            CompositionLocalProvider(LocalContentColor provides colors.onSurface) {
+                LauncherGlassHost(preferences) { LauncherPopupHost(preferences) { content() } }
+            }
+        }
     }
 }
