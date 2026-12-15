@@ -443,6 +443,8 @@ class MainActivity : ComponentActivity() {
             }
         }
         lifecycleScope.launch {
+            var lastRustFontKey: String? = null
+            var lastRustIconKey: String? = null
             snapshotFlow {
                 // Observe thumbnail uploads, download queue changes & loading artwork version bumps so Rust redraws immediately.
                 rustLib.thumbRevision
@@ -453,6 +455,9 @@ class MainActivity : ComponentActivity() {
                 ui.wallpaperVersion
                 ui.launcherIconVersion
                 ui.launcherFontVersion
+                val fontStyle = ui.preferences.optString("launcherFont", "system")
+                val fontKey = "$fontStyle:${ui.launcherFontVersion}"
+                val iconKey = "${ui.preferences.optString("launcherIcon", "")}:${ui.launcherIconVersion}"
                 ui.history.size
                 ui.storeDownloads?.tasks?.toList()
                 ui.storeDownloads?.simultaneousDownloads
@@ -491,8 +496,21 @@ class MainActivity : ComponentActivity() {
                 } else {
                     null
                 }
-                owns to bytes
-            }.collect { (owns, bytes) ->
+                Triple(owns to bytes, fontStyle to fontKey, iconKey)
+            }.collect { (screenState, fontState, iconKey) ->
+                val (owns, bytes) = screenState
+                val (fontStyle, fontKey) = fontState
+                if (fontKey != lastRustFontKey) {
+                    lastRustFontKey = fontKey
+                    val normal = app.com.tmlpocket.feature.launcher.LauncherFont.resolveTypeface(this@MainActivity, fontStyle, bold = false)
+                    val bold = app.com.tmlpocket.feature.launcher.LauncherFont.resolveTypeface(this@MainActivity, fontStyle, bold = true)
+                    rustView?.setFont(normal, bold)
+                }
+                if (iconKey != lastRustIconKey) {
+                    val wasSet = lastRustIconKey != null
+                    lastRustIconKey = iconKey
+                    if (wasSet) rustView?.refreshAppIcon()
+                }
                 rustOwnsScreen = owns
                 rustBackCallback.isEnabled = owns
                 composeView?.visibility = if (owns) View.GONE else View.VISIBLE

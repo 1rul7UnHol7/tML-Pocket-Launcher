@@ -2,6 +2,7 @@ package app.com.tmlpocket.feature.launcher.ui
 
 import android.annotation.SuppressLint
 import android.content.Context
+import android.graphics.Typeface
 import android.os.Handler
 import android.os.HandlerThread
 import android.os.Looper
@@ -28,6 +29,8 @@ internal class RustLauncherView(
     private val renderHandler = Handler(renderThread.looper)
     private val density = context.resources.displayMetrics.density.coerceAtLeast(1f)
     private val textPaint = TextPaint()
+    private var normalTypeface: Typeface = Typeface.DEFAULT
+    private var boldTypeface: Typeface = Typeface.DEFAULT_BOLD
 
     private var handle: Long = 0L
     private var surfaceAttached = false
@@ -51,7 +54,11 @@ internal class RustLauncherView(
         lastFrameNanos = frameTimeNanos
 
         val needsText = RustUiBridge.nativePrepareFrame(handle, dt)
-        val uploaded = if (needsText) RustUiBridge.servicePendingTextRequests(handle, textPaint) else false
+        val uploaded = if (needsText) {
+            RustUiBridge.servicePendingTextRequests(handle, textPaint, normalTypeface, boldTypeface)
+        } else {
+            false
+        }
         RustUiBridge.nativeRenderFrame(handle, uploaded)
         drainActionsOnRenderThread()
         scheduleNextFrameOnRenderThread()
@@ -93,6 +100,32 @@ internal class RustLauncherView(
             } else {
                 if (pendingThumbs.size >= 160) pendingThumbs.removeFirst()
                 pendingThumbs.addLast(PendingThumb(thumbId, width, height, rgba))
+            }
+        }
+    }
+
+    fun setFont(normal: Typeface, bold: Typeface) {
+        if (!RustUiBridge.isLoaded) return
+        renderHandler.post {
+            normalTypeface = normal
+            boldTypeface = bold
+            if (handle != 0L && surfaceAttached) {
+                RustUiBridge.nativeClearTextCache(handle)
+                if (!renderPaused) {
+                    scheduleNextFrameOnRenderThread()
+                }
+            }
+        }
+    }
+
+    fun refreshAppIcon() {
+        if (!RustUiBridge.isLoaded) return
+        renderHandler.post {
+            if (handle != 0L && surfaceAttached) {
+                RustUiBridge.uploadAppIcon(context.applicationContext, handle, density)
+                if (!renderPaused) {
+                    scheduleNextFrameOnRenderThread()
+                }
             }
         }
     }

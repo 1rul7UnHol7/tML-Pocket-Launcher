@@ -1095,6 +1095,10 @@ abstract class GameHostActivity : Activity(), InputManager.InputDeviceListener {
     fun showLibraryLoadError(detail: String?) {
         if (!failed) crashSession?.let { GameCrashReports.failed(this, it, IllegalStateException(detail)) }
         failed = true
+        launchProgress?.send(RESULT_FADE_MUSIC, Bundle().apply { putBoolean("fast", true) })
+        bootMusicPlayer?.releaseNow()
+        bootMusicPlayer = null
+        releaseModReloadOverlay()
         ensureOverlay().failed(detail.orEmpty()) { finish() }
     }
 

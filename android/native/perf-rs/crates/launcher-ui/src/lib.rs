@@ -146,6 +146,14 @@ pub unsafe extern "C" fn tml_ui_back(engine: *mut RustUiEngine) -> i32 {
     if (*engine).controller.on_back() { 1 } else { 0 }
 }
 
+#[no_mangle]
+pub unsafe extern "C" fn tml_ui_clear_text_cache(engine: *mut RustUiEngine) {
+    if engine.is_null() {
+        return;
+    }
+    (*engine).atlas.reset_text_cache();
+}
+
 /// Phase A of a frame: advance animations & build layout/draw list.
 /// Returns `1` if missing text glyphs were queued for synchronous rasterization, `0` otherwise.
 #[no_mangle]

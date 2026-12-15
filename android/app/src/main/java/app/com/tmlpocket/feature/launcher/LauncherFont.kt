@@ -16,6 +16,7 @@ internal object LauncherFont {
     private data class CachedTypeface(
         val modified: Long,
         val length: Long,
+        val typeface: Typeface,
         val family: FontFamily,
     )
 
@@ -76,20 +77,32 @@ internal object LauncherFont {
         "serif" -> FontFamily.Serif
         "mono" -> FontFamily.Monospace
         "cursive" -> FontFamily.Cursive
-        "custom" -> loadCustom(context) ?: FontFamily.Default
+        "custom" -> loadCustom(context)?.family ?: FontFamily.Default
         else -> FontFamily.Default
     }
 
-    private fun loadCustom(context: Context): FontFamily? {
+    fun resolveTypeface(context: Context, style: String, bold: Boolean): Typeface {
+        val base = when (style) {
+            "sans" -> Typeface.SANS_SERIF
+            "serif" -> Typeface.SERIF
+            "mono" -> Typeface.MONOSPACE
+            "cursive" -> Typeface.create("cursive", Typeface.NORMAL)
+            "custom" -> loadCustom(context)?.typeface ?: Typeface.DEFAULT
+            else -> Typeface.DEFAULT
+        }
+        return if (bold) Typeface.create(base, Typeface.BOLD) else base
+    }
+
+    private fun loadCustom(context: Context): CachedTypeface? {
         val file = custom(context).takeIf(File::isFile) ?: return null
         val mod = file.lastModified()
         val len = file.length()
-        cachedCustom?.let { if (it.modified == mod && it.length == len) return it.family }
+        cachedCustom?.let { if (it.modified == mod && it.length == len) return it }
         return runCatching {
             val tf = Typeface.createFromFile(file) ?: return@runCatching null
-            val family = FontFamily(tf)
-            cachedCustom = CachedTypeface(mod, len, family)
-            family
+            val entry = CachedTypeface(mod, len, tf, FontFamily(tf))
+            cachedCustom = entry
+            entry
         }.getOrNull()
     }
 }

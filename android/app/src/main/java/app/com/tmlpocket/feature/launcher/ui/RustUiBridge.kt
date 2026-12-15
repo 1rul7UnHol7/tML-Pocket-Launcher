@@ -19,6 +19,7 @@ import androidx.core.content.ContextCompat
 import app.com.tmlpocket.R
 import app.com.tmlpocket.feature.game.GameCrashReports
 import app.com.tmlpocket.feature.installation.SaveKind
+import app.com.tmlpocket.feature.launcher.LauncherAppIcon
 import app.com.tmlpocket.feature.launcher.launcherThemeStyle
 import app.com.tmlpocket.feature.patches.PatchRepository
 import org.json.JSONArray
@@ -85,6 +86,7 @@ internal object RustUiBridge {
     @JvmStatic external fun nativeSetState(handle: Long, stateBytes: ByteArray): Boolean
     @JvmStatic external fun nativeTouch(handle: Long, action: Int, x: Float, y: Float)
     @JvmStatic external fun nativeBack(handle: Long): Boolean
+    @JvmStatic external fun nativeClearTextCache(handle: Long)
     @JvmStatic external fun nativePrepareFrame(handle: Long, dtSecs: Float): Boolean
     @JvmStatic external fun nativeRenderFrame(handle: Long, rebuildLayout: Boolean)
     @JvmStatic external fun nativePollTextRequest(handle: Long): ByteArray?
@@ -143,7 +145,6 @@ internal object RustUiBridge {
             IconResource(32, R.drawable.launcher_joystick, true, ico),
             IconResource(33, R.drawable.launcher_layout, true, ico),
             IconResource(34, R.drawable.launcher_copy, true, ico),
-            IconResource(35, R.drawable.launcher_pocket_launcher, false, logo),
         )
     }
 
@@ -178,6 +179,45 @@ internal object RustUiBridge {
                 }
             }.onFailure { Log.w(TAG, "Failed to upload icon ${item.id}", it) }
         }
+        uploadAppIcon(context, handle, density)
+    }
+
+    fun uploadAppIcon(context: Context, handle: Long, density: Float) {
+        if (!isLoaded || handle == 0L) return
+        val logo = (48f * density).toInt().coerceIn(64, 144)
+        runCatching {
+            val custom = LauncherAppIcon.loadCustomBitmap(context)
+            val owned: Bitmap?
+            val src: Bitmap = if (custom != null) {
+                if (custom.width > logo * 2 || custom.height > logo * 2) {
+                    val scaled = Bitmap.createScaledBitmap(custom, logo, logo, true)
+                    owned = if (scaled !== custom) scaled else null
+                    scaled
+                } else {
+                    owned = null
+                    custom
+                }
+            } else {
+                val resId = LauncherAppIcon.inAppDrawableRes(LauncherAppIcon.readSavedPreset(context))
+                val opts = BitmapFactory.Options().apply { inPreferredConfig = Bitmap.Config.ARGB_8888 }
+                val decoded = BitmapFactory.decodeResource(context.resources, resId, opts) ?: return@runCatching
+                val scaled = if (decoded.width > logo * 2 || decoded.height > logo * 2) {
+                    Bitmap.createScaledBitmap(decoded, logo, logo, true).also {
+                        if (it !== decoded) decoded.recycle()
+                    }
+                } else {
+                    decoded
+                }
+                owned = scaled
+                scaled
+            }
+            try {
+                val rgba = bitmapToStraightRgba(src, pureWhiteAlpha = false)
+                nativeUploadIcon(handle, 35, src.width, src.height, rgba)
+            } finally {
+                owned?.recycle()
+            }
+        }.onFailure { Log.w(TAG, "Failed to upload app icon 35", it) }
     }
 
     internal fun bitmapToStraightRgba(bmp: Bitmap, pureWhiteAlpha: Boolean): ByteArray {
@@ -216,7 +256,12 @@ internal object RustUiBridge {
         return out
     }
 
-    fun servicePendingTextRequests(handle: Long, paint: TextPaint): Boolean {
+    fun servicePendingTextRequests(
+        handle: Long,
+        paint: TextPaint,
+        normalTypeface: Typeface = Typeface.DEFAULT,
+        boldTypeface: Typeface = Typeface.DEFAULT_BOLD,
+    ): Boolean {
         if (!isLoaded || handle == 0L) return false
         var uploadedAny = false
         while (true) {
@@ -238,7 +283,7 @@ internal object RustUiBridge {
             paint.flags = Paint.ANTI_ALIAS_FLAG or Paint.SUBPIXEL_TEXT_FLAG
             paint.color = Color.WHITE
             paint.textSize = fontPx.coerceIn(8f, 220f)
-            paint.typeface = if (bold) Typeface.DEFAULT_BOLD else Typeface.DEFAULT
+            paint.typeface = if (bold) boldTypeface else normalTypeface
 
             val maxW = maxWidthQ.coerceIn(1, 4092)
             val layoutAlign = when (align) {
