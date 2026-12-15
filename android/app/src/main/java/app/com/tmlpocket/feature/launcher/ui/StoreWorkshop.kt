@@ -1,189 +1,28 @@
 package app.com.tmlpocket.feature.launcher.ui
 
-import android.os.SystemClock
-import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.lazy.grid.*
-import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.BasicTextField
-import androidx.compose.foundation.text.KeyboardActions
-import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.*
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
 import androidx.compose.runtime.*
-import androidx.compose.runtime.saveable.rememberSaveable
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.SolidColor
-import androidx.compose.ui.semantics.*
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.input.ImeAction
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import app.com.tmlpocket.feature.mods.WorkshopContentInstaller
-import java.io.File
-import java.text.Normalizer
-import java.util.Locale
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.withContext
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import org.json.JSONObject
+import java.text.Normalizer
+import java.util.Locale
 
 private const val MODS = 1281930
-private const val TERRARIA = 105600
-private const val PAGE_SIZE = 24
 private val workshopId = Regex("[0-9]{1,20}")
-private val workshopUrlId = Regex("""(?:steamcommunity\.com/sharedfiles/filedetails/\?[^\s]*id=|workshop/filedetails/\?[^\s]*id=)([0-9]{1,20})""", RegexOption.IGNORE_CASE)
-private fun extractWorkshopId(term: String): String? =
-    if (workshopId.matches(term)) term else workshopUrlId.find(term)?.groupValues?.getOrNull(1)
-private val sorts =
-    listOf(
-        "popular" to "最热门",
-        "highestRated" to "最受好评（发布至今）",
-        "newest" to "最近发行",
-        "updated" to "最新更新",
-        "subscriptions" to "不重复订阅者总计",
-        "playtimeTrend" to "近期游戏时间",
-        "averagePlaytimeTrend" to "近期平均游戏时间",
-        "totalPlaytime" to "总计游戏时间",
-        "averagePlaytime" to "总计平均游戏时间",
-        "sessionsTrend" to "游戏会话数",
-        "totalSessions" to "总计游戏会话数",
-    )
-private val days =
-    listOf(
-        "1" to "今天",
-        "7" to "1 周",
-        "30" to "30 天",
-        "90" to "3 个月",
-        "180" to "6 个月",
-        "365" to "1 年",
-        "0" to "发布至今",
-    )
-private val modCategories =
-    listOf(
-        "New Content",
-        "Utilities",
-        "Library",
-        "Translation",
-        "Quality of Life",
-        "Gameplay Tweaks",
-        "Audio Tweaks",
-        "Visual Tweaks",
-        "Custom World Gen",
-    )
-private val worldCategories =
-    listOf(
-            "Adventure",
-            "Golf",
-            "All Items",
-            "Starter",
-            "Journey",
-            "Classic",
-            "Expert",
-            "Master",
-            "Challenge",
-            "Corruption",
-            "Crimson",
-            "Small",
-            "Medium",
-            "Large",
-            "Other",
-        )
-        .map { "$it Worlds" }
-private val packCategories =
-    listOf(
-        "From Terraria Mods",
-        "Popular Culture",
-        "Fun/Silly",
-        "High Resolution",
-        "Music",
-        "Language/Translations",
-        "Overhaul",
-        "Tweaks",
-        "Other Packs",
-    )
-private val versions = listOf("1.3", "1.4.3", "1.4.4", "1.4.4-Transitive")
-private val languages =
-    listOf(
-        "English",
-        "German",
-        "Italian",
-        "French",
-        "Spanish",
-        "Russian",
-        "Chinese",
-        "Portuguese",
-        "Polish",
-    )
-
-private data class CatalogQuery(
-    val app: Int,
-    val search: String = "",
-    val sort: String = "popular",
-    val days: String = "90",
-    val resourceType: String = "packs",
-    val category: String = "",
-    val version: String = "",
-    val language: String = "",
-) {
-    fun args(page: Int) =
-        params(
-                "appId" to app,
-                "search" to search,
-                "sort" to sort,
-                "days" to days.toInt(),
-                "page" to page,
-                "pageSize" to PAGE_SIZE,
-            )
-            .apply {
-                if (category.isNotBlank()) put("category", category)
-                else if (app == TERRARIA) put("category", "@terraria-$resourceType")
-                if (version.isNotBlank()) put("version", version)
-                if (language.isNotBlank()) put("language", language)
-            }
-}
-
-private data class CatalogCacheKey(val account: String, val query: CatalogQuery, val page: Int)
-private data class CachedCatalog(val expires: Long, val result: JSONObject)
-
-private const val CATALOG_CACHE_TTL_MS = 300_000L
-private const val CATALOG_CACHE_LIMIT = 32
-private val catalogCache = linkedMapOf<CatalogCacheKey, CachedCatalog>()
-
-private fun cachedCatalog(account: String, query: CatalogQuery, page: Int): JSONObject? =
-    synchronized(catalogCache) {
-        val key = CatalogCacheKey(account, query, page)
-        val cached = catalogCache[key] ?: return@synchronized null
-        if (cached.expires <= SystemClock.elapsedRealtime()) {
-            catalogCache.remove(key)
-            null
-        } else {
-            catalogCache.remove(key)
-            catalogCache[key] = cached
-            cached.result
-        }
-    }
-
-private fun cacheCatalog(account: String, query: CatalogQuery, page: Int, result: JSONObject) {
-    synchronized(catalogCache) {
-        val key = CatalogCacheKey(account, query, page)
-        catalogCache.remove(key)
-        catalogCache[key] =
-            CachedCatalog(SystemClock.elapsedRealtime() + CATALOG_CACHE_TTL_MS, result)
-        while (catalogCache.size > CATALOG_CACHE_LIMIT) {
-            catalogCache.remove(catalogCache.keys.first())
-        }
-    }
-}
 
 private fun normalize(text: String) =
     Normalizer.normalize(text, Normalizer.Form.NFKC)
@@ -192,6 +31,12 @@ private fun normalize(text: String) =
         .replace(Regex("\\s+"), " ")
 
 private fun compact(text: String) = text.replace(Regex("[\\p{P}\\p{Z}\\s]+"), "")
+
+private fun JSONObject.tag(tag: String): String {
+    val values = optJSONObject("keyValues") ?: return ""
+    val name = values.keys().asSequence().firstOrNull { it.equals(tag, ignoreCase = true) } ?: return ""
+    return values.optString(name)
+}
 
 internal fun scoreWorkshopMatch(
     rawTitle: String,
@@ -236,597 +81,9 @@ internal fun rankWorkshop(items: List<JSONObject>, query: String, keepServerSort
             Triple(item, score, subs)
         }
         .sortedWith(
-            compareByDescending<Triple<JSONObject, Double, Long>> { it.second }.thenByDescending { it.third }
+            compareByDescending<Triple<JSONObject, Double, Long>> { it.second }.thenByDescending { it.third },
         )
         .map { it.first }
-}
-
-@OptIn(ExperimentalLayoutApi::class)
-@Composable
-internal fun StoreWorkshop(ui: LauncherUi, initialApp: Int, accountKey: String = "") {
-    val app = initialApp
-    var query by remember(app) { mutableStateOf(CatalogQuery(app)) }
-    var input by rememberSaveable(app) { mutableStateOf("") }
-    var filters by rememberSaveable(app) { mutableStateOf(false) }
-    var filtersInitialized by rememberSaveable(app) { mutableStateOf(false) }
-    var page by remember(query) { mutableIntStateOf(1) }
-    var revision by remember(query) { mutableIntStateOf(0) }
-    var results by remember(query) { mutableStateOf(emptyList<JSONObject>()) }
-    var more by remember(query) { mutableStateOf(false) }
-    var busy by remember(query) { mutableStateOf(true) }
-    var failure by remember(query) { mutableStateOf("") }
-    var detailId by rememberSaveable(app) { mutableStateOf("") }
-    val grid = rememberLazyGridState()
-    val isMod = app == MODS
-    val searchTerm = remember(isMod, query.search) {
-        if (isMod) WorkshopModNames.search(query.search) else query.search
-    }
-    val instance = ui.state.optString("activeInstance")
-    val queue = LocalStoreDownloads.current
-    val completed = remember(queue.tasks.toList(), instance, app) {
-        queue.tasks.filter { it.instance == instance && it.method == "workshop.download" &&
-            it.args.optInt("appId") == app && it.status == "completed" }
-    }
-    val mods = ui.state.optJSONArray("mods")
-    val installedNames = remember(mods, isMod) {
-        if (!isMod) emptySet() else mods.objects().filter { it.isNull("error") || it.optString("error").isEmpty() }
-            .map { it.optString("id").lowercase(Locale.ROOT) }.filter(String::isNotBlank).toSet()
-    }
-    val installedIds = if (isMod) remember(installedNames, completed) {
-        completed.filter { it.modId.lowercase(Locale.ROOT) in installedNames }
-            .map { it.args.optString("id") }.filter(String::isNotBlank).toSet()
-    } else {
-        val directory = ui.state.optJSONArray("instances").objects().firstOrNull { it.optString("id") == instance }
-            ?.optString("directory").orEmpty()
-        val worlds = query.resourceType == "worlds"
-        var ids by remember(directory, worlds) { mutableStateOf<Set<String>?>(null) }
-        val lifecycle = androidx.lifecycle.compose.LocalLifecycleOwner.current.lifecycle
-        var resumed by remember { mutableIntStateOf(0) }
-        DisposableEffect(lifecycle) {
-            val observer = androidx.lifecycle.LifecycleEventObserver { _, event ->
-                if (event == androidx.lifecycle.Lifecycle.Event.ON_RESUME) resumed++
-            }
-            lifecycle.addObserver(observer)
-            onDispose { lifecycle.removeObserver(observer) }
-        }
-        LaunchedEffect(directory, worlds, completed, resumed) {
-            ids = if (directory.isBlank()) emptySet() else withContext(Dispatchers.IO) {
-                WorkshopContentInstaller.installedResourceIds(File(directory), worlds)
-            }
-        }
-        ids
-    }
-    val visible = remember(results, installedNames, installedIds) {
-        if (installedIds == null) emptyList() else results.filterNot {
-            it.optString("id") in installedIds || (isMod && it.tag("name").lowercase(Locale.ROOT) in installedNames)
-        }
-    }
-
-    LaunchedEffect(query, page, revision) {
-        busy = true
-        failure = ""
-        if (page == 1) {
-            grid.scrollToItem(0)
-            results = emptyList()
-            more = false
-        }
-        try {
-            val requestQuery = query.copy(search = searchTerm)
-            val cached = if (revision == 0) cachedCatalog(accountKey, requestQuery, page) else null
-            val result = cached ?: ui.request("workshop.query", requestQuery.args(page)) as JSONObject
-            if (cached == null) cacheCatalog(accountKey, requestQuery, page, result)
-            val items = result.optJSONArray("items").objects()
-            val seen = results.mapTo(mutableSetOf()) { it.optString("id") }
-            val newItems = items.filter { seen.add(it.optString("id")) }
-            val combined = results + newItems
-            results = rankWorkshop(combined, searchTerm, keepServerSort = query.sort != "popular")
-            val total = result.optInt("total")
-            more = items.isNotEmpty() && results.size < total && page * PAGE_SIZE < total
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            failure = e.message ?: "工坊目录读取失败，请重试。"
-        } finally {
-            busy = false
-        }
-    }
-    // Auto-search debounce when typing, and immediate reset when search text is cleared
-    LaunchedEffect(input) {
-        val term = input.trim()
-        if (term.isEmpty()) {
-            if (query.search.isNotEmpty()) {
-                detailId = ""
-                query = query.copy(search = "")
-            }
-            return@LaunchedEffect
-        }
-        if (extractWorkshopId(term) != null) return@LaunchedEffect
-        delay(450)
-        if (query.search != term) {
-            detailId = ""
-            query = query.copy(search = term)
-        }
-    }
-    val search: () -> Unit = {
-        val term = input.trim()
-        val directId = extractWorkshopId(term)
-        if (directId != null) detailId = directId
-        else {
-            detailId = ""
-            if (query.search != term) query = query.copy(search = term)
-            else if (page != 1) page = 1 else revision++
-        }
-    }
-    val header: @Composable () -> Unit = {
-        val liquid = LocalLauncherSkin.current == "liquid"
-        val colors = MaterialTheme.colorScheme
-        val shape = MaterialTheme.shapes.small
-        val pillShape = RoundedCornerShape(999.dp)
-        BoxWithConstraints(
-            Modifier.fillMaxWidth()
-                .then(
-                    if (liquid) Modifier.launcherGlass(GlassRole.Panel, 20.dp)
-                    else Modifier.background(colors.surface, shape).border(1.dp, colors.outline, shape),
-                )
-                .padding(horizontal = 10.dp, vertical = 8.dp),
-        ) {
-            val portrait = maxWidth < 520.dp
-            LaunchedEffect(portrait) {
-                if (!filtersInitialized) {
-                    filters = !portrait
-                    filtersInitialized = true
-                }
-            }
-            val activeFilterCount =
-                (if (query.category.isNotBlank()) 1 else 0) +
-                    (if (query.version.isNotBlank()) 1 else 0) +
-                    (if (query.language.isNotBlank()) 1 else 0)
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                // Unified compact search bar with inline result count + Filters toggle pill
-                Row(
-                    Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                ) {
-                    val searchFieldMod =
-                        if (liquid) Modifier.launcherGlass(GlassRole.Control, 20.dp, capsule = true)
-                        else Modifier.background(colors.surfaceVariant.copy(alpha = 0.38f), pillShape)
-                            .border(1.dp, colors.outline, pillShape)
-                    Row(
-                        Modifier
-                            .weight(1f)
-                            .height(36.dp)
-                            .tutorialTarget(TutorialStep.SearchMods)
-                            .then(searchFieldMod)
-                            .padding(start = 12.dp, end = 4.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    ) {
-                        val hint = ui.t(if (isMod && ui.language == "zh") "搜索中文常用名、原名或项目编号" else "搜索名称或项目编号")
-                        BasicTextField(
-                            input,
-                            { input = it },
-                            Modifier.weight(1f).semantics { contentDescription = hint },
-                            textStyle = MaterialTheme.typography.bodyMedium.copy(color = colors.onSurface, fontSize = 13.sp),
-                            cursorBrush = SolidColor(colors.primary),
-                            singleLine = true,
-                            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-                            keyboardActions = KeyboardActions(onSearch = { search() }),
-                            decorationBox = { inner ->
-                                Box {
-                                    if (input.isEmpty()) Text(hint, fontSize = 12.sp, color = colors.onSurfaceVariant, maxLines = 1)
-                                    inner()
-                                }
-                            },
-                        )
-                        if (input.isNotEmpty()) {
-                            Text(
-                                "×",
-                                Modifier
-                                    .clip(pillShape)
-                                    .clickable {
-                                        input = ""
-                                        if (query.search.isNotEmpty()) {
-                                            detailId = ""
-                                            query = query.copy(search = "")
-                                        }
-                                    }
-                                    .padding(horizontal = 4.dp),
-                                fontSize = 16.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = colors.onSurfaceVariant,
-                            )
-                        }
-                        val countText = when {
-                            installedIds == null || busy && visible.isEmpty() -> "…"
-                            failure.isBlank() -> formatCompactCount(visible.size.toLong()) + if (more) "+" else ""
-                            else -> ""
-                        }
-                        if (countText.isNotEmpty()) {
-                            Text(
-                                countText,
-                                fontSize = 11.sp,
-                                fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace,
-                                color = colors.onSurfaceVariant,
-                            )
-                        }
-                        IconButton(onClick = search, modifier = Modifier.size(30.dp)) {
-                            StoreIcon("search", Modifier.size(16.dp), label = ui.t("搜索工坊"))
-                        }
-                    }
-                    Row(
-                        Modifier
-                            .height(36.dp)
-                            .clip(pillShape)
-                            .background(if (filters || activeFilterCount > 0) colors.primaryContainer else colors.surfaceVariant.copy(alpha = 0.4f))
-                            .border(1.dp, if (filters || activeFilterCount > 0) colors.primary else colors.outline, pillShape)
-                            .clickable { filters = !filters }
-                            .padding(horizontal = 10.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(5.dp),
-                    ) {
-                        StoreIcon("sliders", Modifier.size(15.dp), label = ui.t(if (filters) "收起筛选" else "展开筛选"))
-                        val filterLabel = when {
-                            portrait && activeFilterCount > 0 -> activeFilterCount.toString()
-                            portrait -> ""
-                            activeFilterCount > 0 -> "${ui.t("筛选")} · $activeFilterCount"
-                            else -> ui.t("筛选")
-                        }
-                        if (filterLabel.isNotEmpty()) {
-                            Text(filterLabel, fontSize = 11.sp, color = if (filters || activeFilterCount > 0) colors.primary else colors.onSurface)
-                        }
-                    }
-                }
-
-                // Compact themed DropdownMenu filter pills
-                CatalogFold(filters) {
-                    val categories = when {
-                        isMod -> modCategories
-                        query.resourceType == "worlds" -> worldCategories
-                        else -> packCategories
-                    }
-                    val count = (if (isMod) 5 else 4) + if (activeFilterCount > 0) 1 else 0
-                    val columns = when {
-                        this@BoxWithConstraints.maxWidth >= 92.dp * count -> count
-                        this@BoxWithConstraints.maxWidth >= 280.dp && count > 4 -> 3
-                        else -> 2
-                    }
-                    FlowRow(
-                        modifier = Modifier.fillMaxWidth(),
-                        maxItemsInEachRow = columns,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        verticalArrangement = Arrangement.spacedBy(6.dp),
-                    ) {
-                        WorkshopFilterPill(
-                            selected = query.sort,
-                            options = sorts.map { it.first to ui.t(it.second) },
-                            highlighted = query.sort != "popular",
-                        ) { detailId = ""; query = query.copy(sort = it) }
-                        WorkshopFilterPill(
-                            selected = query.days,
-                            options = days.map { it.first to ui.t(it.second) },
-                            highlighted = query.days != "90",
-                        ) { detailId = ""; query = query.copy(days = it) }
-                        if (!isMod) {
-                            WorkshopFilterPill(
-                                selected = query.resourceType,
-                                options = listOf("packs" to ui.t("资源包"), "worlds" to ui.t("世界")),
-                                highlighted = query.resourceType != "packs",
-                            ) { detailId = ""; query = query.copy(resourceType = it, category = "") }
-                        }
-                        WorkshopFilterPill(
-                            selected = query.category,
-                            options = listOf("" to ui.t("全部内容")) + categories.map { it to it },
-                            highlighted = query.category.isNotBlank(),
-                        ) { detailId = ""; query = query.copy(category = it) }
-                        if (isMod) {
-                            WorkshopFilterPill(
-                                selected = query.version,
-                                options = listOf("" to ui.t("全部版本")) + versions.map { it to it },
-                                highlighted = query.version.isNotBlank(),
-                            ) { detailId = ""; query = query.copy(version = it) }
-                            WorkshopFilterPill(
-                                selected = query.language,
-                                options = listOf("" to ui.t("全部语言")) + languages.map { it to it },
-                                highlighted = query.language.isNotBlank(),
-                            ) { detailId = ""; query = query.copy(language = it) }
-                        }
-                        if (activeFilterCount > 0) {
-                            Box(
-                                Modifier.weight(1f).height(32.dp).clip(pillShape)
-                                    .border(1.dp, colors.primary, pillShape)
-                                    .clickable { detailId = ""; query = query.copy(category = "", version = "", language = "") },
-                                contentAlignment = Alignment.Center,
-                            ) { Text(ui.t("重置"), fontSize = 11.sp, color = colors.primary, maxLines = 1) }
-                        }
-                    }
-                }
-            }
-        }
-    }
-    val topInset = LocalLiquidTopInset.current
-    val liquidWorkshop = LocalLauncherSkin.current == "liquid"
-    val colors = MaterialTheme.colorScheme
-    val cardShape = MaterialTheme.shapes.small
-    Column(Modifier.fillMaxSize().padding(top = topInset + 4.dp)) {
-        // Sticky search & filter header outside LazyVerticalGrid so search input never loses focus
-        Box(Modifier.fillMaxWidth().padding(horizontal = 6.dp)) {
-            header()
-        }
-        Spacer(Modifier.height(6.dp))
-        BoxWithConstraints(Modifier.weight(1f).fillMaxWidth()) {
-            val cols = when {
-                maxWidth < 520.dp -> 1
-                maxWidth >= 900.dp -> 3
-                else -> 2
-            }
-            val bannerHeight = when {
-                maxWidth < 520.dp -> 96.dp
-                maxWidth >= 900.dp -> 108.dp
-                else -> 98.dp
-            }
-            LazyVerticalGrid(
-                columns = GridCells.Fixed(cols),
-                state = grid,
-                contentPadding = PaddingValues(start = 6.dp, end = 6.dp, bottom = 10.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                items(visible, key = { it.optString("id") }) { item ->
-                    val id = item.optString("id")
-                    val rawName = item.optString("title").ifBlank { id }
-                    val name = stripTerrariaAndBbCode(rawName).ifBlank { id }
-                    val richName = remember(rawName) { formatTerrariaRichText(rawName, darkSurface = true, accentColor = colors.primary) }
-                    val tags = item.optJSONArray("tags").storeStrings()
-                    val author = item.optString("author").ifBlank { item.tag("author") }
-                    val bannerUrl = item.optString("bannerUrl").ifBlank { item.optString("previewUrl") }
-                    val iconUrl = item.optString("previewUrl").ifBlank { bannerUrl }
-                    val commentCount = item.optLong("commentCount")
-                    val previewCount = item.optInt("previewCount")
-                    val modSide = item.optString("modSide").ifBlank { item.tag("modside") }
-                    val bg = if (liquidWorkshop) colors.surface.copy(alpha = 0.72f) else colors.surface
-
-                    // Rich Visual Banner Card matching launcher-adaptive-ui.html
-                    Column(
-                        Modifier
-                            .fillMaxWidth()
-                            .clip(cardShape)
-                            .background(bg)
-                            .border(1.dp, colors.outline, cardShape)
-                            .clickable { detailId = id },
-                    ) {
-                        Box(
-                            Modifier
-                                .fillMaxWidth()
-                                .height(bannerHeight)
-                                .background(colors.background),
-                        ) {
-                            StoreImage(bannerUrl, name, Modifier.fillMaxSize())
-                            Box(
-                                Modifier
-                                    .fillMaxSize()
-                                    .background(
-                                        androidx.compose.ui.graphics.Brush.verticalGradient(
-                                            listOf(
-                                                androidx.compose.ui.graphics.Color(0x24080C18),
-                                                androidx.compose.ui.graphics.Color(0xDC080C18),
-                                            ),
-                                        ),
-                                    )
-                                    .padding(8.dp),
-                            ) {
-                                // Top-left votes badge + top-right comments & pics pills
-                                Row(
-                                    Modifier.align(Alignment.TopStart).fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                    verticalAlignment = Alignment.CenterVertically,
-                                ) {
-                                    Text(
-                                        "★ ${formatCompactCount(item.optLong("votesUp"))}",
-                                        Modifier
-                                            .background(androidx.compose.ui.graphics.Color(0xBD080C18), cardShape)
-                                            .padding(horizontal = 6.dp, vertical = 2.dp),
-                                        fontSize = 10.sp,
-                                        fontWeight = FontWeight.Medium,
-                                        color = androidx.compose.ui.graphics.Color.White,
-                                    )
-                                    Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
-                                        if (commentCount > 0L) {
-                                            Text(
-                                                "💬 ${formatCompactCount(commentCount)}",
-                                                Modifier
-                                                    .background(androidx.compose.ui.graphics.Color(0xBD080C18), cardShape)
-                                                    .padding(horizontal = 6.dp, vertical = 2.dp),
-                                                fontSize = 10.sp,
-                                                color = androidx.compose.ui.graphics.Color(0xFFE2E8F0),
-                                            )
-                                        }
-                                        val rightPill = when {
-                                            previewCount > 1 -> "$previewCount ${ui.t("图")}"
-                                            modSide.isNotBlank() -> modSide
-                                            else -> tags.firstOrNull().orEmpty()
-                                        }
-                                        if (rightPill.isNotBlank()) {
-                                            Text(
-                                                rightPill,
-                                                Modifier
-                                                    .background(androidx.compose.ui.graphics.Color(0xBD080C18), cardShape)
-                                                    .padding(horizontal = 6.dp, vertical = 2.dp),
-                                                fontSize = 10.sp,
-                                                color = androidx.compose.ui.graphics.Color(0xFFCBD5E1),
-                                                maxLines = 1,
-                                            )
-                                        }
-                                    }
-                                }
-                                // Bottom icon + title + author/tags
-                                Row(
-                                    Modifier.align(Alignment.BottomStart).fillMaxWidth(),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                ) {
-                                    Box(
-                                        Modifier
-                                            .size(32.dp)
-                                            .clip(cardShape)
-                                            .background(colors.surface)
-                                            .border(1.dp, androidx.compose.ui.graphics.Color.White.copy(alpha = 0.35f), cardShape),
-                                        contentAlignment = Alignment.Center,
-                                    ) {
-                                        StoreImage(iconUrl, null, Modifier.fillMaxSize()) {
-                                            StoreIcon(if (isMod) "mod" else "wallpaper", Modifier.size(18.dp))
-                                        }
-                                    }
-                                    Column(Modifier.weight(1f)) {
-                                        Text(
-                                            richName,
-                                            fontSize = 13.sp,
-                                            fontWeight = FontWeight.Bold,
-                                            color = androidx.compose.ui.graphics.Color.White,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis,
-                                        )
-                                        Text(
-                                            author.ifBlank { tags.take(3).joinToString(" · ").ifBlank { "ID $id" } },
-                                            fontSize = 10.sp,
-                                            color = androidx.compose.ui.graphics.Color.White.copy(alpha = 0.78f),
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis,
-                                        )
-                                    }
-                                }
-                            }
-                        }
-
-                        // Card Footer: Subscribers · Side + crisp Install / Installed pill
-                        Row(
-                            Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 8.dp, vertical = 6.dp),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            val footMeta = listOf(
-                                "${formatCompactCount(item.optLong("subscriptions"))} ${ui.t("订阅")}",
-                                modSide,
-                            ).filter(String::isNotBlank).joinToString(" · ")
-                            Text(
-                                footMeta,
-                                fontSize = 11.sp,
-                                color = colors.onSurfaceVariant,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.weight(1f).padding(end = 6.dp),
-                            )
-                            if (isMod) {
-                                Box(if (item === visible.firstOrNull()) Modifier.tutorialTarget(TutorialStep.DownloadMod) else Modifier) {
-                                    StoreWorkshopDownload(
-                                        ui,
-                                        params("appId" to MODS, "id" to id),
-                                        name,
-                                        compact = true,
-                                    )
-                                }
-                            }
-                        }
-                    }
-                }
-                item(span = { GridItemSpan(maxLineSpan) }) {
-                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        when {
-                            busy || installedIds == null -> CatalogLoading(ui.t("正在读取 Steam 创意工坊…"))
-                            failure.isNotBlank() -> {
-                                Text(ui.t(failure), color = colors.error)
-                                StoreAction(onClick = { revision++ }) { Text(ui.t("重试")) }
-                            }
-                            more -> StoreAction(onClick = { page++ }) { Text(ui.t("加载更多")) }
-                            visible.isEmpty() -> BrowserEmptyState(ui, "search", "没有找到项目", "试试其他关键词或分类。")
-                        }
-                        Text(
-                            ui.t("模组、世界与资源包会先下载到暂存区，再按工坊内容类型校验并安装。匿名访问受 Steam 项目权限限制。"),
-                            style = MaterialTheme.typography.bodySmall,
-                        )
-                    }
-                }
-            }
-        }
-    }
-
-    if (detailId.isNotBlank()) {
-        BackHandler { detailId = "" }
-        val initialItem = results.find { it.optString("id") == detailId }
-        val internal = initialItem?.tag("name").orEmpty()
-        val matchedLocal = if (internal.isNotBlank()) installedMod(ui, internal) else null
-        ModDetailSheet(
-            ui = ui,
-            target = ModDetailTarget(
-                appId = app,
-                workshopId = detailId,
-                localMod = matchedLocal,
-                initialWorkshopItem = initialItem,
-                initialTab = "overview",
-            ),
-            onClose = { detailId = "" },
-        )
-    }
-}
-
-@OptIn(ExperimentalLayoutApi::class)
-@Composable
-private fun FlowRowScope.WorkshopFilterPill(
-    selected: String,
-    options: List<Pair<String, String>>,
-    highlighted: Boolean,
-    onSelect: (String) -> Unit,
-) {
-    val colors = MaterialTheme.colorScheme
-    val pillShape = RoundedCornerShape(999.dp)
-    var expanded by remember { mutableStateOf(false) }
-    val display = options.find { it.first == selected }?.second ?: selected
-    Box(Modifier.weight(1f)) {
-        Row(
-            Modifier.fillMaxWidth().height(32.dp)
-                .clip(pillShape)
-                .background(if (highlighted) colors.primaryContainer else colors.surfaceVariant.copy(alpha = 0.42f))
-                .border(1.dp, if (highlighted) colors.primary else colors.outline, pillShape)
-                .clickable { expanded = true }
-                .padding(horizontal = 6.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(4.dp, Alignment.CenterHorizontally),
-        ) {
-            Text(
-                display,
-                modifier = Modifier.weight(1f, fill = false),
-                fontSize = 11.sp,
-                color = if (highlighted) colors.primary else colors.onSurface,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-            Text("⌄", fontSize = 11.sp, color = if (highlighted) colors.primary else colors.onSurface)
-        }
-        LauncherSelectMenu(
-            expanded = expanded,
-            onDismissRequest = { expanded = false },
-            modifier = Modifier.heightIn(max = 300.dp),
-        ) {
-            options.forEach { (id, text) ->
-                DropdownMenuItem(
-                    text = { Text(text, fontSize = 12.sp) },
-                    onClick = {
-                        expanded = false
-                        onSelect(id)
-                    },
-                )
-            }
-        }
-    }
-}
-
-private fun JSONObject.tag(tag: String): String {
-    val values = optJSONObject("keyValues") ?: return ""
-    val name =
-        values.keys().asSequence().firstOrNull { it.equals(tag, ignoreCase = true) } ?: return ""
-    return values.optString(name)
 }
 
 private suspend fun readWorkshopItem(ui: LauncherUi, app: Int, id: String): JSONObject {
@@ -876,18 +133,18 @@ internal fun StoreWorkshopDownload(
     val source = if (app == MODS) "tModLoader 创意工坊" else "Terraria 创意工坊"
     val task = queue.matching("workshop.download", target)
     val instance = ui.state.optString("activeInstance")
-    var failed by remember(instance, app, id, title) { mutableStateOf("") }
-    var dependencies by
-        remember(instance, app, id, title) { mutableStateOf(emptyList<WorkshopDependency>()) }
-    var checking by remember(instance, app, id, title) { mutableStateOf(false) }
+    var failed by remember(instance, title) { mutableStateOf("") }
+    var dependencies by remember(instance, title) { mutableStateOf(emptyList<WorkshopDependency>()) }
+    var checking by remember(instance, title) { mutableStateOf(false) }
     fun enqueue() {
-        if (ui.state.optString("activeInstance") == instance)
+        if (ui.state.optString("activeInstance") == instance) {
             queue.enqueue(
                 "workshop.download",
                 JSONObject(target.toString()).put("title", title),
                 title,
                 source,
             )
+        }
     }
     fun check() {
         if (app != MODS || id.isBlank()) {
@@ -951,26 +208,65 @@ internal fun StoreWorkshopDownload(
             color = if (task != null) colors.primary else colors.onPrimary,
             maxLines = 1,
         )
-    } else
+    } else {
         StoreAction(onClick = click, enabled = !checking) {
             StoreIcon("download")
             Spacer(Modifier.width(5.dp))
             Text(label)
         }
-    if (failed.isNotBlank()) {
+    }
+    if (failed.isNotBlank() || dependencies.isNotEmpty()) {
+        val close = {
+            failed = ""
+            dependencies = emptyList<WorkshopDependency>()
+        }
         LauncherAlertDialog(
-            onDismissRequest = { failed = "" },
-            title = { Text(ui.t("前置模组检查失败")) },
-            text = { Text(ui.t(failed)) },
-            confirmButton = { StoreAction(onClick = { check() }) { Text(ui.t("重试")) } },
-            dismissButton = { StoreAction(onClick = { failed = ""; enqueue() }) { Text(ui.t("仅下载当前模组")) } },
-        )
-    } else if (dependencies.isNotEmpty()) {
-        DependencyDialog(
-            ui, dependencies,
-            message = ui.t("{name} 声明了以下工坊前置。").replace("{name}", title),
-            close = { dependencies = emptyList() },
-            downloadParent = { enqueue() },
+            onDismissRequest = close,
+            title = { Text(ui.t(if (failed.isNotBlank()) "前置模组检查失败" else "下载必需前置模组")) },
+            text = {
+                Column {
+                    if (failed.isNotBlank()) Text(ui.t(failed))
+                    else {
+                        Text(ui.t("{name} 声明了以下工坊前置。").replace("{name}", title))
+                        dependencies.forEach { Text(it.title) }
+                    }
+                }
+            },
+            confirmButton = {
+                StoreAction(
+                    onClick = {
+                        if (failed.isNotBlank()) {
+                            close()
+                            check()
+                        } else {
+                            if (ui.state.optString("activeInstance") == instance) {
+                                dependencies.forEach {
+                                    queue.enqueue(
+                                        "workshop.download",
+                                        it.args(),
+                                        it.title,
+                                        source,
+                                    )
+                                }
+                            }
+                            close()
+                            enqueue()
+                        }
+                    },
+                ) {
+                    Text(ui.t(if (failed.isNotBlank()) "重试" else "一键下载"))
+                }
+            },
+            dismissButton = {
+                StoreAction(
+                    onClick = {
+                        close()
+                        enqueue()
+                    },
+                ) {
+                    Text(ui.t("仅下载当前模组"))
+                }
+            },
         )
     }
 }

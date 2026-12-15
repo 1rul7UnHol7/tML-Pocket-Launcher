@@ -93,7 +93,7 @@ public partial class MobileInventorySystem
 
 	private bool CanUseOutsideBag => Active && Main.hasFocus && !Main.mapFullscreen && !HousingCursorActive
 		&& display.Owner == null && Main.LocalPlayer.talkNPC < 0 && !MobileChatSystem.IsOpen && !Main.drawingPlayerChat
-		&& !inventoryToolsOpen && !infoPanelOpen && !craftingCategoryOpen && !dragSource.HasValue && !splitSource.HasValue && touchId < 0;
+		&& !inventoryToolsOpen && !infoPanelOpen && !loadoutOpen && !craftingCategoryOpen && !dragSource.HasValue && !splitSource.HasValue && touchId < 0;
 
 	private bool WorldItemStillSelected(Player player) => worldNpcTouch || worldChestTouch || (usingCursorItem
 		? !Main.mouseItem.IsAir && Main.mouseItem.type == cursorUseType
@@ -250,6 +250,7 @@ public partial class MobileInventorySystem
 		repeatingOutput = null;
 		inventoryToolsOpen = false;
 		infoPanelOpen = false;
+		loadoutOpen = false;
 		trashOpen = false;
 		heldHint = null;
 		touchCursorItem = null;
@@ -435,7 +436,7 @@ public partial class MobileInventorySystem
 		if (!magic && !target.HasValue && !overPanel) return;
 		selectedItemRightHeld = true;
 		if (MobileJoystickInput.InventoryInteractRepeat) MobileJoystickInput.InventoryInteractRepeated = true;
-		if (touchId >= 0 || dragSource.HasValue || splitSource.HasValue || inventoryToolsOpen || infoPanelOpen
+		if (touchId >= 0 || dragSource.HasValue || splitSource.HasValue || inventoryToolsOpen || infoPanelOpen || loadoutOpen
 			|| craftingCategoryOpen || magicDragFinger >= 0 || magicScrollFinger >= 0 || magicDragPendingDrop) return;
 		if (!target.HasValue) {
 			selectedRightPointer = atCursor ? point : bounds.Center.ToVector2();

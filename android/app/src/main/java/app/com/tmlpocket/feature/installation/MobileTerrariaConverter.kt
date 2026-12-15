@@ -64,11 +64,11 @@ internal object MobileTerrariaConverter {
             System.loadLibrary("terraria_converter")
             val report = JSONObject(convertNative(workspace.absolutePath, staged.absolutePath, progress, INSTALL))
             check(report.getBoolean("complete"))
-            val drawnSprites = completeControlArt(
-                context, File(staged, MobileTerrariaPackage.CONTROL_ART_DIRECTORY),
-                controlSprites, report.getInt("control_sprites"),
-            )
-            report.put("drawn_control_sprites", JSONArray(drawnSprites))
+            val art = File(staged, MobileTerrariaPackage.CONTROL_ART_DIRECTORY)
+            val missing = controlSprites.filter { !File(art, "$it.rawimg").isFile }
+            check(report.getInt("control_sprites") == controlSprites.size - missing.size)
+            // Keep the source extraction pristine. PE-only substitutes live in the app cache.
+            report.put("missing_control_sprites", JSONArray(missing))
             MobileUiTextures.write(context, staged, profileTextures.generated)
             report.put("tml_textures", JSONArray(profileTextures.tml))
             report.put("generated_ui_textures", JSONArray(profileTextures.generated.keys))
@@ -258,18 +258,6 @@ internal object MobileTerrariaConverter {
             if (pending.isEmpty()) break
         }
         check(pending.isEmpty()) { "安装包缺少 Unity 资源文件" }
-    }
-
-    private fun completeControlArt(context: Context, root: File, sprites: List<String>, extracted: Int): List<String> {
-        val missing = sprites.filter { !File(root, "$it.rawimg").isFile }
-        check(extracted == sprites.size - missing.size)
-        if (missing.isEmpty()) return missing
-        val drawings = TouchDrawings.load(context)
-        for (name in missing) {
-            check(drawings.recipes.has(name)) { "$name: Missing mobile UI sprite and drawing" }
-            drawings.writeRaw(name, File(root, "$name.rawimg"))
-        }
-        return missing
     }
 
     private fun prepareControlRecipes(context: Context, workspace: File): List<String> {

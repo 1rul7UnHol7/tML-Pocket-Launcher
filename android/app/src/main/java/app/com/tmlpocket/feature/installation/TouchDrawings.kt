@@ -16,18 +16,22 @@ import org.json.JSONArray
 import org.json.JSONObject
 
 /** Rasterizes the launcher's own geometric drawings, on device. */
-internal class TouchDrawings private constructor(val recipes: JSONObject, private val revision: String) {
+internal class TouchDrawings private constructor(val recipes: JSONObject, private val revision: String, private val cache: String) {
     companion object {
         @Volatile private var instance: TouchDrawings? = null
 
         fun load(context: Context): TouchDrawings = instance ?: synchronized(this) {
-            instance ?: context.assets.open("launcher/touch-drawings.json").use { stream ->
+            instance ?: read(context, "launcher/touch-drawings.json", "drawn-touch-v1").also { instance = it }
+        }
+
+        fun peExtras(context: Context) = read(context, "mobile-controls/pe-extras.json", "pe-touch-v1")
+
+        private fun read(context: Context, path: String, cache: String) =
+            context.assets.open(path).use { stream ->
                 val bytes = stream.readBytes()
                 val digest = MessageDigest.getInstance("SHA-256").digest(bytes)
-                TouchDrawings(JSONObject(bytes.toString(Charsets.UTF_8)), digest.take(12).joinToString("") { "%02x".format(it) })
-                    .also { instance = it }
+                TouchDrawings(JSONObject(bytes.toString(Charsets.UTF_8)), digest.take(12).joinToString("") { "%02x".format(it) }, cache)
             }
-        }
     }
 
     fun render(name: String): Bitmap {
@@ -71,13 +75,10 @@ internal class TouchDrawings private constructor(val recipes: JSONObject, privat
 
     // The managed texture loader consumes rawimg files. A cache entry is published only
     // after its complete contents have been written. Original files stay in their own root.
-    fun prepareGame(context: Context, originalRoot: String): File {
-        val root = File(context.cacheDir, "drawn-touch-v1/$revision")
+    fun prepareGame(context: Context): File {
+        val root = File(context.cacheDir, "$cache/$revision")
         check(root.isDirectory || root.mkdirs())
-        val aliases = context.assets.open("mobile-controls/asset-aliases.json").bufferedReader().use { JSONObject(it.readText()) }
         for (name in recipes.keys()) {
-            val layoutArt = name.startsWith("MobileControls/") || name.startsWith("MobileInventory/") || name.startsWith("MobileHud/")
-            if (!layoutArt && originalRoot.isNotEmpty() && File(originalRoot, aliases.optString(name, name) + ".rawimg").isFile) continue
             val destination = File(root, "$name.rawimg")
             val size = recipes.getJSONArray(name).getJSONArray(0)
             if (destination.length() == 12L + size.getInt(0) * size.getInt(1) * 4) continue

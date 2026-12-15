@@ -30,7 +30,11 @@ internal fun FlowSettingsButton(ui: LauncherUi) {
     IconButton(onClick = { open = true }, modifier = Modifier.size(44.dp)) {
         Icon(painterResource(R.drawable.launcher_sliders), ui.t("调整渐变背景"), Modifier.size(18.dp))
     }
-    if (!open) return
+    if (open) FlowSettingsDialog(ui) { open = false }
+}
+
+@Composable
+internal fun FlowSettingsDialog(ui: LauncherUi, onDismiss: () -> Unit) {
     val saved = remember { FlowSettings.read(ui.preferences) }
     var speed by rememberSaveable { mutableIntStateOf(saved.speed) }
     var fade by rememberSaveable { mutableIntStateOf(saved.fade) }
@@ -40,7 +44,7 @@ internal fun FlowSettingsButton(ui: LauncherUi) {
     val defaults = remember(dark) { flowDefaults(dark) }
     fun rgb(i: Int) = palette[i].removePrefix("#").toIntOrNull(16) ?: (defaults[i].toArgb() and 0xffffff)
     val draft = FlowSettings(speed, fade, palette.toList())
-    LauncherAlertDialog(onDismissRequest = { open = false }, title = { Text(ui.t("调整渐变背景")) }, text = {
+    LauncherAlertDialog(onDismissRequest = onDismiss, title = { Text(ui.t("调整渐变背景")) }, text = {
         Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
             LiquidBackdrop(dark, draft, Modifier.fillMaxWidth().height(64.dp).clip(MaterialTheme.shapes.small), shareWithGlass = false)
             FlowSlider(ui.t("渐变频率"), speed, 200) { speed = it }
@@ -65,11 +69,11 @@ internal fun FlowSettingsButton(ui: LauncherUi) {
             }
             TextButton(onClick = { speed = 100; fade = 0; palette = Array(4) { "" } }) { Text(ui.t("恢复默认")) }
         }
-    }, dismissButton = { LauncherButton(onClick = { open = false }) { Text(ui.t("取消")) } }, confirmButton = {
+    }, dismissButton = { LauncherButton(onClick = onDismiss) { Text(ui.t("取消")) } }, confirmButton = {
         LauncherButton(onClick = {
             val patch = JSONObject().put("glassFlowSpeed", speed).put("glassFlowFade", fade)
             palette.forEachIndexed { i, hex -> patch.put("glassFlowColor$i", hex) }
-            ui.run { ui.request("settings.save", params("preferences" to patch)); open = false }
+            ui.run { ui.request("settings.save", params("preferences" to patch)); onDismiss() }
         }) { Text(ui.t("确定")) }
     })
 }

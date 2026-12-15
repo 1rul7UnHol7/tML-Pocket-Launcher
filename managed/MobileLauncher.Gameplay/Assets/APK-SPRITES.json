@@ -655,10 +655,10 @@
     "MobileInventory/Defense": {
       "sprite": "9EBCFEDD",
       "crop": [
-        0,
-        0,
+        6,
+        6,
         38,
-        48
+        38
       ]
     },
     "MobileInventory/Deposit": {

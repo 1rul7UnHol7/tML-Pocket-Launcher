@@ -157,7 +157,7 @@ internal fun ControlProperties(
                             )
                         ),
                 )
-            else paint("shape" to shape)
+            else paint("shape" to shape, "customShape" to true)
         }
         if (data.optString("shape") == "POLYGON") {
             val points = data.optJSONArray("polygonPoints").objects()
@@ -212,10 +212,16 @@ internal fun ControlProperties(
         ControlRange(ui.t("旋转"), data.num("rotation", 0f), -180f..180f) {
             launcher("rotation" to it)
         }
-        if (data.optString("shape", "RECTANGLE") == "RECTANGLE")
-            ControlRange(ui.t("圆角"), data.num("cornerRadius", 8f), 0f..80f) {
-                paint("cornerRadius" to it)
+        if (data.optString("shape", "RECTANGLE") == "RECTANGLE") {
+            LibraryChoice(ui.t("圆角位置"), data.optString("cornerSide", "ALL"),
+                listOf("ALL" to ui.t("四角"), "LEFT" to ui.t("仅左侧"), "RIGHT" to ui.t("仅右侧"),
+                    "TOP" to ui.t("仅上侧"), "BOTTOM" to ui.t("仅下侧"))) {
+                paint("cornerSide" to it, "customShape" to true)
             }
+            ControlRange(ui.t("圆角"), data.num("cornerRadius", 8f), 0f..80f) {
+                paint("cornerRadius" to it, "customShape" to true)
+            }
+        }
         ControlToggle(ui.t("游戏中可见"), data.optBoolean("isVisible", true)) {
             launcher("isVisible" to it)
         }

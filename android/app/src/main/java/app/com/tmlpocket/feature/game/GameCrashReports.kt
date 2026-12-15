@@ -88,6 +88,8 @@ internal object GameCrashReports {
             val is64Bit = Process.is64Bit()
             val recommendedTier = EngineEffectsConfig.recommendTier(soc, gpu, cpuCores, totalRamMiB, is64Bit)
             val prefs = LauncherSettings(context).read()
+            val retained = GameSurfacePolicy.retainForLoading(Build.VERSION.SDK_INT, prefs.optBoolean("backgroundModLoading"))
+            sessionJson.put("gameSurfacePolicy", if (retained) "retained-child" else "holder")
             val mobilePerfEnabled = "mobile-perf" in PatchRepository(context).enabledBuiltinIds()
             val effects = EngineEffectsConfig.read(GameStorage(context).userData(), recommendedTier)
             val resolution = when {

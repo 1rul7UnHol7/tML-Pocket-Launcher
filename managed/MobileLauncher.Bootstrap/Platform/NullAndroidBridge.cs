@@ -91,6 +91,10 @@ public sealed class NullAndroidBridge : IAndroidBridge
         CancellationToken cancellationToken = default) =>
         ValueTask.FromResult(AndroidLauncherAction.Cancel);
 
+    public void DrainLauncherActions()
+    {
+    }
+
     public void PumpEvents()
     {
     }

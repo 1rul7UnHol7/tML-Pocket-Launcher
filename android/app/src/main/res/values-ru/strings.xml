@@ -1,11 +1,11 @@
 <resources>
     <string name="app_name_antutu">tML Pocket Launcher (AnTuTu)</string>
-    <string name="xiaomi_compat_download">Скачайте и установите версию tML Pocket Launcher для AnTuTu со страницы релизов на GitHub.</string>
-    <string name="runtime_coreclr_failure">Не удалось запустить CoreCLR (код выхода %1$d): %2$s%3$s</string>
+    <string name="runtime_switch_game">В разделе «Настройки → Производительность» выберите .NET 11 в поле «Среда выполнения .NET». Установите её и перезапустите игру.</string>
+    <string name="runtime_coreclr_failure">Не удалось запустить CoreCLR (код выхода %1$d): %2$s</string>
     <string name="runtime_no_diagnostic">Диагностические данные недоступны</string>
-    <string name="xiaomi_compat_failed">. Не удалось запустить CoreCLR даже в режиме совместимости с Xiaomi. Экспортируйте журнал этого сеанса.</string>
-    <string name="xiaomi_compat_store">. Полностью закройте и снова откройте лаунчер, затем вернитесь в магазин, чтобы использовать режим совместимости с Xiaomi.</string>
-    <string name="xiaomi_compat_game">. При следующем запуске игры будет включён режим совместимости с Xiaomi.</string>
+    <string name="runtime_switch_component">В разделе «Настройки → Производительность» выберите .NET 11 в поле «Среда выполнения компонентов C#». После установки полностью закройте и снова откройте лаунчер.</string>
+    <string name="component_runtime_download">Скачайте .NET %1$s в разделе «Настройки → Производительность → Среда выполнения компонентов C#».</string>
+    <string name="component_runtime_restart">Полностью закройте и снова откройте лаунчер для смены среды выполнения компонентов C#.</string>
     <string name="game_exit_before_first_frame">Игра завершилась до появления первого кадра: %1$s</string>
     <string name="game_exit_to_switch_layout">Выйдите из игры, прежде чем переключать экземпляры или наборы раскладок.</string>
     <string name="app_name">tML Pocket Launcher</string>
@@ -32,7 +32,7 @@
     <string name="game_tools">Игровые инструменты</string>
     <string name="game_tools_back_hint">Кнопка «Назад» показывает и скрывает плавающую кнопку</string>
     <string name="game_tools_keyboard">Открыть клавиатуру</string>
-    <string name="game_tools_edit_controls">Изменить раскладку управления</string>
+    <string name="game_tools_edit_controls">Изменить текущий экран</string>
     <string name="game_tools_edit_inventory">Изменить интерфейс инвентаря</string>
     <string name="game_tools_edit_hud">Изменить игровой интерфейс</string>
     <string name="game_tools_edit_title">Изменить главный экран</string>

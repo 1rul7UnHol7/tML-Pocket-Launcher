@@ -205,12 +205,18 @@ internal object ControlLayoutArchive {
     }
 
     private fun controls(profile: JSONObject): Sequence<JSONObject> = sequence {
-        if (profile.isNull("CustomPresets")) return@sequence
-        val presets = profile.getJSONArray("CustomPresets")
-        require(presets.length() <= 4) { "触控预设数量超限" }
-        for (slot in 0 until presets.length()) {
-            if (presets.isNull(slot)) continue
-            val preset = presets.getJSONObject(slot)
+        val layouts = buildList {
+            if (!profile.isNull("CustomPresets")) {
+                val presets = profile.getJSONArray("CustomPresets")
+                require(presets.length() <= 4) { "触控预设数量超限" }
+                for (slot in 0 until presets.length()) {
+                    if (!presets.isNull(slot)) add(presets.getJSONObject(slot))
+                }
+            }
+            for (key in listOf("EditedSimple", "EditedAdvanced"))
+                if (!profile.isNull(key)) add(profile.getJSONObject(key))
+        }
+        for (preset in layouts) {
             if (!preset.isNull("Name")) require(preset.get("Name") is String) { "预设名称无效" }
             for (key in listOf("KeyboardPanelScale", "MousePanelScale")) {
                 if (!preset.isNull(key)) require(preset.get(key) is Number) { "预设缩放数值无效：$key" }

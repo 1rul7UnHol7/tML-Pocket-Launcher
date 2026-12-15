@@ -18,7 +18,7 @@ export const toolIds: Tool[] = [
 ];
 export const defaultPreferences: Preferences = {
   language: 'system',
-  theme: 'system',
+  theme: 'dark',
   themeStyle: 'tml',
   liquidVariant: 'clear',
   liquidLensing: true,

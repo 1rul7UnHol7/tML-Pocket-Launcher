@@ -784,7 +784,10 @@ internal fun ReleasesAndLogsSheet(
                         if (!previewUnlocked) onRequestUnlock()
                         else { activeTab = "preview"; selectedIdx = 0 }
                     }
-                    SheetTabPill(ui.t("会话日志"), activeTab == "logs", btnShape) { activeTab = "logs" }
+                    SheetTabPill(ui.t("会话日志"), false, btnShape) {
+                        onClose()
+                        ui.navigate("logs")
+                    }
                 }
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
                     if (activeTab != "logs") {
@@ -798,11 +801,7 @@ internal fun ReleasesAndLogsSheet(
 
             HorizontalDivider(color = colors.outline)
 
-            if (activeTab == "logs") {
-                Column(Modifier.weight(1f).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    DiagnosticLogs(ui)
-                }
-            } else {
+            run {
                 val items = when (activeTab) {
                     "preview" -> catalog?.preview.orEmpty()
                     else -> catalog?.stable.orEmpty()

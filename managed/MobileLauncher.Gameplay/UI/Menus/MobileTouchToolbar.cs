@@ -37,7 +37,8 @@ public partial class MobileMenuSystem
         if (pressed && !editorDragging && !editorSizing) {
             Point start = origin.ToPoint();
             toolbarPressed = touchEditorPanel.Contains(start) || EditorScreenAt(-86, 184, 708, 60).Contains(start)
-                || EditorScreenAt(-120, 10, 114, 44).Contains(start) || EditorScreenAt(-120, 60, 114, 44).Contains(start);
+                || EditorScreenAt(-120, 10, 114, 44).Contains(start) || EditorScreenAt(-120, 60, 114, 44).Contains(start)
+                || EditorScreenAt(-120, 110, 114, 44).Contains(start);
             Rectangle track = EditorScreenAt(164, 124, 350, 42);
             Rectangle thumb = ToolbarScaleThumb(EditorScreenAt(164, 138, 350, 14), factor);
             toolbarScaleTrack = track.Contains(start) || thumb.Contains(start) ? track : Rectangle.Empty;

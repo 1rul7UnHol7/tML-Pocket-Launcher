@@ -32,13 +32,24 @@ public partial class MobileInventorySystem
 			return;
 		}
 		if (hidden) key = "VisibilityOn";
-		if (key is "Category1" or "Category3") {
+		if (!UiTextureAssets.UseMobileTextures && key is ("Category1" or "Category3")) {
 			int type = key == "Category1" ? ItemID.WoodenChair : ItemID.RegenerationPotion;
 			MobileJoystickSystem.DrawItemIcon(batch, ContentSamples.ItemsByType[type], bounds.Center.ToVector2(), Math.Min(bounds.Width, bounds.Height) * fit, tint);
 			return;
 		}
 		Texture2D icon = key == "Defense" ? NativeDefenseShield : OriginalTexture(key);
 		if (icon == null) return;
+		if (key == "Defense" && UiTextureAssets.UseMobileTextures && icon.Width == 38 && icon.Height == 48) {
+			// Legacy imports cut the last six columns off the right rim. Rebuild
+			// just that rim from the left edge, keeping the original highlight.
+			int side = Math.Max(1, (int)MathF.Round(Math.Min(bounds.Width, bounds.Height) * fit));
+			int x = bounds.Center.X - side / 2, y = bounds.Center.Y - side / 2;
+			int body = (int)MathF.Round(side * (32f / 38f));
+			batch.Draw(icon, new Rectangle(x, y, body, side), new Rectangle(6, 6, 32, 38), tint);
+			if (side > body) batch.Draw(icon, new Rectangle(x + body, y, side - body, side), new Rectangle(6, 6, 6, 38),
+				tint, 0f, Vector2.Zero, SpriteEffects.FlipHorizontally, 0f);
+			return;
+		}
 		float scale = Math.Min(bounds.Width, bounds.Height) * fit / Math.Max(icon.Width, icon.Height);
 		batch.Draw(icon, bounds.Center.ToVector2(), null, tint, 0f, icon.Size() * .5f, scale, SpriteEffects.None, 0f);
 		if (hidden) DrawVisibilitySlash(batch, bounds, tint, fit);
@@ -166,25 +177,27 @@ public partial class MobileInventorySystem
 		=> InventoryGlyph("Category" + category, bounds, color, .76f);
 
 	// Terraria.Main.DrawDefenseCounter uses Extra_58 and the MouseText font.
-	private static Texture2D NativeDefenseShield => TextureAssets.Extra[58].Value;
+	private Texture2D NativeDefenseShield => UiTextureAssets.UseMobileTextures
+		? OriginalTexture("Defense") : TextureAssets.Extra[58].Value;
 
 	private void DrawLoadoutButton()
 	{
 		Player player = Main.LocalPlayer;
 		var bounds = layout.LoadoutButton;
-		Color[] colors = { new(110, 255, 135), new(120, 185, 255), new(255, 145, 210) };
-		InventoryButtonSurface(bounds, "SlotGreen", Color.White * .86f);
-		if (!DrawElement(bounds, Color.White, "Loadout")) InventoryGlyph("Loadout", bounds, colors[player.CurrentLoadoutIndex], .78f);
+		InventoryButtonSurface(bounds, LoadoutMaterial(player.CurrentLoadoutIndex), Color.White * .86f);
+		if (!DrawElement(bounds, Color.White, "Loadout")) DrawLoadoutIcon(bounds, player.CurrentLoadoutIndex);
 		Tooltip(bounds, T("SwitchEquipmentLoadout") + " " + (player.CurrentLoadoutIndex + 1));
-		if (Click(bounds)) player.TrySwitchingLoadout((player.CurrentLoadoutIndex + 1) % player.Loadouts.Length);
+		if (Click(bounds)) {
+			CancelInventoryGesture();
+			loadoutOpen = true;
+		}
 		var defense = layout.Defense;
 		if (!DrawElement(defense, Color.White, "Defense")) InventoryGlyph("Defense", defense, Color.White, 1f);
-		Texture2D shield = NativeDefenseShield;
-		var font = FontAssets.MouseText.Value;
-		string value = player.statDefense.ToString();
-		float scale = Math.Min(defense.Bounds.Width, defense.Bounds.Height) / (float)Math.Max(shield.Width, shield.Height);
-		Vector2 position = defense.Bounds.Center.ToVector2() - font.MeasureString(value) * (.5f * scale);
-		Terraria.UI.Chat.ChatManager.DrawColorCodedStringWithShadow(Main.spriteBatch, font, value, position,
-			Color.White, 0f, Vector2.Zero, new Vector2(scale), -1f, 2f);
+		// Centre the visible digits in the upper body, excluding the shield tip.
+		int side = Math.Min(defense.Bounds.Width, defense.Bounds.Height);
+		var center = defense.Bounds.Center;
+		int half = Math.Max(1, (int)MathF.Round(side * .37f));
+		var label = new Rectangle(center.X - half, center.Y - half - (int)MathF.Round(side * .045f), half * 2, half * 2);
+		Text(player.statDefense.ToString(), label, side / Math.Max(.01f, 44f * layout.Scale * panelTextScale));
 	}
 }

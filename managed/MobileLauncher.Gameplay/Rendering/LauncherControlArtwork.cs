@@ -133,14 +133,18 @@ internal static class LauncherControlArtwork
 				if (mod || keyboard) NativeControlTheme.Legacy(batch, string.IsNullOrEmpty(texture) ? "ItemButtonFrame" : texture, center, radius * 2, tint);
 				else {
 					var bounds = transform ? new Rectangle((int)-radius, (int)-radius, (int)(radius * 2), (int)(radius * 2)) : button.Bounds;
-					if (!MobileHudArtwork.DrawToolbar(batch, action, texture, bounds, tint, pressed))
+					if (!MobileHudArtwork.DrawToolbar(batch, action, texture, bounds, tint, pressed, transform ? default : button))
 						MobileControlArtwork.DrawButton(batch, action, center, radius, tint, textureName: texture, highlighted: pressed && tint == Color.White);
 				}
 			} else {
 				DrawSurface(batch, style, center, radius, color, pressed);
 				if (action == MobileControlAction.QuickPotions) MobileControlArtwork.DrawPotionIcons(batch, center, radius, color);
-				else if (!mod && !keyboard && !MobileControlArtwork.DrawActionIcon(batch, action, center, radius * 1.35f, color))
-					NativeControlTheme.Legacy(batch, texture, center, radius * 1.35f, color);
+				else if (!mod && !keyboard) {
+					var face = new Rectangle((int)(center.X - radius), (int)(center.Y - radius), (int)(2 * radius), (int)(2 * radius));
+					if (!MobileHudArtwork.DrawToolbar(batch, action, texture, face, color, pressed, glyphOnly: true)
+						&& !MobileControlArtwork.DrawActionIcon(batch, action, center, radius * 1.35f, color))
+						NativeControlTheme.Legacy(batch, texture, center, radius * 1.35f, color);
+				}
 			}
 			if (keyboard) {
 				string binding = style.String("keycode");
@@ -221,11 +225,21 @@ internal static class LauncherControlArtwork
 			else NativeControlTheme.Legacy(batch, string.IsNullOrEmpty(button.TextureName) ? "ItemButtonFrame" : button.TextureName,
 				button.Center, button.Radius * 2f, pressed ? Color.White : color);
 		}
-		if (button.CustomControl?.HideModKeybindLabel == true) return true;
-		string label = string.IsNullOrWhiteSpace(button.Name) ? MobileModKeybinds.FunctionName(key) : button.Name.Trim();
+		var control = button.CustomControl;
 		var style = button.Launcher ?? button.Appearance;
+		bool hide = control?.HideModKeybindLabel == true;
+		bool customImage = !string.IsNullOrEmpty(button.CustomTexture) && style?.Flag("paintOverTexture") != true;
+		var icon = customImage && string.IsNullOrEmpty(control?.ModIconItem) ? null : ModKeybindArtwork.Resolve(key, control?.ModIconItem);
+		float diameter = Math.Min(size.X, size.Y);
+		Vector2 offset = new(0, diameter * .12f);
+		bool drawn = ModKeybindArtwork.Draw(batch, icon, hide ? button.Center : button.Center - offset,
+			new Vector2(diameter * (hide ? .65f : .46f)), Color.White * (color.A / 255f));
+		if (hide) return true;
+		string label = string.IsNullOrWhiteSpace(button.Name) ? MobileModKeybinds.FunctionName(key) : button.Name.Trim();
+		Vector2 center = drawn ? button.Center + offset * 2 : button.Center;
+		if (drawn) size = new Vector2(diameter, diameter * .30f);
 		Color ink = style == null ? color : RalControlStyle.Paint(ColorValue(style.Data, "textColor", 0xffffffff), style.Number("textOpacity", 1)) * (color.A / 255f);
-		if (ink.A > 0) DrawFittedButtonLabel(batch, label, button.Center, size, ink, button.Launcher?.Number("rotation") ?? 0f);
+		if (ink.A > 0) DrawFittedButtonLabel(batch, label, center, size, ink, button.Launcher?.Number("rotation") ?? 0f);
 		return true;
 	}
 
@@ -369,29 +383,45 @@ internal static class LauncherControlArtwork
 				data.Number("opacity", .35f), userStroke ? data.Number("borderOpacity", .5f) : data.Number("opacity", .35f) * .3f,
 				data.Number("stickOpacity", .7f), strokeWidth: userStroke ? data.Number("strokeWidth", 1.5f) : 1.5f);
 		}
-		if (data.Type == "radialmenu" && (gesture != null || selected)) {
+		bool peWheel = data.Type == "radialmenu" && data.GameSurface && UiTextureAssets.UseMobileTextures && !selected;
+		float peProgress = peWheel ? PeRadialMotion.Sample(button, gesture != null) : 0f;
+		if (data.Type == "radialmenu" && (gesture != null || selected || peProgress > 0)) {
 			int count = (int)data.Number("sectorCount", 8);
 			float progress = gesture == null || data.Number("expandDuration") <= 0 ? 1 : Math.Clamp((float)((System.Diagnostics.Stopwatch.GetTimestamp() / (double)System.Diagnostics.Stopwatch.Frequency - gesture.Started) * 1000 / data.Number("expandDuration")), 0, 1);
 			progress = progress * progress * (3 - 2 * progress);
+			if (peWheel) progress = peProgress;
 			Vector2 expanded = dimensions * MathHelper.Lerp(1, data.Number("expandedScale", 2.5f), progress);
 			Vector2 fullDimensions = dimensions * data.Number("expandedScale", 2.5f);
-			if (data.GameSurface)
+			if (peWheel) {
+				expanded = fullDimensions * MathHelper.Lerp(.5f, 1f, progress);
+				NativeControlTheme.PeRadial(batch, center, Math.Min(expanded.X, expanded.Y), Math.Min(dimensions.X, dimensions.Y) / 2,
+					ArtworkTint(data, color), gesture?.Sector < 0);
+			}
+			else if (data.GameSurface)
 				MobileControlArtwork.DrawRadialFrame(batch, center, Math.Min(expanded.X, expanded.Y) / 5.6f, ArtworkTint(data, color));
 			else Sprite(batch, SurfaceFor(data, dimensions).Texture, center, expanded, rotation, color);
 			if (gesture?.Sector is >= 0) {
 				Surface highlight = SurfaceFor(data, fullDimensions, sector: gesture.Sector, count: count);
-				Sprite(batch, highlight.Texture, center, expanded, rotation, ColorValue(data.Data, "selectedColor", 0x99FFFFFF));
+				Sprite(batch, highlight.Texture, center, expanded, rotation, ColorValue(data.Data, "selectedColor", 0x99FFFFFF) * (peWheel ? progress : 1f));
 			}
 			var sectors = data.Data["sectors"] as JArray;
 			for (int i = 0; i < count; i++) {
 				Vector2 direction = Vector2.Transform(Direction(i, count), Matrix.CreateRotationZ(MathHelper.ToRadians(rotation)));
-				Vector2 position = center + direction * Math.Min(expanded.X, expanded.Y) * .36f;
-				if (sectors != null && i < sectors.Count && !(button.CustomControl?.HideModKeybindLabel == true
-					&& MobileModKeybinds.IsModTrigger(sectors[i].Value<string>("keycode"))))
-					Label(batch, sectors[i].Value<string>("label") is { Length: > 0 } label ? label : (i + 1).ToString(), position, dimensions * .7f, color);
+				float distance = peWheel
+					? MathHelper.Lerp(Math.Min(dimensions.X, dimensions.Y) * .25f, Math.Min(fullDimensions.X, fullDimensions.Y) * .36f, progress)
+					: Math.Min(expanded.X, expanded.Y) * .36f;
+				Vector2 position = center + direction * distance;
+				if (sectors != null && i < sectors.Count) {
+					string code = sectors[i].Value<string>("keycode");
+					bool mod = MobileModKeybinds.IsModTrigger(code);
+					bool drawn = mod && ModKeybindArtwork.DrawRadialIcon(batch, code[8..], position,
+						Math.Min(Math.Min(dimensions.X, dimensions.Y) * .65f, (peWheel ? Math.Min(fullDimensions.X, fullDimensions.Y) : Math.Min(expanded.X, expanded.Y)) * 1.6f / count), color);
+					if (!drawn && !(mod && button.CustomControl?.HideModKeybindLabel == true))
+						Label(batch, sectors[i].Value<string>("label") is { Length: > 0 } label ? label : (i + 1).ToString(), position, dimensions * .7f, color);
+				}
 				if (data.Flag("showDividers", true)) {
 					float angle = (i + .5f) * MathHelper.TwoPi / count + MathHelper.ToRadians(rotation) - MathHelper.PiOver2;
-					batch.Draw(TextureAssets.MagicPixel.Value, center, new Rectangle(0, 0, 1, 1), ColorValue(data.Data, "dividerColor", 0x66FFFFFF), angle, Vector2.Zero,
+					batch.Draw(TextureAssets.MagicPixel.Value, center, new Rectangle(0, 0, 1, 1), ColorValue(data.Data, "dividerColor", 0x66FFFFFF) * (peWheel ? progress : 1f), angle, Vector2.Zero,
 						new Vector2(Math.Min(expanded.X, expanded.Y) / 2, 1), SpriteEffects.None, 0);
 				}
 			}

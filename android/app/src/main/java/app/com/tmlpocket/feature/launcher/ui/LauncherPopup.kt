@@ -68,7 +68,11 @@ internal fun LauncherPopupHost(preferences: JSONObject, content: @Composable () 
                 Box(Modifier.fillMaxSize().pointerInput(Unit) {
                     awaitPointerEventScope { while (true) awaitPointerEvent() }
                 }) {
-                    CompositionLocalProvider(fullScreen.locals.value) { fullScreen.body.value() }
+                    CompositionLocalProvider(fullScreen.locals.value) {
+                        CompositionLocalProvider(LocalContentColor provides MaterialTheme.colorScheme.onSurface) {
+                            fullScreen.body.value()
+                        }
+                    }
                 }
             }
         }
@@ -149,9 +153,15 @@ internal fun LauncherPopupHost(preferences: JSONObject, content: @Composable () 
                                     .clip(shape).then(surface).blockPopupInput(!top)
                                     .pointerInput(Unit) { awaitPointerEventScope { while (true) awaitPointerEvent() } }) {
                                     CompositionLocalProvider(entry.locals.value) {
-                                        CompositionLocalProvider(LocalView provides view, LocalFocusManager provides focus,
-                                            LocalInputModeManager provides inputMode, LocalSoftwareKeyboardController provides keyboard,
-                                            LocalWindowInfo provides windowInfo, ParentPopup provides entry) { entry.body.value() }
+                                        CompositionLocalProvider(
+                                            LocalView provides view,
+                                            LocalFocusManager provides focus,
+                                            LocalInputModeManager provides inputMode,
+                                            LocalSoftwareKeyboardController provides keyboard,
+                                            LocalWindowInfo provides windowInfo,
+                                            LocalContentColor provides MaterialTheme.colorScheme.onSurface,
+                                            ParentPopup provides entry,
+                                        ) { entry.body.value() }
                                     }
                                 }
                             }
@@ -318,17 +328,19 @@ internal fun LauncherSelectMenu(expanded: Boolean, onDismissRequest: () -> Unit,
         val shape = if (liquid) GlassSquircleShape(20.dp) else androidx.compose.foundation.shape.RoundedCornerShape(12.dp)
         val surface = if (liquid) Modifier.launcherGlass(GlassRole.Popup, 20.dp)
             else Modifier.background(MaterialTheme.colorScheme.surface,shape).border(1.dp,MaterialTheme.colorScheme.outlineVariant,shape)
-        GameOptionContent {
-            Column(modifier.width(IntrinsicSize.Max).widthIn(min = 120.dp, max = 350.dp).heightIn(max = 330.dp)
-                .popupTransform(motion, TransformOrigin(0f,if (above) 1f else 0f))
-                .clip(shape).then(surface).blockPopupInput(!expanded)
-                .verticalScroll(rememberScrollState()).padding(4.dp).onPreviewKeyEvent {
-                    if (it.type != KeyEventType.KeyDown) false else when (it.key) {
-                        Key.DirectionDown -> focus.moveFocus(FocusDirection.Next)
-                        Key.DirectionUp -> focus.moveFocus(FocusDirection.Previous)
-                        else -> false
-                    }
-                }, content = content)
+        CompositionLocalProvider(LocalContentColor provides MaterialTheme.colorScheme.onSurface) {
+            GameOptionContent {
+                Column(modifier.width(IntrinsicSize.Max).widthIn(min = 120.dp, max = 350.dp).heightIn(max = 330.dp)
+                    .popupTransform(motion, TransformOrigin(0f,if (above) 1f else 0f))
+                    .clip(shape).then(surface).blockPopupInput(!expanded)
+                    .verticalScroll(rememberScrollState()).padding(4.dp).onPreviewKeyEvent {
+                        if (it.type != KeyEventType.KeyDown) false else when (it.key) {
+                            Key.DirectionDown -> focus.moveFocus(FocusDirection.Next)
+                            Key.DirectionUp -> focus.moveFocus(FocusDirection.Previous)
+                            else -> false
+                        }
+                    }, content = content)
+            }
         }
     }
 }

@@ -1,0 +1,524 @@
+//! GLSL ES 3.00 shaders for the native Rust Launcher UI engine:
+//! 1. Flowing Liquid Glass backdrop (exact 4-orb harmonic orbit model + TML/Default themes)
+//! 2. Optical Liquid Glass panel shader (full GLSL ES 3.00 port of VideoGlassEffect:
+//!    L4 squircle & L2 capsule SDF, Snell bevel refraction IOR 1.5, chromatic dispersion,
+//!    mirror rim, 9-tap scatter, Oklab chroma highlight, Schlick Fresnel, outer contour)
+//! 3. Batched 2D SDF + RGBA image + R8 text-atlas UI shader
+
+#![cfg_attr(not(target_os = "android"), allow(dead_code))]
+
+/// Fullscreen triangle vertex shader (3 vertices, no VBO required).
+pub const FULLSCREEN_VS: &str = r#"#version 300 es
+out vec2 vUv;
+void main() {
+    float x = float((gl_VertexID & 1) << 2) - 1.0;
+    float y = float((gl_VertexID & 2) << 1) - 1.0;
+    vUv = vec2(x * 0.5 + 0.5, 0.5 - y * 0.5);
+    gl_Position = vec4(x, y, 0.0, 1.0);
+}
+"#;
+
+/// Flowing Liquid Glass / themed backdrop fragment shader.
+pub const BACKDROP_FS: &str = r#"#version 300 es
+precision highp float;
+
+in vec2 vUv;
+out vec4 fragColor;
+
+uniform int uMode;          // 0 = liquid flowing orbs, 1 = tml gradient, 2 = solid/default
+uniform vec4 uBaseColor;
+uniform vec4 uSecondaryColor;
+uniform vec2 uOrbCenters[4];
+uniform vec4 uOrbColors[4]; // rgb + alpha
+
+void main() {
+    vec3 col = uBaseColor.rgb;
+    if (uMode == 0) {
+        // Exact match to FlowingGlassBackdrop.kt: 4 elliptical radial gradients
+        // scaled by (0.86 * w, 0.78 * h), 3 stops (0.0 -> a, 0.5 -> 0.6*a, 1.0 -> 0.0).
+        for (int i = 0; i < 4; ++i) {
+            vec2 delta = (vUv - uOrbCenters[i]) / vec2(0.86, 0.78);
+            float d = clamp(length(delta), 0.0, 1.0);
+            float w = (d < 0.5)
+                ? mix(1.0, 0.6, d * 2.0)
+                : mix(0.6, 0.0, (d - 0.5) * 2.0);
+            float a = clamp(uOrbColors[i].a * w, 0.0, 1.0);
+            col = mix(col, uOrbColors[i].rgb, a);
+        }
+    } else if (uMode == 1) {
+        // Subtle vertical TML sky/cavern gradient.
+        col = mix(uBaseColor.rgb, uSecondaryColor.rgb, clamp(vUv.y, 0.0, 1.0));
+    }
+    fragColor = vec4(col, 1.0);
+}
+"#;
+
+/// Simple textured fullscreen blit shader (backdrop FBO -> default framebuffer).
+pub const BLIT_FS: &str = r#"#version 300 es
+precision mediump float;
+in vec2 vUv;
+out vec4 fragColor;
+uniform sampler2D uTex;
+void main() {
+    // Backdrop FBO uses OpenGL bottom-up coordinates, matching vUv.y flipped.
+    fragColor = texture(uTex, vec2(vUv.x, 1.0 - vUv.y));
+}
+"#;
+
+/// Per-panel Optical Liquid Glass vertex shader.
+/// Renders a tight bounding quad (panel rect expanded by outer contour pad) in pixel coords.
+pub const GLASS_VS: &str = r#"#version 300 es
+precision highp float;
+
+uniform vec2 uViewport;
+uniform vec4 uRect; // left, top, right, bottom in top-down pixels
+uniform float uPad;
+
+out vec2 vPixel;
+
+void main() {
+    float x = ((gl_VertexID & 1) == 0) ? (uRect.x - uPad) : (uRect.z + uPad);
+    float y = ((gl_VertexID & 2) == 0) ? (uRect.y - uPad) : (uRect.w + uPad);
+    vPixel = vec2(x, y);
+    vec2 ndc = vec2(
+        (x / max(uViewport.x, 1.0)) * 2.0 - 1.0,
+        1.0 - (y / max(uViewport.y, 1.0)) * 2.0
+    );
+    gl_Position = vec4(ndc, 0.0, 1.0);
+}
+"#;
+
+/// Per-panel Optical Liquid Glass fragment shader (GLSL ES 3.00 port of VideoGlassEffect.kt).
+/// Also handles crisp flat/TML rounded panels when uSkinMode != 0.
+pub const GLASS_FS: &str = r#"#version 300 es
+precision highp float;
+
+in vec2 vPixel;
+out vec4 fragColor;
+
+uniform sampler2D uBackdrop;
+uniform vec2 uViewport;
+uniform vec4 uRect;           // left, top, right, bottom (px)
+uniform float uRadius;        // corner radius (px)
+uniform float uPower;         // 4.0 = squircle, 2.0 = capsule/roundrect
+uniform float uBlurFactor;    // per-role blur multiplier
+uniform float uDensity;
+uniform float uIsClear;       // 1.0 = Clear (Snell bevel), 0.0 = Regular
+uniform float uIsDark;        // 1.0 = dark theme, 0.0 = light theme
+uniform float uBlurScale;
+uniform float uHighlightScale;
+uniform float uReduceTransparency;
+uniform float uTintAmount;
+uniform vec4 uTintOverride;   // rgb + alpha (> 0 adds subtle accent tint, e.g. selected/highlighted)
+uniform vec3 uPointer;        // xy = touch in px, z = smooth slow glow intensity (0..1)
+uniform float uPressBoost;    // 0..1 localized press lift
+uniform int uSkinMode;        // 0 = liquid optical glass, 1 = solid/border (tml/default)
+uniform vec4 uFlatFill;
+uniform vec4 uFlatBorder;
+uniform float uFlatBorderWidth;
+
+const float CLEAR_MAX_SNELL = 0.9884704;
+
+vec2 lightDir() { return vec2(-0.35, -0.94); }
+
+vec4 sampleBackdrop(vec2 p) {
+    vec2 clamped = clamp(p, vec2(0.5), uViewport - vec2(0.5));
+    // FBO texture origin is bottom-left; top-down pixel y maps to 1.0 - y/h.
+    vec2 uv = vec2(clamped.x / max(uViewport.x, 1.0), 1.0 - clamped.y / max(uViewport.y, 1.0));
+    return texture(uBackdrop, uv);
+}
+
+float lnNorm(vec2 v, float n) {
+    if (n <= 2.001) return length(v);
+    return pow(pow(v.x, n) + pow(v.y, n), 1.0 / n);
+}
+
+float sdRoundRect(vec2 p, vec2 halfSize, float radius, float power) {
+    float r = min(radius, min(halfSize.x, halfSize.y));
+    vec2 q = abs(p) - halfSize + r;
+    return min(max(q.x, q.y), 0.0) + lnNorm(max(q, vec2(0.0)), power) - r;
+}
+
+vec2 gradRoundRect(vec2 p, vec2 halfSize, float radius, float power, float widen) {
+    float r = min(radius, min(halfSize.x, halfSize.y));
+    float gradR = min(r * widen, min(halfSize.x, halfSize.y));
+    vec2 q = abs(p) - halfSize + gradR;
+    vec2 s = vec2(p.x < 0.0 ? -1.0 : 1.0, p.y < 0.0 ? -1.0 : 1.0);
+    if (q.x > 0.0 && q.y > 0.0) {
+        float L = lnNorm(q, power);
+        if (L <= 1e-5) return s * vec2(0.70710678, 0.70710678);
+        if (power <= 2.001) return s * (q / L);
+        vec2 w = vec2(pow(q.x / L, power - 1.0), pow(q.y / L, power - 1.0));
+        float wl = length(w);
+        return (wl <= 1e-5) ? s * vec2(0.70710678, 0.70710678) : s * (w / wl);
+    }
+    float ax = step(q.y, q.x);
+    return s * vec2(ax, 1.0 - ax);
+}
+
+float cornerWeight(vec2 p, vec2 halfSize, float radius) {
+    float r = min(radius, min(halfSize.x, halfSize.y));
+    vec2 q = abs(p) - halfSize + r;
+    float soft = max(r * 0.2, 1.0);
+    float c = smoothstep(-soft, 0.0, min(q.x, q.y));
+    float shortHalf = max(min(halfSize.x, halfSize.y), 1e-4);
+    return mix(c, 1.0, smoothstep(0.9, 1.0, r / shortHalf));
+}
+
+float restSourceLegacy(float u) {
+    if (u >= 0.76) return u;
+    if (u >= 0.62) return 0.64 + 0.857 * (u - 0.62);
+    if (u >= 0.38) return 0.55 + 0.375 * (u - 0.38);
+    if (u >= 0.14) return 0.55;
+    return 0.55 + 0.93 * (0.14 - u);
+}
+
+float bevelSlope(float e, float p) {
+    float u = 1.0 - clamp(e, 0.002, 0.998);
+    float up = pow(u, p);
+    return pow(u, p - 1.0) / pow(max(1.0 - up, 1e-4), 1.0 - 1.0 / p);
+}
+
+float snellShift(float slope, float ior) {
+    float inv = inversesqrt(1.0 + slope * slope);
+    float si = slope * inv;
+    float ci = inv;
+    float st = si / max(ior, 1.0001);
+    float ct = sqrt(max(1.0 - st * st, 0.0));
+    return (si * ct - ci * st) / max(ci * ct + si * st, 1e-4);
+}
+
+vec3 linearToOklab(vec3 c) {
+    float l = 0.4122214708 * c.r + 0.5363325363 * c.g + 0.0514459929 * c.b;
+    float m = 0.2119034982 * c.r + 0.6806995451 * c.g + 0.1073969566 * c.b;
+    float s = 0.0883024619 * c.r + 0.2817188376 * c.g + 0.6299787005 * c.b;
+    float l_ = pow(max(l, 0.0), 0.3333333333);
+    float m_ = pow(max(m, 0.0), 0.3333333333);
+    float s_ = pow(max(s, 0.0), 0.3333333333);
+    return vec3(
+        0.2104542553 * l_ + 0.7936177850 * m_ - 0.0040720468 * s_,
+        1.9779984951 * l_ - 2.4285922050 * m_ + 0.4505937099 * s_,
+        0.0259040371 * l_ + 0.7827717662 * m_ - 0.8086757660 * s_);
+}
+
+vec3 oklabToLinear(vec3 lab) {
+    float l_ = lab.x + 0.3963377774 * lab.y + 0.2158037573 * lab.z;
+    float m_ = lab.x - 0.1055613458 * lab.y - 0.0638541728 * lab.z;
+    float s_ = lab.x - 0.0894841775 * lab.y - 1.2914855480 * lab.z;
+    float l = l_ * l_ * l_;
+    float m = m_ * m_ * m_;
+    float s = s_ * s_ * s_;
+    return vec3(
+         4.0767416621 * l - 3.3077115913 * m + 0.2309699292 * s,
+        -1.2684380046 * l + 2.6097574011 * m - 0.3413193965 * s,
+        -0.0041960863 * l - 0.7034186147 * m + 1.7076147010 * s);
+}
+
+vec3 applyHighlight(vec3 col, float amount, float chroma) {
+    if (amount <= 0.001) return col;
+    vec3 additive = col + vec3(amount);
+    if (chroma <= 0.0) return additive;
+    vec3 lab = linearToOklab(col * col);
+    lab.x = lab.x + amount * 0.90;
+    lab.yz = lab.yz * (1.0 + amount * 1.20);
+    vec3 lifted = sqrt(max(clamp(oklabToLinear(lab), vec3(0.0), vec3(1.0)), vec3(0.0)));
+    return mix(additive, lifted, clamp(chroma, 0.0, 1.0));
+}
+
+vec3 scatter9(vec2 center, float r) {
+    if (r < 0.35) return sampleBackdrop(center).rgb;
+    vec2 a = vec2(r, 0.0);
+    vec2 b = vec2(0.0, r);
+    vec3 sum = sampleBackdrop(center).rgb * 0.25;
+    sum += (sampleBackdrop(center + a).rgb + sampleBackdrop(center - a).rgb
+          + sampleBackdrop(center + b).rgb + sampleBackdrop(center - b).rgb) * 0.125;
+    vec2 d1 = vec2(r, r) * 0.68;
+    vec2 d2 = vec2(d1.x, -d1.y);
+    sum += (sampleBackdrop(center + d1).rgb + sampleBackdrop(center - d1).rgb
+          + sampleBackdrop(center + d2).rgb + sampleBackdrop(center - d2).rgb) * 0.0625;
+    return sum;
+}
+
+float outerContourAlpha(vec2 n, float band, float strength, float floorShare) {
+    float side = pow(max(1.0 - abs(dot(n, lightDir())), 0.0), 0.75);
+    return clamp(band * strength * mix(floorShare, 1.0, side), 0.0, 1.0);
+}
+
+void main() {
+    vec2 halfBox = (uRect.zw - uRect.xy) * 0.5;
+    if (halfBox.x < 1.0 || halfBox.y < 1.0) discard;
+    vec2 p = vPixel;
+    vec2 local = p - (uRect.xy + halfBox);
+    float radius = min(uRadius, min(halfBox.x, halfBox.y));
+    float d = sdRoundRect(local, halfBox, radius, uPower);
+    float coverage = clamp(0.5 - d, 0.0, 1.0);
+
+    // Non-liquid skin (TML / Default): clean anti-aliased rounded panel + crisp border.
+    if (uSkinMode != 0) {
+        if (coverage <= 0.001) discard;
+        vec4 col = uFlatFill;
+        if (uFlatBorderWidth > 0.01 && uFlatBorder.a > 0.001) {
+            float borderMask = smoothstep(-uFlatBorderWidth - 0.5, -uFlatBorderWidth + 0.5, d);
+            col = mix(col, uFlatBorder, borderMask * uFlatBorder.a);
+        }
+        if (uPointer.z > 0.002 && uPressBoost > 0.001) {
+            float glowR = 54.0 * uDensity;
+            float dPx = length(p - uPointer.xy);
+            float localGlow = exp(-(dPx * dPx) / (2.0 * glowR * glowR));
+            col.rgb = mix(col.rgb, vec3(1.0), localGlow * uPointer.z * uPressBoost * 0.14);
+        }
+        fragColor = vec4(col.rgb, col.a * coverage);
+        return;
+    }
+
+    // Outer contour outside panel edge (unlit-side separation)
+    float contourStrength = mix(0.22, 0.42, uIsDark);
+    float contourFloor = mix(0.22, 0.0, uIsDark);
+    float outerBand = clamp(1.0 - abs(d - 0.25 * uDensity) / max(0.75 * uDensity, 1.0), 0.0, 1.0);
+    if (coverage <= 0.001) {
+        if (outerBand <= 0.001) discard;
+        vec2 on = gradRoundRect(local, halfBox, radius, uPower, 1.0);
+        float ca = outerContourAlpha(on, outerBand, contourStrength, contourFloor);
+        if (ca <= 0.002) discard;
+        fragColor = vec4(0.0, 0.0, 0.0, ca);
+        return;
+    }
+
+    float depth = max(-d, 0.0);
+    float inradius = min(halfBox.x, halfBox.y);
+    float sizeFactor = clamp((min(uRect.z - uRect.x, uRect.w - uRect.y) / max(uDensity, 0.5) - 56.0) / 264.0, 0.0, 1.0);
+
+    vec3 col;
+    float hlAmount = 0.0;
+    float hlChroma = 0.0;
+    float innerShade = 0.0;
+
+    if (uIsClear > 0.5) {
+        float band = min(28.0 * uDensity, inradius);
+        float e = clamp(depth / max(band, 0.001), 0.0, 1.0);
+        vec2 n = gradRoundRect(local, halfBox, radius, uPower, 1.5);
+        float slope = bevelSlope(e, 2.0);
+        float bend = (snellShift(slope, 1.5) / CLEAR_MAX_SNELL)
+            * smoothstep(1.0, 0.75, e) * smoothstep(0.0, 1.5, depth);
+        float lens = 16.0 * uDensity * mix(0.85, 1.25, sizeFactor);
+        vec2 push = n * clamp(bend, 0.0, 1.0) * lens;
+        vec2 samplePos = p + push;
+
+        float crisp = (1.0 - e) * (1.0 - e);
+        float scatterR = 4.0 * 0.6 * uDensity * uBlurScale * uBlurFactor * (1.0 - crisp);
+        vec3 refracted = scatter9(samplePos, scatterR);
+
+        if (length(push) > 0.25) {
+            vec2 split = push * 0.030;
+            refracted.r = mix(refracted.r, sampleBackdrop(samplePos + split).r, 0.65);
+            refracted.b = mix(refracted.b, sampleBackdrop(samplePos - split).b, 0.65);
+        }
+
+        float mirrorAmt = 0.22 * (1.0 - smoothstep(0.0, 0.25, e));
+        if (mirrorAmt > 0.005) {
+            vec3 mir = sampleBackdrop(p - n * depth * 1.4).rgb;
+            refracted = mix(refracted, mir, mirrorAmt);
+        }
+
+        float sizeTerm = mix(0.9, 1.25, sizeFactor);
+        float s = clamp(0.04 * sizeTerm + uReduceTransparency * 0.35, 0.0, 0.95);
+        vec3 baseTint = (uIsDark > 0.5) ? vec3(0.88, 0.92, 1.0) : vec3(1.0);
+        col = mix(refracted, baseTint, s);
+
+        float bevel = 4.0 * uDensity;
+        float bevelBand = smoothstep(bevel, 0.0, depth);
+        float facing = dot(n, lightDir());
+        float key = pow(max(facing, 0.0), 6.0) * bevelBand;
+        float counter = pow(max(-facing, 0.0), 9.6) * bevelBand * 0.35;
+        float edgeLine = smoothstep(2.0 * uDensity, 0.0, depth) * 0.5
+            * (max(facing, 0.0) + 0.35 * max(-facing, 0.0));
+        float cosI = inversesqrt(1.0 + slope * slope);
+        float fresnel = (0.04 + 0.96 * pow(max(1.0 - cosI, 0.0), 5.0)) * 0.14 * bevelBand;
+        hlAmount = ((key + counter) * 0.70 + edgeLine * 0.70 + fresnel) * uHighlightScale;
+        hlChroma = 0.70;
+        innerShade = smoothstep(2.6 * uDensity, 1.2 * uDensity, depth)
+            * smoothstep(0.2 * uDensity, 1.0 * uDensity, depth) * 0.05;
+    } else {
+        float band = max(0.6 * radius, 1.0);
+        float u = clamp(depth / band, 0.0, 1.0);
+        vec2 n = gradRoundRect(local, halfBox, radius, uPower, 1.0);
+        float corner = cornerWeight(local, halfBox, radius);
+        float v = 1.0 - u;
+        float straight = u + 0.06 * v * v;
+        float src = mix(straight, restSourceLegacy(u), corner);
+        float shift = max(depth < band ? (src * band - depth) : 0.0, 0.0) * smoothstep(0.0, 1.5, depth);
+        vec2 samplePos = p - n * shift;
+
+        float tNorm = clamp(uTintAmount / 100.0, 0.0, 1.0);
+        float fineShare = mix(0.664, 0.0, tNorm);
+        float wideR = 10.0 * uDensity * uBlurScale * uBlurFactor;
+        vec3 B = scatter9(samplePos, wideR);
+        vec3 D = scatter9(samplePos, max(0.5 * uDensity, 1.0));
+        float detailLift = mix(0.335, 0.0, tNorm) * mix(1.0, -1.0, uIsDark);
+        vec3 backdrop = clamp(B + fineShare * (D - B) + detailLift * abs(D - B), vec3(0.0), vec3(1.0));
+
+        float baseOpacity = (uIsDark > 0.5) ? mix(0.401, 0.703, tNorm) : mix(0.382, 0.682, tNorm);
+        float s = clamp(baseOpacity + uReduceTransparency * 0.35, 0.0, 0.95);
+        vec3 tintRgb = (uIsDark > 0.5) ? vec3(0.0) : vec3(1.0);
+        col = mix(backdrop, tintRgb, s);
+        if (uIsDark > 0.5) {
+            float bow = mix(101.6 / 255.0, 49.8 / 255.0, tNorm);
+            col += vec3(bow) * col * (vec3(1.0) - col);
+            col += vec3(31.72 / 255.0);
+        } else {
+            col += vec3(5.5 / 255.0);
+        }
+        col = clamp(col, vec3(0.0), vec3(1.0));
+
+        float bevel = 1.33 * uDensity;
+        float peakAt = 0.25 * bevel;
+        float bevelBand = smoothstep(0.0, max(peakAt, 0.5), depth)
+            * smoothstep(bevel, max(peakAt, 0.5), depth);
+        float facing = dot(n, lightDir());
+        float key = pow(max(facing, 0.0), 6.0) * bevelBand;
+        float counter = pow(max(-facing, 0.0), 6.0) * bevelBand;
+        float lit = max(facing, 0.0) + max(-facing, 0.0);
+        float glow = 0.05 * exp(-max(depth - 0.67 * bevel, 0.0) / max(bevel, 1.0)) * lit;
+        hlAmount = ((key + counter) * 0.25 + glow) * uHighlightScale;
+        hlChroma = 0.0;
+    }
+
+    if (uTintOverride.a > 0.001) {
+        col = mix(col, uTintOverride.rgb, clamp(uTintOverride.a, 0.0, 0.92));
+    }
+
+    // Localized, smooth, slow press illumination centered strictly around the touch area
+    if (uPointer.z > 0.002) {
+        float glowR = 54.0 * uDensity;
+        float dPx = length(p - uPointer.xy);
+        float localGlow = exp(-(dPx * dPx) / (2.0 * glowR * glowR));
+        float strength = uPointer.z * (0.075 + uPressBoost * 0.075);
+        hlAmount += localGlow * strength * max(uHighlightScale, 0.55);
+    }
+
+    col = applyHighlight(col, hlAmount, hlChroma);
+    col = max(col - vec3(innerShade), vec3(0.0));
+
+    fragColor = vec4(col, coverage);
+}
+"#;
+
+/// Batched 2D UI vertex shader (SDF rounded shapes, RGBA textures/icons, R8 text atlas, gradients).
+pub const UI_VS: &str = r#"#version 300 es
+precision highp float;
+
+layout(location = 0) in vec2 aPos;      // pixel coordinates (top-down)
+layout(location = 1) in vec2 aUv;       // texture UV or local normalized coord [0..1]
+layout(location = 2) in vec4 aColor;    // primary RGBA color
+layout(location = 3) in vec4 aRect;     // shape rect (cx, cy, halfW, halfH) in px
+layout(location = 4) in vec4 aParams;   // x = mode (0=sdf, 1=rgbaTex, 2=alphaText, 3=grad3), y = radius, z = borderW, w = power
+
+uniform vec2 uViewport;
+
+out vec2 vPos;
+out vec2 vUv;
+out vec4 vColor;
+out vec4 vRect;
+out vec4 vParams;
+
+void main() {
+    vPos = aPos;
+    vUv = aUv;
+    vColor = aColor;
+    vRect = aRect;
+    vParams = aParams;
+    vec2 ndc = vec2(
+        (aPos.x / max(uViewport.x, 1.0)) * 2.0 - 1.0,
+        1.0 - (aPos.y / max(uViewport.y, 1.0)) * 2.0
+    );
+    gl_Position = vec4(ndc, 0.0, 1.0);
+}
+"#;
+
+/// Batched 2D UI fragment shader.
+pub const UI_FS: &str = r#"#version 300 es
+precision highp float;
+
+in vec2 vPos;
+in vec2 vUv;
+in vec4 vColor;
+in vec4 vRect;
+in vec4 vParams;
+
+out vec4 fragColor;
+
+uniform sampler2D uTex;
+uniform vec4 uBorderColor;
+uniform vec4 uGradC0;
+uniform vec4 uGradC1;
+uniform vec4 uGradC2;
+
+float sdBoxRounded(vec2 p, vec2 b, float r, float power) {
+    float rr = min(r, min(b.x, b.y));
+    vec2 q = abs(p) - b + rr;
+    vec2 m = max(q, vec2(0.0));
+    float d = (power <= 2.001) ? length(m) : pow(pow(m.x, power) + pow(m.y, power), 1.0 / power);
+    return min(max(q.x, q.y), 0.0) + d - rr;
+}
+
+void main() {
+    int mode = int(vParams.x + 0.5);
+    if (mode == 2) {
+        // R8 alpha-only text atlas glyph, tinted by vColor
+        float a = texture(uTex, vUv).r;
+        if (a <= 0.003) discard;
+        fragColor = vec4(vColor.rgb, vColor.a * a);
+        return;
+    }
+
+    float radius = vParams.y;
+    float borderW = vParams.z;
+    float power = max(vParams.w, 2.0);
+    float cov = 1.0;
+    float d = -10.0;
+    if (vRect.z > 0.5 && vRect.w > 0.5 && (radius > 0.01 || borderW > 0.01)) {
+        d = sdBoxRounded(vPos - vRect.xy, vRect.zw, radius, power);
+        cov = clamp(0.5 - d, 0.0, 1.0);
+        if (cov <= 0.001) discard;
+    }
+
+    if (mode == 1) {
+        // RGBA image or icon texture (multiplied by vColor for icon tinting)
+        vec4 tex = texture(uTex, vUv);
+        vec4 outCol = tex * vColor;
+        if (outCol.a * cov <= 0.002) discard;
+        fragColor = vec4(outCol.rgb, outCol.a * cov);
+        return;
+    }
+
+    if (mode == 3) {
+        // 3-stop horizontal gradient (for .NET download progress bar)
+        float t = clamp(vUv.x, 0.0, 1.0);
+        vec4 g = (t < 0.5) ? mix(uGradC0, uGradC1, t * 2.0) : mix(uGradC1, uGradC2, (t - 0.5) * 2.0);
+        fragColor = vec4(g.rgb, g.a * vColor.a * cov);
+        return;
+    }
+
+    if (mode == 4) {
+        // Vertical 2-stop gradient (scrim overlay on forest banner)
+        float t = clamp(vUv.y, 0.0, 1.0);
+        vec4 g = mix(uGradC0, uGradC1, t);
+        fragColor = vec4(g.rgb, g.a * cov);
+        return;
+    }
+
+    // Mode 0: Solid SDF rounded rect / squircle / circle with optional border
+    vec4 col = vColor;
+    if (borderW > 0.01) {
+        float borderMask = smoothstep(-borderW - 0.5, -borderW + 0.5, d);
+        if (col.a <= 0.001) {
+            // Stroke-only ring/outline (e.g. radio button ring)
+            fragColor = vec4(uBorderColor.rgb, uBorderColor.a * borderMask * cov);
+            return;
+        }
+        col = mix(col, uBorderColor, borderMask * uBorderColor.a);
+    }
+    if (col.a * cov <= 0.001) discard;
+    fragColor = vec4(col.rgb, col.a * cov);
+}
+"#;

@@ -1,0 +1,8 @@
+[package]
+name = "tml-converter-rs"
+version = "0.1.0"
+edition = "2021"
+
+[lib]
+name = "tml_converter_rs"
+crate-type = ["staticlib", "rlib"]

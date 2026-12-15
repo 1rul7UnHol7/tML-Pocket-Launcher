@@ -290,13 +290,21 @@ private fun ControlFace(c: JSONObject, label: String, textures: JSONObject?, opa
     val data = c.paint
     val stick = c.kind == 0
     val action = c.index("Action", gameActions)
-    val toolbar = c.kind == 1 && action in listOf(13, 14, 16, 37)
+    val toolbar = c.kind == 1 && action in listOf(13, 14, 16, 37, 48)
     val defaultShape = if (c.kind == 4 || toolbar) "RECTANGLE" else "CIRCLE"
     val style = data?.optString("shape", defaultShape) ?: defaultShape
     val shape =
         when (style) {
             "RECTANGLE" ->
-                if (toolbar && data == null) RectangleShape else RoundedCornerShape((data?.num("cornerRadius", 8f) ?: 8f).coerceIn(0f, 80f).dp)
+                if (toolbar && data == null) RectangleShape else {
+                    val radius = (data?.num("cornerRadius", 8f) ?: 8f).coerceIn(0f, 80f).dp
+                    val side = data?.optString("cornerSide", "ALL")
+                    fun corner(horizontal: String, vertical: String) =
+                        if (side == null || side == "ALL" || side == horizontal || side == vertical) radius else 0.dp
+                    androidx.compose.foundation.shape.AbsoluteRoundedCornerShape(
+                        topLeft = corner("LEFT", "TOP"), topRight = corner("RIGHT", "TOP"),
+                        bottomLeft = corner("LEFT", "BOTTOM"), bottomRight = corner("RIGHT", "BOTTOM"))
+                }
             "POLYGON" -> GenericControlPolygon(data?.optJSONArray("polygonPoints").objects())
             else -> CircleShape
         }
@@ -317,6 +325,7 @@ private fun ControlFace(c: JSONObject, label: String, textures: JSONObject?, opa
         else -> ""
     }
     val selectedImage = textures?.optString(texture)?.takeIf(String::isNotBlank)
+        ?.takeUnless { action == 48 && texture == "PhoneTealCircle" && gameSurface }
     val wheelSurface = wheelGlyph != null && (texture.startsWith("mobile.surface.") || texture in wheelSurfaceNames)
     val source = custom ?: selectedImage?.takeUnless { wheelSurface }
     val role = c.index("JoystickRole", stickRoles)
@@ -336,6 +345,7 @@ private fun ControlFace(c: JSONObject, label: String, textures: JSONObject?, opa
             stick -> if (role == 0) "JoystickKnob" else "AttackAimOnly"
             action == 36 -> "DirectTouchGlyph"
             action == 37 -> "PerformanceGlyph"
+            action == 48 -> "EditCurrentPageGlyph"
             action == 38 || action == 46 -> "KeyboardGlyph"
             action == 41 || action == 47 -> "MouseMiddleGlyph"
             action == 42 -> "MouseLeftAndRightGlyph"

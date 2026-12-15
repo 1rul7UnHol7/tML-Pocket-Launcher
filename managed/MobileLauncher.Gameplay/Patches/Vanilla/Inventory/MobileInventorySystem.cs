@@ -63,7 +63,8 @@ public partial class MobileInventorySystem : MobileSystem
 		}
 	}
 	internal static bool BlocksControl(Vector2 point) => Active && Instance.HitArea(point);
-	internal static bool AllowsWorldItem => !Active || !Instance.HousingCursorActive && !Instance.inventoryToolsOpen && !Instance.infoPanelOpen
+	internal static bool LoadoutPickerOpen => Active && Instance.loadoutOpen;
+	internal static bool AllowsWorldItem => !Active || !Instance.HousingCursorActive && !Instance.inventoryToolsOpen && !Instance.infoPanelOpen && !Instance.loadoutOpen
 		&& !Instance.craftingCategoryOpen && !Instance.splitSource.HasValue && !Instance.dragSource.HasValue;
 	internal static bool MinimapVisible => Instance.rightPage < 0 && Instance.display.Owner == null && !MobileShop && !Main.InReforgeMenu;
 	private static readonly string[] LeftTabIcons = { "Bag", "House", "Pvp" };
@@ -82,7 +83,7 @@ public partial class MobileInventorySystem : MobileSystem
 	internal static bool HitsInventoryUi(Vector2 p) => Active && Instance.ContainsInventoryUi(p);
 	private bool ContainsInventoryUi(Vector2 p)
 	{
-		if (renameChest != null) return true;
+		if (renameChest != null || loadoutOpen) return true;
 		if (MobileExternalUiSystem.BlocksInventory(p)) return false;
 		Point point = p.ToPoint();
 		if (infoPanelOpen) return true; // Outside taps dismiss the popup before reaching inventory or world controls.
@@ -148,6 +149,8 @@ public partial class MobileInventorySystem : MobileSystem
 		if (!Main.dedServ) IL_Main.DrawInterface_38_MouseCarriedObject -= FilterTouchCarriedIcon;
 		if (!Main.dedServ) On_Main.CanPauseGame -= CanPauseInventoryUse;
 		textures.Clear();
+		loadoutIcons?.Dispose();
+		loadoutIcons = null;
 		recipeDetailsClip.Dispose();
 	}
 	public override void OnWorldUnload()
@@ -425,16 +428,21 @@ public partial class MobileInventorySystem : MobileSystem
 	{
 		drawnDetailBounds = Rectangle.Empty;
 		trashDropConsumed = false;
-		if (rightPage != 1 || MobileShop || Main.InReforgeMenu) infoPanelOpen = false;
+		if (rightPage != 1 || MobileShop || Main.InReforgeMenu || display.Owner != null) infoPanelOpen = loadoutOpen = false;
 		bool phoneWasOpen = infoPanelOpen;
+		bool loadoutWasOpen = loadoutOpen;
 		BeginInventoryGestureFrame(fresh);
-		if (!editorRendering && fresh && pointerPressed && !phoneWasOpen && !inventoryToolsOpen && !craftingCategoryOpen
+		if (!editorRendering && fresh && pointerPressed && !phoneWasOpen && !loadoutWasOpen && !inventoryToolsOpen && !craftingCategoryOpen
 			&& !dragSource.HasValue && MobileCalamityUiSystem.TryUseMachineSlot(pointer, Main.mouseItem, 0, true)) {
 			used = true;
 			ConsumeNativeClick();
 			CloseRecipeDetails();
 		}
 		BeginInventoryToolsFrame();
+		if (loadoutWasOpen) {
+			used = toolsBlockFrame = true;
+			if (fresh && pointerPressed && !editorRendering) SelectLoadout(pointer.ToPoint());
+		}
 		if (phoneWasOpen) {
 			used = toolsBlockFrame = true;
 			if (!editorRendering && fresh && pointerPressed && !layout.InfoPanel.Contains(pointer.ToPoint())) {
@@ -479,7 +487,8 @@ public partial class MobileInventorySystem : MobileSystem
 			used = !fresh || !phoneWasOpen;
 			DrawInfoPanel();
 		}
-		DrawHeldInventoryHint();
+		if (loadoutOpen) DrawLoadoutPicker();
+		else DrawHeldInventoryHint();
 	}
 
 	private void CloseMobileInventory()
@@ -693,7 +702,7 @@ public partial class MobileInventorySystem : MobileSystem
 			cachedMobileTextures = UiTextureAssets.UseMobileTextures;
 		}
 		if (textures.TryGetValue(name, out var texture)) return texture;
-		if (IsChestButtonTexture(name)) return textures[name] = UiTextureAssets.EmbeddedIcon(name);
+		if (!UiTextureAssets.UseMobileTextures && IsChestButtonTexture(name)) return textures[name] = UiTextureAssets.EmbeddedIcon(name);
 		string path = "MobileJoystick/Assets/MobileInventory/" + name;
 		return textures[name] = UiTextureAssets.HasAsset(path)
 			? UiTextureAssets.Request(path, AssetRequestMode.ImmediateLoad).Value : null;
@@ -702,7 +711,7 @@ public partial class MobileInventorySystem : MobileSystem
 
 	private bool IconButton(InventoryElement r, string icon, string hint, bool active = false, bool enabled = true)
 	{
-		if (IsChestButtonTexture(icon)) {
+		if (IsChestButtonTexture(icon) && !UiTextureAssets.UseMobileTextures) {
 			// These mobile button images include their own background and border.
 			Color color = enabled ? Color.White : Color.White * .55f;
 			if (!DrawElement(r, color, icon)) InventoryGlyph(icon, r, color, 1f);

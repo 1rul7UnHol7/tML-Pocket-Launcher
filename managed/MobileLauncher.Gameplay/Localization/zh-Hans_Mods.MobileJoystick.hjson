@@ -627,10 +627,10 @@ UI: {
 	LauncherLayerSector: 扇区
 	LauncherLayerSectorSelected: 选中扇区
 	LauncherLayerIndicator: 触摸指示器
-	ControlTextureSource: 材质切换
-	DefaultTextures: 默认材质
-	MobileTextures: 手机版材质
-	MobileTexturesUnavailable: 手机版材质（需先转换 PE 资源）
+	ControlTextureSource: 界面与控件纹理
+	DefaultTextures: PC 纹理
+	MobileTextures: PE 纹理
+	MobileTexturesUnavailable: PE 纹理（需先导入手机版资源）
 	LauncherControlPacks: 启动器控件包
 	PackOpenFolder: 打开控件包文件夹
 	PackRefresh: 刷新来源列表
@@ -700,6 +700,7 @@ UI: {
 	Chest: 宝箱
 	ChooseAction: 选择操作
 	ChooseTexture: 选择纹理
+	ChooseModIcon: 选择物品图标
 	Classic: 经典
 	Close: 关闭
 	CloseShop: 关闭商店
@@ -864,6 +865,13 @@ UI: {
 	PropertySectors: "轮盘扇区"
 	PropertyTextOpacity: "文字不透明度"
 	PropertyStroke: "边框宽度"
+	PropertyCornerSide: "圆角位置"
+	CornerALL: "四角"
+	CornerLEFT: "仅左侧"
+	CornerRIGHT: "仅右侧"
+	CornerTOP: "仅上侧"
+	CornerBOTTOM: "仅下侧"
+	EditorSnap: "吸附"
 	PropertyCorner: "圆角"
 	PropertyVisible: "游戏中可见"
 	PropertyToggle: "点按切换按下状态"
@@ -948,6 +956,7 @@ UI: {
 	PerformanceDisplay: 性能显示
 	KeyboardPanel: 键盘面板
 	MousePanel: 鼠标面板
+	EditCurrentPage: 编辑当前页面
 	MousePanelSize: 鼠标大小
 	MousePanelSensitivity: 鼠标灵敏度
 	KeyboardPanelSize: 键盘大小

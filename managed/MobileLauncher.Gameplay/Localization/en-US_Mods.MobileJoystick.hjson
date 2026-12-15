@@ -627,10 +627,10 @@ UI: {
 	LauncherLayerSector: Sector
 	LauncherLayerSectorSelected: Selected sector
 	LauncherLayerIndicator: Touch indicator
-	ControlTextureSource: Control textures
-	DefaultTextures: Default textures
-	MobileTextures: Mobile textures
-	MobileTexturesUnavailable: Mobile textures (convert PE assets first)
+	ControlTextureSource: Interface and control textures
+	DefaultTextures: PC textures
+	MobileTextures: PE textures
+	MobileTexturesUnavailable: PE textures (import mobile assets first)
 	LauncherControlPacks: Launcher control packs
 	PackOpenFolder: Open control pack folder
 	PackRefresh: Refresh source list
@@ -700,6 +700,7 @@ UI: {
 	Chest: Chest
 	ChooseAction: Choose action
 	ChooseTexture: Choose texture
+	ChooseModIcon: Choose item icon
 	Classic: Classic
 	Close: Close
 	CloseShop: Close shop
@@ -864,6 +865,13 @@ UI: {
 	PropertySectors: "Sector"
 	PropertyTextOpacity: "Text opacity"
 	PropertyStroke: "Border width"
+	PropertyCornerSide: "Rounded corners"
+	CornerALL: "All corners"
+	CornerLEFT: "Left only"
+	CornerRIGHT: "Right only"
+	CornerTOP: "Top only"
+	CornerBOTTOM: "Bottom only"
+	EditorSnap: "Snap"
 	PropertyCorner: "Corner radius"
 	PropertyVisible: "Visible in game"
 	PropertyToggle: "Tap to toggle"
@@ -948,6 +956,7 @@ UI: {
 	PerformanceDisplay: Performance display
 	KeyboardPanel: Keyboard panel
 	MousePanel: Mouse panel
+	EditCurrentPage: Edit current page
 	MousePanelSize: Mouse size
 	MousePanelSensitivity: Mouse sensitivity
 	KeyboardPanelSize: Keyboard size

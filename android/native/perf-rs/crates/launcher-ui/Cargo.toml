@@ -1,0 +1,9 @@
+[package]
+name = "tml-launcher-ui-rs"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[lib]
+name = "tml_launcher_ui_rs"
+crate-type = ["staticlib", "rlib"]

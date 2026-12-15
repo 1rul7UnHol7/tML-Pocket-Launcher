@@ -2,12 +2,12 @@
     <string name="background_mod_loading">Loading game mods in the background</string>
     <string name="background_download">Downloading and installing content</string>
     <string name="app_name_antutu">tML Pocket Launcher (AnTuTu)</string>
-    <string name="xiaomi_compat_download">Download and install the AnTuTu edition of tML Pocket Launcher from the GitHub release page.</string>
-    <string name="runtime_coreclr_failure">CoreCLR failed to start (exit code %1$d): %2$s%3$s</string>
+    <string name="runtime_switch_game">In Settings → Performance, switch .NET runtime to .NET 11. Install it and restart the game.</string>
+    <string name="runtime_coreclr_failure">CoreCLR failed to start (exit code %1$d): %2$s</string>
     <string name="runtime_no_diagnostic">No native diagnostic available</string>
-    <string name="xiaomi_compat_failed">. CoreCLR still failed to initialize in Xiaomi compatibility mode. Export the log for this session.</string>
-    <string name="xiaomi_compat_store">. Fully exit and reopen the launcher, then return to the store to use Xiaomi compatibility mode.</string>
-    <string name="xiaomi_compat_game">. The next game launch will use Xiaomi compatibility mode.</string>
+    <string name="runtime_switch_component">In Settings → Performance, switch C# component runtime to .NET 11. Install it, then fully close and reopen the launcher.</string>
+    <string name="component_runtime_download">Download .NET %1$s in Settings → Performance → C# component runtime.</string>
+    <string name="component_runtime_restart">Fully close and reopen the launcher to use the new C# component runtime.</string>
     <string name="game_exit_before_first_frame">The game runtime exited before showing its first frame: %1$s</string>
     <string name="game_exit_to_switch_layout">Exit the running game before switching instances or layout packs.</string>
     <string name="app_name">tML Pocket Launcher</string>
@@ -36,7 +36,7 @@
     <string name="game_tools">Game tools</string>
     <string name="game_tools_back_hint">Press Back to show or hide the floating button</string>
     <string name="game_tools_keyboard">Open keyboard</string>
-    <string name="game_tools_edit_controls">Edit control layout</string>
+    <string name="game_tools_edit_controls">Edit current page</string>
     <string name="game_tools_edit_inventory">Edit inventory UI</string>
     <string name="game_tools_edit_hud">Edit gameplay HUD</string>
     <string name="game_tools_edit_title">Edit title screen</string>
@@ -74,4 +74,7 @@
     <string name="render_report_mods_enabled">Enabled mods at launch: %1$s</string>
     <string name="render_report_mods_observed">Mods observed adding content: %1$s</string>
     <string name="render_report_frames">Presented frame samples (mean, p95 and maximum in ms)</string>
+    <string name="game_document_picker_busy">Another file picker is open</string>
+    <string name="game_document_picker_failed">Could not open the file browser</string>
+    <string name="game_document_picker_no_uri">The file picker returned no location</string>
 </resources>

@@ -32,7 +32,6 @@ public class MobileSelectionSystem : MobileSystem
 	private static readonly MethodInfo WorldDifficulty = typeof(AWorldListItem).GetMethod("GetDifficulty", Hidden);
 	private readonly Dictionary<(Type, string), MethodInfo> methods = new();
 	private readonly Dictionary<UICharacterListItem, UICharacter> previews = new();
-	private readonly Dictionary<string, Texture2D> textures = new();
 	private readonly RasterizerState clip = new() { ScissorTestEnable = true, CullMode = CullMode.None };
 	private UIState state;
 	private UIElement selected, pressedItem;
@@ -64,7 +63,7 @@ public class MobileSelectionSystem : MobileSystem
 	{
 		if (Main.dedServ) return;
 		On_UserInterface.Draw -= DrawNative; On_UserInterface.Update -= UpdateNative; On_Main.DrawMenu -= DrawMenu;
-		clip.Dispose(); previews.Clear(); textures.Clear(); methods.Clear();
+		clip.Dispose(); previews.Clear(); methods.Clear();
 	}
 	private void DrawNative(On_UserInterface.orig_Draw orig, UserInterface self, SpriteBatch sb, GameTime time)
 	{ if (self != Main.MenuUI || !Active) orig(self, sb, time); }
@@ -331,8 +330,7 @@ public class MobileSelectionSystem : MobileSystem
 		float fit = Math.Min(bounds.Width / (float)tex.Width, bounds.Height / (float)tex.Height);
 		Main.spriteBatch.Draw(tex, bounds.Center.ToVector2(), null, color, 0, tex.Size() / 2, fit, SpriteEffects.None, 0);
 	}
-	private Texture2D Tex(string name)
-	{ if (!textures.TryGetValue(name, out var tex)) textures[name] = tex = MobileMenuFrame.MenuTexture(name); return tex; }
+	private static Texture2D Tex(string name) => MobileMenuFrame.MenuTexture(name);
 	private void Nine(string name, Rectangle r, Color color)
 	{
 		int requestedCorner = name switch {

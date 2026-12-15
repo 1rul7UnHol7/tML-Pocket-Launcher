@@ -34,6 +34,12 @@ public sealed class MobileLauncherControl
 			return Vector2.DistanceSquared(uv, new Vector2(.5f)) <= .25f;
 		if (String("shape") == "CIRCLE" || Type is "joystick" or "radialmenu")
 			return local.LengthSquared() <= MathF.Pow(Math.Min(dimensions.X, dimensions.Y) / 2, 2);
+		if (String("shape") == "RECTANGLE" && !GameSurface) {
+			float radius = RalControlStyle.CornerRadius(String("cornerSide"), local,
+				Math.Min(Number("cornerRadius", 8), Math.Min(dimensions.X, dimensions.Y) * .5f));
+			Vector2 q = Vector2.Max(Vector2.Zero, new Vector2(Math.Abs(local.X), Math.Abs(local.Y)) - dimensions * .5f + new Vector2(radius));
+			return q.LengthSquared() <= radius * radius;
+		}
 		if (String("shape") == "POLYGON" && Data["polygonPoints"] is JArray points && points.Count >= 3) {
 			bool inside = false;
 			for (int i = 0, j = points.Count - 1; i < points.Count; j = i++) {
@@ -145,6 +151,7 @@ public sealed class MobileLauncherControl
 		void OneOf(string field, params string[] options) { if (data[field] != null && !options.Contains(data.Value<string>(field))) throw new InvalidDataException("Invalid " + field); }
 		if (!SupportsMode(data)) throw new InvalidDataException("Unsupported control mode: " + data.Value<string>("mode"));
 		OneOf("shape", "RECTANGLE", "CIRCLE", "POLYGON");
+		OneOf("cornerSide", "ALL", "LEFT", "RIGHT", "TOP", "BOTTOM");
 		foreach (string key in new[] { "isVisible", "isPassThrough", "isSizeRatioLocked" }) if (data[key].Type != JTokenType.Boolean) throw new InvalidDataException("Invalid " + key);
 		if (data.Value<string>("type") == "radialmenu") {
 			Range("sectorCount", 4, 12); Range("expandedScale", 1, 8); Range("deadZoneRatio", 0, 1); Range("expandDuration", 0, 3000);

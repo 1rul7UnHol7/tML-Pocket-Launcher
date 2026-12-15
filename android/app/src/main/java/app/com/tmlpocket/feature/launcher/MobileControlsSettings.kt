@@ -51,9 +51,13 @@ internal class MobileControlsSettings(val userData: File) {
     }
 
     private fun withoutRemovedControls(profile: JSONObject): JSONObject {
-        val presets = profile.optJSONArray("CustomPresets") ?: return profile
-        for (index in 0 until presets.length()) {
-            val preset = presets.optJSONObject(index) ?: continue
+        val presets = buildList {
+            val custom = profile.optJSONArray("CustomPresets")
+            for (index in 0 until (custom?.length() ?: 0)) custom?.optJSONObject(index)?.let { add(it) }
+            profile.optJSONObject("EditedSimple")?.let { add(it) }
+            profile.optJSONObject("EditedAdvanced")?.let { add(it) }
+        }
+        for (preset in presets) {
             val controls = preset.optJSONArray("Controls") ?: continue
             val supported = JSONArray()
             var legacyDeviceShortcuts = 0
@@ -67,6 +71,7 @@ internal class MobileControlsSettings(val userData: File) {
                     when (control.optString("Id")) {
                         "button-KeyboardPanel" -> action == "KeyboardPanel" || action == "46"
                         "button-MousePanel" -> action == "MousePanel" || action == "47"
+                        "button-EditCurrentPage" -> action == "EditCurrentPage" || action == "48"
                         else -> false
                     }
                 ) {
@@ -116,7 +121,7 @@ internal class MobileControlsSettings(val userData: File) {
         private val SUPPORTED_KINDS = SUPPORTED_TYPES + setOf("0", "1", "2", "4")
         private val REMOVED_BINDINGS = setOf("SPECIAL_TOUCHPAD_RIGHT_BUTTON")
         private val CONTROL_FIELDS = setOf(
-            "ControlLayout", "ActiveCustomPresetIndex", "CustomPresets", "ControlScale",
+            "ControlLayout", "ActiveCustomPresetIndex", "CustomPresets", "EditedSimple", "EditedAdvanced", "ControlScale",
             "LeftStickOffsetX", "LeftStickOffsetY", "RightStickOffsetX", "RightStickOffsetY",
             "Opacity", "JoystickDeadzone", "JoystickUpJumps", "EnablePinchZoom", "ShowTopButtons",
             "EnableTouchInput", "SingleTapLeftClick", "HideGameControls",
@@ -125,7 +130,7 @@ internal class MobileControlsSettings(val userData: File) {
         private val INTERFACE_FIELDS = setOf("UIFontScale", "HotbarOrientation", "InterfaceLayout", "EdgePadding")
         const val ACTIVE_PACK = "LauncherActiveLayoutPack"
         private val LAYOUT_FIELDS = INTERFACE_FIELDS + setOf(
-            "ControlLayout", "ActiveCustomPresetIndex", "CustomPresets", "ControlScale", "Opacity",
+            "ControlLayout", "ActiveCustomPresetIndex", "CustomPresets", "EditedSimple", "EditedAdvanced", "ControlScale", "Opacity",
             "ShowTopButtons", "LeftStickOffsetX", "LeftStickOffsetY", "RightStickOffsetX", "RightStickOffsetY",
         )
         fun layoutOf(settings: JSONObject) = JSONObject().also { layout ->

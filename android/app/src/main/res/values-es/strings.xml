@@ -1,11 +1,11 @@
 <resources>
     <string name="app_name_antutu">tML Pocket Launcher (AnTuTu)</string>
-    <string name="xiaomi_compat_download">Descarga e instala la edición AnTuTu de tML Pocket Launcher desde la página de versiones de GitHub.</string>
-    <string name="runtime_coreclr_failure">No se pudo iniciar CoreCLR (código de salida %1$d): %2$s%3$s</string>
+    <string name="runtime_switch_game">En Ajustes → Rendimiento y ejecución, cambia el entorno de ejecución .NET a .NET 11. Instálalo y reinicia el juego.</string>
+    <string name="runtime_coreclr_failure">No se pudo iniciar CoreCLR (código de salida %1$d): %2$s</string>
     <string name="runtime_no_diagnostic">No hay información de diagnóstico nativa disponible</string>
-    <string name="xiaomi_compat_failed">. CoreCLR tampoco se inició en el modo de compatibilidad con Xiaomi. Exporta el registro de esta sesión.</string>
-    <string name="xiaomi_compat_store">. Cierra el lanzador por completo, vuelve a abrirlo y regresa a la tienda para usar el modo de compatibilidad con Xiaomi.</string>
-    <string name="xiaomi_compat_game">. El próximo inicio del juego usará el modo de compatibilidad con Xiaomi.</string>
+    <string name="runtime_switch_component">En Ajustes → Rendimiento y ejecución, cambia el entorno de ejecución de componentes C# a .NET 11. Instálalo, cierra completamente el lanzador y vuelve a abrirlo.</string>
+    <string name="component_runtime_download">Descarga .NET %1$s en Ajustes → Rendimiento y ejecución → Entorno de ejecución de componentes C#.</string>
+    <string name="component_runtime_restart">Cierra completamente el lanzador y vuelve a abrirlo para usar el nuevo entorno de ejecución de componentes C#.</string>
     <string name="game_exit_before_first_frame">El juego se cerró antes de mostrar el primer fotograma: %1$s</string>
     <string name="game_exit_to_switch_layout">Sal del juego antes de cambiar de instancia o de paquete de controles.</string>
     <string name="app_name">tML Pocket Launcher</string>
@@ -32,7 +32,7 @@
     <string name="game_tools">Herramientas del juego</string>
     <string name="game_tools_back_hint">Pulsa Atrás para mostrar u ocultar el botón flotante</string>
     <string name="game_tools_keyboard">Abrir teclado</string>
-    <string name="game_tools_edit_controls">Editar la disposición de los controles</string>
+    <string name="game_tools_edit_controls">Editar página actual</string>
     <string name="game_tools_edit_inventory">Editar la interfaz del inventario</string>
     <string name="game_tools_edit_hud">Editar el HUD del juego</string>
     <string name="game_tools_edit_title">Editar la pantalla de título</string>

@@ -198,7 +198,7 @@ public partial class MobileMenuSystem
 				var element = selectedElement.Id != null && selectedElement.Bounds.Contains(pressPosition.ToPoint())
 					? selectedElement : inventoryPreviewElements[i];
 				if (!element.Bounds.Contains(pressPosition.ToPoint())) continue;
-				interfaceRegionSizing = selectedElementId == element.Id && ResizeHandle(element.Bounds).Contains(pressPosition.ToPoint());
+				interfaceRegionSizing = !quickEditing && selectedElementId == element.Id && ResizeHandle(element.Bounds).Contains(pressPosition.ToPoint());
 				interfaceRegionDragging = !interfaceRegionSizing;
 				elementGestureChanged = false;
 				selectedElement = element;

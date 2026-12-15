@@ -1,9 +1,43 @@
 cmake_minimum_required(VERSION 3.22.1)
 project(main LANGUAGES C CXX)
 
+# Rust performance crates (zero external dependencies; builds offline).
+find_program(TML_CARGO_EXECUTABLE cargo
+    HINTS "$ENV{CARGO_HOME}/bin" "$ENV{HOME}/.cargo/bin" "$ENV{USERPROFILE}/.cargo/bin"
+    NO_CMAKE_FIND_ROOT_PATH
+    REQUIRED
+)
+get_filename_component(TML_CARGO_BIN_DIR "${TML_CARGO_EXECUTABLE}" DIRECTORY)
+find_program(TML_RUSTC_EXECUTABLE rustc
+    HINTS "${TML_CARGO_BIN_DIR}" "$ENV{CARGO_HOME}/bin" "$ENV{HOME}/.cargo/bin" "$ENV{USERPROFILE}/.cargo/bin"
+    NO_CMAKE_FIND_ROOT_PATH
+    REQUIRED
+)
+if(ANDROID_ABI STREQUAL "arm64-v8a")
+    set(TML_RUST_TARGET "aarch64-linux-android")
+elseif(ANDROID_ABI STREQUAL "armeabi-v7a")
+    set(TML_RUST_TARGET "armv7-linux-androideabi")
+elseif(ANDROID_ABI STREQUAL "x86_64")
+    set(TML_RUST_TARGET "x86_64-linux-android")
+elseif(ANDROID_ABI STREQUAL "x86")
+    set(TML_RUST_TARGET "i686-linux-android")
+else()
+    message(FATAL_ERROR "Unsupported ANDROID_ABI for Rust perf crates: ${ANDROID_ABI}")
+endif()
+if(CMAKE_BUILD_TYPE STREQUAL "Debug")
+    set(TML_RUST_PROFILE_DIR "debug")
+    set(TML_RUST_PROFILE_FLAGS)
+else()
+    set(TML_RUST_PROFILE_DIR "release")
+    set(TML_RUST_PROFILE_FLAGS --release)
+endif()
+set(TML_PERF_RS_DIR "${CMAKE_CURRENT_SOURCE_DIR}/perf-rs")
+set(TML_PERF_RS_MANIFEST "${TML_PERF_RS_DIR}/Cargo.toml")
+
 if(TML_MOBILE_TERRARIA_CONVERTER)
     add_subdirectory(mobile-terraria)
 endif()
+add_subdirectory(launcher-ui)
 
 set(CMAKE_C_STANDARD 11)
 set(CMAKE_CXX_STANDARD 20)
@@ -241,7 +275,7 @@ set(fna3d_targets FNA3D FNA3D_017 FNA3D_016)
 include(cmake/Theorafile.cmake)
 
 # Use -O3 + ThinLTO on hot rendering/audio/ASTC paths, and -Os/-Oz on cold glue/compat layers.
-foreach(hot_target ${fna3d_targets} mojoshader FAudio-shared astcenc-neon-static astcenc-none-static tml_astc_texture)
+foreach(hot_target ${fna3d_targets} mojoshader FAudio-shared astcenc-neon-static astcenc-none-static)
     if(TARGET ${hot_target})
         target_compile_options(${hot_target} PRIVATE
             "$<$<CONFIG:Debug>:-O2>"
@@ -271,7 +305,7 @@ set_source_files_properties("${LIBS_DIR}/FNA3D/src/FNA3D_Image.c" PROPERTIES COM
 file(GLOB MOJOSHADER_PROFILE_SOURCES "${LIBS_DIR}/FNA3D/MojoShader/profiles/*.c")
 set_source_files_properties(${MOJOSHADER_PROFILE_SOURCES} PROPERTIES COMPILE_OPTIONS "$<$<NOT:$<CONFIG:Debug>>:-Os>")
 # Disable exceptions/RTTI on pure-performance C++ static libraries that never throw.
-foreach(noexc_target astcenc-neon-static astcenc-none-static tml_astc_texture)
+foreach(noexc_target astcenc-neon-static astcenc-none-static)
     if(TARGET ${noexc_target})
         target_compile_options(${noexc_target} PRIVATE "$<$<COMPILE_LANGUAGE:CXX>:-fno-exceptions;-fno-rtti>")
     endif()
@@ -287,28 +321,49 @@ endforeach()
 
 add_subdirectory("${DOTNETHOST_DIR}" "${CMAKE_BINARY_DIR}/dotnethost")
 
+set(TML_PERF_CORE_TARGET_DIR "${CMAKE_CURRENT_BINARY_DIR}/perf-core-rs-target")
+set(TML_PERF_CORE_LIB "${TML_PERF_CORE_TARGET_DIR}/${TML_RUST_TARGET}/${TML_RUST_PROFILE_DIR}/libtml_perf_core.a")
+file(GLOB_RECURSE TML_PERF_CORE_RS_SOURCES CONFIGURE_DEPENDS
+    "${TML_PERF_RS_DIR}/Cargo.toml"
+    "${TML_PERF_RS_DIR}/crates/perf-core/Cargo.toml"
+    "${TML_PERF_RS_DIR}/crates/perf-core/src/*.rs"
+)
+add_custom_command(
+    OUTPUT "${TML_PERF_CORE_LIB}"
+    COMMAND "${CMAKE_COMMAND}" -E env "RUSTC=${TML_RUSTC_EXECUTABLE}"
+        "${TML_CARGO_EXECUTABLE}" build
+        --manifest-path "${TML_PERF_RS_MANIFEST}"
+        -p tml-perf-core
+        --target "${TML_RUST_TARGET}"
+        ${TML_RUST_PROFILE_FLAGS}
+        --offline
+        --target-dir "${TML_PERF_CORE_TARGET_DIR}"
+    COMMAND "${CMAKE_COMMAND}" -E touch "${TML_PERF_CORE_LIB}"
+    DEPENDS ${TML_PERF_CORE_RS_SOURCES}
+    COMMENT "Building Rust tml-perf-core (${TML_RUST_TARGET}, ${TML_RUST_PROFILE_DIR})"
+    VERBATIM
+)
+add_custom_target(tml_perf_core_rs_build DEPENDS "${TML_PERF_CORE_LIB}")
+add_library(tml_perf_core_rs STATIC IMPORTED)
+set_target_properties(tml_perf_core_rs PROPERTIES IMPORTED_LOCATION "${TML_PERF_CORE_LIB}")
+add_dependencies(tml_perf_core_rs tml_perf_core_rs_build)
+
 add_library(main SHARED
-    src/adpf_manager.cpp
     src/android_bridge.cpp
-    src/cpu_scheduling.cpp
     src/discord_presence.cpp
     src/jni_entry.cpp
     src/logger.cpp
-    src/swappy_manager.cpp
     src/dotnet/dotnet_launcher.cpp
     src/dotnet/monomod_jit.cpp
     src/sdl/sdl_entry.cpp
 )
-
 if(ANDROID_ABI STREQUAL "arm64-v8a")
     set(NET10_VERSION_FILE "${CMAKE_CURRENT_SOURCE_DIR}/../runtime/runtime-version.txt")
     set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${NET10_VERSION_FILE}")
     file(STRINGS "${NET10_VERSION_FILE}" NET10_VERSION LIMIT_COUNT 1)
     target_compile_definitions(main PRIVATE TML_NET10_VERSION="${NET10_VERSION}")
-    FetchContent_GetProperties(adrenotools)
-    target_sources(main PRIVATE src/gpu_clock_pin.c)
-    target_include_directories(main PRIVATE "${adrenotools_SOURCE_DIR}/src/hook")
 endif()
+add_dependencies(main tml_perf_core_rs_build)
 
 find_package(games-frame-pacing REQUIRED CONFIG)
 find_library(ANDROID_LOG_LIB log REQUIRED)
@@ -327,13 +382,39 @@ target_compile_options(main PRIVATE
     "$<$<CONFIG:Debug>:-O2>"
     "$<$<NOT:$<CONFIG:Debug>>:-Os;-flto=thin;-ffunction-sections;-fdata-sections>"
 )
+set(TML_SWAPPY_EXPORTS
+    "-Wl,-u,tml_swappy_is_enabled_config"
+    "-Wl,-u,tml_swappy_vk_determine_device_extensions"
+    "-Wl,-u,tml_swappy_vk_set_queue_family_index"
+    "-Wl,-u,tml_swappy_vk_init_swapchain"
+    "-Wl,-u,tml_swappy_vk_queue_present"
+    "-Wl,-u,tml_swappy_vk_destroy_swapchain"
+    "-Wl,-u,tml_swappy_vk_destroy_device"
+    "-Wl,-u,tml_swappy_gl_init"
+    "-Wl,-u,tml_swappy_gl_swap"
+    "-Wl,-u,tml_swappy_gl_set_bypassed"
+    "-Wl,-u,tml_swappy_gl_destroy"
+    "-Wl,-u,tml_perf_render_kernels_version"
+    "-Wl,-u,tml_perf_lightmap_blur_columns"
+    "-Wl,-u,tml_perf_lightmap_blur_rows"
+    "-Wl,-u,tml_perf_minimap_scan_slice"
+    "-Wl,-u,tml_perf_copy_translate_vertices_xy"
+    "-Wl,-u,tml_perf_copy_vertices_max_dist_sq"
+    "-Wl,-u,tml_perf_translate_vertex_ranges_xy"
+    "-Wl,-u,tml_cpu_pin_loader_thread"
+    "-Wl,-u,tml_cpu_restore_thread_affinity"
+)
+if(ANDROID_ABI STREQUAL "arm64-v8a")
+    list(APPEND TML_SWAPPY_EXPORTS "-Wl,-u,gpu_clock_pin_set")
+endif()
 target_link_options(main PRIVATE
     "-Wl,--version-script=${CMAKE_CURRENT_SOURCE_DIR}/libmain.map"
-    "-Wl,--exclude-libs,ALL"
+    ${TML_SWAPPY_EXPORTS}
     "$<$<NOT:$<CONFIG:Debug>>:-flto=thin;-Wl,--gc-sections;-Wl,--icf=safe>"
 )
 
 target_link_libraries(main PRIVATE
+    tml_perf_core_rs
     dotnethost
     SDL3-shared
     games-frame-pacing::swappy_static

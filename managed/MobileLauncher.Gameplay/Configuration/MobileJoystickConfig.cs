@@ -51,6 +51,8 @@ public class MobileJoystickConfig
 			if (config.AimCrosshairSize == 36f) config.AimCrosshairSize = DefaultCursorSize;
 			config.CursorSizeVersion = 1;
 		}
+		MobileCustomControls.Validate(config.EditedSimple);
+		MobileCustomControls.Validate(config.EditedAdvanced);
 		config.Apply();
 		if (!config.BrightCursorApplied) {
 			ApplyBrightCursor(config);
@@ -141,10 +143,26 @@ public class MobileJoystickConfig
 
 	public int ActiveCustomPresetIndex { get; set; } = 0;
 
+	// Editing a built-in layout must never overwrite one of the four custom presets.
+	[JsonProperty(NullValueHandling = NullValueHandling.Ignore)]
+	public MobileCustomPreset EditedSimple { get; set; }
+	[JsonProperty(NullValueHandling = NullValueHandling.Ignore)]
+	public MobileCustomPreset EditedAdvanced { get; set; }
+
+	internal MobileCustomPreset EditedLayout(MobileControlLayoutMode mode) =>
+		mode == MobileControlLayoutMode.Simple ? EditedSimple : mode == MobileControlLayoutMode.Advanced ? EditedAdvanced : null;
+
+	internal void SetEditedLayout(MobileControlLayoutMode mode, MobileCustomPreset preset)
+	{
+		if (mode == MobileControlLayoutMode.Simple) EditedSimple = preset;
+		else if (mode == MobileControlLayoutMode.Advanced) EditedAdvanced = preset;
+	}
+
 	public System.Collections.Generic.List<MobileCustomPreset> CustomPresets { get; set; } = new();
 
 	public MobileInterfaceLayoutProfile InterfaceLayout { get; set; }
 
+	public bool EditorSnap { get; set; } = true;
 	public float EditorToolbarScale { get; set; } = 1f;
 	public float? EditorToolbarX { get; set; }
 	public float? EditorToolbarY { get; set; }
@@ -226,6 +244,7 @@ public class MobileJoystickConfig
 	{
 		var settings = (MobileJoystickConfig)MemberwiseClone();
 		settings.ControlLayout = DefaultControlLayout;
+		settings.EditedSimple = settings.EditedAdvanced = null;
 		return settings;
 	}
 

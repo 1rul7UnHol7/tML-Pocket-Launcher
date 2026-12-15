@@ -156,3 +156,11 @@ internal fun PackFilePane(ui: LauncherUi, exporting: Boolean, packName: String, 
         }
     }
 }
+
+@Composable
+internal fun ControlToggle(label: String, checked: Boolean, change: (Boolean) -> Unit) {
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        Text(label, Modifier.weight(1f))
+        LauncherSwitch(checked, change)
+    }
+}

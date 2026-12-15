@@ -2,12 +2,12 @@
     <string name="background_mod_loading">正在后台加载游戏模组</string>
     <string name="background_download">正在下载并安装内容</string>
     <string name="app_name_antutu">tML Pocket Launcher（安兔兔版）</string>
-    <string name="xiaomi_compat_download">请前往启动器的 GitHub 发布页，下载并安装 tML Pocket Launcher 安兔兔版。</string>
-    <string name="runtime_coreclr_failure">CoreCLR 启动失败（退出码 %1$d）：%2$s%3$s</string>
+    <string name="runtime_switch_game">请在「设置 → 性能与运行」中将「.NET 运行时」切换到 .NET 11，安装后重新启动游戏。</string>
+    <string name="runtime_coreclr_failure">CoreCLR 启动失败（退出码 %1$d）：%2$s</string>
     <string name="runtime_no_diagnostic">没有可用的原生诊断信息</string>
-    <string name="xiaomi_compat_failed">。已使用小米兼容模式，CoreCLR 初始化仍失败。请导出本次日志。</string>
-    <string name="xiaomi_compat_store">。请完全退出并重新打开启动器，再进入商店以使用小米兼容模式。</string>
-    <string name="xiaomi_compat_game">。再次启动游戏时将使用小米兼容模式。</string>
+    <string name="runtime_switch_component">请在「设置 → 性能与运行」中将「C# 组件运行时」切换到 .NET 11，安装后完全退出并重新打开启动器。</string>
+    <string name="component_runtime_download">请在「设置 → 性能与运行 → C# 组件运行时」下载 .NET %1$s。</string>
+    <string name="component_runtime_restart">请完全退出并重新打开启动器，使新的 C# 组件运行时生效。</string>
     <string name="game_exit_before_first_frame">游戏运行时在显示首帧前退出：%1$s</string>
     <string name="game_exit_to_switch_layout">请先退出正在运行的游戏，再切换实例或布局包</string>
     <string name="launch_ready">准备出发</string>
@@ -34,7 +34,7 @@
     <string name="game_tools">游戏工具</string>
     <string name="game_tools_back_hint">手机返回键切换悬浮球显隐</string>
     <string name="game_tools_keyboard">弹出键盘</string>
-    <string name="game_tools_edit_controls">编辑控件布局</string>
+    <string name="game_tools_edit_controls">编辑当前页面</string>
     <string name="game_tools_edit_inventory">编辑背包界面</string>
     <string name="game_tools_edit_hud">编辑游戏 HUD</string>
     <string name="game_tools_edit_title">编辑标题界面</string>
@@ -71,4 +71,7 @@
     <string name="render_report_mods_enabled">启动时启用的模组：%1$s</string>
     <string name="render_report_mods_observed">检测到添加内容的模组：%1$s</string>
     <string name="render_report_frames">已显示帧的耗时样本（平均值、第 95 百分位数和最大值，单位：毫秒）</string>
+    <string name="game_document_picker_busy">已有文件选择器打开</string>
+    <string name="game_document_picker_failed">无法打开文件浏览页</string>
+    <string name="game_document_picker_no_uri">文件选择器未返回位置</string>
 </resources>

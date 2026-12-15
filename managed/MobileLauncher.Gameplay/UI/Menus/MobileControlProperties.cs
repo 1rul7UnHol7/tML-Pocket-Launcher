@@ -11,7 +11,9 @@ namespace MobileJoystick;
 
 public partial class MobileMenuSystem
 {
-    private int propertyPage, propertyVertex;
+    private static readonly string[] CornerSides = { "ALL", "LEFT", "RIGHT", "TOP", "BOTTOM" };
+    private int propertyPage, propertyVertex, modIconPage;
+    private Terraria.ModLoader.ModItem[] modIconChoices;
     private Task<string> propertyTextureRequest;
     private MobileCustomControl propertyTextureOwner;
     private Vector2 detailPosition;
@@ -235,6 +237,45 @@ public partial class MobileMenuSystem
             }
             if (!string.IsNullOrEmpty(c.CustomTexture)) Choice("Texture", T("Defaults"), () => c.CustomTexture = null);
         }
+        const int perPage = 32;
+        void ModIconRow() {
+            if (titleBinding.Action != MobileControlAction.ModKeybind) return;
+            var selected = ModKeybindArtwork.Resolve(titleBinding.Key, c.ModIconItem);
+            string name = selected == null ? T("None") : Lang.GetItemNameValue(selected.Type);
+            if (string.IsNullOrEmpty(c.ModIconItem)) name = selected == null ? T("Auto") : T("Auto") + " · " + name;
+            if (!Button(Row(), T("ChooseModIcon") + " · " + name)) return;
+            modIconChoices = ModKeybindArtwork.Choices(titleBinding.Key);
+            modIconPage = Math.Max(0, Array.FindIndex(modIconChoices, i => i.FullName == c.ModIconItem)) / perPage;
+        }
+        if (modIconChoices is { } choices) {
+            void Select(string value) {
+                c.ModIconItem = value;
+                modIconChoices = null;
+                Changed();
+            }
+            int count = Math.Max(1, (choices.Length + perPage - 1) / perPage);
+            if (Button(At(12, 58, 170, 42), T("Auto"))) Select("");
+            if (Button(At(188, 58, 170, 42), T("None"))) Select(ModKeybindArtwork.None);
+            if (Button(At(364, 58, 184, 42), T("Back"))) modIconChoices = null;
+            string footer = $"{modIconPage + 1} / {count}";
+            for (int i = 0; i < perPage && modIconPage * perPage + i < choices.Length; i++) {
+                var item = choices[modIconPage * perPage + i];
+                var cell = At(12 + i % 8 * 67, 106 + i / 8 * 56, 63, 52);
+                bool held = EditorPressed(cell);
+                DrawEditorSurface(sb, cell, held || c.ModIconItem == item.FullName);
+                if (held) footer = Lang.GetItemNameValue(item.Type);
+                ModKeybindArtwork.Draw(sb, item, cell.Center.ToVector2(), new Vector2(cell.Height * .84f), Color.White);
+                if (Hit(cell)) Select(item.FullName);
+            }
+            if (count > 10) {
+                if (Button(At(12, 338, 64, 42), "-10")) modIconPage = Math.Max(0, modIconPage - 10);
+                if (Button(At(484, 338, 64, 42), "+10")) modIconPage = Math.Min(count - 1, modIconPage + 10);
+            }
+            if (Button(At(count > 10 ? 80 : 12, 338, count > 10 ? 52 : 100, 42), "<")) modIconPage = (modIconPage + count - 1) % count;
+            Label(sb, footer, At(134, 338, 292, 42), .72f, true);
+            if (Button(At(count > 10 ? 428 : 448, 338, count > 10 ? 52 : 100, 42), ">")) modIconPage = (modIconPage + 1) % count;
+            return;
+        }
         int pageId = available[propertyPage];
         switch (pageId) {
             case 1:
@@ -268,10 +309,15 @@ public partial class MobileMenuSystem
                 PaintBar("Opacity", image ? "textureOpacity" : "opacity", gameSurface || image ? 1 : .35f, 0, 1);
                 if (border) PaintBar("BorderOpacity", "borderOpacity", .5f, 0, 1);
                 if (text) PaintBar("PropertyTextOpacity", "textOpacity", gameSurface ? 1 : .9f, 0, 1);
-                if (border) PaintBar("PropertyStroke", "strokeWidth", 1.5f, 0, 12);
-                if (border && !stick && !wheel && shape == "RECTANGLE") PaintBar("PropertyCorner", "cornerRadius", 8, 0, 80);
+                if (border && !stick && !wheel && shape == "RECTANGLE") {
+                    string side = style.String("cornerSide", "ALL");
+                    Choice("PropertyCornerSide", T("Corner" + side), () =>
+                        Paint("cornerSide", CornerSides[(Array.IndexOf(CornerSides, side) + 1) % CornerSides.Length]));
+                    PaintBar("PropertyCorner", "cornerRadius", 8, 0, 80);
+                } else if (border) PaintBar("PropertyStroke", "strokeWidth", 1.5f, 0, 12);
                 break;
             case 3:
+                ModIconRow();
                 TextureRow();
                 if (c.Kind is MobileCustomControlKind.Button or MobileCustomControlKind.Touchpad) {
                     bool visible = c.Launcher?.Flag("isVisible", true) ?? true;
@@ -297,6 +343,8 @@ public partial class MobileMenuSystem
                     Bar("Property" + "RGB"[i], (rgb >> shift) & 255, 0, 255, v =>
                         Paint(colorField, unchecked((int)((rgb & ~(255u << shift)) | 0xff000000u | ((uint)Math.Round(v) << shift)))));
                 }
+                if (pageId == 5 && !stick && !wheel && shape == "RECTANGLE")
+                    PaintBar("PropertyStroke", "strokeWidth", 1.5f, 0, 12);
                 break;
             case 7:
                 int count = stick ? 4 : (int)c.Launcher.Number("sectorCount", 4);

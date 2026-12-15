@@ -1,4 +1,5 @@
 using System.Collections.Generic;
+using System.Linq;
 using System;
 using Microsoft.Xna.Framework;
 using Microsoft.Xna.Framework.Graphics;
@@ -47,6 +48,8 @@ public partial class MobileJoystickSystem : MobileSystem
 	public override void Unload()
 	{
 		MobileTouchInput.Unload();
+		peRadials.Clear();
+		PeRadialMotion.Clear();
 		if (!Main.dedServ) {
 			On_PlayerInput.SetZoom_UI -= MobileUiScale.SetZoomUI;
 			IL_IngameOptions.Draw -= MobileUiScale.LimitNativeSlider;
@@ -74,6 +77,7 @@ public partial class MobileJoystickSystem : MobileSystem
 		NativeControlTheme.Unload();
 		UiTextureAssets.Unload();
 		DefaultControlTextures.Unload();
+		ModKeybindArtwork.Unload();
 	}
 
 	public override void PostSetupContent()
@@ -81,7 +85,7 @@ public partial class MobileJoystickSystem : MobileSystem
 		if (!Main.dedServ) DefaultControlTextures.Load();
 	}
 
-	public override void OnWorldUnload() { MobileJoystickInput.Reset(); MobileTouchInput.Reset(); MobileInteractionHighlight.Clear(); }
+	public override void OnWorldUnload() { peRadials.Clear(); PeRadialMotion.Clear(); MobileJoystickInput.Reset(); MobileTouchInput.Reset(); MobileInteractionHighlight.Clear(); }
 
 	public override void PostUpdateInput()
 	{
@@ -406,8 +410,20 @@ public partial class MobileJoystickSystem : MobileSystem
 		}
 
 		foreach (var radial in MobileJoystickInput.ActiveRadials) {
-			if (!inventoryOverlay || MobileJoystickInput.ShowOnInventoryOverlay(radial.Button))
-				DrawRadialControl(spriteBatch, color, radial);
+			if (inventoryOverlay && !MobileJoystickInput.ShowOnInventoryOverlay(radial.Button)) continue;
+			if (UiTextureAssets.UseMobileTextures && radial.Button.Appearance?.GameSurface != false)
+				peRadials[PeRadialMotion.Identity(radial.Button)] = radial;
+			else DrawRadialControl(spriteBatch, color, radial);
+		}
+		foreach (var (key, wheel) in peRadials) {
+			bool held = MobileJoystickInput.ActiveRadials.Contains(wheel);
+			float progress = UiTextureAssets.UseMobileTextures ? PeRadialMotion.Sample(wheel.Button, held) : 0f;
+			if ((!held && progress <= 0f) || !UiTextureAssets.UseMobileTextures) {
+				peRadials.Remove(key);
+				continue;
+			}
+			if ((held || progress > 0) && (!inventoryOverlay || MobileJoystickInput.ShowOnInventoryOverlay(wheel.Button)))
+				DrawRadialControl(spriteBatch, color, wheel, progress);
 		}
 		DrawStatusText(spriteBatch, layout);
 	}

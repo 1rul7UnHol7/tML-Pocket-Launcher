@@ -26,14 +26,7 @@ internal class GameToolsOverlay(private val activity: GameHostActivity) : FrameL
     private var sharing = false
     private val control = ImageButton(context)
     private val panel = GameToolsPanel(strings, { closeMenu() }, ::runAction)
-    private val backups = GameSaveBackupPanel(strings, ::showTools, { closeMenu() }) { action, params, reply ->
-        GameBackupRuntime.request(activity, action, params, reply)
-    }
-    private val openPanel: android.view.View? get() = when {
-        backups.visibility == VISIBLE -> backups
-        panel.visibility == VISIBLE -> panel
-        else -> null
-    }
+    private val openPanel get() = panel.takeIf { it.visibility == VISIBLE }
     private val pointer = Path()
     private val pointerPaint = Paint(Paint.ANTI_ALIAS_FLAG)
 
@@ -68,35 +61,26 @@ internal class GameToolsOverlay(private val activity: GameHostActivity) : FrameL
         addView(control, LayoutParams(dp(44), dp(44)))
         panel.visibility = GONE
         addView(panel, LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT))
-        backups.visibility = GONE
-        addView(backups, LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT))
     }
 
     private fun showTools() {
-        backups.hide()
         panel.visibility = VISIBLE
     }
 
     fun toggleVisibility() {
-        if (backups.visibility == VISIBLE) {
-            backups.back()
-            return
-        }
         closeMenu()
         control.visibility = if (control.visibility == VISIBLE) GONE else VISIBLE
     }
 
     fun closeMenu(): Boolean {
         val wasOpen = openPanel != null
-        backups.hide()
         panel.visibility = GONE
         return wasOpen
     }
 
     override fun onVisibilityAggregated(isVisible: Boolean) {
         super.onVisibilityAggregated(isVisible)
-        // A system folder or file picker temporarily covers the game during a transfer.
-        if (!isVisible && !backups.choosingDocument) closeMenu()
+        if (!isVisible) closeMenu()
     }
 
     @SuppressLint("ClickableViewAccessibility") // Taps call performClick, which also supports accessibility actions.
@@ -222,7 +206,6 @@ internal class GameToolsOverlay(private val activity: GameHostActivity) : FrameL
             GameToolsPanel.Action.TITLE -> editLayout(GameLayoutEditor.TITLE)
             GameToolsPanel.Action.KEYBOARD -> AndroidBridge.postKeyboardRequest()
             GameToolsPanel.Action.SHARE -> shareDiagnostics()
-            GameToolsPanel.Action.BACKUPS -> backups.open()
         }
     }
 

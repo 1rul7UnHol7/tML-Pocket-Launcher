@@ -12,6 +12,7 @@
 
 #include <jni.h>
 
+#include "dotnethost/bindings.hpp"
 #include "dotnethost/context.hpp"
 #include "dotnethost/error.hpp"
 #include "dotnethost/hostfxr.hpp"
@@ -79,7 +80,10 @@ int launch_coreclr(const std::string& assembly, const std::vector<std::string>& 
     void* host = nullptr;
     unsigned domain = 0;
     int result = initialize(assembly.c_str(), assembly.c_str(), 5, keys, values, &host, &domain);
-    if (result < 0) throw std::runtime_error("coreclr_initialize failed: " + std::to_string(result));
+    if (result < 0) {
+        set_error("coreclr_initialize failed: " + std::to_string(result));
+        return static_cast<int>(dotnethost::bindings::StatusCode::CoreClrInitFailure);
+    }
     std::vector<const char*> argv;
     for (const auto& arg : args) argv.push_back(arg.c_str());
     unsigned exit_code = 0;

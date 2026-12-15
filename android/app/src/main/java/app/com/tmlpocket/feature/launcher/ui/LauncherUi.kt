@@ -79,6 +79,7 @@ internal class LauncherUi(
     }
     var gameTab by mutableStateOf("terraria")
     var guidedSetupStage by mutableStateOf(GuidedSetupStage.Idle)
+    var showGuidedTmlDialog by mutableStateOf(false)
     val guidedSetupActive get() = guidedSetupStage != GuidedSetupStage.Idle
 
     fun goHome() {
@@ -95,6 +96,10 @@ internal class LauncherUi(
     val runtimeDownloadScreenVisible get() = runtimeDownloadingMajor != null || isDownloadingDotnetRuntime
     var runtimeSetupPromptDismissed by mutableStateOf(false)
     var runtimeSetupPromptForced by mutableStateOf(false)
+    var rustOverlayCustomize by mutableStateOf(false)
+    var rustLocalModal by mutableStateOf<String?>(null)
+    var activeStoreDownloadCount by mutableIntStateOf(0)
+    var storeDownloads: StoreDownloads? = null
     val showRuntimeSetupDialog get() = state.has("appVersion") && state.has("runtimeAvailability") &&
         canDownloadDotnetRuntime &&
         !runtimeDownloadScreenVisible &&
@@ -116,16 +121,20 @@ internal class LauncherUi(
         runtimeSetupPromptForced = false
     }
 
-    fun startDotnetRuntimeDownload(major: String) {
+    fun startDotnetRuntimeDownload(major: String, selectForGame: Boolean = true) {
         if (state.optBoolean("busy") || runtimeDownloadingMajor != null) return
+        val firstRuntimeInstall = !anyRuntimeInstalled
         runtimeDownloadError = null
         runtimeDownloadingMajor = major
         val operation = if (major == "11") "runtime.download11" else "runtime.download10"
         run {
             try {
-                request(operation, params("selectAfterInstall" to true))
+                request(operation, params("selectAfterInstall" to selectForGame))
                 completeRuntimeSetup()
                 notify(t("已安装 .NET {version} 运行时").replace("{version}", major))
+                if (major == "10" && firstRuntimeInstall && state.libraryString("tml").isEmpty()) {
+                    promptGuidedTmlDownload()
+                }
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (failure: Exception) {
@@ -178,8 +187,19 @@ internal class LauncherUi(
         navigate("versions")
     }
 
+    fun promptGuidedTmlDownload() {
+        guidedSetupStage = GuidedSetupStage.ChooseTml
+        showGuidedTmlDialog = true
+    }
+
+    fun dismissGuidedTmlDialog() {
+        showGuidedTmlDialog = false
+        cancelGuidedSetup()
+    }
+
     fun onGuidedTmlReady() {
         if (guidedSetupStage != GuidedSetupStage.ChooseTml && guidedSetupStage != GuidedSetupStage.DownloadingTml) return
+        showGuidedTmlDialog = false
         if (state.libraryString("terraria").isNotEmpty() && !state.optBoolean("peContentMismatch")) {
             guidedSetupStage = GuidedSetupStage.Idle
             goHome()
@@ -229,6 +249,7 @@ internal class LauncherUi(
 
     fun cancelGuidedSetup() {
         guidedSetupStage = GuidedSetupStage.Idle
+        showGuidedTmlDialog = false
     }
     var patchScope by mutableStateOf("game")
     var settingSection by mutableStateOf("性能与运行")

@@ -16,11 +16,19 @@ import java.util.Locale
 
 internal fun resolveLauncherThemeStyle(style: String?): String = when (style) {
     "default", "tml", "liquid" -> style
-    else -> "liquid"
+    else -> "tml"
 }
 
 internal val JSONObject.launcherThemeStyle: String
     get() = resolveLauncherThemeStyle(optString("themeStyle"))
+
+internal fun resolveLauncherThemeMode(mode: String?): String = when (mode) {
+    "light", "system" -> mode
+    else -> "dark" // Includes the legacy "tml" dark mode.
+}
+
+internal val JSONObject.launcherThemeMode: String
+    get() = resolveLauncherThemeMode(optString("theme"))
 
 class LauncherSettings(private val context: Context) {
     private val storage = context.getSharedPreferences("launcher-settings", Context.MODE_PRIVATE)
@@ -41,6 +49,7 @@ class LauncherSettings(private val context: Context) {
             .getOrDefault(JSONObject())
             .also { result ->
                 result.put("themeStyle", result.launcherThemeStyle)
+                result.put("theme", result.launcherThemeMode)
                 if (!result.has("liquidVariant") || result.optString("liquidVariant").isBlank()) {
                     result.put("liquidVariant", "clear")
                 }
@@ -54,6 +63,8 @@ class LauncherSettings(private val context: Context) {
                 }
                 result.remove("threadStackMiB")
                 result.remove("renderScale")
+                result.remove("decoupledWorldScale")
+                result.remove("dynamicResolutionScale")
                 result.remove("controlTextureSource")
                 val preferences = runCatching { GameStorage(context).instances().preferences(withControlTextureSource = true) }.getOrNull()
                 if (preferences != null) {
@@ -76,6 +87,9 @@ class LauncherSettings(private val context: Context) {
                 val engine = Fna3dVersion.find(result.optString("fna3dVersion")) ?: Fna3dVersion.CURRENT
                 result.put("fna3dVersion", engine.id)
                 result.put("dotnetRuntime", DotnetRuntime.select(result.optString("dotnetRuntime")).major)
+                if (DotnetRuntime.supported.none { it.major == result.optString("componentRuntime") }) {
+                    result.put("componentRuntime", DotnetRuntime.FOLLOW_GAME)
+                }
                 if (!result.has("performanceProfile")) {
                     result.put("performanceProfile", legacyPerformanceProfile(result))
                 }
@@ -103,6 +117,7 @@ class LauncherSettings(private val context: Context) {
             when (key) {
                 "controlTextureSource" -> require(value in listOf("drawn", "pe"))
                 "dotnetRuntime" -> require(DotnetRuntime.supported.any { it.major == value })
+                "componentRuntime" -> require(value == DotnetRuntime.FOLLOW_GAME || DotnetRuntime.supported.any { it.major == value })
                 "cpuScheduling" -> require(value in listOf("system", "performance"))
                 "gameCores" -> require(value is String && (value in listOf("profile", "system") ||
                     (value.length <= 512 && value.split(',').all { it.toIntOrNull() in 0..1023 })))
@@ -156,6 +171,7 @@ class LauncherSettings(private val context: Context) {
                 "adpfEnabled",
                 "swappyEnabled",
                 "fastModLoad",
+                "backgroundModLoading",
                 "modLoadFastPath",
                 "discordPresence",
                 "autoBackup" -> require(value is Boolean)
@@ -301,7 +317,7 @@ class LauncherSettings(private val context: Context) {
             "gameFrameRateCap", "highRefreshRate", "vulkanDiagnostics",
             "glesDiscardTargets", "textureMemorySaving", "textureOriginalsOnDisk", "worldUpscaleFilter", "decoupledWorldScale", "dynamicResolutionScale", "uiResolutionPercent", "shaderLowPrecision", "managedMemoryMode", "managedHeapLimitMiB",
             "gameCores", "steadyCores", "gpuHighClock", "turnipSysmem",
-            "dotnetRuntime", "cpuScheduling", "performanceProfile", "adpfEnabled", "swappyEnabled", "fastModLoad", "modLoadFastPath",
+            "dotnetRuntime", "cpuScheduling", "performanceProfile", "adpfEnabled", "swappyEnabled", "fastModLoad", "modLoadFastPath", "backgroundModLoading",
             "launchArguments", "autoBackup", "controlTextureSource",
         )
     }

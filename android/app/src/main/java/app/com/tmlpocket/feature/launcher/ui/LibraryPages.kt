@@ -31,27 +31,6 @@ import kotlinx.coroutines.CancellationException
 import org.json.JSONArray
 import org.json.JSONObject
 
-@Composable
-internal fun LibraryPage(page: String, ui: LauncherUi) {
-    key(page, ui.state.optString("activeInstance")) {
-        when (page) {
-            "games" -> LibraryGames(ui)
-            "versions" -> LibraryCatalog(ui) { ui.navigate("installed-versions") }
-            "installed-versions" -> GameContentEntry(GameEntryEdge.Right, Modifier.fillMaxSize()) { LibraryVersions(ui) }
-            "instances" -> LibraryInstances(ui)
-            "manage" -> LibraryMods(ui)
-            "players" -> SaveManagerPage(ui, SaveKind.PLAYER)
-            "worlds" -> SaveManagerPage(ui, SaveKind.WORLD)
-            "packs" -> LibraryPacks(ui)
-            "mod-projects" -> LibraryModProjects(ui)
-            "textures" -> LibraryTextures(ui)
-            "patches" -> LibraryPatches(ui)
-            "backups" -> LibraryBackups(ui)
-            "files" -> LibraryImports(ui)
-        }
-    }
-}
-
 internal fun JSONObject.libraryString(key: String): String = if (isNull(key)) "" else optString(key)
 
 internal fun JSONArray?.libraryStrings(): List<String> =

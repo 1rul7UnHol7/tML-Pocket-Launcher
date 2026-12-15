@@ -77,14 +77,15 @@ public sealed partial class MobileExternalUiSystem : MobileSystem
 		if (Main.ingameOptionsWindow && IsForeignState(self.CurrentState) && MobileMenuSystem.DrawingEditorScene) return;
 		if (SuspendBrowserInput(self)) return;
 		var state = self.CurrentState;
-		bool fullScreen = IsFullScreenModPage(self);
+		using var menu = new MobileModMenuLayout(self);
+		bool fullScreen = menu.Active || IsFullScreenModPage(self);
 		bool overlay = !fullScreen && !Main.gameMenu && IsForeignState(state);
 		if (overlay) {
 			inputInterfaces.AddOrUpdate(state, self);
 			if (updatingSystem != null) inputSystems.AddOrUpdate(state, updatingSystem);
 		}
 		// Full-screen pages share a vanilla layer. Apply the same scale inside their own update and draw.
-		using var modScale = new MobileUiScale.ModScope(overlay || fullScreen, fullScreenPage: fullScreen);
+		using var modScale = new MobileUiScale.ModScope(overlay || fullScreen, fullScreenPage: fullScreen, menuScale: menu.Scale);
 		var sample = fullScreen && Main.hasFocus && MobileJoystickConfig.Instance is { EnableMobileControls: true, EnableTouchInput: true }
 			? MobileTouchInput.PointerForPage(state) : null;
 		if (overlay) BindStarsDialogue(state);
@@ -92,7 +93,7 @@ public sealed partial class MobileExternalUiSystem : MobileSystem
 			? quietStarsPointer : WandMenuPointer(state, MobileModPopupTouch.Current, Main.UIScale);
 		using var pointer = new MobileModPopupTouch.PointerScope(overlay ? overlayPointer : sample, Main.UIScale, state);
 		using var quiet = sample.HasValue ? MobileSettingsTouchAudio.Enter() : default;
-		if (overlay || fullScreen) RefreshModLayout(self);
+		if (overlay || fullScreen) RefreshModLayout(self, menu.NeedsRecalculate);
 		if (statSign != null && state == statSign.Root) statSign.Apply();
 		ApplyObservedBeforeInput(self.CurrentState);
 		MobileSpriteLayerLayout.UpdateInterface(orig, self, time);
@@ -102,12 +103,12 @@ public sealed partial class MobileExternalUiSystem : MobileSystem
 	private sealed class LayoutSize { internal Vector2 Value; }
 	private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<UIState, LayoutSize> layoutSizes = new();
 
-	private static void RefreshModLayout(UserInterface ui)
+	private static void RefreshModLayout(UserInterface ui, bool force = false)
 	{
 		var dimensions = ui.GetDimensions();
 		var size = new Vector2(dimensions.Width, dimensions.Height);
 		var saved = layoutSizes.GetOrCreateValue(ui.CurrentState);
-		if (saved.Value == size) return;
+		if (!force && saved.Value == size) return;
 		ui.Use();
 		ui.Recalculate();
 		saved.Value = size;

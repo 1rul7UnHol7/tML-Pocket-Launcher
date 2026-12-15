@@ -708,6 +708,16 @@ jobject mobile_launcher_get_activity_local_ref(JNIEnv* env) {
     return env->NewLocalRef(g_activity);
 }
 
+extern "C" void* rs_bridge_get_activity_local_ref(void* env) {
+    return static_cast<void*>(mobile_launcher_get_activity_local_ref(static_cast<JNIEnv*>(env)));
+}
+
+extern "C" void rs_bridge_delete_local_ref(void* env, void* obj) {
+    if (env != nullptr && obj != nullptr) {
+        static_cast<JNIEnv*>(env)->DeleteLocalRef(static_cast<jobject>(obj));
+    }
+}
+
 namespace mobile_launcher {
 
 int adpf_java_report_frame_work(
@@ -731,6 +741,16 @@ int adpf_java_report_frame_work(
 }
 
 }  // namespace mobile_launcher
+
+extern "C" int rs_bridge_adpf_java_report_frame_work(
+    std::int32_t tid,
+    std::int64_t target_duration_nanos,
+    std::int64_t actual_duration_nanos) {
+    return mobile_launcher::adpf_java_report_frame_work(
+        tid,
+        target_duration_nanos,
+        actual_duration_nanos);
+}
 
 extern "C" int tml_pocket_bridge_recent_process_pss_kib() {
     JNIEnv* env = mobile_launcher_get_env();
@@ -888,45 +908,6 @@ extern "C" int tml_pocket_bridge_pick_inventory_png(unsigned char* buffer, int c
     }
     mobile_launcher_detach_current_thread();
     return size;
-}
-
-// The game polls on each input update. Cross JNI only when it reaches a safe save point.
-namespace { std::atomic<int> backup_command{0}; }
-
-extern "C" JNIEXPORT jboolean JNICALL
-Java_app_com_tmlpocket_core_platform_NativeCoreClr_nativeChangeBackupCommand(JNIEnv*, jclass, jint from, jint to) {
-    int expected = from;
-    return backup_command.compare_exchange_strong(expected, to) ? JNI_TRUE : JNI_FALSE;
-}
-
-extern "C" int tml_pocket_backup_command() {
-    return backup_command.exchange(0);
-}
-
-extern "C" int tml_pocket_world_preview(const jchar* path, int length) {
-    if (!path || length <= 0 || length > 4096) return -1;
-    JNIEnv* env = mobile_launcher_get_env();
-    if (!env) return -1;
-    auto text = env->NewString(path, length);
-    int result = -1;
-    if (text) {
-        jvalue args[1]{};
-        args[0].l = text;
-        result = call_int(env, nullptr, "onWorldPreview", "(Ljava/lang/String;)I", args);
-        env->DeleteLocalRef(text);
-    } else clear_exception(env);
-    mobile_launcher_detach_current_thread();
-    return result;
-}
-
-extern "C" int tml_pocket_backup_event(int event) {
-    JNIEnv* env = mobile_launcher_get_env();
-    if (!env) return -1;
-    jvalue arguments[1]{};
-    arguments[0].i = event;
-    const int result = call_int(env, nullptr, "onGameBackupEvent", "(I)I", arguments);
-    mobile_launcher_detach_current_thread();
-    return result;
 }
 
 extern "C" int tml_pocket_bridge_take_keyboard_request() {

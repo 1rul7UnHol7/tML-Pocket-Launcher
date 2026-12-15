@@ -1,0 +1,1141 @@
+use std::ffi::{c_void, CStr, CString};
+use std::fs::{self, File};
+use std::io::{Read, Seek, SeekFrom, Write};
+use std::mem::{align_of, offset_of, size_of};
+use std::os::raw::{c_char, c_int, c_uint, c_ulong};
+#[cfg(unix)]
+use std::os::unix::io::FromRawFd;
+use std::path::{Path, PathBuf};
+use std::ptr;
+use std::slice;
+use std::sync::{Arc, Condvar, Mutex};
+use std::thread::{self, JoinHandle};
+
+const BLOCK_DIM: usize = 6;
+const MULTI_THREAD_PIXEL_THRESHOLD: usize = 65_536; // >= 256x256 benefits from parallel ASTC encoding
+const CACHE_BUDGET: usize = 384 * 1024 * 1024;
+const SPOOL_BUDGET: u64 = 384 * 1024 * 1024;
+const MAGIC: [u8; 4] = *b"TA62";
+const HEADER_SIZE: usize = 4 + 8 * 2 + 4 * 2; // 28 bytes
+
+const ASTCENC_SUCCESS: c_int = 0;
+const ASTCENC_PRF_LDR: c_int = 1;
+const ASTCENC_PRE_FASTEST: f32 = 0.0;
+const ASTCENC_TYPE_U8: c_int = 0;
+const ASTCENC_SWZ_R: c_int = 0;
+const ASTCENC_SWZ_G: c_int = 1;
+const ASTCENC_SWZ_B: c_int = 2;
+const ASTCENC_SWZ_A: c_int = 3;
+
+const Z_OK: c_int = 0;
+const Z_STREAM_END: c_int = 1;
+const Z_NO_FLUSH: c_int = 0;
+const Z_BEST_SPEED: c_int = 1;
+const ZLIB_VERSION_BYTES: &[u8] = b"1.2.8\0";
+
+#[cfg(target_os = "android")]
+const PRIO_PROCESS: c_int = 0;
+
+#[repr(C)]
+struct AstcencContext {
+    _private: [u8; 0],
+}
+
+#[repr(C)]
+struct AstcencSwizzle {
+    r: c_int,
+    g: c_int,
+    b: c_int,
+    a: c_int,
+}
+
+#[repr(C)]
+struct AstcencConfig {
+    profile: c_int,
+    flags: c_uint,
+    block_x: c_uint,
+    block_y: c_uint,
+    block_z: c_uint,
+    cw_r_weight: f32,
+    cw_g_weight: f32,
+    cw_b_weight: f32,
+    cw_a_weight: f32,
+    a_scale_radius: c_uint,
+    rgbm_m_scale: f32,
+    tune_partition_count_limit: c_uint,
+    tune_2partition_index_limit: c_uint,
+    tune_3partition_index_limit: c_uint,
+    tune_4partition_index_limit: c_uint,
+    tune_block_mode_limit: c_uint,
+    tune_refinement_limit: c_uint,
+    tune_candidate_limit: c_uint,
+    tune_2partitioning_candidate_limit: c_uint,
+    tune_3partitioning_candidate_limit: c_uint,
+    tune_4partitioning_candidate_limit: c_uint,
+    tune_db_limit: f32,
+    tune_mse_overshoot: f32,
+    tune_2partition_early_out_limit_factor: f32,
+    tune_3partition_early_out_limit_factor: f32,
+    tune_2plane_early_out_limit_correlation: f32,
+    tune_search_mode0_enable: f32,
+    progress_callback: Option<unsafe extern "C" fn(f32)>,
+}
+
+#[repr(C)]
+struct AstcencImage {
+    dim_x: c_uint,
+    dim_y: c_uint,
+    dim_z: c_uint,
+    data_type: c_int,
+    data: *mut *mut c_void,
+}
+
+#[repr(C)]
+struct ZStream {
+    next_in: *const u8,
+    avail_in: c_uint,
+    total_in: c_ulong,
+    next_out: *mut u8,
+    avail_out: c_uint,
+    total_out: c_ulong,
+    msg: *const c_char,
+    state: *mut c_void,
+    zalloc: *mut c_void,
+    zfree: *mut c_void,
+    opaque: *mut c_void,
+    data_type: c_int,
+    adler: c_ulong,
+    reserved: c_ulong,
+}
+
+#[cfg(target_pointer_width = "64")]
+const _: () = {
+    assert!(size_of::<AstcencConfig>() == 120);
+    assert!(align_of::<AstcencConfig>() == 8);
+    assert!(size_of::<AstcencImage>() == 24);
+    assert!(size_of::<AstcencSwizzle>() == 16);
+    assert!(size_of::<ZStream>() == 112);
+    assert!(align_of::<ZStream>() == 8);
+    assert!(offset_of!(ZStream, next_in) == 0);
+    assert!(offset_of!(ZStream, avail_in) == 8);
+    assert!(offset_of!(ZStream, next_out) == 24);
+    assert!(offset_of!(ZStream, avail_out) == 32);
+};
+
+#[cfg(target_pointer_width = "32")]
+const _: () = {
+    assert!(size_of::<AstcencConfig>() == 112);
+    assert!(align_of::<AstcencConfig>() == 4);
+    assert!(size_of::<AstcencImage>() == 20);
+    assert!(size_of::<AstcencSwizzle>() == 16);
+    assert!(size_of::<ZStream>() == 56);
+    assert!(align_of::<ZStream>() == 4);
+    assert!(offset_of!(ZStream, next_in) == 0);
+    assert!(offset_of!(ZStream, avail_in) == 4);
+    assert!(offset_of!(ZStream, next_out) == 12);
+    assert!(offset_of!(ZStream, avail_out) == 16);
+};
+
+extern "C" {
+    fn malloc(size: usize) -> *mut c_void;
+    fn free(ptr: *mut c_void);
+    #[cfg(unix)]
+    fn mkstemp(template: *mut c_char) -> c_int;
+    #[cfg(unix)]
+    fn unlink(path: *const c_char) -> c_int;
+    #[cfg(unix)]
+    fn close(fd: c_int) -> c_int;
+}
+
+#[cfg(target_os = "android")]
+extern "C" {
+    fn pthread_self() -> c_ulong;
+    fn pthread_setname_np(thread: c_ulong, name: *const c_char) -> c_int;
+    fn setpriority(which: c_int, who: c_int, prio: c_int) -> c_int;
+
+    fn astcenc_config_init(
+        profile: c_int,
+        block_x: c_uint,
+        block_y: c_uint,
+        block_z: c_uint,
+        quality: f32,
+        flags: c_uint,
+        config: *mut AstcencConfig,
+    ) -> c_int;
+    fn astcenc_context_alloc(
+        config: *const AstcencConfig,
+        thread_count: c_uint,
+        context: *mut *mut AstcencContext,
+        parent_context: *const AstcencContext,
+    ) -> c_int;
+    fn astcenc_compress_image(
+        context: *mut AstcencContext,
+        image: *mut AstcencImage,
+        swizzle: *const AstcencSwizzle,
+        data_out: *mut u8,
+        data_len: usize,
+        thread_index: c_uint,
+    ) -> c_int;
+    fn astcenc_compress_reset(context: *mut AstcencContext) -> c_int;
+    fn astcenc_context_free(context: *mut AstcencContext);
+
+    fn crc32(crc: c_ulong, buf: *const u8, len: c_uint) -> c_ulong;
+    fn compressBound(source_len: c_ulong) -> c_ulong;
+    fn compress2(
+        dest: *mut u8,
+        dest_len: *mut c_ulong,
+        source: *const u8,
+        source_len: c_ulong,
+        level: c_int,
+    ) -> c_int;
+    fn uncompress(
+        dest: *mut u8,
+        dest_len: *mut c_ulong,
+        source: *const u8,
+        source_len: c_ulong,
+    ) -> c_int;
+    fn inflateInit_(strm: *mut ZStream, version: *const c_char, stream_size: c_int) -> c_int;
+    fn inflate(strm: *mut ZStream, flush: c_int) -> c_int;
+    fn inflateEnd(strm: *mut ZStream) -> c_int;
+}
+
+#[cfg(not(target_os = "android"))]
+#[allow(non_snake_case)]
+mod stubs {
+    use super::*;
+    pub unsafe fn astcenc_config_init(_p: c_int, _bx: c_uint, _by: c_uint, _bz: c_uint, _q: f32, _f: c_uint, _c: *mut AstcencConfig) -> c_int { -1 }
+    pub unsafe fn astcenc_context_alloc(_c: *const AstcencConfig, _t: c_uint, _o: *mut *mut AstcencContext, _p: *const AstcencContext) -> c_int { -1 }
+    pub unsafe fn astcenc_compress_image(_c: *mut AstcencContext, _i: *mut AstcencImage, _s: *const AstcencSwizzle, _d: *mut u8, _l: usize, _t: c_uint) -> c_int { -1 }
+    pub unsafe fn astcenc_compress_reset(_c: *mut AstcencContext) -> c_int { 0 }
+    pub unsafe fn astcenc_context_free(_c: *mut AstcencContext) {}
+    pub unsafe fn crc32(_crc: c_ulong, _buf: *const u8, _len: c_uint) -> c_ulong { 0 }
+    pub unsafe fn compressBound(source_len: c_ulong) -> c_ulong { source_len + (source_len >> 12) + 16 }
+    pub unsafe fn compress2(_d: *mut u8, _dl: *mut c_ulong, _s: *const u8, _sl: c_ulong, _lv: c_int) -> c_int { -1 }
+    pub unsafe fn uncompress(_d: *mut u8, _dl: *mut c_ulong, _s: *const u8, _sl: c_ulong) -> c_int { -1 }
+    pub unsafe fn inflateInit_(_st: *mut ZStream, _v: *const c_char, _sz: c_int) -> c_int { -1 }
+    pub unsafe fn inflate(_st: *mut ZStream, _f: c_int) -> c_int { -1 }
+    pub unsafe fn inflateEnd(_st: *mut ZStream) -> c_int { 0 }
+}
+#[cfg(not(target_os = "android"))]
+use stubs::*;
+
+#[inline]
+const fn mix64(mut x: u64) -> u64 {
+    x ^= x >> 30;
+    x = x.wrapping_mul(0xbf58_476d_1ce4_e5b9);
+    x ^= x >> 27;
+    x = x.wrapping_mul(0x94d0_49bb_1331_11eb);
+    x ^ (x >> 31)
+}
+
+pub fn compute_content_hash(data: &[u8], width: i32, height: i32) -> [u64; 2] {
+    let size = data.len();
+    let mut h1 = 0x9e37_79b9_7f4a_7c15u64
+        ^ ((width as u64) << 32)
+        ^ (height as u64);
+    let mut h2 = 0xc2b2_ae3d_27d4_eb4fu64 ^ (size as u64);
+
+    let mut i = 0usize;
+    while i + 16 <= size {
+        let a = u64::from_ne_bytes(data[i..i + 8].try_into().unwrap());
+        let b = u64::from_ne_bytes(data[i + 8..i + 16].try_into().unwrap());
+        h1 = mix64(h1 ^ a).wrapping_add(b.wrapping_mul(0x9e37_79b1_85eb_ca87));
+        h2 = mix64(h2 ^ b).wrapping_add(a.wrapping_mul(0xc2b2_ae3d_27d4_eb4f));
+        i += 16;
+    }
+    while i + 8 <= size {
+        let a = u64::from_ne_bytes(data[i..i + 8].try_into().unwrap());
+        h1 = mix64(h1 ^ a);
+        h2 = mix64(h2.wrapping_add(a));
+        i += 8;
+    }
+    if i < size {
+        let mut tail_bytes = [0u8; 8];
+        let rem = size - i;
+        tail_bytes[..rem].copy_from_slice(&data[i..]);
+        let tail = u64::from_ne_bytes(tail_bytes);
+        h1 = mix64(h1 ^ tail);
+        h2 = mix64(h2 ^ tail.wrapping_mul(0x94d0_49bb_1331_11eb));
+    }
+
+    [mix64(h1 ^ (size as u64)), mix64(h2 ^ (h1 >> 17))]
+}
+
+pub fn is_full_hash_cache_stem(stem: &str) -> bool {
+    match stem.rfind('-') {
+        Some(dash) => (stem.len() - dash - 1) == 32,
+        None => false,
+    }
+}
+
+fn format_cache_path(dir: &str, width: i32, height: i32, hash: [u64; 2]) -> Option<PathBuf> {
+    let mut s = String::with_capacity(dir.len() + 64);
+    s.push_str(dir);
+    s.push('/');
+    push_usize(&mut s, width as usize);
+    s.push('x');
+    push_usize(&mut s, height as usize);
+    s.push('-');
+    push_hex16(&mut s, hash[0]);
+    push_hex16(&mut s, hash[1]);
+    s.push_str(".ta6");
+    if s.len() < 1120 {
+        Some(PathBuf::from(s))
+    } else {
+        None
+    }
+}
+
+fn push_usize(out: &mut String, mut v: usize) {
+    let mut buf = [0u8; 20];
+    let mut idx = buf.len();
+    if v == 0 {
+        out.push('0');
+        return;
+    }
+    while v > 0 {
+        idx -= 1;
+        buf[idx] = b'0' + (v % 10) as u8;
+        v /= 10;
+    }
+    if let Ok(digits) = std::str::from_utf8(&buf[idx..]) {
+        out.push_str(digits);
+    }
+}
+
+fn push_hex16(out: &mut String, v: u64) {
+    const HEX: &[u8; 16] = b"0123456789abcdef";
+    let mut buf = [0u8; 16];
+    for i in 0..16 {
+        let shift = (15 - i) * 4;
+        buf[i] = HEX[((v >> shift) & 0xf) as usize];
+    }
+    if let Ok(hex) = std::str::from_utf8(&buf) {
+        out.push_str(hex);
+    }
+}
+
+struct AstcSpool {
+    file: File,
+    end: u64,
+}
+
+#[derive(Clone, Copy)]
+struct AstcJob {
+    context: *mut AstcencContext,
+    image: *mut AstcencImage,
+    swizzle: *const AstcencSwizzle,
+    blocks: *mut u8,
+    block_size: usize,
+    result: c_int,
+}
+
+unsafe impl Send for AstcJob {}
+
+impl AstcJob {
+    const fn empty() -> Self {
+        Self {
+            context: ptr::null_mut(),
+            image: ptr::null_mut(),
+            swizzle: ptr::null(),
+            blocks: ptr::null_mut(),
+            block_size: 0,
+            result: ASTCENC_SUCCESS,
+        }
+    }
+}
+
+struct PoolState {
+    active_job: AstcJob,
+    job_generation: u64,
+    remaining_workers: u32,
+    shutdown: bool,
+}
+
+struct PoolShared {
+    state: Mutex<PoolState>,
+    pool_cv: Condvar,
+    done_cv: Condvar,
+}
+
+struct EncoderInner {
+    context: *mut AstcencContext,
+    multi_context: *mut AstcencContext,
+    cache_bytes: usize,
+}
+
+unsafe impl Send for EncoderInner {}
+
+pub struct TmlAstcEncoder {
+    inner: Mutex<EncoderInner>,
+    pool: Arc<PoolShared>,
+    workers: Vec<JoinHandle<()>>,
+    directory: String,
+    spool: Option<Arc<Mutex<AstcSpool>>>,
+}
+
+pub struct TmlAstcOriginal {
+    width: i32,
+    height: i32,
+    compressed_size: usize,
+    zipped: Option<Vec<u8>>,
+    spool: Option<Arc<Mutex<AstcSpool>>>,
+    cache_path: Option<PathBuf>,
+    offset: u64,
+    cache_offset: u64,
+    content_hash: [u64; 2],
+}
+
+fn append_to_spool(
+    spool_opt: &Option<Arc<Mutex<AstcSpool>>>,
+    original: &mut TmlAstcOriginal,
+    zipped: &[u8],
+) -> bool {
+    let Some(spool_arc) = spool_opt else {
+        return false;
+    };
+    if zipped.is_empty() {
+        return false;
+    }
+    let len = zipped.len() as u64;
+    let mut spool = match spool_arc.lock() {
+        Ok(g) => g,
+        Err(e) => e.into_inner(),
+    };
+    if spool.end >= SPOOL_BUDGET || len > SPOOL_BUDGET - spool.end {
+        return false;
+    }
+    let start = spool.end;
+    if spool.file.seek(SeekFrom::Start(start)).is_ok() && spool.file.write_all(zipped).is_ok() {
+        original.spool = Some(Arc::clone(spool_arc));
+        original.offset = start;
+        spool.end = start + len;
+        return true;
+    }
+    false
+}
+
+fn read_header(file: &mut File) -> Option<([u8; 4], [u64; 2], u32, u32)> {
+    let mut hdr = [0u8; HEADER_SIZE];
+    file.read_exact(&mut hdr).ok()?;
+    let magic = [hdr[0], hdr[1], hdr[2], hdr[3]];
+    let h0 = u64::from_ne_bytes(hdr[4..12].try_into().ok()?);
+    let h1 = u64::from_ne_bytes(hdr[12..20].try_into().ok()?);
+    let checksum = u32::from_ne_bytes(hdr[20..24].try_into().ok()?);
+    let compressed_size = u32::from_ne_bytes(hdr[24..28].try_into().ok()?);
+    Some((magic, [h0, h1], checksum, compressed_size))
+}
+
+fn load_blocks(
+    path: &Path,
+    expected_hash: [u64; 2],
+    blocks: &mut [u8],
+    load_zipped: bool,
+) -> Option<(usize, Option<Vec<u8>>)> {
+    let mut file = File::open(path).ok()?;
+    let (magic, stored_hash, checksum, stored_compressed_size) = read_header(&mut file)?;
+    if magic != MAGIC
+        || stored_hash != expected_hash
+        || stored_compressed_size == 0
+    {
+        return None;
+    }
+    file.read_exact(blocks).ok()?;
+    let actual_crc = unsafe { crc32(0, blocks.as_ptr(), blocks.len() as c_uint) } as u32;
+    if actual_crc != checksum {
+        return None;
+    }
+    let comp_size = stored_compressed_size as usize;
+    if load_zipped {
+        let mut zipped = vec![0u8; comp_size];
+        file.read_exact(&mut zipped).ok()?;
+        let mut extra = [0u8; 1];
+        if file.read(&mut extra).ok()? != 0 {
+            return None;
+        }
+        Some((comp_size, Some(zipped)))
+    } else {
+        let total_len = file.seek(SeekFrom::End(0)).ok()?;
+        let expected_len = (HEADER_SIZE + blocks.len() + comp_size) as u64;
+        if total_len != expected_len {
+            return None;
+        }
+        Some((comp_size, None))
+    }
+}
+
+fn save_blocks(
+    inner: &mut EncoderInner,
+    path: &Path,
+    content_hash: [u64; 2],
+    blocks: &[u8],
+    zipped: &[u8],
+) -> bool {
+    let total = HEADER_SIZE + blocks.len() + zipped.len();
+    let existing = fs::metadata(path).map(|m| m.len() as usize).unwrap_or(0);
+    let other_files = inner.cache_bytes.saturating_sub(existing);
+    if other_files >= CACHE_BUDGET || total > CACHE_BUDGET - other_files {
+        return false;
+    }
+
+    let mut tmp_os = path.as_os_str().to_os_string();
+    tmp_os.push(".tmp");
+    let tmp_path = PathBuf::from(tmp_os);
+    if tmp_path.as_os_str().len() >= 1160 {
+        return false;
+    }
+
+    let checksum = unsafe { crc32(0, blocks.as_ptr(), blocks.len() as c_uint) } as u32;
+    let compressed_size32 = zipped.len() as u32;
+    let mut hdr = [0u8; HEADER_SIZE];
+    hdr[0..4].copy_from_slice(&MAGIC);
+    hdr[4..12].copy_from_slice(&content_hash[0].to_ne_bytes());
+    hdr[12..20].copy_from_slice(&content_hash[1].to_ne_bytes());
+    hdr[20..24].copy_from_slice(&checksum.to_ne_bytes());
+    hdr[24..28].copy_from_slice(&compressed_size32.to_ne_bytes());
+
+    let write_res = (|| -> std::io::Result<()> {
+        let mut file = File::create(&tmp_path)?;
+        file.write_all(&hdr)?;
+        file.write_all(blocks)?;
+        file.write_all(zipped)?;
+        file.flush()?;
+        Ok(())
+    })();
+
+    if write_res.is_ok() && fs::rename(&tmp_path, path).is_ok() {
+        inner.cache_bytes = other_files + total;
+        return true;
+    }
+    let _ = fs::remove_file(&tmp_path);
+    false
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn TmlAstc_CreateEncoder(
+    cache_directory: *const c_char,
+    originals_on_disk: c_int,
+) -> *mut TmlAstcEncoder {
+    let mut config: AstcencConfig = std::mem::zeroed();
+    if astcenc_config_init(
+        ASTCENC_PRF_LDR,
+        BLOCK_DIM as c_uint,
+        BLOCK_DIM as c_uint,
+        1,
+        ASTCENC_PRE_FASTEST,
+        0,
+        &mut config,
+    ) != ASTCENC_SUCCESS
+    {
+        return ptr::null_mut();
+    }
+
+    let mut context: *mut AstcencContext = ptr::null_mut();
+    if astcenc_context_alloc(&config, 1, &mut context, ptr::null()) != ASTCENC_SUCCESS
+        || context.is_null()
+    {
+        return ptr::null_mut();
+    }
+
+    let hw_threads = thread::available_parallelism()
+        .map(|n| n.get() as u32)
+        .unwrap_or(1);
+    let multi_threads = (hw_threads / 2).clamp(1, 4);
+
+    let mut multi_context: *mut AstcencContext = ptr::null_mut();
+    let pool = Arc::new(PoolShared {
+        state: Mutex::new(PoolState {
+            active_job: AstcJob::empty(),
+            job_generation: 0,
+            remaining_workers: 0,
+            shutdown: false,
+        }),
+        pool_cv: Condvar::new(),
+        done_cv: Condvar::new(),
+    });
+    let mut workers = Vec::new();
+
+    if multi_threads >= 2
+        && astcenc_context_alloc(&config, multi_threads, &mut multi_context, ptr::null())
+            == ASTCENC_SUCCESS
+        && !multi_context.is_null()
+    {
+        workers.reserve((multi_threads - 1) as usize);
+        for tid in 1..multi_threads {
+            let shared = Arc::clone(&pool);
+            if let Ok(handle) = thread::Builder::new().spawn(move || {
+                #[cfg(target_os = "android")]
+                unsafe {
+                    pthread_setname_np(pthread_self(), b"tml-astc\0".as_ptr() as *const c_char);
+                    setpriority(PRIO_PROCESS, 0, 10);
+                }
+                let mut seen_gen = 0u64;
+                loop {
+                    let job = {
+                        let mut guard = match shared.state.lock() {
+                            Ok(g) => g,
+                            Err(e) => e.into_inner(),
+                        };
+                        while !guard.shutdown && guard.job_generation == seen_gen {
+                            guard = match shared.pool_cv.wait(guard) {
+                                Ok(g) => g,
+                                Err(e) => e.into_inner(),
+                            };
+                        }
+                        if guard.shutdown {
+                            return;
+                        }
+                        seen_gen = guard.job_generation;
+                        guard.active_job
+                    };
+
+                    let err = astcenc_compress_image(
+                        job.context,
+                        job.image,
+                        job.swizzle,
+                        job.blocks,
+                        job.block_size,
+                        tid,
+                    );
+
+                    let mut guard = match shared.state.lock() {
+                        Ok(g) => g,
+                        Err(e) => e.into_inner(),
+                    };
+                    if err != ASTCENC_SUCCESS && guard.active_job.result == ASTCENC_SUCCESS {
+                        guard.active_job.result = err;
+                    }
+                    guard.remaining_workers -= 1;
+                    if guard.remaining_workers == 0 {
+                        shared.done_cv.notify_one();
+                    }
+                }
+            }) {
+                workers.push(handle);
+            }
+        }
+        if workers.len() != (multi_threads - 1) as usize {
+            {
+                let mut guard = match pool.state.lock() {
+                    Ok(g) => g,
+                    Err(e) => e.into_inner(),
+                };
+                guard.shutdown = true;
+            }
+            pool.pool_cv.notify_all();
+            for w in workers.drain(..) {
+                let _ = w.join();
+            }
+            astcenc_context_free(multi_context);
+            multi_context = ptr::null_mut();
+        }
+    }
+
+    let mut directory = String::new();
+    let mut cache_bytes = 0usize;
+    if !cache_directory.is_null() {
+        if let Ok(dir_str) = CStr::from_ptr(cache_directory).to_str() {
+            if !dir_str.is_empty() && dir_str.len() < 1024 {
+                if let Ok(entries) = fs::read_dir(dir_str) {
+                    let mut legacy_files = Vec::new();
+                    let mut scan_ok = true;
+                    for entry_res in entries {
+                        let Ok(entry) = entry_res else {
+                            scan_ok = false;
+                            break;
+                        };
+                        let path = entry.path();
+                        if path.extension().and_then(|e| e.to_str()) != Some("ta6") {
+                            continue;
+                        }
+                        let stem = path.file_stem().and_then(|s| s.to_str()).unwrap_or("");
+                        if !is_full_hash_cache_stem(stem) {
+                            legacy_files.push(path);
+                            continue;
+                        }
+                        if let Ok(meta) = entry.metadata() {
+                            cache_bytes = cache_bytes.saturating_add(meta.len() as usize);
+                        }
+                    }
+                    for legacy in legacy_files {
+                        let _ = fs::remove_file(legacy);
+                    }
+                    if scan_ok {
+                        directory = dir_str.to_string();
+                    }
+                }
+            }
+        }
+    }
+
+    let mut spool = None;
+    #[cfg(unix)]
+    if originals_on_disk != 0 && !directory.is_empty() {
+        let mut tpl = String::with_capacity(directory.len() + 20);
+        tpl.push_str(&directory);
+        tpl.push_str("/.originals-XXXXXX");
+        if let Ok(c_tpl) = CString::new(tpl) {
+            let mut bytes = c_tpl.into_bytes_with_nul();
+            let fd = mkstemp(bytes.as_mut_ptr() as *mut c_char);
+            if fd >= 0 {
+                if unlink(bytes.as_ptr() as *const c_char) == 0 {
+                    let file = File::from_raw_fd(fd);
+                    spool = Some(Arc::new(Mutex::new(AstcSpool { file, end: 0 })));
+                } else {
+                    close(fd);
+                }
+            }
+        }
+    }
+    #[cfg(not(unix))]
+    let _ = originals_on_disk;
+
+    Box::into_raw(Box::new(TmlAstcEncoder {
+        inner: Mutex::new(EncoderInner {
+            context,
+            multi_context,
+            cache_bytes,
+        }),
+        pool,
+        workers,
+        directory,
+        spool,
+    }))
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn TmlAstc_DestroyEncoder(encoder: *mut TmlAstcEncoder) {
+    if encoder.is_null() {
+        return;
+    }
+    let mut enc = Box::from_raw(encoder);
+    if !enc.workers.is_empty() {
+        {
+            let mut guard = match enc.pool.state.lock() {
+                Ok(g) => g,
+                Err(e) => e.into_inner(),
+            };
+            guard.shutdown = true;
+        }
+        enc.pool.pool_cv.notify_all();
+        for w in enc.workers.drain(..) {
+            let _ = w.join();
+        }
+    }
+    let inner = match enc.inner.lock() {
+        Ok(g) => g,
+        Err(e) => e.into_inner(),
+    };
+    if !inner.multi_context.is_null() {
+        astcenc_context_free(inner.multi_context);
+    }
+    if !inner.context.is_null() {
+        astcenc_context_free(inner.context);
+    }
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn TmlAstc_Encode(
+    encoder: *mut TmlAstcEncoder,
+    width: c_int,
+    height: c_int,
+    rgba: *const c_void,
+    rgba_size: usize,
+    blocks: *mut *mut u8,
+    block_size: *mut usize,
+) -> *mut TmlAstcOriginal {
+    if blocks.is_null() || block_size.is_null() {
+        return ptr::null_mut();
+    }
+    *blocks = ptr::null_mut();
+    *block_size = 0;
+
+    if encoder.is_null()
+        || width <= 0
+        || height <= 0
+        || rgba.is_null()
+        || rgba_size % 4 != 0
+        || (width as u64).saturating_mul(height as u64) != (rgba_size as u64) / 4
+        || rgba_size > u32::MAX as usize
+    {
+        return ptr::null_mut();
+    }
+
+    let tile_count = ((width as usize + BLOCK_DIM - 1) / BLOCK_DIM)
+        * ((height as usize + BLOCK_DIM - 1) / BLOCK_DIM);
+    let blk_size = tile_count * 16;
+    *block_size = blk_size;
+    if blk_size + size_of::<TmlAstcOriginal>() >= rgba_size {
+        return ptr::null_mut();
+    }
+
+    let blocks_ptr = malloc(blk_size) as *mut u8;
+    if blocks_ptr.is_null() {
+        return ptr::null_mut();
+    }
+    *blocks = blocks_ptr;
+
+    let enc = &*encoder;
+    let rgba_slice = slice::from_raw_parts(rgba as *const u8, rgba_size);
+    let blocks_slice = slice::from_raw_parts_mut(blocks_ptr, blk_size);
+
+    let mut original = Box::new(TmlAstcOriginal {
+        width,
+        height,
+        compressed_size: 0,
+        zipped: None,
+        spool: None,
+        cache_path: None,
+        offset: 0,
+        cache_offset: 0,
+        content_hash: [0, 0],
+    });
+
+    let mut content_hash = [0u64; 2];
+    let cache_path = if !enc.directory.is_empty() {
+        content_hash = compute_content_hash(rgba_slice, width, height);
+        format_cache_path(&enc.directory, width, height, content_hash)
+    } else {
+        None
+    };
+
+    if let Some(ref path) = cache_path {
+        if let Some((cached_comp_size, cached_zipped)) =
+            load_blocks(path, content_hash, blocks_slice, enc.spool.is_some())
+        {
+            original.compressed_size = cached_comp_size;
+            original.content_hash = content_hash;
+            original.cache_path = Some(path.clone());
+            original.cache_offset = (HEADER_SIZE + blk_size) as u64;
+            if let Some(zipped_buf) = cached_zipped {
+                append_to_spool(&enc.spool, &mut original, &zipped_buf);
+            }
+            return Box::into_raw(original);
+        }
+    }
+
+    let ram_budget = rgba_size - blk_size - size_of::<TmlAstcOriginal>();
+    let can_offload = cache_path.is_some() || enc.spool.is_some();
+    let max_compressed = if can_offload {
+        compressBound(rgba_size as c_ulong) as usize
+    } else {
+        ram_budget
+    };
+
+    let mut zipped = Vec::new();
+    if zipped.try_reserve_exact(max_compressed).is_err() {
+        free(blocks_ptr as *mut c_void);
+        *blocks = ptr::null_mut();
+        return ptr::null_mut();
+    }
+    zipped.resize(max_compressed, 0);
+    let mut dest_len = max_compressed as c_ulong;
+    let zrc = compress2(
+        zipped.as_mut_ptr(),
+        &mut dest_len,
+        rgba_slice.as_ptr(),
+        rgba_size as c_ulong,
+        Z_BEST_SPEED,
+    );
+    if zrc != Z_OK {
+        free(blocks_ptr as *mut c_void);
+        *blocks = ptr::null_mut();
+        return ptr::null_mut();
+    }
+    let comp_size = dest_len as usize;
+    zipped.truncate(comp_size);
+    original.compressed_size = comp_size;
+
+    {
+        let mut inner = match enc.inner.lock() {
+            Ok(g) => g,
+            Err(e) => e.into_inner(),
+        };
+        let mut planes = [rgba as *mut c_void];
+        let mut image = AstcencImage {
+            dim_x: width as c_uint,
+            dim_y: height as c_uint,
+            dim_z: 1,
+            data_type: ASTCENC_TYPE_U8,
+            data: planes.as_mut_ptr(),
+        };
+        let swizzle = AstcencSwizzle {
+            r: ASTCENC_SWZ_R,
+            g: ASTCENC_SWZ_G,
+            b: ASTCENC_SWZ_B,
+            a: ASTCENC_SWZ_A,
+        };
+        let pixel_count = (width as usize) * (height as usize);
+        let mut result: c_int;
+        if !inner.multi_context.is_null()
+            && !enc.workers.is_empty()
+            && pixel_count >= MULTI_THREAD_PIXEL_THRESHOLD
+        {
+            {
+                let mut guard = match enc.pool.state.lock() {
+                    Ok(g) => g,
+                    Err(e) => e.into_inner(),
+                };
+                guard.active_job = AstcJob {
+                    context: inner.multi_context,
+                    image: &mut image,
+                    swizzle: &swizzle,
+                    blocks: blocks_ptr,
+                    block_size: blk_size,
+                    result: ASTCENC_SUCCESS,
+                };
+                guard.remaining_workers = enc.workers.len() as u32;
+                guard.job_generation = guard.job_generation.wrapping_add(1);
+            }
+            enc.pool.pool_cv.notify_all();
+            result = astcenc_compress_image(
+                inner.multi_context,
+                &mut image,
+                &swizzle,
+                blocks_ptr,
+                blk_size,
+                0,
+            );
+            {
+                let mut guard = match enc.pool.state.lock() {
+                    Ok(g) => g,
+                    Err(e) => e.into_inner(),
+                };
+                while guard.remaining_workers != 0 {
+                    guard = match enc.pool.done_cv.wait(guard) {
+                        Ok(g) => g,
+                        Err(e) => e.into_inner(),
+                    };
+                }
+                if result == ASTCENC_SUCCESS {
+                    result = guard.active_job.result;
+                }
+            }
+            astcenc_compress_reset(inner.multi_context);
+        } else {
+            result = astcenc_compress_image(
+                inner.context,
+                &mut image,
+                &swizzle,
+                blocks_ptr,
+                blk_size,
+                0,
+            );
+            astcenc_compress_reset(inner.context);
+        }
+
+        if result != ASTCENC_SUCCESS {
+            free(blocks_ptr as *mut c_void);
+            *blocks = ptr::null_mut();
+            return ptr::null_mut();
+        }
+
+        let mut offloaded = false;
+        if let Some(ref path) = cache_path {
+            if save_blocks(&mut inner, path, content_hash, blocks_slice, &zipped) {
+                original.cache_path = Some(path.clone());
+                original.cache_offset = (HEADER_SIZE + blk_size) as u64;
+                original.content_hash = content_hash;
+                offloaded = true;
+            }
+        }
+        if append_to_spool(&enc.spool, &mut original, &zipped) {
+            offloaded = true;
+        }
+        if offloaded {
+            return Box::into_raw(original);
+        }
+    }
+
+    if comp_size > ram_budget {
+        free(blocks_ptr as *mut c_void);
+        *blocks = ptr::null_mut();
+        return ptr::null_mut();
+    }
+    zipped.shrink_to_fit();
+    original.zipped = Some(zipped);
+    Box::into_raw(original)
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn TmlAstc_FreeOriginal(original: *mut TmlAstcOriginal) {
+    if !original.is_null() {
+        drop(Box::from_raw(original));
+    }
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn TmlAstc_FreeBlocks(blocks: *mut u8) {
+    if !blocks.is_null() {
+        free(blocks as *mut c_void);
+    }
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn TmlAstc_Read(
+    original: *const TmlAstcOriginal,
+    x: c_int,
+    y: c_int,
+    width: c_int,
+    height: c_int,
+    destination: *mut c_void,
+    destination_size: usize,
+) -> c_int {
+    if original.is_null() || destination.is_null() {
+        return 0;
+    }
+    let orig = &*original;
+    if x < 0
+        || y < 0
+        || width <= 0
+        || height <= 0
+        || x > orig.width
+        || y > orig.height
+        || width > orig.width - x
+        || height > orig.height - y
+        || (width as usize).saturating_mul(height as usize) > destination_size / 4
+    {
+        return 0;
+    }
+
+    let mut stored: Vec<u8> = Vec::new();
+    let zipped_slice: &[u8] = if let Some(ref z) = orig.zipped {
+        z.as_slice()
+    } else {
+        let mut loaded = false;
+        if let Some(ref spool_arc) = orig.spool {
+            if stored.try_reserve_exact(orig.compressed_size).is_ok() {
+                stored.resize(orig.compressed_size, 0);
+                let mut spool = match spool_arc.lock() {
+                    Ok(g) => g,
+                    Err(e) => e.into_inner(),
+                };
+                if spool.file.seek(SeekFrom::Start(orig.offset)).is_ok()
+                    && spool.file.read_exact(&mut stored).is_ok()
+                {
+                    loaded = true;
+                }
+            }
+        }
+        if !loaded {
+            let Some(ref path) = orig.cache_path else {
+                return 0;
+            };
+            if stored.len() != orig.compressed_size {
+                stored.clear();
+                if stored.try_reserve_exact(orig.compressed_size).is_err() {
+                    return 0;
+                }
+                stored.resize(orig.compressed_size, 0);
+            }
+            let Ok(mut file) = File::open(path) else {
+                return 0;
+            };
+            let Some((magic, stored_hash, _checksum, stored_comp)) = read_header(&mut file) else {
+                return 0;
+            };
+            if magic != MAGIC
+                || stored_hash != orig.content_hash
+                || stored_comp as usize != orig.compressed_size
+                || file.seek(SeekFrom::Start(orig.cache_offset)).is_err()
+                || file.read_exact(&mut stored).is_err()
+            {
+                return 0;
+            }
+        }
+        stored.as_slice()
+    };
+
+    let full_bytes = (orig.width as usize) * (orig.height as usize) * 4;
+    if width == orig.width && height == orig.height {
+        let mut count = full_bytes as c_ulong;
+        return if uncompress(
+            destination as *mut u8,
+            &mut count,
+            zipped_slice.as_ptr(),
+            zipped_slice.len() as c_ulong,
+        ) == Z_OK
+        {
+            1
+        } else {
+            0
+        };
+    }
+
+    let stride = (orig.width as usize) * 4;
+    let mut row = Vec::new();
+    if row.try_reserve_exact(stride).is_err() {
+        return 0;
+    }
+    row.resize(stride, 0);
+
+    let mut stream: ZStream = std::mem::zeroed();
+    stream.next_in = zipped_slice.as_ptr();
+    stream.avail_in = zipped_slice.len() as c_uint;
+
+    let mut ok = inflateInit_(
+        &mut stream,
+        ZLIB_VERSION_BYTES.as_ptr() as *const c_char,
+        size_of::<ZStream>() as c_int,
+    ) == Z_OK;
+
+    if ok {
+        let target = destination as *mut u8;
+        let copy_bytes = (width as usize) * 4;
+        let src_offset = (x as usize) * 4;
+        for pos in 0..(y + height) {
+            stream.next_out = row.as_mut_ptr();
+            stream.avail_out = stride as c_uint;
+            let status = inflate(&mut stream, Z_NO_FLUSH);
+            if (status != Z_OK && status != Z_STREAM_END) || stream.avail_out != 0 {
+                ok = false;
+                break;
+            }
+            if pos >= y {
+                let dst_offset = ((pos - y) as usize) * copy_bytes;
+                ptr::copy_nonoverlapping(
+                    row.as_ptr().add(src_offset),
+                    target.add(dst_offset),
+                    copy_bytes,
+                );
+            }
+        }
+        inflateEnd(&mut stream);
+    }
+
+    if ok { 1 } else { 0 }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn content_hash_is_deterministic_and_sensitive() {
+        let data = [1u8, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19];
+        let h1 = compute_content_hash(&data, 4, 4);
+        let h2 = compute_content_hash(&data, 4, 4);
+        assert_eq!(h1, h2);
+        assert_ne!(h1, compute_content_hash(&data, 4, 5));
+        let mut mutated = data;
+        mutated[18] ^= 1;
+        assert_ne!(h1, compute_content_hash(&mutated, 4, 4));
+    }
+
+    #[test]
+    fn full_hash_stem_detection_matches_cpp() {
+        assert!(is_full_hash_cache_stem("256x256-0123456789abcdef0123456789abcdef"));
+        assert!(!is_full_hash_cache_stem("256x256-01234567"));
+        assert!(!is_full_hash_cache_stem("no-dash-short"));
+    }
+
+    #[test]
+    fn cache_path_formatting_matches_printf() {
+        let p = format_cache_path("/cache", 512, 256, [0x0123_4567_89ab_cdef, 0xfedc_ba98_7654_3210])
+            .unwrap();
+        assert_eq!(
+            p.to_str().unwrap(),
+            "/cache/512x256-0123456789abcdeffedcba9876543210.ta6"
+        );
+    }
+}

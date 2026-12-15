@@ -29,10 +29,19 @@ internal static class RalControlStyle
 	}
 	// Decode the paint once per rasterization. Dragging a slider can redraw a
 	// 512px mask every frame, including testing every edge of a custom polygon.
+	internal static float CornerRadius(string side, Vector2 p, float radius) => side switch {
+		"LEFT" when p.X > 0 => 0,
+		"RIGHT" when p.X < 0 => 0,
+		"TOP" when p.Y > 0 => 0,
+		"BOTTOM" when p.Y < 0 => 0,
+		_ => radius
+	};
+
 	internal sealed class SurfacePaint
 	{
 		private readonly Vector2 dimensions;
 		private readonly bool circle;
+		private readonly string cornerSide;
 		private readonly Vector2[] polygon;
 		private readonly float radius, corner, width;
 		private readonly Color fill, border;
@@ -44,6 +53,7 @@ internal static class RalControlStyle
 			bool joystick = type == "joystick";
 			circle = joystick || type == "radialmenu" || shape == "CIRCLE";
 			radius = Math.Min(dimensions.X, dimensions.Y) / 2;
+			cornerSide = data.Value<string>("cornerSide");
 			corner = Math.Min(data.Value<float?>("cornerRadius") ?? 8, radius);
 			if (!circle && shape == "POLYGON" && data["polygonPoints"] is JArray { Count: >= 3 } points) {
 				polygon = new Vector2[points.Count];
@@ -71,6 +81,7 @@ internal static class RalControlStyle
 			Vector2 p = position - dimensions / 2;
 			if (circle) return p.Length() - radius;
 			if (polygon == null) {
+				float corner = CornerRadius(cornerSide, p, this.corner);
 				Vector2 q = new Vector2(Math.Abs(p.X), Math.Abs(p.Y)) - dimensions / 2 + new Vector2(corner);
 				return Vector2.Max(q, Vector2.Zero).Length() + Math.Min(Math.Max(q.X, q.Y), 0) - corner;
 			}

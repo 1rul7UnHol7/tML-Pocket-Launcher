@@ -24,7 +24,8 @@ internal readonly struct MobileMultiplayerLayout
 	public Rectangle At(float left, float top, float width, float height) => new(
 		(int)(x + left * Scale), (int)(y + top * Scale),
 		Math.Max(1, (int)(width * Scale)), Math.Max(1, (int)(height * Scale)));
-	public Rectangle Panel => At(366, 54, 548, 488);
+	public Rectangle Panel => At(MobileMenuPanelGeometry.SelectionPanel);
+	private Rectangle At(Rectangle r) => At(r.X, r.Y, r.Width, r.Height);
 	public Rectangle Title => At(442, 24, 396, 44);
 	public Rectangle JoinTab => At(426, 76, 214, 46);
 	public Rectangle HostTab => At(640, 76, 214, 46);

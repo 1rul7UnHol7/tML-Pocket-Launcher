@@ -57,7 +57,18 @@ internal readonly struct MobileMenuLayout
 		float height = 64f + choices * rowStep;
 		return At(113, (480f - height) / 2f, 310, height);
 	}
-	public Rectangle Tab(int index) => At(20 + index * 62, 24, 62, 46);
+	public Rectangle Tab(int index)
+	{
+		if (!UiTextureAssets.UseMobileTextures) return At(20 + index * 62, 24, 62, 46);
+		// Split the settings and input groups, covering the full width without rounding gaps.
+		int count = MobileSettingsCatalog.VisibleCategories.Length;
+		int gap = index >= 4 ? 10 : 0;
+		int left = Panel.X + (int)((10 + gap + index * 506f / count) * Scale);
+		int right = Panel.X + (int)((10 + gap + (index + 1) * 506f / count) * Scale);
+		return new Rectangle(left, Panel.Y + (int)(22 * Scale), Math.Max(1, right - left), Math.Max(1, (int)(46 * Scale)));
+	}
+	public int ListHeight => UiTextureAssets.UseMobileTextures ? 312 : 326;
+	public Rectangle ListViewport => At(12, 84, 512, ListHeight);
 	public Rectangle Viewport => At(12, 84, 512, 326);
 	public Rectangle Row(int index, float scroll) => At(12, 84 + index * 52 - scroll, 502, 46);
 	public Rectangle CursorAdjustmentRow(int index) => At(12, 170 + index * 48, 502, 44);

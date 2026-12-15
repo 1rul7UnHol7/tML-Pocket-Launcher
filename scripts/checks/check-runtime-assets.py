@@ -31,9 +31,23 @@ def check(path):
         drawings = json.loads(apk.read('assets/launcher/touch-drawings.json'))
         if not drawings.get('MobileControls/JoystickPad'):
             raise ValueError('Default joystick drawing is missing')
-        for name, (_, _, operations) in drawings.items():
+        sprites = json.loads(apk.read('assets/mobile-controls/control-sprites.json'))['assets']
+        extras = json.loads(apk.read('assets/mobile-controls/pe-extras.json'))
+        aliases = json.loads(apk.read('assets/mobile-controls/asset-aliases.json'))
+        if not set(aliases.values()) <= sprites.keys() or 'MobileMenu/Missing' not in extras:
+            raise ValueError('Invalid PE sprite alias or missing PE placeholder')
+        pe = sprites.keys() | extras.keys() | aliases.keys()
+        missing = {name.replace('MenuChrome/', 'MobileMenu/') for name in drawings} - pe
+        if missing:
+            raise ValueError(f'No PE mapping for {sorted(missing)}')
+        controls = json.loads(apk.read('assets/mobile-controls/control-textures.json'))['textures']
+        for entry in controls.values():
+            name = entry['file'].rsplit('.', 1)[0]
+            if name not in pe or name not in drawings:
+                raise ValueError(f'Control sprite unavailable in one interface: {name}')
+        for name, (_, _, operations) in list(drawings.items()) + list(extras.items()):
             if not operations or any(len(op) != 5 or op[0] != 'svgPath' or not isinstance(op[1], str) for op in operations):
-                raise ValueError(f'Regenerate default SVG drawings: incompatible recipe {name}')
+                raise ValueError(f'Incompatible interface drawing recipe {name}')
 
 
 if __name__ == '__main__':

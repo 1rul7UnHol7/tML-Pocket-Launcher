@@ -174,6 +174,7 @@ internal static class MobileJoystickLayout
 
 	internal static MobileCustomPreset GetCustomPreset(MobileJoystickConfig config)
 	{
+		if (config?.EditedLayout(config.ControlLayout) is { } edited) return edited;
 		if (config?.ControlLayout == MobileControlLayoutMode.Custom
 			&& config.CustomPresets != null && config.CustomPresets.Count > 0) {
 			int selectedPreset = Math.Clamp(config.ActiveCustomPresetIndex, 0, config.CustomPresets.Count - 1);
@@ -443,14 +444,14 @@ internal static class MobileJoystickLayout
 		return Vector2.Clamp(center, half, new Vector2(width, height) - half);
 	}
 
-	internal static bool IsHudAction(MobileControlAction action) => action is MobileControlAction.PerformanceDisplay
+	internal static bool IsHudAction(MobileControlAction action) => action is MobileControlAction.PerformanceDisplay or MobileControlAction.EditCurrentPage
 		or MobileControlAction.Chat or MobileControlAction.MapStyle or MobileControlAction.Map or MobileControlAction.Inventory or MobileControlAction.Settings;
 
 	private static bool UsesHudScale(MobileCustomControl control)
 	{
 		if (control.Kind != MobileCustomControlKind.Button) return false;
 		if (control.Launcher == null) return IsHudAction(control.Action);
-		return control.Launcher.String("keycode") is "ACTION_PerformanceDisplay" or "ACTION_Chat" or "ACTION_MapStyle"
+		return control.Launcher.String("keycode") is "ACTION_PerformanceDisplay" or "ACTION_EditCurrentPage" or "ACTION_Chat" or "ACTION_MapStyle"
 			or "ACTION_Map" or "ACTION_Inventory" or "ACTION_Settings" or "KEYBOARD_ESCAPE";
 	}
 
@@ -496,7 +497,7 @@ internal static class MobileJoystickLayout
 		MobileControlAction.MapStyle or MobileControlAction.MapAlphaCycle => "MapStyle",
 		MobileControlAction.Settings or MobileControlAction.ToggleGameControls => "Settings",
 		MobileControlAction.TogglePointerMode or MobileControlAction.PerformanceDisplay or MobileControlAction.ShowKeyboard
-			or MobileControlAction.KeyboardPanel or MobileControlAction.MousePanel
+			or MobileControlAction.KeyboardPanel or MobileControlAction.MousePanel or MobileControlAction.EditCurrentPage
 			or MobileControlAction.PreviousHotbarSlot or MobileControlAction.NextHotbarSlot or MobileControlAction.MouseMiddle or MobileControlAction.MouseLeftAndRight
 			or MobileControlAction.Dash => "PhoneTealCircle",
 		MobileControlAction.Chat => "ChatBubble",
@@ -519,9 +520,9 @@ internal static class MobileJoystickLayout
 	}
 
 	internal static bool IsToolbarButton(MobileControlButton button) => button.Action is MobileControlAction.Chat
-		or MobileControlAction.Map or MobileControlAction.MapStyle or MobileControlAction.PerformanceDisplay
+		or MobileControlAction.Map or MobileControlAction.MapStyle or MobileControlAction.PerformanceDisplay or MobileControlAction.EditCurrentPage
 		or MobileControlAction.MapAlphaDown or MobileControlAction.MapAlphaUp
-		|| button.Launcher?.String("keycode") is "ACTION_Chat" or "ACTION_Map" or "ACTION_MapStyle" or "ACTION_PerformanceDisplay";
+		|| button.Launcher?.String("keycode") is "ACTION_Chat" or "ACTION_Map" or "ACTION_MapStyle" or "ACTION_PerformanceDisplay" or "ACTION_EditCurrentPage";
 
 	public static Rectangle GetToolbarButton(MobileJoystickConfig config, int index, int width, int height)
 	{
