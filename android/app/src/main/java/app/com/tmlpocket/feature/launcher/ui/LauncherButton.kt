@@ -100,9 +100,12 @@ internal fun LauncherButton(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(5.dp),
         ) {
-            CompositionLocalProvider(
-                LocalContentColor provides (if (liquid && highlighted) Color.White else LocalContentColor.current)
-            ) {
+            val contentColor = when {
+                liquid && highlighted -> Color.White
+                selected -> colors.onPrimaryContainer
+                else -> colors.onSurface
+            }
+            CompositionLocalProvider(LocalContentColor provides contentColor) {
                 content()
             }
         }

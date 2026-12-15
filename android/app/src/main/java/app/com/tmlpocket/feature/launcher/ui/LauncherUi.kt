@@ -96,6 +96,10 @@ internal class LauncherUi(
     val runtimeDownloadScreenVisible get() = runtimeDownloadingMajor != null || isDownloadingDotnetRuntime
     var runtimeSetupPromptDismissed by mutableStateOf(false)
     var runtimeSetupPromptForced by mutableStateOf(false)
+    var rustOverlayCustomize by mutableStateOf(false)
+    var rustLocalModal by mutableStateOf<String?>(null)
+    var activeStoreDownloadCount by mutableIntStateOf(0)
+    var storeDownloads: StoreDownloads? = null
     val showRuntimeSetupDialog get() = state.has("appVersion") && state.has("runtimeAvailability") &&
         canDownloadDotnetRuntime &&
         !runtimeDownloadScreenVisible &&

@@ -124,10 +124,38 @@ if(NOT mobile_lz4_POPULATED)
     FetchContent_Populate(mobile_lz4)
 endif()
 
+set(TML_CONVERTER_RS_TARGET_DIR "${CMAKE_CURRENT_BINARY_DIR}/converter-rs-target")
+set(TML_CONVERTER_RS_LIB "${TML_CONVERTER_RS_TARGET_DIR}/${TML_RUST_TARGET}/${TML_RUST_PROFILE_DIR}/libtml_converter_rs.a")
+file(GLOB_RECURSE TML_CONVERTER_RS_SOURCES CONFIGURE_DEPENDS
+    "${TML_PERF_RS_DIR}/Cargo.toml"
+    "${TML_PERF_RS_DIR}/crates/converter/Cargo.toml"
+    "${TML_PERF_RS_DIR}/crates/converter/src/*.rs"
+)
+add_custom_command(
+    OUTPUT "${TML_CONVERTER_RS_LIB}"
+    COMMAND "${CMAKE_COMMAND}" -E env "RUSTC=${TML_RUSTC_EXECUTABLE}"
+        "${TML_CARGO_EXECUTABLE}" build
+        --manifest-path "${TML_PERF_RS_MANIFEST}"
+        -p tml-converter-rs
+        --target "${TML_RUST_TARGET}"
+        ${TML_RUST_PROFILE_FLAGS}
+        --offline
+        --target-dir "${TML_CONVERTER_RS_TARGET_DIR}"
+    COMMAND "${CMAKE_COMMAND}" -E touch "${TML_CONVERTER_RS_LIB}"
+    DEPENDS ${TML_CONVERTER_RS_SOURCES}
+    COMMENT "Building Rust tml-converter-rs (${TML_RUST_TARGET}, ${TML_RUST_PROFILE_DIR})"
+    VERBATIM
+)
+add_custom_target(tml_converter_rs_build DEPENDS "${TML_CONVERTER_RS_LIB}")
+add_library(tml_converter_rs STATIC IMPORTED)
+set_target_properties(tml_converter_rs PROPERTIES IMPORTED_LOCATION "${TML_CONVERTER_RS_LIB}")
+add_dependencies(tml_converter_rs tml_converter_rs_build)
+
 add_library(terraria_converter SHARED
-    adpcm.cpp control_art.cpp converter.cpp fsb5.c jni.cpp lzx.cpp unity.cpp xnb.cpp
+    fsb5.c jni.cpp
     "${mobile_lz4_SOURCE_DIR}/lib/lz4.c"
 )
+add_dependencies(terraria_converter tml_converter_rs_build)
 target_compile_features(terraria_converter PRIVATE cxx_std_20)
 set_source_files_properties("${mobile_lz4_SOURCE_DIR}/lib/lz4.c" PROPERTIES COMPILE_DEFINITIONS "LZ4LIB_VISIBILITY=")
 # Debug APKs also transcode the full soundtrack on the device; Release strips unused codecs/sections.
@@ -137,9 +165,10 @@ foreach(target IN ITEMS terraria_converter libvgmstream vorbis ogg)
         "$<$<NOT:$<CONFIG:Debug>>:-Os;-ffunction-sections;-fdata-sections;-flto=thin>"
     )
 endforeach()
+target_compile_options(terraria_converter PRIVATE "$<$<COMPILE_LANGUAGE:CXX>:-fno-exceptions;-fno-rtti>")
 set_target_properties(terraria_converter PROPERTIES C_VISIBILITY_PRESET hidden CXX_VISIBILITY_PRESET hidden)
 target_include_directories(terraria_converter PRIVATE "${mobile_vgmstream_SOURCE_DIR}/src" "${mobile_lz4_SOURCE_DIR}/lib")
-target_link_libraries(terraria_converter PRIVATE libvgmstream vorbis ogg m z $<$<BOOL:${ANDROID}>:dl>)
+target_link_libraries(terraria_converter PRIVATE tml_converter_rs libvgmstream vorbis ogg m z $<$<BOOL:${ANDROID}>:dl>)
 target_link_options(terraria_converter PRIVATE
     "-Wl,--exclude-libs,ALL"
     "$<$<NOT:$<CONFIG:Debug>>:-flto=thin;-Wl,--gc-sections;-Wl,--icf=safe>"

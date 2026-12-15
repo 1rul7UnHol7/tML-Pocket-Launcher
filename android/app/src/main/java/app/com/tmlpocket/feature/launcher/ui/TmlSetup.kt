@@ -38,7 +38,7 @@ internal fun TmlSetupFrame(modifier: Modifier, content: @Composable () -> Unit) 
 @Composable
 internal fun TmlSetupHeader(ui: LauncherUi, filters: Boolean, toggle: () -> Unit, close: () -> Unit) {
     val colors = MaterialTheme.colorScheme
-    Row(Modifier.fillMaxWidth().tutorialTarget(TutorialStep.Versions)
+    Row(Modifier.fillMaxWidth()
         .padding(start = 14.dp, end = 10.dp, top = 6.dp, bottom = 4.dp),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         Text(ui.t("tModLoader 版本"), Modifier.weight(1f), style = MaterialTheme.typography.titleLarge)

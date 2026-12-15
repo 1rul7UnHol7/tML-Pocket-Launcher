@@ -1,0 +1,6 @@
+{
+    global:
+        Java_app_com_tmlpocket_feature_launcher_ui_RustUiBridge_*;
+    local:
+        *;
+};

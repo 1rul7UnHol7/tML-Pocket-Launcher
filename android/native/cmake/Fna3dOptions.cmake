@@ -125,10 +125,38 @@ endif()
 set(ASTCENC_INVARIANCE OFF CACHE BOOL "" FORCE)
 FetchContent_MakeAvailable(arm_astcenc)
 target_compile_options(${astc_target} PRIVATE "$<$<CONFIG:Debug>:-O2>")
-add_library(tml_astc_texture STATIC "${CMAKE_CURRENT_LIST_DIR}/astc_texture.cpp")
-target_include_directories(tml_astc_texture PUBLIC "${CMAKE_CURRENT_LIST_DIR}")
-target_link_libraries(tml_astc_texture PRIVATE ${astc_target} z)
+set(TML_ASTC_RS_TARGET_DIR "${CMAKE_CURRENT_BINARY_DIR}/astc-rs-target")
+set(TML_ASTC_RS_LIB "${TML_ASTC_RS_TARGET_DIR}/${TML_RUST_TARGET}/${TML_RUST_PROFILE_DIR}/libtml_astc_rs.a")
+file(GLOB_RECURSE TML_ASTC_RS_SOURCES CONFIGURE_DEPENDS
+    "${TML_PERF_RS_DIR}/Cargo.toml"
+    "${TML_PERF_RS_DIR}/crates/astc/Cargo.toml"
+    "${TML_PERF_RS_DIR}/crates/astc/src/*.rs"
+)
+add_custom_command(
+    OUTPUT "${TML_ASTC_RS_LIB}"
+    COMMAND "${CMAKE_COMMAND}" -E env "RUSTC=${TML_RUSTC_EXECUTABLE}"
+        "${TML_CARGO_EXECUTABLE}" build
+        --manifest-path "${TML_PERF_RS_MANIFEST}"
+        -p tml-astc-rs
+        --target "${TML_RUST_TARGET}"
+        ${TML_RUST_PROFILE_FLAGS}
+        --offline
+        --target-dir "${TML_ASTC_RS_TARGET_DIR}"
+    COMMAND "${CMAKE_COMMAND}" -E touch "${TML_ASTC_RS_LIB}"
+    DEPENDS ${TML_ASTC_RS_SOURCES}
+    COMMENT "Building Rust tml-astc-rs (${TML_RUST_TARGET}, ${TML_RUST_PROFILE_DIR})"
+    VERBATIM
+)
+add_custom_target(tml_astc_rs_build DEPENDS "${TML_ASTC_RS_LIB}")
+add_library(tml_astc_rs STATIC IMPORTED)
+set_target_properties(tml_astc_rs PROPERTIES IMPORTED_LOCATION "${TML_ASTC_RS_LIB}")
+add_dependencies(tml_astc_rs tml_astc_rs_build)
+
+add_library(tml_astc_texture INTERFACE)
+target_include_directories(tml_astc_texture INTERFACE "${CMAKE_CURRENT_LIST_DIR}")
+target_link_libraries(tml_astc_texture INTERFACE tml_astc_rs ${astc_target} z)
 target_link_libraries(FNA3D PRIVATE tml_astc_texture)
+add_dependencies(FNA3D tml_astc_rs_build)
 if(BUILD_SDL3)
     target_compile_definitions(FNA3D PRIVATE SDL_setenv=SDL_setenv_unsafe)
 endif()

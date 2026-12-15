@@ -40,12 +40,37 @@ inline constexpr std::int32_t adpf_clamp_thermal_pressure(std::int32_t pressure_
     return pressure_level;
 }
 
-void adpf_set_paused(bool paused);
-void adpf_report_frame_work(std::int64_t target_duration_nanos, std::int64_t actual_duration_nanos);
-void adpf_update_thermal_state(std::int32_t pressure_level, float headroom);
-std::int32_t adpf_get_thermal_pressure();
-float adpf_get_thermal_headroom();
-void adpf_shutdown();
+}  // namespace mobile_launcher
+
+extern "C" {
+void rs_perf_adpf_set_paused(bool paused);
+void rs_perf_adpf_report_frame_work(std::int64_t target_duration_nanos, std::int64_t actual_duration_nanos);
+void rs_perf_adpf_update_thermal_state(std::int32_t pressure_level, float headroom);
+std::int32_t rs_perf_adpf_get_thermal_pressure();
+float rs_perf_adpf_get_thermal_headroom();
+void rs_perf_adpf_shutdown();
+}
+
+namespace mobile_launcher {
+
+inline void adpf_set_paused(bool paused) {
+    rs_perf_adpf_set_paused(paused);
+}
+inline void adpf_report_frame_work(std::int64_t target_duration_nanos, std::int64_t actual_duration_nanos) {
+    rs_perf_adpf_report_frame_work(target_duration_nanos, actual_duration_nanos);
+}
+inline void adpf_update_thermal_state(std::int32_t pressure_level, float headroom) {
+    rs_perf_adpf_update_thermal_state(pressure_level, headroom);
+}
+inline std::int32_t adpf_get_thermal_pressure() {
+    return rs_perf_adpf_get_thermal_pressure();
+}
+inline float adpf_get_thermal_headroom() {
+    return rs_perf_adpf_get_thermal_headroom();
+}
+inline void adpf_shutdown() {
+    rs_perf_adpf_shutdown();
+}
 
 // Internal API 31-32 Java PerformanceHintManager fallback implemented in android_bridge.cpp.
 int adpf_java_report_frame_work(

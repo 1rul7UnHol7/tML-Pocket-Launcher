@@ -41,7 +41,6 @@ internal fun NoticeScreen(ui: LauncherUi, firstRun: Boolean) {
     val colors = MaterialTheme.colorScheme
     BoxWithConstraints(Modifier.fillMaxSize().background(colors.background), contentAlignment = Alignment.Center) {
         if (LocalLauncherSkin.current == "liquid") LiquidBackdrop(colors.background.luminance() < .45f, FlowSettings.read(ui.preferences))
-        if (LocalLauncherSkin.current == "tml") TmlBackdrop(colors.background.luminance() < .45f)
         val horizontal = (maxWidth * .03f).coerceIn(14.dp, 30.dp)
         val vertical = (maxHeight * .025f).coerceIn(10.dp, 20.dp)
         val titleSize = (maxWidth.value * .03f).coerceIn(20f, 27f)

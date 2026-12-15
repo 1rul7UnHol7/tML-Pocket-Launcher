@@ -109,16 +109,16 @@ inline std::uint64_t swappy_compute_clean_swap_interval_ns(
     return desired_ns;
 }
 
-void swappy_set_target_fps(std::int32_t fps);
-bool swappy_is_active();
-void swappy_set_paused(bool paused);
-void swappy_request_reset();
-void swappy_reset_for_activity();
-void swappy_shutdown();
-
 }  // namespace mobile_launcher
 
 extern "C" {
+
+void rs_perf_swappy_set_target_fps(std::int32_t fps);
+bool rs_perf_swappy_is_active();
+void rs_perf_swappy_set_paused(bool paused);
+void rs_perf_swappy_request_reset();
+void rs_perf_swappy_reset_for_activity();
+void rs_perf_swappy_shutdown();
 
 // Dynamic entry points resolved via dlsym from libSDL3.so (avoids circular DT_NEEDED).
 int tml_swappy_is_enabled_config();
@@ -147,3 +147,26 @@ void tml_swappy_gl_set_bypassed(int bypassed);
 void tml_swappy_gl_destroy();
 
 }
+
+namespace mobile_launcher {
+
+inline void swappy_set_target_fps(std::int32_t fps) {
+    rs_perf_swappy_set_target_fps(fps);
+}
+inline bool swappy_is_active() {
+    return rs_perf_swappy_is_active();
+}
+inline void swappy_set_paused(bool paused) {
+    rs_perf_swappy_set_paused(paused);
+}
+inline void swappy_request_reset() {
+    rs_perf_swappy_request_reset();
+}
+inline void swappy_reset_for_activity() {
+    rs_perf_swappy_reset_for_activity();
+}
+inline void swappy_shutdown() {
+    rs_perf_swappy_shutdown();
+}
+
+}  // namespace mobile_launcher

@@ -1,0 +1,29 @@
+[workspace]
+resolver = "2"
+members = [
+    "crates/perf-core",
+    "crates/turnip",
+    "crates/astc",
+    "crates/converter",
+    "crates/launcher-ui",
+]
+
+[profile.release]
+opt-level = "z"
+lto = true
+codegen-units = 1
+panic = "abort"
+strip = false
+debug = false
+
+[profile.release.package.tml-perf-core]
+opt-level = 2
+
+[profile.release.package.tml-astc-rs]
+opt-level = 2
+
+[profile.release.package.tml-converter-rs]
+opt-level = 2
+
+[profile.dev]
+panic = "abort"

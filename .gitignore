@@ -47,3 +47,6 @@ __pycache__/
 # External renderer projects and header checkouts
 /android/renderer-dxvk/
 /android/native/dxvk-headers/
+
+# Local Rust build artifacts (CMake uses .cxx, but manual cargo runs write here)
+/android/native/perf-rs/target/
