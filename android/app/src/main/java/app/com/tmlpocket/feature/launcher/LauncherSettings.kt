@@ -59,6 +59,8 @@ class LauncherSettings(private val context: Context) {
                 if (preferences != null) {
                     for (key in INSTANCE_FIELDS) if (preferences.has(key)) result.put(key, preferences.get(key))
                 }
+                // Clear legacy mirrored fastModLoad (skip-eager-JIT); no UI toggle exists for it.
+                result.put("fastModLoad", false)
                 if (RESOLUTION_FIELDS.none(result::has)) {
                     result.put("customResolutionEnabled", true)
                     result.put("customResolutionWidth", DEFAULT_CUSTOM_RESOLUTION_WIDTH)

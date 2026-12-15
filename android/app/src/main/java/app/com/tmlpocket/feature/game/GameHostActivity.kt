@@ -378,6 +378,19 @@ abstract class GameHostActivity : Activity(), InputManager.InputDeviceListener {
             if (!bgVideoAudio && bootMusicVol > 0.001f) {
                 bootMusicPlayer = LoadingMusicPlayer(this, bootMusicVol, intent.getIntExtra("musicStartMs", 0))
             }
+        } else {
+            val bootMusicVol = preferences.optInt("loadingMusicVolume", 75).coerceIn(0, 100) / 100f
+            val bgVideoAudio = preferences.optBoolean("loadingBackgroundVideoAudio", false) &&
+                LoadingArtwork.isCustomVideo(this, background = true)
+            ensureModReloadOverlay().startColdBoot(
+                detail = strings.getString(R.string.launch_prepare),
+                percent = startupLastPercent,
+                bgVideoAudio = bgVideoAudio,
+                bgVideoVol = bootMusicVol,
+            )
+            if (!bgVideoAudio && bootMusicVol > 0.001f) {
+                bootMusicPlayer = LoadingMusicPlayer(this, bootMusicVol, intent.getIntExtra("musicStartMs", 0))
+            }
         }
         updateStartupStatus(strings.getString(R.string.launch_prepare), 26)
         AndroidBridge.attach(this)
@@ -543,6 +556,7 @@ abstract class GameHostActivity : Activity(), InputManager.InputDeviceListener {
         startupProgressBar?.progress = startupLastPercent
         startupPercentText?.text = "$startupLastPercent%"
         startupStatusText?.text = displayDetail
+        modReloadOverlay?.updateColdBootStatus(displayDetail, startupLastPercent)
         launchProgress?.send(
             0,
             Bundle().apply {
@@ -664,12 +678,23 @@ abstract class GameHostActivity : Activity(), InputManager.InputDeviceListener {
                 startupProgressBar?.progress = startupLastPercent
                 startupPercentText?.text = "$startupLastPercent%"
                 startupStatusText?.text = detail
-                ensureModReloadOverlay().showBootCancel(
-                    cancelling = snapshot.cancelling || modLoadCancelSent,
-                    skippable = snapshot.isShaderStage,
-                )
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                    ensureModReloadOverlay().updateColdBootModLoad(
+                        snapshot,
+                        cancelling = snapshot.cancelling || modLoadCancelSent,
+                    )
+                } else {
+                    ensureModReloadOverlay().showBootCancel(
+                        cancelling = snapshot.cancelling || modLoadCancelSent,
+                        skippable = snapshot.isShaderStage,
+                    )
+                }
             } else {
-                modReloadOverlay?.hideBootCancel()
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                    modReloadOverlay?.clearColdBootCancel()
+                } else {
+                    modReloadOverlay?.hideBootCancel()
+                }
             }
             launchProgress?.send(0, snapshot.toBundle())
             return
@@ -698,12 +723,9 @@ abstract class GameHostActivity : Activity(), InputManager.InputDeviceListener {
         bootMusicPlayer?.fadeOutAndRelease(if (fastReveal) 140L else 360L)
         bootMusicPlayer = null
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-            // Paint a theme-matched reveal veil over sdlSurface, unhide the already-rendering
-            // Terraria Main Menu underneath, then smoothly fade + scale the veil away.
             coldBootRevealing = true
             ensureModReloadOverlay().startColdBootReveal(fast = fastReveal)
             updateGameWindowVisibility()
-            setTranslucent(false)
             if (highRefreshRateEnabled != false && GameRuntime.isHyperOs()) {
                 window.decorView.post { requestHighRefresh() }
             }
@@ -1007,6 +1029,7 @@ abstract class GameHostActivity : Activity(), InputManager.InputDeviceListener {
                 else {
                     failureDismissed = dismissed
                     startupVisible = true
+                    releaseModReloadOverlay()
                     ensureOverlay().failed(detail) {
                         dismissed.countDown()
                         finish()
