@@ -260,8 +260,6 @@ public sealed class ImportedGameCompatibility : IDisposable
             int cachedTargetH = 0;
             int loggedTargetW = -1;
             int loggedTargetH = -1;
-            int announcedW = -1;
-            int announcedH = -1;
             bool fullscreenApplied = false;
             bool inSetDisplayMode = false;
             int mismatchRetries = 0;
@@ -350,30 +348,6 @@ public sealed class ImportedGameCompatibility : IDisposable
                 }
             }
 
-            // Temporary on-screen readout so the applied UI/world resolution is visible without
-            // digging through logcat. Remove once the decoupled path is verified on device.
-            void AnnounceResolution(int width, int height)
-            {
-                if (width == announcedW && height == announcedH)
-                {
-                    return;
-                }
-
-                announcedW = width;
-                announcedH = height;
-                string panel = bridge.TryGetDisplaySize(out int panelW, out int panelH)
-                    ? $"{panelW}x{panelH}"
-                    : "unknown";
-                try
-                {
-                    bridge.ShowToast($"[render] UI {width}x{height} | {resolutionModeLabel} | panel {panel}", true);
-                }
-                catch
-                {
-                    // Toasts are diagnostic only; never let them break the launch.
-                }
-            }
-
             void ResolveAndroidDisplaySize(ref int width, ref int height, ref bool fullscreen)
             {
                 if (cachedMinW < 0)
@@ -429,7 +403,6 @@ public sealed class ImportedGameCompatibility : IDisposable
                 {
                     (width, height) = selected ?? (cachedTargetW, cachedTargetH);
                     fullscreen = true;
-                    AnnounceResolution(width, height);
                     EnsureMainLimits(width, height);
                     ForceApplyIfDesynced(width, height);
                     if (width != loggedTargetW || height != loggedTargetH)

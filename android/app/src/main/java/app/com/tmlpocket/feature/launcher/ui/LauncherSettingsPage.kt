@@ -1564,7 +1564,7 @@ private fun RendererSettings(ui: LauncherUi) {
                     modifier = Modifier.fillMaxWidth(),
                 )
                 Text(
-                    ui.t("Internal resolution for menus, chat and the HUD. 100% = native crisp, lower saves GPU. The world keeps the resolution above."),
+                    ui.t("Internal resolution for menus, chat and the HUD. 100% = native crisp, lower saves GPU but also zooms the camera out, so the world appears smaller. The world keeps the resolution above."),
                     fontSize = 11.sp,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
