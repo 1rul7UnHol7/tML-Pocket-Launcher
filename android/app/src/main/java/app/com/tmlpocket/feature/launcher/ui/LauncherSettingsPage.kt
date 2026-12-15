@@ -1860,6 +1860,43 @@ private fun RendererSettings(ui: LauncherUi) {
                 editCustomResolution = true
             },
         )
+        SettingToggle(ui, "decoupledWorldScale", "保持 UI 清晰（仅缩放游戏世界）")
+        if (p.optBoolean("decoupledWorldScale")) {
+            val uiPercent = p.optInt("uiResolutionPercent", 100)
+                .coerceIn(LauncherSettings.MIN_UI_RESOLUTION_PERCENT, LauncherSettings.MAX_UI_RESOLUTION_PERCENT)
+            var dragUiPercent by remember { mutableStateOf<Int?>(null) }
+            Column(Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 6.dp)) {
+                Row(
+                    Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(ui.t("UI 分辨率"), fontSize = 13.sp)
+                    Text("${dragUiPercent ?: uiPercent}%", fontSize = 12.sp, color = MaterialTheme.colorScheme.primary)
+                }
+                Slider(
+                    value = (dragUiPercent ?: uiPercent).toFloat(),
+                    onValueChange = {
+                        dragUiPercent = it.roundToInt().coerceIn(
+                            LauncherSettings.MIN_UI_RESOLUTION_PERCENT,
+                            LauncherSettings.MAX_UI_RESOLUTION_PERCENT,
+                        )
+                    },
+                    onValueChangeFinished = {
+                        dragUiPercent?.let { ui.save("uiResolutionPercent", it) }
+                        dragUiPercent = null
+                    },
+                    valueRange = LauncherSettings.MIN_UI_RESOLUTION_PERCENT.toFloat()..LauncherSettings.MAX_UI_RESOLUTION_PERCENT.toFloat(),
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                Text(
+                    ui.t("菜单、聊天和 HUD 的内部渲染分辨率。100% = 原生清晰，降低可节省 GPU，但也会拉远镜头，世界看起来更小。世界分辨率仍使用上方的设置。"),
+                    fontSize = 11.sp,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        }
+        SettingToggle(ui, "dynamicResolutionScale", "动态分辨率缩放 DRS（实验，仅缩放世界）")
         val supportsCas = engine == Fna3dVersion.CURRENT && (renderer == "native" || renderer == "vulkan" || isAngle)
         val upscaleOptions = linkedMapOf(
             "smooth" to "平滑（柔和）",
@@ -1904,7 +1941,7 @@ private fun RendererSettings(ui: LauncherUi) {
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Text(
-                        ui.t("宽度 640–3840，高度 480–2160（横屏，宽度 ≥ 高度）。下次启动生效。"),
+                        ui.t("宽度 200–3840，高度 100–2160（横屏，宽度 ≥ 高度）。下次启动生效。"),
                         fontSize = 12.sp,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -1940,7 +1977,7 @@ private fun RendererSettings(ui: LauncherUi) {
                     }
                     if (!valid) {
                         Text(
-                            ui.t("请输入有效的横屏分辨率（640×480 到 3840×2160，且宽度 ≥ 高度）。"),
+                            ui.t("请输入有效的横屏分辨率（200×100 到 3840×2160，且宽度 ≥ 高度）。"),
                             fontSize = 11.sp,
                             color = MaterialTheme.colorScheme.error,
                         )
