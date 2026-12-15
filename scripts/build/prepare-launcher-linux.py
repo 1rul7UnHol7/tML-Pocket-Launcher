@@ -301,6 +301,10 @@ def prepare_launcher_assets(arm32: bool = False) -> None:
     )
 
     prepare_game_references()
+    saves = REPO_ROOT / "managed/MobileLauncher.Saves"
+    run([dotnet, "build", str(saves / "MobileLauncher.Saves.csproj"), "-c", "Release", "--nologo"],
+        cwd=REPO_ROOT, env=env)
+    shutil.copy2(saves / "bin/Release/net10.0/MobileLauncher.Saves.dll", asset_root / "Stores")
 
     run(
         [

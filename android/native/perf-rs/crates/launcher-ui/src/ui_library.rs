@@ -4,6 +4,7 @@
 //! - Game Instances
 //! - Local Mod Manager (Sticky toolbar + Cards/Compact grid + dynamic `.tmod` icons + live toggles)
 //! - Mod Packs
+//! - Save Manager (Players & Worlds with dynamic preview thumbnails & multi-select)
 //! - Local Resource Packs (Textures)
 //! - Save Backups
 //! - File Import Hub
@@ -83,6 +84,7 @@ pub fn build_library_body(
         LibraryPayload::Instances(ins) => build_instances(ctrl, state, ins, palette, body_rect, dp, atlas, list),
         LibraryPayload::Mods(m) => build_mods(ctrl, state, m, palette, body_rect, portrait, dp, atlas, list),
         LibraryPayload::Packs(p) => build_packs(ctrl, state, p, palette, body_rect, dp, atlas, list),
+        LibraryPayload::Saves(s) => crate::ui_saves::cards(ctrl, state, s, palette, body_rect, dp, atlas, list),
         LibraryPayload::Textures(t) => build_textures(ctrl, state, t, palette, body_rect, dp, atlas, list),
         LibraryPayload::Backups(b) => build_backups(ctrl, state, b, palette, body_rect, dp, atlas, list),
         LibraryPayload::Files(f) => build_files(ctrl, state, f, palette, body_rect, portrait, dp, atlas, list),
@@ -102,6 +104,8 @@ pub fn build_library_body(
         LibraryPayload::News(nw) => {
             ui_settings::build_news(ctrl, state, nw, palette, body_rect, dp, atlas, list)
         }
+        LibraryPayload::Gog(gog) => crate::ui_steam::build_gog(ctrl, state, gog, body_rect, dp, atlas, list),
+        LibraryPayload::Steam(steam) => crate::ui_steam::build(ctrl, state, steam, body_rect, dp, atlas, list),
         LibraryPayload::Workshop(ws) => {
             ui_store::build_workshop(ctrl, state, ws, palette, body_rect, portrait, dp, atlas, list)
         }

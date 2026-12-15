@@ -844,6 +844,7 @@ internal class LauncherController(private val context: Context) {
                     "instances.rename",
                     "instances.archive",
                     "instances.delete",
+                    "saves.manage",
                     "backups.create",
                     "backups.list",
                     "backups.restore",
@@ -910,6 +911,46 @@ internal class LauncherController(private val context: Context) {
                 "instances.archive" -> { instances.archive(params.getString("id"), params.getBoolean("archived")); true }
                 "instances.delete" -> { instances.delete(params.getString("id")); true }
                 "backups.list" -> backups.list()
+                "saves.manage" -> {
+                    check(instances.activeId() == params.getString("instance")) { "当前实例已更改，请刷新后重试。" }
+                    val game = installer.compilerRoot(instances.versionId()) ?: error("请先安装 tModLoader。")
+                    val dataRoot = gameStorage.userData()
+                    val player = params.getBoolean("player")
+                    val args = JSONObject(params.toString()).put("game", game.absolutePath).put("root", dataRoot.absolutePath)
+                    val legacy = context.getSharedPreferences(if (player) "favorite_players" else "favorite_worlds", Context.MODE_PRIVATE)
+                    val oldStars = if (params.getString("action") == "list") legacy.all.filterValues { it == true }.keys else emptySet()
+                    args.remove("legacyStars")
+                    if (oldStars.isNotEmpty()) args.put("legacyStars", JSONArray(oldStars))
+                    args.put("language", settings.localizedContext().resources.configuration.locales[0].language)
+                    if (args.has("artStage")) {
+                        val art = File(args.getString("artStage")).canonicalFile
+                        require(art.parentFile == context.cacheDir.canonicalFile && art.name.startsWith("save-art-") && art.isDirectory)
+                        args.put("artStage", art.absolutePath)
+                    }
+                    val isMap = !player && args.getString("action") == "details"
+                    if (args.getString("action") == "import" || isMap) {
+                        val stage = File(args.getString("stage")).canonicalFile
+                        require(stage.parentFile == context.cacheDir.canonicalFile && stage.name.startsWith(if (isMap) "save-map-" else "save-import-") && stage.isDirectory)
+                    }
+                    backups.withSaveAccess { root ->
+                        runCatching {
+                            val processes = context.getSystemService(android.app.ActivityManager::class.java)?.runningAppProcesses
+                            check(processes != null && processes.none {
+                                it.processName == "${context.packageName}:game" || it.processName == "${context.packageName}:server"
+                            } && !handedOff && concurrentLaunch == null) { "请先关闭游戏和服务器，再管理存档。" }
+                            check(root.toFile().canonicalFile == dataRoot.canonicalFile && instances.activeId() == params.getString("instance"))
+                            val result = stores.request("saves.manage", args) as JSONObject
+                            result.optJSONArray("migratedStars")?.let { keys ->
+                                val edit = legacy.edit()
+                                for (i in 0 until keys.length()) edit.remove(keys.getString(i))
+                                edit.apply()
+                            }
+                            if (result.has("groups")) result.put("horizontal", mobileControls.snapshot().optString("HotbarOrientation") in listOf("Horizontal", "1"))
+                            result.put("artRoot", currentInstallation()?.contentRoot?.absolutePath)
+                            result
+                        }
+                    }.getOrThrow()
+                }
                 "backups.create" -> backups.create(cancelled)
                 "backups.delete" -> { backups.delete(params.getString("id")); true }
                 "backups.restore" -> backups.restore(params.getString("id"), cancelled)
@@ -1270,7 +1311,7 @@ internal class LauncherController(private val context: Context) {
                 instances.versionId()?.let { id -> installer.installedVersions().find { it.id == id }?.version }
                     ?: installer.packageStatus(PackageKind.TMODLOADER),
                 params.optString("expectedMod").ifEmpty { null }, params.optString("expectedVersion").ifEmpty { null },
-                params.optString("minimumVersion").ifEmpty { null },
+                params.optString("minimumVersion").ifEmpty { null }, params.optJSONObject("localRevision"),
             )
             directory.deleteRecursively()
             JSONObject().put("modId", modId ?: JSONObject.NULL).put("downloadedBytes", result.optLong("downloadedBytes", -1))
@@ -1571,7 +1612,7 @@ internal class LauncherController(private val context: Context) {
             }
             val refreshed = runCatching {
                 when {
-                    concurrentLaunch != null || handedOff -> null
+                    name == "saves.manage" || concurrentLaunch != null || handedOff -> null
                     refreshModsOnly -> JSONObject().put("mods", mods.list()) to null
                     else -> readState()
                 }
@@ -1612,7 +1653,7 @@ internal class LauncherController(private val context: Context) {
                 retry =
                     if (
                         error != null &&
-                            name != "launch.check" &&
+                            name != "launch.check" && name != "saves.manage" &&
                             !name.startsWith("store.")
                     )
                         again
@@ -1877,6 +1918,11 @@ internal class LauncherController(private val context: Context) {
 
     private fun importSteamCloudFiles(files: JSONArray, cancelled: () -> Boolean): JSONObject {
         val userData = gameStorage.userData()
+        // Re-evaluate on each import, including after a change of mobile network.
+        val mainland = app.com.tmlpocket.feature.releases.isMainlandChina(
+            runCatching { context.getSystemService(TelephonyManager::class.java)?.networkCountryIso }.getOrNull(),
+            Resources.getSystem().configuration.locales[0].country,
+        )
         val stagingRoot = File(context.cacheDir, "steam-cloud-import").apply { mkdirs() }
         val stamp = java.text.SimpleDateFormat("yyyyMMdd-HHmmss", java.util.Locale.US).format(java.util.Date())
         val backupRoot = File(userData, "CloudBackups/$stamp")
@@ -1906,6 +1952,8 @@ internal class LauncherController(private val context: Context) {
                         .put("appId", appId)
                         .put("filename", filename)
                         .put("destination", staged.absolutePath)
+                        .put("preferCloudProxy", mainland)
+                        .put("sha", entry.optString("sha"))
                         .put("url", entry.optString("url")),
                     cancelled,
                 )

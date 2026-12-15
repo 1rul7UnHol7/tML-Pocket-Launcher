@@ -1,4 +1,4 @@
-//! Binary-decoded UI state snapshot (protocol v5) and theme palettes matching `LauncherTheme.kt`.
+//! Binary-decoded UI state snapshot (protocol v8) and theme palettes matching `LauncherTheme.kt`.
 //! Supports Phase 1 (Home/.NET), Phase 2 (Library), Phase 3 (Settings/Controls/Logs/Activity/News),
 //! and Phase 4 (Store/Workshop/Downloads/ModProjects/Notice/Crash).
 
@@ -23,6 +23,8 @@ pub enum ScreenMode {
     Instances = 5,
     ManageMods = 6,
     Packs = 7,
+    Players = 8,
+    Worlds = 9,
     Textures = 10,
     Backups = 11,
     Files = 12,
@@ -36,6 +38,8 @@ pub enum ScreenMode {
     Downloads = 20,
     ModProjects = 21,
     Notice = 22,
+    Steam = 23,
+    Gog = 24,
 }
 
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
@@ -90,7 +94,10 @@ pub mod icon_id {
     pub const LAYOUT: u8 = 33;
     pub const COPY: u8 = 34;
     pub const POCKET_LAUNCHER: u8 = 35;
-    pub const COUNT: usize = 36;
+    pub const STEAM_ICON: u8 = 36;
+    pub const STEAM_CLOUD: u8 = 37;
+    pub const STEAM_LOCK: u8 = 38;
+    pub const COUNT: usize = 39;
 }
 
 #[derive(Clone, Debug, Default)]
@@ -397,6 +404,75 @@ pub struct PacksState {
     pub s_apply_msg: String,
     pub s_delete_msg: String,
     pub items: Vec<PackItem>,
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct SaveItem {
+    pub file: String,
+    pub name: String,
+    pub selected: bool,
+    pub favorite: bool,
+    pub readable: bool,
+    pub can_rename: bool,
+    pub partial: bool,
+    pub snapshot: bool,
+    pub drawn_wing: bool,
+    pub female: bool,
+    pub special: bool,
+    pub wings: [(i32, u64); 2],
+    pub difficulty: String,
+    pub duration_or_size: String,
+    pub hp_or_date: String,
+    pub mp_or_seed: String,
+    pub dimensions: String,
+    pub sprite: u64,
+    pub layers: [u64; 26],
+    pub colors: [u32; 7],
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct StoredItem {
+    pub slot: i32,
+    pub sprite: u64,
+    pub stack: i32,
+    pub favorite: bool,
+    pub name: String,
+    pub section: String,
+    pub location: String,
+    pub tip: String,
+    pub source: String,
+    pub prefix: String,
+    pub bonus: String,
+    pub item_id: i32,
+    pub defense: i32,
+    pub wing: bool,
+    pub hidden: bool,
+    pub pending: bool,
+    pub frames: i32,
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct SavesState {
+    pub is_player: bool,
+    pub editable: bool,
+    pub status: String,
+    pub error: bool,
+    pub labels: Vec<String>,
+    pub art: [u64; 13],
+    pub expanded: String,
+    pub loading: bool,
+    pub inline_hint: bool,
+    pub draft: String,
+    pub map_path: String,
+    pub map_size: (u32, u32),
+    pub cached: bool,
+    pub catalog: bool,
+    pub spawn: (f32, f32),
+    pub group: i32,
+    pub horizontal: bool,
+    pub partial: bool,
+    pub contents: Vec<StoredItem>,
+    pub items: Vec<SaveItem>,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -873,6 +949,110 @@ pub struct NoticeState {
 }
 
 #[derive(Clone, Debug, Default)]
+pub struct GogState {
+    pub width_dp: i32,
+    pub ready: bool,
+    pub pending: bool,
+    pub loading: bool,
+    pub error: String,
+    pub domain: String,
+    pub account: String,
+    pub message: String,
+    pub owned: bool,
+    pub labels: Vec<String>,
+    pub installers: Vec<SettingChip>,
+}
+
+impl GogState {
+    fn decode(r: &mut BinReader<'_>) -> Option<Self> {
+        let mut s = Self {
+            width_dp: r.read_i32()?, ready: r.read_bool()?, pending: r.read_bool()?,
+            loading: r.read_bool()?, error: r.read_str()?, ..Self::default()
+        };
+        if !s.ready {
+            s.domain = r.read_str()?;
+            for _ in 0..6 { s.labels.push(r.read_str()?); }
+            s.labels[1].push_str(" GOG");
+        } else {
+            s.account = r.read_str()?;
+            s.message = r.read_str()?;
+            s.owned = r.read_bool()?;
+            for _ in 0..5 { s.labels.push(r.read_str()?); }
+            let count = r.read_u32()?;
+            if count > 4096 { return None; }
+            for _ in 0..count {
+                let id = r.read_str()?;
+                s.installers.push(SettingChip {
+                    label: r.read_str()?, action: format!("gog.selectInstaller:{id}"),
+                    selected: r.read_bool()?, enabled: !id.is_empty() && !s.pending, progress: -1,
+                });
+            }
+        }
+        Some(s)
+    }
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct SteamState {
+    pub phase: String,
+    pub width_dp: i32,
+    pub ime_bottom: i32,
+    pub pending: bool,
+    pub error: String,
+    pub account: String,
+    pub message: String,
+    pub can_reconnect: bool,
+    pub username: String,
+    pub password_len: u32,
+    pub guard: String,
+    pub diagnostics: bool,
+    pub report: String,
+    pub owned: bool,
+    pub queued: bool,
+    pub loading: bool,
+    pub header: u64,
+    pub game: String,
+    pub description: String,
+    pub facts: String,
+    pub details_error: String,
+    pub stale: String,
+    pub labels: Vec<String>,
+}
+
+impl SteamState {
+    fn decode(r: &mut BinReader<'_>) -> Option<Self> {
+        let mut s = Self {
+            phase: r.read_str()?, width_dp: r.read_i32()?, ime_bottom: r.read_i32()?,
+            pending: r.read_bool()?, error: r.read_str()?, account: r.read_str()?, ..Self::default()
+        };
+        let count = if s.phase == "ready" {
+            s.owned = r.read_bool()?;
+            s.queued = r.read_bool()?;
+            s.loading = r.read_bool()?;
+            s.header = r.read_u64()?;
+            s.game = r.read_str()?;
+            s.description = r.read_str()?;
+            s.facts = r.read_str()?;
+            s.details_error = r.read_str()?;
+            s.stale = r.read_str()?;
+            14
+        } else {
+            s.message = r.read_str()?;
+            s.can_reconnect = r.read_bool()?;
+            s.username = r.read_str()?;
+            s.password_len = r.read_u32()?;
+            s.guard = r.read_str()?;
+            if s.password_len > 256 || s.username.chars().count() > 128 || s.guard.chars().count() > 10 { return None; }
+            s.diagnostics = r.read_bool()?;
+            s.report = r.read_str()?;
+            19
+        };
+        for _ in 0..count { s.labels.push(r.read_str()?); }
+        Some(s)
+    }
+}
+
+#[derive(Clone, Debug, Default)]
 pub enum LibraryPayload {
     #[default]
     None,
@@ -882,6 +1062,7 @@ pub enum LibraryPayload {
     Instances(InstancesState),
     Mods(ModsState),
     Packs(PacksState),
+    Saves(SavesState),
     Textures(TexturesState),
     Backups(BackupsState),
     Files(FilesState),
@@ -895,6 +1076,8 @@ pub enum LibraryPayload {
     Downloads(DownloadsState),
     ModProjects(ModProjectsState),
     Notice(NoticeState),
+    Steam(SteamState),
+    Gog(GogState),
 }
 
 #[derive(Clone, Debug)]
@@ -1463,7 +1646,7 @@ impl UiState {
     pub fn decode(bytes: &[u8]) -> Option<Self> {
         let mut r = BinReader::new(bytes);
         let version = r.read_u8()?;
-        if version != 5 {
+        if version != 8 {
             return None;
         }
 
@@ -1492,6 +1675,8 @@ impl UiState {
             5 => ScreenMode::Instances,
             6 => ScreenMode::ManageMods,
             7 => ScreenMode::Packs,
+            8 => ScreenMode::Players,
+            9 => ScreenMode::Worlds,
             10 => ScreenMode::Textures,
             11 => ScreenMode::Backups,
             12 => ScreenMode::Files,
@@ -1505,6 +1690,8 @@ impl UiState {
             20 => ScreenMode::Downloads,
             21 => ScreenMode::ModProjects,
             22 => ScreenMode::Notice,
+            23 => ScreenMode::Steam,
+            24 => ScreenMode::Gog,
             _ => ScreenMode::Home,
         };
         st.modal_kind = match r.read_u8()? {
@@ -1896,6 +2083,54 @@ impl UiState {
                     s_delete_msg,
                     items,
                 });
+            }
+            ScreenMode::Players | ScreenMode::Worlds => {
+                let mut saves = SavesState {
+                    is_player: r.read_bool()?, editable: r.read_bool()?, status: r.read_str()?,
+                    error: r.read_bool()?, loading: r.read_bool()?, inline_hint: r.read_bool()?,
+                    draft: r.read_str()?, ..Default::default()
+                };
+                let labels = r.read_u32()?;
+                if !(79..=96).contains(&labels) { return None; }
+                for _ in 0..labels { saves.labels.push(r.read_str()?); }
+                for id in &mut saves.art { *id = r.read_u64()?; }
+                saves.expanded = r.read_str()?;
+                saves.map_path = r.read_str()?;
+                saves.map_size = (r.read_u32()?, r.read_u32()?);
+                saves.cached = r.read_bool()?;
+                saves.catalog = r.read_bool()?;
+                saves.spawn = (r.read_f32()?, r.read_f32()?);
+                saves.group = r.read_i32()?;
+                saves.horizontal = r.read_bool()?;
+                saves.partial = r.read_bool()?;
+                let count = r.read_u32()?;
+                if count > 1024 { return None; }
+                for _ in 0..count {
+                    saves.contents.push(StoredItem {
+                        slot: r.read_i32()?, sprite: r.read_u64()?, stack: r.read_i32()?, favorite: r.read_bool()?,
+                        name: r.read_str()?, section: r.read_str()?, location: r.read_str()?, tip: r.read_str()?,
+                        source: r.read_str()?, prefix: r.read_str()?, bonus: r.read_str()?,
+                        item_id: r.read_i32()?, defense: r.read_i32()?, wing: r.read_bool()?,
+                        hidden: r.read_bool()?, pending: r.read_bool()?, frames: r.read_i32()?,
+                    });
+                }
+                let count = r.read_u32()?;
+                if count > 10000 { return None; }
+                for _ in 0..count {
+                    let mut item = SaveItem {
+                        file: r.read_str()?, name: r.read_str()?, selected: r.read_bool()?,
+                        favorite: r.read_bool()?, readable: r.read_bool()?, can_rename: r.read_bool()?,
+                        partial: r.read_bool()?, snapshot: r.read_bool()?, drawn_wing: r.read_bool()?,
+                        female: r.read_bool()?, special: r.read_bool()?, wings: [(r.read_i32()?, r.read_u64()?), (r.read_i32()?, r.read_u64()?)],
+                        difficulty: r.read_str()?,
+                        duration_or_size: r.read_str()?, hp_or_date: r.read_str()?, mp_or_seed: r.read_str()?,
+                        dimensions: r.read_str()?, sprite: r.read_u64()?, ..Default::default()
+                    };
+                    for id in &mut item.layers { *id = r.read_u64()?; }
+                    for color in &mut item.colors { *color = r.read_u32()?; }
+                    saves.items.push(item);
+                }
+                st.library = LibraryPayload::Saves(saves);
             }
             ScreenMode::Textures => {
                 let ready = r.read_bool()?;
@@ -2353,6 +2588,8 @@ impl UiState {
                     items,
                 });
             }
+            ScreenMode::Gog => st.library = LibraryPayload::Gog(GogState::decode(&mut r)?),
+            ScreenMode::Steam => st.library = LibraryPayload::Steam(SteamState::decode(&mut r)?),
             ScreenMode::Notice => {
                 let saving = r.read_bool()?;
                 let failed = r.read_bool()?;
@@ -2393,12 +2630,144 @@ mod protocol_tests {
     use super::*;
 
     #[test]
+    fn gog_decodes_both_phases_and_rejects_incomplete_payloads() {
+        fn string(buf: &mut Vec<u8>, value: &str) {
+            buf.extend_from_slice(&(value.len() as u32).to_le_bytes());
+            buf.extend_from_slice(value.as_bytes());
+        }
+        for ready in [false, true] {
+            let mut buf = vec![8];
+            buf.extend_from_slice(&[0; 8 + 4 + 9 * 4]);
+            buf.extend_from_slice(&[24, 0]);
+            string(&mut buf, "GOG");
+            buf.extend_from_slice(&[1, 1, 0]);
+            for _ in 0..6 { string(&mut buf, ""); }
+            buf.extend_from_slice(&[0; 11]);
+            buf.extend_from_slice(&900i32.to_le_bytes());
+            buf.extend_from_slice(&[ready as u8, 0, 0]);
+            string(&mut buf, "");
+            if ready {
+                string(&mut buf, "account");
+                string(&mut buf, "connected");
+                buf.push(1);
+                for _ in 0..5 { string(&mut buf, "label"); }
+                buf.extend_from_slice(&1u32.to_le_bytes());
+                string(&mut buf, "123");
+                string(&mut buf, "1.4");
+                buf.push(1);
+            } else {
+                string(&mut buf, "");
+                for _ in 0..6 { string(&mut buf, "label"); }
+            }
+            let LibraryPayload::Gog(s) = UiState::decode(&buf).unwrap().library else { panic!() };
+            assert_eq!(s.ready, ready);
+            if ready { assert_eq!(s.installers[0].action, "gog.selectInstaller:123"); }
+            else { assert_eq!(s.labels[1], "label GOG"); }
+            buf.pop();
+            assert!(UiState::decode(&buf).is_none());
+        }
+    }
+
+    #[test]
+    fn steam_payload_decodes_login_and_library_separately() {
+        fn string(buf: &mut Vec<u8>, value: &str) {
+            buf.extend_from_slice(&(value.len() as u32).to_le_bytes());
+            buf.extend_from_slice(value.as_bytes());
+        }
+        for ready in [false, true] {
+            let mut buf = vec![8];
+            buf.extend_from_slice(&[0; 8 + 4 + 9 * 4]);
+            buf.extend_from_slice(&[23, 0]);
+            string(&mut buf, "Steam");
+            buf.extend_from_slice(&[1, 1, 0]);
+            for _ in 0..6 { string(&mut buf, ""); }
+            buf.extend_from_slice(&[0; 11]);
+            string(&mut buf, if ready { "ready" } else { "signedOut" });
+            buf.extend_from_slice(&850i32.to_le_bytes());
+            buf.extend_from_slice(&[0; 5]);
+            string(&mut buf, "");
+            string(&mut buf, "example");
+            if ready {
+                buf.extend_from_slice(&[1, 0, 0]);
+                buf.extend_from_slice(&42u64.to_le_bytes());
+                for text in ["Terraria", "description", "facts", "", ""] { string(&mut buf, text); }
+            } else {
+                string(&mut buf, "");
+                buf.push(0);
+                string(&mut buf, "example");
+                buf.extend_from_slice(&6u32.to_le_bytes());
+                string(&mut buf, "");
+                buf.push(1);
+                string(&mut buf, "report");
+            }
+            for _ in 0..if ready { 14 } else { 19 } { string(&mut buf, "label"); }
+            let state = UiState::decode(&buf).expect("Steam page");
+            let LibraryPayload::Steam(s) = state.library else { panic!("expected Steam") };
+            assert_eq!(s.owned, ready);
+            assert_eq!(s.password_len, if ready { 0 } else { 6 });
+            assert_eq!(s.header, if ready { 42 } else { 0 });
+            buf.pop();
+            assert!(UiState::decode(&buf).is_none());
+        }
+    }
+
+    #[test]
+    fn save_pages_decode_favorites_layers_and_item_details() {
+        fn string(buf: &mut Vec<u8>, value: &str) {
+            buf.extend_from_slice(&(value.len() as u32).to_le_bytes());
+            buf.extend_from_slice(value.as_bytes());
+        }
+        for page in [8, 9] {
+            let mut buf = vec![8];
+            buf.extend_from_slice(&[0; 8 + 4 + 9 * 4]);
+            buf.extend_from_slice(&[page, 0]);
+            string(&mut buf, "Library");
+            buf.extend_from_slice(&[1, 1, 0]);
+            for _ in 0..6 { string(&mut buf, ""); }
+            buf.extend_from_slice(&[0; 11]);
+            buf.extend_from_slice(&[(page == 8) as u8, 1]);
+            string(&mut buf, "");
+            buf.push(0);
+            buf.extend_from_slice(&[0, 1]);
+            string(&mut buf, "draft");
+            buf.extend_from_slice(&79u32.to_le_bytes());
+            for _ in 0..79 { string(&mut buf, ""); }
+            buf.extend_from_slice(&[0; 13 * 8]);
+            string(&mut buf, "example");
+            string(&mut buf, "map.rgba");
+            buf.extend_from_slice(&[0; 4 * 4 + 4 + 4]);
+            buf.extend_from_slice(&1u32.to_le_bytes());
+            buf.extend_from_slice(&0i32.to_le_bytes());
+            buf.extend_from_slice(&42u64.to_le_bytes());
+            buf.extend_from_slice(&[0; 5]);
+            for text in ["Item", "Armor", "Slot", "Tip", "Source", "Prefix", "Bonus"] { string(&mut buf, text); }
+            buf.extend_from_slice(&[0; 15]);
+            buf.extend_from_slice(&1u32.to_le_bytes());
+            for text in ["example", "Name"] { string(&mut buf, text); }
+            buf.extend_from_slice(&[0, 1, 1]);
+            buf.extend_from_slice(&[0; 30]);
+            for _ in 0..5 { string(&mut buf, ""); }
+            buf.extend_from_slice(&[0; 27 * 8 + 7 * 4]);
+            let state = UiState::decode(&buf).expect("save page");
+            let LibraryPayload::Saves(saves) = state.library else { panic!("expected saves") };
+            assert_eq!(saves.is_player, page == 8);
+            assert!(saves.items[0].favorite && saves.items[0].readable);
+            assert_eq!(saves.contents[0].sprite, 42);
+            assert_eq!(saves.map_path, "map.rgba");
+            assert_eq!(saves.contents[0].section, "Armor");
+            assert_eq!(saves.draft, "draft");
+            buf.pop();
+            assert!(UiState::decode(&buf).is_none());
+        }
+    }
+
+    #[test]
     fn versions_keep_the_font_key_and_each_download_status() {
         fn string(buf: &mut Vec<u8>, value: &str) {
             buf.extend_from_slice(&(value.len() as u32).to_le_bytes());
             buf.extend_from_slice(value.as_bytes());
         }
-        let mut buf = vec![5];
+        let mut buf = vec![8];
         buf.extend_from_slice(&1234u64.to_le_bytes());
         buf.extend_from_slice(&[1, 1, 1, 1]); // Terraria, dark, motion, clear
         buf.extend_from_slice(&[0; 9 * 4]); // appearance parameters and four colors

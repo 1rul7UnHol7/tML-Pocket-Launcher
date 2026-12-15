@@ -49,6 +49,8 @@ internal object StoreRuntime {
                                 "HOME" to context.filesDir.absolutePath,
                                 "TMPDIR" to context.cacheDir.absolutePath,
                                 "DOTNET_SYSTEM_GLOBALIZATION_INVARIANT" to "1",
+                                // tML initializes GameCulture for offline world and item metadata.
+                                "DOTNET_SYSTEM_GLOBALIZATION_PREDEFINED_CULTURES_ONLY" to "0",
                             )) {
                             check(NativeCoreClr.nativeSetEnv(name, value) == 0)
                         }

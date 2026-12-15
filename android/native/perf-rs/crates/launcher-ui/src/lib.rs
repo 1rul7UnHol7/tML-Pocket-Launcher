@@ -9,8 +9,10 @@ mod shaders;
 mod state;
 mod ui_home;
 mod ui_library;
+mod ui_saves;
 mod ui_settings;
 mod ui_store;
+mod ui_steam;
 mod ui_widgets;
 
 use core::ffi::c_void;

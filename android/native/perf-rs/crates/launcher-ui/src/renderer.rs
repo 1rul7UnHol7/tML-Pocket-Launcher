@@ -108,6 +108,14 @@ pub enum DrawOp {
         c2: Rgba,
         alpha: f32,
     },
+    SplitGradient {
+        rect: Rect,
+        intro: Rect,
+        radius: f32,
+        start: Rgba,
+        end: Rgba,
+        background: Rgba,
+    },
     VerticalScrim {
         rect: Rect,
         radius: f32,
@@ -126,6 +134,7 @@ pub enum DrawOp {
     Thumb {
         rect: Rect,
         thumb_id: u64,
+        uv: Option<[f32; 4]>,
         tint: Rgba,
         radius: f32,
         power: f32,
@@ -209,6 +218,10 @@ impl DrawList {
         });
     }
 
+    pub fn split_gradient(&mut self, rect: Rect, intro: Rect, radius: f32, start: Rgba, end: Rgba, background: Rgba) {
+        self.ops.push(DrawOp::SplitGradient { rect, intro, radius, start, end, background });
+    }
+
     pub fn vertical_scrim(&mut self, rect: Rect, radius: f32, power: f32, top: Rgba, bottom: Rgba) {
         self.ops.push(DrawOp::VerticalScrim {
             rect,
@@ -245,11 +258,17 @@ impl DrawList {
         self.ops.push(DrawOp::Thumb {
             rect,
             thumb_id,
+            uv: None,
             tint,
             radius,
             power,
             crop_cover,
         });
+    }
+
+    pub fn sprite_frame(&mut self, rect: Rect, thumb_id: u64, uv: [f32; 4], tint: Rgba) {
+        self.ops.push(DrawOp::Thumb { rect, thumb_id, uv: Some(uv), tint,
+            radius: 0.0, power: 2.0, crop_cover: false });
     }
 
     /// Looks up text in `atlas` (queueing rasterization if absent) and emits a draw quad if cached.
@@ -968,6 +987,10 @@ impl GlRenderer {
                         c2,
                     );
                 }
+                DrawOp::SplitGradient { rect, intro, radius, start, end, background } => {
+                    self.draw_ui_quad(rect, [0.0, 0.0, 1.0, 1.0], Rgba::WHITE, 5.0, radius, 0.0, 2.0, 0,
+                        Rgba(intro.x, intro.y, intro.w, intro.h), start, end, background);
+                }
                 DrawOp::VerticalScrim {
                     rect,
                     radius,
@@ -1020,6 +1043,7 @@ impl GlRenderer {
                 DrawOp::Thumb {
                     rect,
                     thumb_id,
+                    uv,
                     tint,
                     radius,
                     power,
@@ -1027,7 +1051,7 @@ impl GlRenderer {
                 } => {
                     if let Some(&slot) = atlas.thumbs.get(&thumb_id) {
                         if slot.tex != 0 {
-                            let uv = compute_uv(slot.width, slot.height, rect, crop_cover);
+                            let uv = uv.unwrap_or_else(|| compute_uv(slot.width, slot.height, rect, crop_cover));
                             self.draw_ui_quad(
                                 rect,
                                 uv,

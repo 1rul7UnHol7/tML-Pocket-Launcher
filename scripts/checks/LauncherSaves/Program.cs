@@ -1,0 +1,149 @@
+using System.IO.Compression;
+using System.Text.Json.Nodes;
+using System.Security.Cryptography;
+using MobileLauncher.Stores;
+
+// dotnet run -c Release --project scripts/checks/LauncherSaves -- <tML folder> <sample.plr> <sample.wld>
+if (args.Length != 3) throw new ArgumentException("Expected tModLoader directory, .plr and .wld fixtures.");
+var scratch = Directory.CreateTempSubdirectory("launcher-saves-");
+try
+{
+    foreach (var player in new[] { true, false })
+    {
+        var source = Path.GetFullPath(args[player ? 1 : 2]);
+        var stage = scratch.CreateSubdirectory(player ? "player-import" : "world-import");
+        var root = scratch.CreateSubdirectory("instance");
+        File.Copy(source, Path.Combine(stage.FullName, Path.GetFileName(source)));
+        var sidecar = Path.ChangeExtension(source, player ? ".tplr" : ".twld");
+        if (File.Exists(sidecar)) File.Copy(sidecar, Path.Combine(stage.FullName, Path.GetFileName(sidecar)));
+        var request = new JsonObject {
+            ["language"] = "zh", ["root"] = root.FullName, ["stage"] = stage.FullName, ["player"] = player,
+            ["game"] = Path.GetFullPath(args[0])
+        };
+        if (player)
+        {
+            request["artStage"] = scratch.CreateSubdirectory("art").FullName;
+            request["bank"] = 1;
+        }
+        JsonObject Call(string action)
+        {
+            request["action"] = action;
+            return SaveService.Run(request);
+        }
+        JsonNode Single() => Call("list")["entries"]!.AsArray().Single()!.DeepClone();
+        void MustReject(string action)
+        {
+            try { Call(action); }
+            catch (IOException) { return; }
+            throw new Exception($"Expected {action} to fail.");
+        }
+
+        Call("import");
+        var entry = Single();
+        if (entry["canRename"]?.GetValue<bool>() != true) throw new Exception("Missing rename action.");
+        request["entry"] = entry;
+        var detail = Call("details");
+        var map = Path.Combine(stage.FullName, "map.rgba");
+        if (player ? detail["groups"]!.AsArray().Count != 12 :
+            new FileInfo(map).Length != 4L * detail["width"]!.GetValue<int>() * detail["height"]!.GetValue<int>())
+            throw new Exception("Missing player storage or world map.");
+        if (player && !Call("list")["containers"]![0]!.ToString().Contains("猪")) throw new Exception("Missing game item names.");
+        if (player)
+        {
+            var banks = detail["groups"]!.AsArray();
+            Console.WriteLine($"Storage and equipment counts: {string.Join(", ", banks.Select(b => b!.AsArray().Count))}");
+            foreach (int i in new[] { 1, 2, 3, 4, 9, 10, 11 })
+                if (banks[i]!.AsArray().Any(item => item!["location"] == null || item["section"] == null))
+                    throw new Exception("Missing equipment group or slot.");
+            if (banks[0]!.AsArray().Any(item => item!["slot"]!.GetValue<int>() >= 58))
+                throw new Exception("Mouse item shown as inventory.");
+            request["language"] = "en";
+            if (Call("list")["containers"]![0]!.ToString() != "Piggy Bank") throw new Exception("Stale item language.");
+            request["language"] = "zh";
+
+            // Exercise the snapshot path even with a fresh character that has nothing equipped.
+            string Hash(string file) => Convert.ToHexStringLower(SHA256.HashData(File.ReadAllBytes(file)));
+            var preview = root.CreateSubdirectory(Path.Combine(".player-previews", Path.GetFileName(source)));
+            var snapshot = new JsonObject {
+                ["plrHash"] = Hash(source), ["tplrHash"] = File.Exists(sidecar) ? Hash(sidecar) : "",
+                ["modsHash"] = Convert.ToHexStringLower(SHA256.HashData("\n"u8)), ["setBonus"] = "Example bonus",
+                ["items"] = new JsonArray(
+                    new JsonObject { ["slot"] = 0, ["bank"] = 5, ["stack"] = 1, ["name"] = "Example helm" },
+                    new JsonObject { ["slot"] = 3, ["bank"] = 5, ["stack"] = 1, ["name"] = "Example wings",
+                        ["wing"] = true, ["hidden"] = true },
+                    new JsonObject { ["slot"] = 39, ["bank"] = 3, ["stack"] = 8, ["name"] = "Void slot" })
+            };
+            var capture = Path.Combine(preview.FullName, "snapshot.json");
+            File.WriteAllText(capture, snapshot.ToJsonString());
+            var captured = Call("details")["groups"]!.AsArray();
+            var armor = captured[1]!.AsArray().OfType<JsonObject>().Single(i => i["slot"]!.GetValue<int>() == 0);
+            var wing = captured[1]!.AsArray().OfType<JsonObject>().Single(i => i["slot"]!.GetValue<int>() == 3);
+            if (armor["bonus"]?.ToString() != "Example bonus" || armor["section"]?.ToString() != "盔甲" ||
+                wing["hidden"]?.GetValue<bool>() != true || wing["wing"]?.GetValue<bool>() != true ||
+                !captured[8]!.AsArray().Any(i => i!["name"]?.ToString() == "Void slot"))
+                throw new Exception("Incomplete equipment or wrong storage bank.");
+            snapshot["modsHash"] = "stale";
+            File.WriteAllText(capture, snapshot.ToJsonString());
+            if (Single()["snapshot"] != null) throw new Exception("Accepted stale snapshot.");
+        }
+        else
+        {
+            if (detail["spawnX"]!.GetValue<double>() is <= 0 or >= 1 ||
+                detail["spawnY"]!.GetValue<double>() is <= 0 or >= 1) throw new Exception("Invalid spawn point.");
+            Console.WriteLine($"Map {detail["width"]} × {detail["height"]}, partial={detail["partial"] ?? false}");
+            File.Delete(map);
+        }
+        if (detail["partial"]?.GetValue<bool>() == true) throw new Exception("Unexpected incomplete mod data.");
+        MustReject("import");
+        request["name"] = "测试 ABC";
+        Call("rename");
+        MustReject("favorite"); // old stamp
+        request["entry"] = Single();
+        if (Call("details")["name"]!.ToString() != "测试 ABC") throw new Exception("Rename failed.");
+        Call("favorite");
+        request["entries"] = new JsonArray(Single());
+        MustReject("delete");
+        Call("favorite");
+        Call("delete");
+        if (Call("list")["entries"]!.AsArray().Count != 0) throw new Exception("Delete failed.");
+        var archiveStage = scratch.CreateSubdirectory(player ? "players-zip" : "worlds-zip");
+        var family = player ? "Players" : "Worlds";
+        var baseName = Path.GetFileNameWithoutExtension(source);
+        var saved = Path.Combine(root.FullName, family, Path.GetFileName(source));
+        using (var zip = ZipFile.Open(Path.Combine(archiveStage.FullName, "saves.zip"), ZipArchiveMode.Create))
+        {
+            zip.CreateEntryFromFile(source, $"backup/{family}/{Path.GetFileName(source)}");
+            if (File.Exists(sidecar)) zip.CreateEntryFromFile(sidecar, $"backup/{family}/{Path.GetFileName(sidecar)}");
+            if (player) zip.CreateEntry($"backup/Players/{baseName}/test.map");
+        }
+        request["stage"] = archiveStage.FullName;
+        Call("import");
+        if (!File.Exists(saved) || (player && !File.Exists(Path.Combine(root.FullName, family, baseName, "test.map"))))
+            throw new Exception("Archive selection lost a save or map.");
+        var before = SHA256.HashData(File.ReadAllBytes(saved));
+        request["stage"] = stage.FullName;
+        MustReject("import");
+        if (!before.SequenceEqual(SHA256.HashData(File.ReadAllBytes(saved)))) throw new Exception("Overwrote existing save.");
+        request["legacyStars"] = new JsonArray(saved, Path.Combine(scratch.FullName, "other", Path.GetFileName(source)));
+        var migrated = Call("list");
+        request.Remove("legacyStars");
+        if (migrated["migratedStars"]!.AsArray().Count != 1 || Single()["favorite"]?.GetValue<bool>() != true)
+            throw new Exception("Favorite migration was not scoped to this instance.");
+        request["entry"] = Single();
+        Call("favorite");
+        request["entries"] = new JsonArray(Single());
+        Call("delete");
+
+        var nested = scratch.CreateSubdirectory(player ? "players-tree" : "worlds-tree");
+        var child = nested.CreateSubdirectory(family);
+        File.Copy(source, Path.Combine(child.FullName, Path.GetFileName(source)));
+        request["stage"] = nested.FullName;
+        Call("import");
+        if (!File.Exists(saved)) throw new Exception("Folder selection lost the save.");
+        Console.WriteLine(player ? "Players OK (files, ZIP, folder, favorites)" : "Worlds OK (files, ZIP, folder, favorites)");
+    }
+}
+finally
+{
+    scratch.Delete(true);
+}

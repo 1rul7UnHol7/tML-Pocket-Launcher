@@ -52,6 +52,9 @@ if (-not $Arm32) {
 python (Join-Path $PSScriptRoot 'draw-control-art.py') (Join-Path $assetRoot 'touch-drawings.json')
 if ($LASTEXITCODE -ne 0) { throw 'Touch drawing compilation failed' }
 & (Join-Path $PSScriptRoot 'prepare-game-references.ps1')
+dotnet build (Join-Path $repoRoot 'managed/MobileLauncher.Saves/MobileLauncher.Saves.csproj') -c Release --nologo
+if ($LASTEXITCODE -ne 0) { throw 'Launcher save service build failed' }
+Copy-Item -LiteralPath (Join-Path $repoRoot 'managed/MobileLauncher.Saves/bin/Release/net10.0/MobileLauncher.Saves.dll') -Destination (Join-Path $assetRoot 'Stores') -Force
 dotnet build (Join-Path $repoRoot 'managed/MobileLauncher.Gameplay/MobileLauncher.Gameplay.csproj') -c Release --nologo
 if ($LASTEXITCODE -ne 0) { throw 'Built-in gameplay patch build failed' }
 Copy-Item -LiteralPath (Join-Path $repoRoot 'managed/MobileLauncher.Gameplay/bin/Release/net10.0/MobileLauncher.Gameplay.dll') -Destination $assetRoot -Force

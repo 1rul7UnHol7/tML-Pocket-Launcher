@@ -31,7 +31,7 @@ class ModRepository @JvmOverloads constructor(
     private var indexDirty = false
     private var byName: Map<String, List<File>> = emptyMap()
     private var indexedDirectoryTime: FileTime? = null
-    private val icons = object : android.util.LruCache<File, String>(4 * 1024 * 1024) {
+    private val icons = object : androidx.collection.LruCache<File, String>(4 * 1024 * 1024) {
         override fun sizeOf(key: File, value: String) = 64 + value.length * 2
     }
 
@@ -244,12 +244,12 @@ class ModRepository @JvmOverloads constructor(
         return sha256.digest().joinToString("") { "%02x".format(it) }
     }
 
-    @Synchronized fun importFile(file: File) = installFile(file, null, false)
+    @Synchronized fun importFile(file: File) = installFile(file, null, false, null)
 
-    @Synchronized internal fun installWorkshopFile(file: File, sourceId: String, update: Boolean) =
-        installFile(file, sourceId, update)
+    @Synchronized internal fun installWorkshopFile(file: File, sourceId: String, update: Boolean, localRevision: JSONObject? = null) =
+        installFile(file, sourceId, update, localRevision)
 
-    private fun installFile(file: File, sourceId: String?, update: Boolean) {
+    private fun installFile(file: File, sourceId: String?, update: Boolean, localRevision: JSONObject?) {
         val meta = TmodReader.read(file, verifyHash = true)
         require(meta.name != LegacyTouchMod.ID) { "MobileJoystick 已作为启动器游戏补丁提供" }
         check(root.isDirectory || root.mkdirs()) { "无法创建模组目录" }
@@ -269,8 +269,18 @@ class ModRepository @JvmOverloads constructor(
         if (sourceId != null) {
             checkNotNull(record)
             require(!update || existing.isNotEmpty()) { "找不到要更新的已安装模组，请重新检查更新" }
-            require(!destination.exists() || workshopSource(destination) { digest(destination) } == sourceId) {
-                "已安装模组的工坊来源不同或未知。请先移除旧模组，再从选定的工坊项目安装。"
+            val installedSource = if (destination.isFile) workshopSource(destination) { digest(destination) } else null
+            if (localRevision != null) {
+                // A first Workshop update may adopt only the unchanged, unbound file the user selected.
+                require(update && installedSource == null && existing.size == 1) { "本地模组已更改，请重新检查更新" }
+                val installed = TmodReader.read(destination)
+                require(installed.name == meta.name && installed.version == localRevision.getString("version") &&
+                    destination.lastModified() == localRevision.getLong("changed") && installed.size == localRevision.getLong("size") &&
+                    newerVersion(meta.version, installed.version)) { "本地模组已更改，请重新检查更新" }
+            } else {
+                require(!destination.exists() || installedSource == sourceId) {
+                    "已安装模组的工坊来源不同或未知，请通过模组管理检查更新"
+                }
             }
         }
 
@@ -279,6 +289,7 @@ class ModRepository @JvmOverloads constructor(
         if (record != null) Files.deleteIfExists(record.toPath())
         Files.move(file.toPath(), destination.toPath(), StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
         cache.remove(destination)
+        icons.remove(destination)
         if (source != null) write(checkNotNull(record), source.toString())
     }
 
@@ -452,6 +463,22 @@ class ModRepository @JvmOverloads constructor(
             } finally {
                 temp.delete()
             }
+        }
+
+        // System.Version treats missing build/revision components as -1, unlike dependency minima.
+        private fun newerVersion(candidate: String, current: String): Boolean {
+            fun parts(value: String): List<Int>? {
+                val components = value.split('.')
+                if (components.size !in 2..4) return null
+                return components.map { it.toIntOrNull()?.takeIf { n -> n >= 0 } ?: return null }
+            }
+            val next = parts(candidate) ?: return false
+            val old = parts(current) ?: return false
+            for (i in 0..3) {
+                val diff = next.getOrElse(i) { -1 }.compareTo(old.getOrElse(i) { -1 })
+                if (diff != 0) return diff > 0
+            }
+            return false
         }
 
         internal fun versionAtLeast(actual: String, required: String): Boolean {

@@ -16,10 +16,7 @@ class RailItemMotionTest {
         assertEquals(R.drawable.launcher_wrench, routeIcon("manage"))
         for (route in listOf("versions", "installed-versions")) assertEquals("games", mainRailRoute(route))
         for (route in listOf("workshop", "workshop-resources", "mod-projects")) assertEquals("mods", mainRailRoute(route))
-        for (route in listOf("textures", "packs")) assertEquals("manage", mainRailRoute(route))
-        // The native player and world lists are owned by tModLoader, not launcher routes.
-        for (route in listOf("players", "worlds")) assertTrue(route !in destinations)
-        for (route in listOf("files", "backups", "logs", "storage")) assertEquals("settings", mainRailRoute(route))
+        for (route in listOf("textures", "packs", "players", "worlds")) assertEquals("manage", mainRailRoute(route))
     }
 
     @Test fun tapFeedbackRespectsPreferencesAndEndsAtRest() {

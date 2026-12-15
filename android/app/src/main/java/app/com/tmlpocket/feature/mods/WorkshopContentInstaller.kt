@@ -11,11 +11,14 @@ class WorkshopContentInstaller(
     private val mods: ModRepository,
 ) {
     fun install(appId: Int, id: String, title: String, payload: File, loaderVersion: String? = null,
-                expectedMod: String? = null, expectedVersion: String? = null, minimumVersion: String? = null): String? {
+                expectedMod: String? = null, expectedVersion: String? = null, minimumVersion: String? = null,
+                localRevision: JSONObject? = null): String? {
         require(id.matches(Regex("[0-9]{1,20}"))) { "无效的工坊项目编号" }
         require(payload.isFile && payload.length() in 1..MAX_ARCHIVE_SIZE) { "工坊下载文件为空或超过大小限制" }
+        require(localRevision == null || (appId == TML_APP_ID && !expectedMod.isNullOrBlank() &&
+            !expectedVersion.isNullOrBlank() && minimumVersion == null)) { "无效的本地模组更新请求" }
         return when (appId) {
-            TML_APP_ID -> installMod(id, payload, loaderVersion, expectedMod, expectedVersion, minimumVersion)
+            TML_APP_ID -> installMod(id, payload, loaderVersion, expectedMod, expectedVersion, minimumVersion, localRevision)
             TERRARIA_APP_ID -> {
                 installTerraria(id, title, payload)
                 null
@@ -24,7 +27,7 @@ class WorkshopContentInstaller(
         }
     }
 
-    private fun installMod(id: String, payload: File, loaderVersion: String?, expectedMod: String?, expectedVersion: String?, minimumVersion: String?): String {
+    private fun installMod(id: String, payload: File, loaderVersion: String?, expectedMod: String?, expectedVersion: String?, minimumVersion: String?, localRevision: JSONObject?): String {
         val packageStage = File(userData, ".workshop-mod-${UUID.randomUUID()}")
         try {
             val modFile = if (isZip(payload)) {
@@ -44,7 +47,7 @@ class WorkshopContentInstaller(
             val staged = File(userData, ".${metadata.name}-${UUID.randomUUID()}.tmod")
             try {
                 Files.copy(modFile.toPath(), staged.toPath())
-                mods.installWorkshopFile(staged, id, update = expectedVersion != null)
+                mods.installWorkshopFile(staged, id, update = expectedVersion != null, localRevision = localRevision)
                 return metadata.name
             } finally {
                 staged.delete()

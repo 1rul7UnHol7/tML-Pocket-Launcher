@@ -79,6 +79,8 @@ pub const GL_TEXTURE_MIN_FILTER: GLenum = 0x2801;
 pub const GL_TEXTURE_MAG_FILTER: GLenum = 0x2800;
 pub const GL_TEXTURE_WRAP_S: GLenum = 0x2802;
 pub const GL_TEXTURE_WRAP_T: GLenum = 0x2803;
+pub const GL_NEAREST: GLint = 0x2600;
+pub const GL_LINEAR_MIPMAP_LINEAR: GLint = 0x2703;
 pub const GL_LINEAR: GLint = 0x2601;
 pub const GL_CLAMP_TO_EDGE: GLint = 0x812F;
 pub const GL_UNPACK_ALIGNMENT: GLenum = 0x0CF5;
@@ -192,6 +194,7 @@ extern "C" {
     pub fn glUniform4fv(location: GLint, count: GLsizei, value: *const GLfloat);
     pub fn glUniform2fv(location: GLint, count: GLsizei, value: *const GLfloat);
 
+    pub fn glGenerateMipmap(target: GLenum);
     pub fn glGenTextures(n: GLsizei, textures: *mut GLuint);
     pub fn glDeleteTextures(n: GLsizei, textures: *const GLuint);
     pub fn glActiveTexture(texture: GLenum);

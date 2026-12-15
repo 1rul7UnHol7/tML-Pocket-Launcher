@@ -499,6 +499,16 @@ void main() {
         return;
     }
 
+    if (mode == 5) {
+        // One rounded surface with a diagonal gradient in the introduction pane.
+        vec2 p = vPos - uBorderColor.xy;
+        vec2 size = uBorderColor.zw;
+        float t = clamp(dot(p, size) / max(dot(size, size), 1.0), 0.0, 1.0);
+        vec4 g = all(lessThanEqual(p, size)) ? mix(uGradC0, uGradC1, t) : uGradC2;
+        fragColor = vec4(g.rgb, g.a * cov);
+        return;
+    }
+
     if (mode == 4) {
         // Vertical 2-stop gradient (scrim overlay on forest banner)
         float t = clamp(vUv.y, 0.0, 1.0);
