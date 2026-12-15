@@ -151,14 +151,12 @@ void mobile_launcher::configure_game_thread_scheduling() {
     active_game_tid.store(game_tid, std::memory_order_release);
     cpu_set_t allowed{};
     if (sched_getaffinity(0, sizeof(allowed), &allowed) != 0) return;
-    cpu_set_t candidates = allowed;
     const char* selection = std::getenv("TML_GAME_CORES");
     if (!selection || std::strcmp(selection, "profile") == 0) {
         apply_profile();
     } else if (std::strcmp(selection, "system") != 0) {
         cpu_set_t requested{};
         if (parse_core_list(selection, allowed, requested) && apply_mask(requested)) {
-            candidates = requested;
             log_info("Applied custom game-thread CPU affinity");
         } else log_warn("Selected cores unavailable; using system scheduling");
     }
@@ -166,13 +164,14 @@ void mobile_launcher::configure_game_thread_scheduling() {
     const char* cap = std::getenv("TML_GAME_FRAME_RATE_CAP");
     if (!steady || std::strcmp(steady, "1") != 0 || !cap) return;
     if (sched_getaffinity(0, sizeof(baseline), &baseline) != 0) return;
+    // Derive economical cores from the post-profile baseline mask so high/max never pulls in LITTLE cores.
     std::array<int, CPU_SETSIZE> scores{};
-    if (!read_core_scores(candidates, "cpu_capacity", scores) &&
-        !read_core_scores(candidates, "cpufreq/cpuinfo_max_freq", scores)) return;
+    if (!read_core_scores(baseline, "cpu_capacity", scores) &&
+        !read_core_scores(baseline, "cpufreq/cpuinfo_max_freq", scores)) return;
     int fastest = *std::max_element(scores.begin(), scores.end());
     CPU_ZERO(&economical);
     for (int i = 0; i < CPU_SETSIZE; ++i)
-        if (CPU_ISSET(i, &candidates) && scores[i] < fastest) CPU_SET(i, &economical);
+        if (CPU_ISSET(i, &baseline) && scores[i] < fastest) CPU_SET(i, &economical);
     if (CPU_COUNT(&economical) && !CPU_EQUAL(&baseline, &economical))
         target_fps.store(std::atoi(cap), std::memory_order_release);
 }

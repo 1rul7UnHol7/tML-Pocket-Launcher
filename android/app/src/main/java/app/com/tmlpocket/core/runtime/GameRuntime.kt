@@ -153,7 +153,8 @@ object GameRuntime {
         setEnvironment("TML_PERF_SWAPPY", if (swappyEnabled) "1" else "0")
         setEnvironment("TML_PERF_SWAPPY_VK", "1")
         val fasterModLoading = preferences.optBoolean("modLoadFastPath", true)
-        setEnvironment("TML_FAST_MOD_LOAD", if (fasterModLoading) "1" else "0")
+        val skipEagerModJit = preferences.optBoolean("fastModLoad", false)
+        setEnvironment("TML_FAST_MOD_LOAD", if (skipEagerModJit) "1" else "0")
         setEnvironment("TML_PERF_MOD_LOAD", if (fasterModLoading) "1" else "0")
         AndroidBridge.setPerformanceProfile(performanceProfile)
         AndroidBridge.setAdpfEnabled(adpfEnabled)
@@ -238,9 +239,17 @@ object GameRuntime {
         val supportsAstc = applyRendererSelection(context, preferences, performanceProfile, diagnose, engine)
         val supportsCas = engine == Fna3dVersion.CURRENT && supportsAstc
         val worldUpscaleFilter = if (requestedUpscaleFilter == "cas" && !supportsCas) "smooth" else requestedUpscaleFilter
+        val backbufferCasEnabled = shouldEnableBackbufferCas(
+            worldUpscaleFilter = worldUpscaleFilter,
+            decoupledWorldScale = decoupledWorldScale,
+            uiResolutionPercent = uiResolution,
+            renderResolutionPercent = renderResolution,
+            useCustomResolution = useCustomResolution,
+            fixed1080p = fixed1080p,
+        )
         setEnvironment("TML_WORLD_UPSCALE_FILTER", worldUpscaleFilter)
         setEnvironment("FNA3D_BACKBUFFER_SCALE_NEAREST", if (worldUpscaleFilter == "crisp") "1" else "0")
-        setEnvironment("FNA3D_BACKBUFFER_CAS", if (worldUpscaleFilter == "cas") "1" else "0")
+        setEnvironment("FNA3D_BACKBUFFER_CAS", if (backbufferCasEnabled) "1" else "0")
         val isVulkanDirect = preferences.optString("rendererPlugin", "native") == RendererSelection.VULKAN
         setEnvironment(
             "FNA3D_SHADER_LOW_PRECISION",
@@ -304,6 +313,22 @@ object GameRuntime {
 
     internal fun astcCacheDirName(engine: Fna3dVersion): String =
         if (engine == Fna3dVersion.CURRENT) "astc-6x6-v1" else "astc-6x6-legacy-v1"
+
+    internal fun shouldEnableBackbufferCas(
+        worldUpscaleFilter: String,
+        decoupledWorldScale: Boolean,
+        uiResolutionPercent: Int,
+        renderResolutionPercent: Int,
+        useCustomResolution: Boolean,
+        fixed1080p: Boolean,
+    ): Boolean {
+        if (worldUpscaleFilter != "cas") return false
+        return if (decoupledWorldScale) {
+            uiResolutionPercent < 100
+        } else {
+            useCustomResolution || fixed1080p || renderResolutionPercent < 100
+        }
+    }
 
     internal fun cleanOrphanAstcFiles(cacheDir: File): Int {
         val orphans = cacheDir.listFiles { file ->

@@ -56,4 +56,16 @@ class GameRuntimeHeapLimitTest {
         assertFalse(ta4.isFile)
         assertFalse(ta8.isFile)
     }
+
+    @Test
+    fun backbufferCasSkipsNative1To1Backbuffer() {
+        // Decoupled + 100% UI keeps BackBuffer 1:1 with the display; skip native CAS pass.
+        assertFalse(GameRuntime.shouldEnableBackbufferCas("cas", true, 100, 50, false, false))
+        assertTrue(GameRuntime.shouldEnableBackbufferCas("cas", true, 75, 50, false, false))
+        // Non-decoupled enables CAS only when the BackBuffer itself is scaled.
+        assertFalse(GameRuntime.shouldEnableBackbufferCas("cas", false, 100, 100, false, false))
+        assertTrue(GameRuntime.shouldEnableBackbufferCas("cas", false, 100, 75, false, false))
+        assertTrue(GameRuntime.shouldEnableBackbufferCas("cas", false, 100, 100, true, false))
+        assertFalse(GameRuntime.shouldEnableBackbufferCas("smooth", false, 100, 75, false, false))
+    }
 }

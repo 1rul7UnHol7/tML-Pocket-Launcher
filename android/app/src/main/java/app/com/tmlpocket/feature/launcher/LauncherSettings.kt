@@ -49,8 +49,9 @@ class LauncherSettings(private val context: Context) {
                 if (!result.has("modLoadFastPath")) {
                     result.put("modLoadFastPath", true)
                 }
-                val fasterModLoading = result.optBoolean("modLoadFastPath", true)
-                result.put("fastModLoad", fasterModLoading)
+                if (!result.has("fastModLoad")) {
+                    result.put("fastModLoad", false)
+                }
                 result.remove("threadStackMiB")
                 result.remove("renderScale")
                 result.remove("controlTextureSource")
@@ -58,7 +59,6 @@ class LauncherSettings(private val context: Context) {
                 if (preferences != null) {
                     for (key in INSTANCE_FIELDS) if (preferences.has(key)) result.put(key, preferences.get(key))
                 }
-                result.put("fastModLoad", result.optBoolean("modLoadFastPath", true))
                 if (RESOLUTION_FIELDS.none(result::has)) {
                     result.put("customResolutionEnabled", true)
                     result.put("customResolutionWidth", DEFAULT_CUSTOM_RESOLUTION_WIDTH)
@@ -212,10 +212,6 @@ class LauncherSettings(private val context: Context) {
                 result.put("cpuScheduling", if (normalized == "high" || normalized == "max") "performance" else "system")
             } else if (key == "cpuScheduling" && !patch.has("performanceProfile")) {
                 result.put("performanceProfile", if (normalized == "performance") "high" else "balanced")
-            } else if (key == "modLoadFastPath") {
-                result.put("fastModLoad", normalized)
-            } else if (key == "fastModLoad" && !patch.has("modLoadFastPath")) {
-                result.put("modLoadFastPath", normalized)
             }
         }
         val resolutionTouched = RESOLUTION_FIELDS.any(patch::has)
@@ -259,11 +255,6 @@ class LauncherSettings(private val context: Context) {
                 scoped.put("cpuScheduling", result.getString("cpuScheduling"))
             } else if (patch.has("cpuScheduling")) {
                 scoped.put("performanceProfile", result.getString("performanceProfile"))
-            }
-            if (patch.has("modLoadFastPath") || patch.has("fastModLoad")) {
-                val fasterModLoading = result.optBoolean("modLoadFastPath", true)
-                scoped.put("modLoadFastPath", fasterModLoading)
-                scoped.put("fastModLoad", fasterModLoading)
             }
             instances.savePreferences(scoped)
         }
