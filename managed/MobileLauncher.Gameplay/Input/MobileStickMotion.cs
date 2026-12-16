@@ -9,6 +9,9 @@ internal static class MobileStickMotion
 	// Fixed tile distance, independent of the live hitbox. ToScreen uses Zoom.X on both axes.
 	private const float FireRadiusWorld = 4.7f * 16f;
 
+	// Preserve facing on vertical aim, including a pixel of touch jitter.
+	internal static int Facing(float dx, int previous) => dx > 1f ? 1 : dx < -1f ? -1 : previous;
+
 	internal static bool BeyondFireRadius(Vector2 screenOffset, float worldZoom)
 	{
 		float radius = FireRadiusWorld * worldZoom;
@@ -40,9 +43,13 @@ internal static class MobileStickMotion
 
 	internal static Vector2 Follow(Vector2 current, Vector2 target)
 	{
-		// A fixed response keeps slow drags and reversals independent of distance and zoom.
+		// GUIVirtualInputController.UpdateCursorMovement retains 50% of a large
+		// error, increasing to 85% inside the last 0.3 units.
 		Vector2 error = current - target;
-		return error.LengthSquared() < .0001f ? target : target + error * .5f;
+		float distance = error.Length();
+		if (distance < .01f) return target;
+		float retained = .85f - .35f * Math.Min(1f, distance / .3f);
+		return target + error * retained;
 	}
 
 	// Clip a smart cursor along the input ray so it still points in the finger's
@@ -70,5 +77,31 @@ internal static class MobileStickMotion
 	{
 		offset *= .90f;
 		return offset.LengthSquared() < .25f ? Vector2.Zero : offset;
+	}
+}
+
+// Some holdouts sample the mouse after button-up. Retain just the last aiming
+// vector for that wind-up, never the trigger, HUD marker or a physical touch.
+internal struct MobileWeaponAim
+{
+	private const int ReleaseTicks = 18;
+	private int ticks, itemType;
+	private Vector2 offset;
+
+	internal void Set(Vector2 direction, int type)
+	{
+		offset = direction;
+		itemType = type;
+		ticks = ReleaseTicks;
+	}
+
+	internal Vector2? Take(int type, bool held)
+	{
+		if (type != itemType || ticks == 0) {
+			this = default;
+			return null;
+		}
+		if (!held) ticks--;
+		return offset;
 	}
 }

@@ -18,9 +18,17 @@ internal static partial class MobileJoystickInput
     private static Vector2 interactStart;
     private static float interactPreviewRadius;
     private static bool interactDragging, interactCommitted, interactHoldInWorld, interactStartedInBag;
-    // A weapon may latch its direction on the first right-down edge. Wait only
-    // until a swipe, tap release or stationary hold can be distinguished.
+    // Only defer when a stationary tap has a contextual interaction to preserve.
+    // A combat press must reach mod input on DOWN, even during an item animation.
     private const int WeaponSwipeWindowMs = 85;
+    private static bool StartWeaponPressNow()
+    {
+        Player player = Main.LocalPlayer;
+        if (MainAimActive || MobileWorldInteraction.LeftControlHeld || player.itemAnimation > 0
+            || player.itemTime > 0 || player.channel || player.heldProj >= 0) return true;
+        return !MobileInteractionArtwork.HasTarget && !Main.HasSmartInteractTarget
+            && !player.cursorItemIconEnabled && !Main.HasInteractibleObjectThatIsNotATile;
+    }
     private static bool awaitingWeaponDirection, weaponHold;
     private static long weaponHoldAt;
     // A fast swipe may be committed on up. A held weapon stays in alternate use
@@ -110,7 +118,7 @@ internal static partial class MobileJoystickInput
             }
             if (!found) ResetInteractAim();
         }
-        if (!InteractHeld && interactContactThisFrame == int.MinValue) {
+        if (!InteractHeld && (interactContactThisFrame == int.MinValue || interactHoldInWorld && !interactCommitted)) {
             foreach (MobileTouchContact contact in Contacts) {
                 if (contact.State != TouchLocationState.Pressed || IsGrappleContact(contact.Id) || IsRadialContact(contact.Id)
                     || contact.Id == joystickFingerId || contact.Id == attackFingerId || (MouseItemBlocksWorld && !MobileInventorySystem.Active)
@@ -134,9 +142,11 @@ internal static partial class MobileJoystickInput
                     awaitingWeaponDirection = interactHoldInWorld && !PlaceButtonUsesLeft;
                     weaponHold = awaitingWeaponDirection && FullWeaponCursor;
                     if (awaitingWeaponDirection) {
-                        weaponHoldAt = System.Environment.TickCount64 + WeaponSwipeWindowMs;
+                        if (weaponHold && StartWeaponPressNow()) awaitingWeaponDirection = false;
+                        else weaponHoldAt = System.Environment.TickCount64 + WeaponSwipeWindowMs;
                         SampleInteractDrag(contact);
                     }
+                    if (weaponHold && !awaitingWeaponDirection) PressedActions.Add(MobileControlAction.Interact);
                     break;
                 }
                 if (InteractHeld) break;
@@ -146,6 +156,17 @@ internal static partial class MobileJoystickInput
             || weaponHold && (MainAimActive || System.Environment.TickCount64 >= weaponHoldAt))) awaitingWeaponDirection = false;
         if (WorldInteractHeld) CurrentActions.Add(PlaceButtonUsesLeft ? MobileControlAction.UseItem : MobileControlAction.Interact);
         if (interactContactThisFrame != int.MinValue) HasAnyControlTouch = true;
+    }
+
+    // The aim stick and UseItem are sampled after the interaction finger. Join
+    // them in this same update even if a contextual tap was waiting for a swipe.
+    private static void JoinWeaponButtons()
+    {
+        if (!awaitingWeaponDirection || !weaponHold || !InteractHeld
+            || !(AttackHeld && AimAndUseMode || IsActionDown(MobileControlAction.UseItem))) return;
+        awaitingWeaponDirection = false;
+        CurrentActions.Add(MobileControlAction.Interact);
+        PressedActions.Add(MobileControlAction.Interact);
     }
 
     // Sample the cursor independently of HasInteractAim: the HUD finger is not a cursor.
@@ -165,7 +186,7 @@ internal static partial class MobileJoystickInput
     private static Vector2 RestingWorldCursor => SmartCursorEnabled
         ? MobileWorldInteraction.ToScreen(Main.LocalPlayer.MountedCenter) : AimOnlyCursor;
 
-    private static Vector2 MainAimPoint => MobilePrecisionMagnifier.VisibleLockCursor ?? MainAimPosition;
+    private static Vector2 MainAimPoint => MobilePrecisionMagnifier.VisibleLockCursor ?? WeaponPointer ?? MainAimPosition;
     internal static Vector2 RightControlCursor => MainAimActive ? MainAimPoint
         : HasInteractAim ? InteractAimPosition : VisibleCursor() ?? RestingWorldCursor;
 
