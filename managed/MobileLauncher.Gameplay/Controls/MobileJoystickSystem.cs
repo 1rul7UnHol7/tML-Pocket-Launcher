@@ -95,6 +95,7 @@ public partial class MobileJoystickSystem : MobileSystem
 			MobileControlsSession.Get<MobileInventorySystem>().ReadPointer();
 		MobileModPopupTouch.Update();
 		MobileWorldInteraction.UpdateInput();
+		MobileJoystickInput.PublishWeaponPointer();
 		MobileWorldInteraction.SyncDirectionalCross();
 		MobileTargetLock.SampleCursor();
 		MobileJoystickInput.ApplyGameplayTriggers();
@@ -131,6 +132,7 @@ public partial class MobileJoystickSystem : MobileSystem
 			Main.blockMouse = false;
 		}
 		MobileWorldInteraction.BeforeItemCheck(player);
+		MobileJoystickPlayer.FaceStickAttack(player);
 		orig(player);
 	}
 

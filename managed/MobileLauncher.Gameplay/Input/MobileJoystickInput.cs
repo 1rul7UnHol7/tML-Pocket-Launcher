@@ -287,6 +287,11 @@ internal static partial class MobileJoystickInput
 	private static bool UseParkedAim => AimOnlyWorld || KeepPrecisionAim && !StickAiming && !launcherCursorActive
 		|| MobileInventorySystem.AimOnlyWorldTouch && !AimStickHeld;
 	private static Vector2 StickAimPosition => UseParkedAim ? AimOnlyCursor : ClampItemCursor(BaseTouchAimPosition);
+	// Keep the marker animated while world readers get the current attack direction.
+	private static MobileWeaponAim weaponAim;
+	private static Vector2? weaponOffset;
+	internal static Vector2? WeaponPointer => weaponOffset is { } offset
+		? ClampItemCursor(MobileWorldInteraction.ToScreen(Main.LocalPlayer.MountedCenter) + offset) : null;
 	private static Vector2 BaseTouchAimPosition => touchAimPosition
 		+ (previousAimOrigin.HasValue ? MobileWorldInteraction.ToScreen(Main.LocalPlayer.MountedCenter) - previousAimOrigin.Value : Vector2.Zero);
 
@@ -607,6 +612,8 @@ internal static partial class MobileJoystickInput
 		UpdateGrappleControl();
 		UpdateInteractAim();
 		UpdateFingerAssignments();
+		weaponOffset = null;
+		if (AimStickHeld && attackFingerId != previousAttackFinger) weaponAim = default;
 		UpdateAnalogControls();
 		// Keep a started right-stick attack through a reversal across the player.
 		// The 4.7-tile threshold still applies to the first press of every finger.
@@ -614,10 +621,16 @@ internal static partial class MobileJoystickInput
 			&& FullWeaponCursor && CanUseWorldItem) AttackHeld = true;
 		AttackJustPressed = AttackHeld && (!previousAttackHeld || attackFingerId != previousAttackFinger);
 		UpdateButtonActions();
+		JoinWeaponButtons();
 		if (!AimStickHeld) ReleaseStickMotion(previousAttackFinger != int.MinValue);
 		if (HotbarVisible) UpdateHotbarSelection(config);
 		else hotbarPress = null;
 		ApplyImmediateActions();
+		if (!CanUseWorldItem || AimOnlyMode || ControlsHidden || Main.playerInventory || Main.LocalPlayer.talkNPC >= 0
+			|| MobileTouchInput.UsingKeyboardMouse || HasExternalUiTouch || launcherCursorActive || TargetLockEnabled && MobileTargetLock.ActiveTarget != null
+			|| !AimStickHeld && (HasButtonAimContact || DirectionalCursor || MobileTrackpad.Enabled))
+			weaponAim = default;
+		else weaponOffset = weaponAim.Take(Main.LocalPlayer.HeldItem.type, AttackHeld);
 		ResolveInteractTap();
 		// Cache the logical aim before native world/UI zoom contexts restore the
 		// input. Movement, jump and toolbar fingers must never become the aim.
@@ -820,8 +833,11 @@ internal static partial class MobileJoystickInput
 			TouchCollection touches = MobileTrackpad.Enabled ? MobileTrackpad.ControlContacts : MobileTouchInput.GetState();
 			for (int i = 0; i < touches.Count; i++) {
 				TouchLocation touch = touches[i];
-				Vector2 position = ScaleTouchPosition(touch.Position);
 				TouchLocationState state = touch.State;
+				// Classify a press by its DOWN point. A fast swipe may already be over
+				// a different HUD button when FNA publishes its first sample.
+				Vector2 position = ScaleTouchPosition(state == TouchLocationState.Pressed
+					? MobileTouchInput.UiPress(touch) : touch.Position);
 				if (state is TouchLocationState.Pressed or TouchLocationState.Moved) {
 					currentTouchFingerIds.Add(touch.Id);
 					// A render-only poll may advance Pressed to Moved; catch-up
@@ -954,8 +970,25 @@ internal static partial class MobileJoystickInput
 	private static void ResetStickMotion()
 	{
 		gridAim = default;
+		weaponAim = default;
+		weaponOffset = null;
 		smartStickOffset = Vector2.Zero;
 		precisionAimFinger = int.MinValue;
+	}
+
+	// Publish after the world tap pass so a new finger, UI or lock always wins.
+	internal static void PublishWeaponPointer()
+	{
+		if (!weaponOffset.HasValue) return;
+		if (MobileWorldInteraction.ScreenAimActive || MobileWorldInteraction.OwnsWorldPress
+			|| MobileWorldInteraction.UsesRightTrigger && !AimRightClickHeld
+			|| MobileInventorySystem.WorldUseHeld || MobileExternalUiSystem.BlocksWorldClickThrough
+			|| !AimStickHeld && (HasExplicitTouchAim || ItemUseControlHeld)) {
+			weaponOffset = null;
+			weaponAim = default;
+			return;
+		}
+		if (WeaponPointer is { } point) MobileMouseButtons.PositionPointer(point);
 	}
 
 	private static void ReleaseStickMotion(bool releasedStickThisFrame)
@@ -975,21 +1008,14 @@ internal static partial class MobileJoystickInput
 	// The native and styled pads draw the knob with different maximum travel.
 	private static float AimKnobTravel => AimStick.Appearance is { GameSurface: false } && string.IsNullOrEmpty(AimStick.CustomTexture) ? .75f : .46f;
 
-	private static Vector2 AdvanceStickCursor(Vector2 fingerDelta, Vector2 padCenter, float padRadius)
+	private static Vector2 AdvanceStickCursor(Vector2 fingerDelta, Vector2 padCenter, float padRadius,
+		Vector2 origin, out Vector2 target)
 	{
-		Player player = Main.LocalPlayer;
-		Vector2 origin = MobileWorldInteraction.ToScreen(player.MountedCenter);
 		var config = MobileJoystickConfig.Instance;
 		bool smart = SmartCursorEnabled;
 		Vector2 delta = MobileStickMotion.Displacement(fingerDelta, smart ? config.CursorSensitivity : config.CrosshairSensitivity);
 		CursorBounds(out Vector2 min, out Vector2 max);
-		if (KeepPrecisionAim && GridAimItem(player.HeldItem)) {
-			smartStickOffset = Vector2.Zero;
-			return gridAim.Advance(fingerDelta, padCenter, padRadius, attackFingerId,
-				config.CrosshairSensitivity, AimOnlyCursor, origin,
-				new Vector2(PlayerInput.RealScreenWidth, PlayerInput.RealScreenHeight), min, max);
-		}
-		gridAim = default;
+		target = origin;
 		if (AimOnlyMode) {
 			// Relative movement across repeated drags. Neither a new press nor release moves the cross.
 			Vector2 step = precisionAimFinger == attackFingerId ? delta - precisionAimAnchor : Vector2.Zero;
@@ -999,9 +1025,17 @@ internal static partial class MobileJoystickInput
 		}
 		Vector2 current = KeepPrecisionAim ? AimOnlyCursor
 			: smart ? origin + smartStickOffset : hasTouchAimPosition ? BaseTouchAimPosition : origin;
-		delta = MobileStickMotion.ExtendThrow(delta, fingerDelta, padCenter, padRadius,
-			new Vector2(PlayerInput.RealScreenWidth, PlayerInput.RealScreenHeight), origin, min, max);
-		Vector2 target = smart ? MobileStickMotion.RayTarget(origin, delta, min, max) : Vector2.Clamp(origin + delta, min, max);
+		Vector2 size = new(PlayerInput.RealScreenWidth, PlayerInput.RealScreenHeight);
+		bool grid = GridAimItem(Main.LocalPlayer.HeldItem);
+		if (grid || HeldCategory is AimCategory.Tool or AimCategory.Placeable) {
+			if (gridAim.HoldCenter(fingerDelta / padRadius, attackFingerId)) return current;
+		} else gridAim = default;
+		if (grid && KeepPrecisionAim) {
+			target = MobileGridAim.Target(fingerDelta, padCenter, padRadius, config.CrosshairSensitivity, origin, size, min, max);
+		} else {
+			delta = MobileStickMotion.ExtendThrow(delta, fingerDelta, padCenter, padRadius, size, origin, min, max);
+			target = smart ? MobileStickMotion.RayTarget(origin, delta, min, max) : Vector2.Clamp(origin + delta, min, max);
+		}
 		Vector2 next = Vector2.Clamp(MobileStickMotion.Follow(current, target), min, max);
 		smartStickOffset = smart ? next - origin : Vector2.Zero;
 		return next;
@@ -1032,13 +1066,15 @@ internal static partial class MobileJoystickInput
 			// RAL draws in pad-radius units; native textures draw in knob-travel units.
 			AttackKnobOffset = StickOffset(axis, travel) * (travel == .75f ? travel : 1f);
 			HasAnyControlTouch = true;
-			touchAimPosition = AdvanceStickCursor(fingerDelta, AimStick.Center, AimStick.Radius);
-			previousAimOrigin = MobileWorldInteraction.ToScreen(Main.LocalPlayer.MountedCenter);
-			Vector2 aimDirection = touchAimPosition - previousAimOrigin.Value;
+			Vector2 origin = MobileWorldInteraction.ToScreen(Main.LocalPlayer.MountedCenter);
+			touchAimPosition = AdvanceStickCursor(fingerDelta, AimStick.Center, AimStick.Radius, origin, out var target);
+			previousAimOrigin = origin;
 			if (!AimOnlyMode) {
 				if (FullWeaponCursor) {
-					// Measure the stick cursor from its own origin, never the animated lock marker.
-					AttackHeld = MobileStickMotion.BeyondFireRadius(aimDirection, Main.GameViewMatrix.Zoom.X);
+					// The previous marker can still be on the opposite side during a reversal.
+					Vector2 direction = target - origin;
+					AttackHeld = MobileStickMotion.BeyondFireRadius(direction, Main.GameViewMatrix.Zoom.X);
+					if (AttackHeld) weaponAim.Set(direction, Main.LocalPlayer.HeldItem.type);
 				} else {
 					float deadZone = NonWeaponUseDeadZone(Main.LocalPlayer.HeldItem);
 					AttackHeld = axis.LengthSquared() >= deadZone * deadZone;
@@ -1140,6 +1176,8 @@ internal static partial class MobileJoystickInput
 
 				// UseItem is a button only. Its finger never writes the aim stick's position.
 				CurrentActions.Add(button.Action);
+				if (button.Action == MobileControlAction.UseItem && contact.State == TouchLocationState.Pressed)
+					PressedActions.Add(button.Action);
 				// Carry an already-held button into a dialogue opened by this input frame.
 				if (!ShowNpcControls) npcHudContacts.Add(contact.Id);
 				if (button.Action == MobileControlAction.ModKeybind) MobileModKeybinds.Hold(button.ModKeybind, button.CustomControl?.AdditionalModKeybinds);
@@ -1188,6 +1226,9 @@ internal static partial class MobileJoystickInput
         Main.mouseLeftRelease = false;
     }
 
+    internal static bool FreshPrimary => AttackJustPressed && AimAndUseMode || WasActionPressed(MobileControlAction.UseItem)
+        || WasActionPressed(MobileControlAction.MouseLeftAndRight);
+
     internal static void ApplyGameplayTriggers()
     {
         // Held projectiles (including InnoVault and Calamity holdout weapons) read
@@ -1201,11 +1242,11 @@ internal static partial class MobileJoystickInput
             && !MobileExternalUiSystem.BlocksInventory(new Vector2(Main.mouseX, Main.mouseY));
         if (use) {
             PlayerInput.Triggers.Current.MouseLeft = true;
-            PlayerInput.Triggers.JustPressed.MouseLeft |= !gameplayUseWasDown;
+            PlayerInput.Triggers.JustPressed.MouseLeft = !gameplayUseWasDown || FreshPrimary;
             PlayerInput.Triggers.JustReleased.MouseLeft = false;
             if (canMirrorMouseLeft) {
                 Main.mouseLeft = true;
-                Main.mouseLeftRelease = !gameplayUseWasDown;
+                Main.mouseLeftRelease = !gameplayUseWasDown || FreshPrimary;
                 synthesizedWorldMouseLeft = true;
                 mirroredWorldMouseLeft = true;
             }

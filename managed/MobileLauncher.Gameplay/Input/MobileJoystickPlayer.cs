@@ -78,6 +78,8 @@ public class MobileJoystickPlayer
 		}
 		if (MobileJoystickInput.StickAiming && canUseWorldItem) {
 			ApplyTouchAim();
+			// Mod controls may cache facing before the vanilla ItemCheck pass.
+			if (MobileJoystickInput.AttackHeld) FaceStickAttack(player);
 		}
 
 		if (canUseWorldItem && MobileJoystickInput.ItemUseControlHeld) {
@@ -183,10 +185,25 @@ public class MobileJoystickPlayer
 		return false;
 	}
 
+	// Run after movement has had a chance to turn the player. Use ChangeDir so
+	// held items and composite arms are mirrored together with the player.
+	internal static void FaceStickAttack(Player player)
+	{
+		if (player.whoAmI != Main.myPlayer || !MobileJoystickInput.CanUseWorldItem
+			|| player.dead || player.noItems || player.pulley || !player.mount.AllowDirectionChange
+			|| MobileTargetLock.ActiveTarget != null || MobileWorldInteraction.DirectUseHeld
+			|| MobileJoystickInput.WeaponPointer is not { } point) return;
+		if (!MobileJoystickInput.AttackHeld && player.itemAnimation <= 0 && !player.channel && player.heldProj < 0) return;
+		MobileWorldInteraction.SetPointer(point);
+		int facing = MobileStickMotion.Facing(point.X - MobileWorldInteraction.ToScreen(player.MountedCenter).X, player.direction);
+		if (player.direction != facing) player.ChangeDir(facing);
+	}
+
 	internal static void ApplyTouchAim() => MobileWorldInteraction.SetPointer(GetTouchAimPointer());
 
 	internal static Vector2 GetTouchAimPointer()
 	{
+		if (MobileJoystickInput.WeaponPointer is { } weapon) return weapon;
 		if (MobileJoystickInput.HasInteractAim || MobileJoystickInput.GrappleOwnsCursor) return MobileJoystickInput.TouchAimPosition;
 		if (MobileJoystickInput.AimOnlyWorld) return MobileJoystickInput.AimOnlyCursor;
 		Player player = Main.LocalPlayer;
