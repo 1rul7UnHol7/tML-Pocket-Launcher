@@ -67,6 +67,15 @@ jobs:
         with:
           python-version: "3.12"
 
+      - name: Set up Rust Android target
+        shell: bash
+        run: |
+          set -euo pipefail
+          export PATH="${HOME}/.cargo/bin:${PATH}"
+          rustup target add aarch64-linux-android
+          rustc --version
+          cargo --version
+
       - name: Set up Android SDK, NDK, and CMake
         shell: bash
         run: |
