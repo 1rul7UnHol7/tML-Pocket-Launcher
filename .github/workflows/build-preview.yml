@@ -5,6 +5,7 @@ on:
     branches:
       - preview
       - holy-preview
+      - holy-diag
   workflow_dispatch:
     inputs:
       build_type:
@@ -44,7 +45,9 @@ jobs:
           git init external/tML-Pocket-Patches
           git -C external/tML-Pocket-Patches remote add origin https://github.com/Khuraie/tML-Pocket-Patches.git
           git -C external/tML-Pocket-Patches remote add upstream https://github.com/FireworkSky/tML-Pocket-Patches.git
+          git -C external/tML-Pocket-Patches remote add fork https://github.com/1rul7UnHol7/tML-Pocket-Patches.git
           git -C external/tML-Pocket-Patches fetch --depth 1 origin "${PATCHES_SHA}" \
+            || git -C external/tML-Pocket-Patches fetch --depth 1 fork "${PATCHES_SHA}" \
             || git -C external/tML-Pocket-Patches fetch origin \
             || git -C external/tML-Pocket-Patches fetch upstream
           git -C external/tML-Pocket-Patches checkout --detach "${PATCHES_SHA}"
