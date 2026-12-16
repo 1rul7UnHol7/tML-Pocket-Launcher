@@ -148,8 +148,8 @@ private fun LauncherAppIconSettings(ui: LauncherUi) {
     }
 
     val presetChoices = linkedMapOf(
-        LauncherAppIcon.CLASSIC to "经典（绿树）",
-        LauncherAppIcon.PREVIEW to "金树图标",
+        LauncherAppIcon.CLASSIC to "经典（单色）",
+        LauncherAppIcon.PREVIEW to "预览版（彩色）",
     )
     Choice(
         ui = ui,
