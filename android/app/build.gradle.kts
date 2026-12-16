@@ -140,6 +140,11 @@ android {
         if (antutuCompat) applicationId = "com.antutu.ABenchMark"
         else if (previewBuild) applicationId = "app.com.tmlpocket.preview"
         else if (inferTester) applicationId = "app.com.tmlpocket.infer"
+        // Optional package-id override for side-by-side fork builds: -PappId=app.com.tmlpocket.preview.holy
+        providers.gradleProperty("appId").orNull
+            ?.trim()
+            ?.takeIf { it.isNotEmpty() }
+            ?.let { applicationId = it }
         manifestPlaceholders["launcherLabel"] = when {
             antutuCompat -> "@string/app_name_antutu"
             previewBuild -> "@string/app_name_preview"

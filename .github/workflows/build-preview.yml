@@ -4,6 +4,7 @@ on:
   push:
     branches:
       - preview
+      - holy-preview
   workflow_dispatch:
     inputs:
       build_type:
