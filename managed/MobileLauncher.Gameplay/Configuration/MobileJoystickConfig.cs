@@ -110,7 +110,7 @@ public class MobileJoystickConfig
 		set {
 			showMouseCursor = value;
 			// The bundled FNA patch also guards cursor draws that bypass MobileJoystickSystem.
-			AppContext.SetSwitch("MobileLauncher.ShowMouseCursor", value || MobileTouchInput.UsingKeyboardMouse);
+			MobileTouchInput.SyncCursorSwitch();
 		}
 	}
 
@@ -255,7 +255,7 @@ public class MobileJoystickConfig
 
 	internal void Apply()
 	{
-		AppContext.SetSwitch("MobileLauncher.ShowMouseCursor", ShowMouseCursor || MobileTouchInput.UsingKeyboardMouse);
+		MobileTouchInput.SyncCursorSwitch();
 		if (!Enum.IsDefined(TargetLockPriority)) TargetLockPriority = MobileTargetLockPriority.Nearest;
 		if (!Enum.IsDefined(AimMode)) AimMode = MobileAimMode.AimAndUse;
 		if (!Enum.IsDefined(CursorStyle)) CursorStyle = MobileCursorStyle.Vanilla;

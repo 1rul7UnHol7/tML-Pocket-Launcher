@@ -139,6 +139,8 @@ public sealed class JniAndroidBridge : IAndroidBridge
 
     public void SetTargetFrameRate(int fps) => NativeMethods.SetTargetFrameRate(fps);
 
+    public void RequestFramePacingReset() => NativeMethods.RequestFramePacingReset();
+
     public bool HasPermission(string permission)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(permission);
@@ -376,6 +378,9 @@ public sealed class JniAndroidBridge : IAndroidBridge
 
         [DllImport("main", EntryPoint = "tml_pocket_bridge_set_target_frame_rate")]
         public static extern void SetTargetFrameRate(int fps);
+
+        [DllImport("main", EntryPoint = "tml_pocket_bridge_request_frame_pacing_reset")]
+        public static extern void RequestFramePacingReset();
 
         [DllImport("main", EntryPoint = "tml_pocket_bridge_has_permission")]
         public static extern int HasPermission([MarshalAs(UnmanagedType.LPUTF8Str)] string permission);

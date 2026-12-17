@@ -27,8 +27,12 @@ internal static class MobileTouchInput
 
     internal static MobileModPopupTouch.Sample? PointerForPage(Terraria.UI.UIState page) =>
         page != null && ReferenceEquals(sampledPage, page) ? pagePointer : null;
+    private readonly record struct PriorRelease(int RawId, Vector2 Position, bool WasInvalid);
     private static readonly Dictionary<int, Vector2> presses = new(), releases = new(), deferredReleases = new();
     private static readonly HashSet<int> invalidEdges = new(), deferredInvalidEdges = new();
+    private static readonly List<PriorRelease> priorReleases = new(), scratchPriorReleases = new();
+    private static readonly List<TouchLocation> scratchPriorLogicalReleases = new();
+    private static readonly HashSet<int> scratchEmittedPriorLogicalIds = new();
     private static readonly Dictionary<int, Vector2> latestMotion = new();
 
     // The update thread assigns logical IDs. Read movement for an existing owner
@@ -57,6 +61,7 @@ internal static class MobileTouchInput
     private static readonly TouchLocation[][] pooledTouchArrays = new TouchLocation[17][];
     [DllImport("main", EntryPoint = "tml_pocket_hardware_input_active")]
     private static extern int HardwareInputActive();
+    private static bool hasHardwareInputBridge = true;
     private static int pendingEdges;
     private static TouchCollection cached;
     private static bool sampled;
@@ -109,12 +114,13 @@ internal static class MobileTouchInput
             sampledPage = null;
             pagePointer = null;
             tapMouse.Reset();
-            presses.Clear(); releases.Clear(); invalidEdges.Clear(); latestMotion.Clear();
+            presses.Clear(); releases.Clear(); invalidEdges.Clear(); priorReleases.Clear(); latestMotion.Clear();
             Volatile.Write(ref pendingEdges, 0);
         }
         deferredReleases.Clear();
         deferredInvalidEdges.Clear();
         scratchPresses.Clear(); scratchReleases.Clear(); scratchInvalidEdges.Clear();
+        scratchPriorReleases.Clear(); scratchPriorLogicalReleases.Clear(); scratchEmittedPriorLogicalIds.Clear();
         scratchContacts.Clear(); scratchResult.Clear(); scratchPresent.Clear(); scratchStaleIds.Clear();
         // The joystick keeps its previous contact sample across focus loss.
         // Keep held contacts stable and do not recycle their IDs for new presses.
@@ -124,6 +130,11 @@ internal static class MobileTouchInput
         }
         HasRawContacts = false;
         UsingTouch = true;
+        fallbackKeyboardMouse = false;
+        hardwareMouseSeqReader ??= AppContext.GetData("MobileLauncher.HardwareMouseSeq") as Func<long>;
+        if (hardwareMouseSeqReader != null) {
+            lastHardwareMouseSeq = hardwareMouseSeqReader();
+        }
         SetKeyboardMouseActive(false);
         suppressMouseUntilRelease = false;
         hudFingerThisSample = null;
@@ -152,15 +163,20 @@ internal static class MobileTouchInput
                 bool reserved = state == TouchLocationState.Pressed &&
                     (InputDeviceHud.Hit(new Vector2(x, y)) || MobileKeyboardButton.Hit(new Vector2(x, y)) ||
                      MobilePerformanceHud.CanGrab && MobilePerformanceHud.Drag.Hit(new Vector2(x, y)) ||
-                     MobileJoystickInput.StartsOnDirectControl(new TouchLocation(id, state, position)));
+                     MobileJoystickInput.StartsOnDirectControl(new TouchLocation(-1, state, position), checkExistingOwners: false));
                 tapMouse.Record(id, state, position, reserved);
             }
             if (state == TouchLocationState.Pressed) {
                 // Keep a bounded buffer even when mobile controls are disabled.
-                if (presses.Count >= 32) { presses.Clear(); releases.Clear(); }
+                if (presses.Count >= 32) { presses.Clear(); releases.Clear(); invalidEdges.Clear(); priorReleases.Clear(); }
+                if (releases.TryGetValue(id, out var priorEnd)) {
+                    if (priorReleases.Count < 32) {
+                        priorReleases.Add(new PriorRelease(id, priorEnd, invalidEdges.Contains(id)));
+                    }
+                    releases.Remove(id);
+                    invalidEdges.Remove(id);
+                }
                 presses[id] = position;
-                releases.Remove(id);
-                invalidEdges.Remove(id);
             }
             else if (state is TouchLocationState.Released or TouchLocationState.Invalid) {
                 releases[id] = position;
@@ -219,18 +235,23 @@ internal static class MobileTouchInput
         scratchPresses.Clear();
         scratchReleases.Clear();
         scratchInvalidEdges.Clear();
+        scratchPriorReleases.Clear();
+        scratchPriorLogicalReleases.Clear();
+        scratchEmittedPriorLogicalIds.Clear();
         if (hasPending) {
             lock (Sync) {
                 foreach (var kv in presses) scratchPresses[kv.Key] = kv.Value;
                 foreach (var kv in releases) scratchReleases[kv.Key] = kv.Value;
                 foreach (int id in invalidEdges) scratchInvalidEdges.Add(id);
-                presses.Clear(); releases.Clear(); invalidEdges.Clear();
+                for (int i = 0; i < priorReleases.Count; i++) scratchPriorReleases.Add(priorReleases[i]);
+                presses.Clear(); releases.Clear(); invalidEdges.Clear(); priorReleases.Clear();
                 Volatile.Write(ref pendingEdges, 0);
             }
         }
 
         TouchCollection raw = TouchPanel.GetState();
-        if (raw.Count == 0 && scratchPresses.Count == 0 && scratchReleases.Count == 0 && deferredReleases.Count == 0) {
+        if (raw.Count == 0 && scratchPresses.Count == 0 && scratchReleases.Count == 0 &&
+            deferredReleases.Count == 0 && scratchPriorReleases.Count == 0) {
             cached = NormalizeContacts(emptyTouches);
             sampled = true;
             return cached;
@@ -238,10 +259,21 @@ internal static class MobileTouchInput
 
         scratchContacts.Clear();
         foreach (var touch in raw) scratchContacts[touch.Id] = touch;
-        foreach (var release in deferredReleases)
-            if (!scratchPresses.ContainsKey(release.Key)) scratchContacts[release.Key] = new(release.Key, deferredInvalidEdges.Contains(release.Key) ? TouchLocationState.Invalid : TouchLocationState.Released, release.Value);
+        foreach (var release in deferredReleases) {
+            if (!scratchPresses.ContainsKey(release.Key)) {
+                scratchContacts[release.Key] = new(release.Key, deferredInvalidEdges.Contains(release.Key) ? TouchLocationState.Invalid : TouchLocationState.Released, release.Value);
+            } else if (!deferredInvalidEdges.Contains(release.Key) && contactIds.TryGetValue(release.Key, out int prevLogicalId) && scratchEmittedPriorLogicalIds.Add(prevLogicalId)) {
+                scratchPriorLogicalReleases.Add(new TouchLocation(prevLogicalId, TouchLocationState.Released, release.Value));
+            }
+        }
         deferredReleases.Clear();
         deferredInvalidEdges.Clear();
+        for (int i = 0; i < scratchPriorReleases.Count; i++) {
+            var prior = scratchPriorReleases[i];
+            if (!prior.WasInvalid && contactIds.TryGetValue(prior.RawId, out int priorLogicalId) && scratchEmittedPriorLogicalIds.Add(priorLogicalId)) {
+                scratchPriorLogicalReleases.Add(new TouchLocation(priorLogicalId, TouchLocationState.Released, prior.Position));
+            }
+        }
         foreach (var release in scratchReleases)
             if (!scratchPresses.ContainsKey(release.Key)) scratchContacts[release.Key] = new(release.Key, scratchInvalidEdges.Contains(release.Key) ? TouchLocationState.Invalid : TouchLocationState.Released, release.Value);
         foreach (var press in scratchPresses) {
@@ -260,7 +292,7 @@ internal static class MobileTouchInput
                     && touch.State is TouchLocationState.Pressed or TouchLocationState.Moved
                     && touch.Position != press.Value
                     && !MobileExternalUiSystem.HitsModPopup(MobileJoystickInput.ScaleTouchPosition(press.Value))
-                    && !MobileJoystickInput.StartsOnDirectControl(new TouchLocation(press.Key, TouchLocationState.Pressed, press.Value))) {
+                    && !MobileJoystickInput.StartsOnDirectControl(new TouchLocation(-1, TouchLocationState.Pressed, press.Value), checkExistingOwners: false)) {
                     position = touch.Position;
                 }
                 scratchContacts[press.Key] = new(press.Key, TouchLocationState.Pressed, position);
@@ -331,34 +363,85 @@ internal static class MobileTouchInput
     }
 
     private static Func<long> hardwareMouseSeqReader;
+    private static Action<bool> setShowMouseCursorCallback;
     private static long lastHardwareMouseSeq;
     private static bool fallbackKeyboardMouse;
 
-    private static bool ReadFallbackKeyboardMouse()
+    private static bool TryReadHardwareInputActive()
     {
-        if (HasRawContacts) {
-            fallbackKeyboardMouse = false;
+        if (!hasHardwareInputBridge) return false;
+        try {
+            return HardwareInputActive() != 0;
+        }
+        catch (Exception ex) when (ex is DllNotFoundException or EntryPointNotFoundException) {
+            hasHardwareInputBridge = false;
+            return false;
+        }
+    }
+
+    internal static bool ResolveFallbackKeyboardMouse(
+        bool isAndroid,
+        bool nativeHwActive,
+        bool hasRawContacts,
+        bool hasTextReader,
+        bool hwMouseSeqChanged,
+        bool hasPhysicalKeyDown,
+        ref bool fallbackLatch)
+    {
+        if (hasRawContacts) {
+            fallbackLatch = false;
             return false;
         }
 
+        // On Android, GameHostActivity tracks real physical keyboard/mouse devices authoritatively.
+        // Do not latch KBM mode from IME scancodes, media keys, or native Mouse.GetState() drift.
+        if (isAndroid && !nativeHwActive) {
+            fallbackLatch = false;
+            return false;
+        }
+
+        if (hwMouseSeqChanged) {
+            fallbackLatch = true;
+        }
+
+        if (!hasTextReader && hasPhysicalKeyDown) {
+            fallbackLatch = true;
+        }
+
+        return fallbackLatch;
+    }
+
+    private static bool ReadFallbackKeyboardMouse(bool nativeHwActive)
+    {
+        bool isAndroid = OperatingSystem.IsAndroid();
         hardwareMouseSeqReader ??= AppContext.GetData("MobileLauncher.HardwareMouseSeq") as Func<long>;
+        bool hwMouseSeqChanged = false;
         if (hardwareMouseSeqReader != null) {
             long seq = hardwareMouseSeqReader();
             if (seq != lastHardwareMouseSeq) {
                 lastHardwareMouseSeq = seq;
-                fallbackKeyboardMouse = true;
+                hwMouseSeqChanged = true;
             }
         }
 
-        if (MobileKeyboardBindings.HasPhysicalKeyDown()) {
-            fallbackKeyboardMouse = true;
-        }
-
-        return fallbackKeyboardMouse;
+        bool hasTextReader = MobileTextInputSystem.HasTextReader;
+        bool hasPhysicalKeyDown = !isAndroid && !HasRawContacts && !hasTextReader && MobileKeyboardBindings.HasPhysicalKeyDown();
+        return ResolveFallbackKeyboardMouse(
+            isAndroid,
+            nativeHwActive,
+            HasRawContacts,
+            hasTextReader,
+            hwMouseSeqChanged,
+            hasPhysicalKeyDown,
+            ref fallbackKeyboardMouse);
     }
 
     private static TouchCollection FinalizeNormalizedContacts()
     {
+        for (int i = 0; i < scratchPriorLogicalReleases.Count; i++) {
+            scratchResult.Add(scratchPriorLogicalReleases[i]);
+        }
+        scratchPriorLogicalReleases.Clear();
         HasRawContacts = scratchPresent.Count > 0;
         InputDeviceHud.FinishSample(scratchPresent);
         if (MobilePerformanceHud.Drag.Finger is int owner && !scratchPresent.Contains(owner)) MobilePerformanceHud.Drag.End();
@@ -369,7 +452,8 @@ internal static class MobileTouchInput
                 if (!scratchPresent.Contains(id)) scratchStaleIds.Add(id);
             for (int i = 0; i < scratchStaleIds.Count; i++) contactIds.Remove(scratchStaleIds[i]);
         }
-        bool keyboardMouse = !PlayerInput.UsingGamepad && Main.hasFocus && (HardwareInputActive() != 0 || ReadFallbackKeyboardMouse());
+        bool nativeHwActive = TryReadHardwareInputActive();
+        bool keyboardMouse = !PlayerInput.UsingGamepad && Main.hasFocus && (nativeHwActive || ReadFallbackKeyboardMouse(nativeHwActive));
         UsingTouch = !keyboardMouse && !PlayerInput.UsingGamepad;
         SetKeyboardMouseActive(keyboardMouse);
         int count = scratchResult.Count;
@@ -393,6 +477,8 @@ internal static class MobileTouchInput
     {
         bool show = UsingKeyboardMouse || InputDeviceHud.MouseVisible || MobileJoystickConfig.Instance?.ShowMouseCursor == true;
         AppContext.SetSwitch("MobileLauncher.ShowMouseCursor", show);
+        setShowMouseCursorCallback ??= AppContext.GetData("MobileLauncher.SetShowMouseCursor") as Action<bool>;
+        setShowMouseCursorCallback?.Invoke(show);
     }
 
     private static void SetKeyboardMouseActive(bool active)

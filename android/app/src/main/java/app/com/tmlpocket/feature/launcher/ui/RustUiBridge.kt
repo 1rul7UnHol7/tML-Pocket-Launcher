@@ -85,6 +85,7 @@ internal object RustUiBridge {
     @JvmStatic external fun nativeTouch(handle: Long, action: Int, x: Float, y: Float)
     @JvmStatic external fun nativeBack(handle: Long): Boolean
     @JvmStatic external fun nativePrepareFrame(handle: Long, dtSecs: Float): Boolean
+    @JvmStatic external fun nativeNeedsRedraw(handle: Long): Boolean
     @JvmStatic external fun nativeRenderFrame(handle: Long, rebuildLayout: Boolean)
     @JvmStatic external fun nativePollTextRequest(handle: Long): ByteArray?
     @JvmStatic external fun nativeUploadTextGlyph(

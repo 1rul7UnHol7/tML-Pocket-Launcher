@@ -172,16 +172,66 @@ internal object ChannelReleaseRepository {
             .take(40)
             .toList()
 
-    fun relationToInstalled(release: ChannelRelease): ReleaseRelation {
-        val installedVersion = BuildConfig.VERSION_NAME
-        val releaseVersion = release.tag.removePrefix("v").removePrefix("V").substringBefore("-")
-        val cmp = compareSemver(releaseVersion, installedVersion)
+    fun relationToInstalled(release: ChannelRelease): ReleaseRelation =
+        relationToInstalled(
+            releaseTag = release.tag,
+            isPrerelease = release.isPrerelease,
+            installedVersion = BuildConfig.VERSION_NAME,
+            installedIsPreview = BuildConfig.IS_PREVIEW,
+        )
+
+    internal fun relationToInstalled(
+        releaseTag: String,
+        isPrerelease: Boolean,
+        installedVersion: String,
+        installedIsPreview: Boolean,
+    ): ReleaseRelation {
+        val (releaseBase, releasePre) = splitVersionTag(releaseTag)
+        val (installedBase, installedPre) = splitVersionTag(installedVersion)
+        val cmp = compareSemver(releaseBase, installedBase)
         return when {
             cmp > 0 -> ReleaseRelation.NEWER
             cmp < 0 -> ReleaseRelation.OLDER
-            release.isPrerelease == BuildConfig.IS_PREVIEW -> ReleaseRelation.CURRENT
-            else -> ReleaseRelation.NEWER // Different channel, side-by-side install
+            isPrerelease != installedIsPreview -> ReleaseRelation.NEWER // Different channel, side-by-side install
+            !isPrerelease -> ReleaseRelation.CURRENT
+            else -> {
+                val preCmp = comparePrerelease(releasePre, installedPre)
+                when {
+                    preCmp > 0 -> ReleaseRelation.NEWER
+                    preCmp < 0 -> ReleaseRelation.OLDER
+                    else -> ReleaseRelation.CURRENT
+                }
+            }
         }
+    }
+
+    private fun splitVersionTag(raw: String): Pair<String, String> {
+        val normalized = raw.trim().removePrefix("v").removePrefix("V")
+        val dash = normalized.indexOf('-')
+        return if (dash >= 0) {
+            normalized.substring(0, dash) to normalized.substring(dash + 1)
+        } else {
+            normalized to ""
+        }
+    }
+
+    private fun parsePrereleaseNumber(pre: String): Int {
+        if (pre.isEmpty()) return 0
+        val tokens = pre.split('.', '-', '_')
+        for (i in tokens.lastIndex downTo 0) {
+            val n = tokens[i].toIntOrNull()
+            if (n != null) return n
+        }
+        return 0
+    }
+
+    private fun comparePrerelease(releasePre: String, installedPre: String): Int {
+        val revDiff = parsePrereleaseNumber(releasePre) - parsePrereleaseNumber(installedPre)
+        if (revDiff != 0) return revDiff
+        if (releasePre.isNotEmpty() && installedPre.isNotEmpty()) {
+            return releasePre.compareTo(installedPre, ignoreCase = true)
+        }
+        return 0
     }
 
     private fun compareSemver(a: String, b: String): Int {

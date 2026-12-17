@@ -55,6 +55,8 @@ public interface IAndroidBridge
 
     void SetTargetFrameRate(int fps) { }
 
+    void RequestFramePacingReset() { }
+
     void SetStartupStatus(string title, string detail, int progressPercent = -1)
     {
     }

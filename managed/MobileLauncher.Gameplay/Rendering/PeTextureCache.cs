@@ -5,6 +5,7 @@ using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
 using System.Runtime.InteropServices;
+using System.Threading;
 using Microsoft.Win32.SafeHandles;
 using ReLogic.Content;
 
@@ -50,34 +51,61 @@ internal sealed class PeTextureCache : IDisposable
     internal IEnumerable<string> Names => entries.Keys;
     internal int GetRawLength(string name) => entries.TryGetValue(name, out var entry) ? entry.RawLength : 0;
 
+    private sealed class PooledMemoryStream : MemoryStream
+    {
+        private byte[] rented;
+
+        internal PooledMemoryStream(byte[] buffer, int length)
+            : base(buffer, 0, length, writable: false, publiclyVisible: true)
+        {
+            rented = buffer;
+        }
+
+        protected override void Dispose(bool disposing)
+        {
+            base.Dispose(disposing);
+            byte[] buffer = Interlocked.Exchange(ref rented, null);
+            if (buffer != null)
+                ArrayPool<byte>.Shared.Return(buffer);
+        }
+    }
+
     internal Stream Open(string name)
     {
         var entry = entries[name];
-        var raw = GC.AllocateUninitializedArray<byte>(entry.RawLength);
-        if (entry.StoredLength == entry.RawLength)
-            ReadExactly(raw, entry.Offset);
-        else
+        byte[] raw = ArrayPool<byte>.Shared.Rent(entry.RawLength);
+        try
         {
-            var compressed = ArrayPool<byte>.Shared.Rent(entry.StoredLength);
-            try
+            if (entry.StoredLength == entry.RawLength)
+                ReadExactly(raw.AsSpan(0, entry.RawLength), entry.Offset);
+            else
             {
-                ReadExactly(compressed.AsSpan(0, entry.StoredLength), entry.Offset);
-                if (DecodeLz4(compressed, entry.StoredLength, raw, raw.Length) != raw.Length)
-                    throw new InvalidDataException($"Invalid compressed PE texture {name}.");
+                var compressed = ArrayPool<byte>.Shared.Rent(entry.StoredLength);
+                try
+                {
+                    ReadExactly(compressed.AsSpan(0, entry.StoredLength), entry.Offset);
+                    if (DecodeLz4(compressed, entry.StoredLength, raw, entry.RawLength) != entry.RawLength)
+                        throw new InvalidDataException($"Invalid compressed PE texture {name}.");
+                }
+                finally
+                {
+                    ArrayPool<byte>.Shared.Return(compressed);
+                }
             }
-            finally
-            {
-                ArrayPool<byte>.Shared.Return(compressed);
-            }
-        }
 
-        int version = BinaryPrimitives.ReadInt32LittleEndian(raw);
-        int width = BinaryPrimitives.ReadInt32LittleEndian(raw.AsSpan(4));
-        int height = BinaryPrimitives.ReadInt32LittleEndian(raw.AsSpan(8));
-        if (version != 1 || width <= 0 || height <= 0 || (long)width * height != (raw.Length - 12L) / 4
-            || (raw.Length - 12) % 4 != 0)
-            throw new InvalidDataException($"Invalid rawimg dimensions or version for {name}.");
-        return new MemoryStream(raw, writable: false);
+            int version = BinaryPrimitives.ReadInt32LittleEndian(raw);
+            int width = BinaryPrimitives.ReadInt32LittleEndian(raw.AsSpan(4));
+            int height = BinaryPrimitives.ReadInt32LittleEndian(raw.AsSpan(8));
+            if (version != 1 || width <= 0 || height <= 0 || (long)width * height != (entry.RawLength - 12L) / 4
+                || (entry.RawLength - 12) % 4 != 0)
+                throw new InvalidDataException($"Invalid rawimg dimensions or version for {name}.");
+            return new PooledMemoryStream(raw, entry.RawLength);
+        }
+        catch
+        {
+            ArrayPool<byte>.Shared.Return(raw);
+            throw;
+        }
     }
 
     private void ReadExactly(Span<byte> buffer, long offset)

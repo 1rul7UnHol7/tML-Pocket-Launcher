@@ -57,14 +57,17 @@ internal static class MobileMouseButtons
 		}
 	}
 	private static readonly FieldInfo fnaWheel = typeof(Mouse).GetField("INTERNAL_MouseWheel", BindingFlags.Static | BindingFlags.NonPublic);
+	private static Action<int> notifySyntheticWheel;
 
 	internal static void Scroll(int notches)
 	{
 		if (notches == 0) return;
+		int delta = unchecked(notches * 120);
+		notifySyntheticWheel ??= AppContext.GetData("MobileLauncher.NotifySyntheticWheel") as Action<int>;
+		notifySyntheticWheel?.Invoke(delta);
 		if (fnaWheel?.GetValue(null) is int total) {
 			// Hardware was sampled before PostUpdateInput. Publish this notch to the
 			// same cumulative counter and to the snapshots mods will read this tick.
-			int delta = unchecked(notches * 120);
 			fnaWheel.SetValue(null, unchecked(total + delta));
 			var mouse = PlayerInput.MouseInfo;
 			PlayerInput.MouseInfo = new MouseState(mouse.X, mouse.Y, unchecked(mouse.ScrollWheelValue + delta),

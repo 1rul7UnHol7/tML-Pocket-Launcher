@@ -23,9 +23,44 @@ import app.com.tmlpocket.feature.game.GameHostActivity
 import java.io.BufferedReader
 import java.io.FileReader
 import java.lang.ref.WeakReference
+import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
 import java.util.concurrent.ScheduledFuture
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicReference
+
+internal fun <T> runOnDispatcherBlocking(
+    isOnDispatcher: Boolean,
+    post: (Runnable) -> Boolean,
+    timeoutMs: Long = 500L,
+    action: () -> T,
+): T? {
+    if (isOnDispatcher) {
+        return runCatching(action).getOrNull()
+    }
+    val result = AtomicReference<T?>(null)
+    val latch = CountDownLatch(1)
+    val posted = post(
+        Runnable {
+            try {
+                result.set(runCatching(action).getOrNull())
+            } finally {
+                latch.countDown()
+            }
+        },
+    )
+    if (!posted) return null
+    return try {
+        if (!latch.await(timeoutMs, TimeUnit.MILLISECONDS)) {
+            null
+        } else {
+            result.get()
+        }
+    } catch (_: InterruptedException) {
+        Thread.currentThread().interrupt()
+        null
+    }
+}
 
 /** Android implementation used by the CoreCLR-side JniAndroidBridge. */
 object AndroidBridge {
@@ -539,23 +574,44 @@ object AndroidBridge {
         return 0
     }
 
-    @JvmStatic
-    fun getClipboardText(): String? {
-        val activity = currentActivity() ?: return null
+    private fun readPrimaryClipboardText(activity: Activity): String? = runCatching {
+        if (activity.isFinishing || activity.isDestroyed) return null
         val manager =
             activity.getSystemService(Context.CLIPBOARD_SERVICE)
                 as? android.content.ClipboardManager ?: return null
         val clip = manager.primaryClip ?: return null
-        return clip.getItemAt(0)?.coerceToText(activity)?.toString()
+        if (clip.itemCount <= 0) return null
+        clip.getItemAt(0)?.coerceToText(activity)?.toString()
+    }.onFailure { failure ->
+        Log.w("tMLPocketBridge", "Failed to read clipboard text", failure)
+    }.getOrNull()
+
+    @JvmStatic
+    fun getClipboardText(): String? {
+        val activity = currentActivity() ?: return null
+        val mainLooper = Looper.getMainLooper() ?: return null
+        return runOnDispatcherBlocking(
+            isOnDispatcher = Looper.myLooper() == mainLooper,
+            post = { runnable -> Handler(mainLooper).post(runnable) },
+        ) {
+            readPrimaryClipboardText(activity)
+        }
     }
 
     @JvmStatic
     fun setClipboardText(text: String): Int {
         val activity = currentActivity() ?: return -1
-        val manager =
-            activity.getSystemService(Context.CLIPBOARD_SERVICE)
-                as? android.content.ClipboardManager ?: return -1
-        activity.runOnUiThread { manager.setPrimaryClip(ClipData.newPlainText(null, text)) }
+        activity.runOnUiThread {
+            if (activity.isFinishing || activity.isDestroyed) return@runOnUiThread
+            runCatching {
+                val manager =
+                    activity.getSystemService(Context.CLIPBOARD_SERVICE)
+                        as? android.content.ClipboardManager ?: return@runOnUiThread
+                manager.setPrimaryClip(ClipData.newPlainText(null, text))
+            }.onFailure { failure ->
+                Log.w("tMLPocketBridge", "Failed to write clipboard text", failure)
+            }
+        }
         return 0
     }
 

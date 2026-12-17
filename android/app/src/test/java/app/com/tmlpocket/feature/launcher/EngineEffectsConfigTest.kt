@@ -73,4 +73,35 @@ class EngineEffectsConfigTest {
         assertEquals("high", EngineEffectsConfig.recommendTier("SM8475", "Adreno 730", 8, 8192, is64Bit = true))
         assertEquals("flagship", EngineEffectsConfig.recommendTier("SM8650", "Adreno 750", 8, 12288, is64Bit = true))
     }
+
+    @Test
+    fun flagshipPresetEnablesBigLittleParallelTuning() {
+        assertTrue(EngineEffectsConfig.presetBigLittleParallelTuning("flagship"))
+        assertTrue(EngineEffectsConfig.presetBigLittleParallelTuning("high"))
+        assertTrue(EngineEffectsConfig.presetBigLittleParallelTuning("mid"))
+        assertTrue(EngineEffectsConfig.presetBigLittleParallelTuning("low"))
+    }
+
+    @Test
+    fun deviceTierPresetsMatchRebalancedWaveDDefaults() {
+        val low = EngineEffectsConfig.presetValues("low")
+        assertEquals(false, low["BackgroundXnbPreload"])
+        assertEquals(false, low["ReplayEntityDraws"])
+        assertEquals(false, low["SplitTicks"])
+        assertEquals(false, low["BlurLightInBackground"])
+        assertEquals(true, low["WeakPcMode"])
+        assertEquals(3, low["RenderTargetCadence"])
+        assertEquals(2, low["LightingUpdateBudget"])
+
+        val mid = EngineEffectsConfig.presetValues("mid")
+        assertEquals(2, mid["RenderTargetCadence"])
+        assertEquals(true, mid["BigLittleParallelTuning"])
+
+        val flagship = EngineEffectsConfig.presetValues("flagship")
+        assertEquals(true, flagship["BigLittleParallelTuning"])
+        assertEquals(true, flagship["OffscreenDustCulling"])
+        assertEquals(true, flagship["OffscreenGoreCulling"])
+        assertEquals(true, flagship["ThermalAutoStepDown"])
+        assertEquals("light", flagship["ThermalStepDownMode"])
+    }
 }

@@ -2,15 +2,18 @@ diff --git a/MojoShader/mojoshader_opengl.c b/MojoShader/mojoshader_opengl.c
 index 57ce10c..bab6470 100644
 --- a/MojoShader/mojoshader_opengl.c
 +++ b/MojoShader/mojoshader_opengl.c
-@@ -59,6 +59,33 @@ enum {
+@@ -59,6 +59,36 @@ enum {
  #endif
  
  // FIXME: ARB_gl_spirv in glext.h? -flibit
 +#ifdef __ANDROID__
++#include <dirent.h>
 +#include <errno.h>
++#include <fcntl.h>
 +#include <stdio.h>
 +#include <stdlib.h>
 +#include <sys/stat.h>
++#include <unistd.h>
 +#endif
 +
 +#ifndef GL_PROGRAM_BINARY_LENGTH
@@ -36,7 +39,7 @@ index 57ce10c..bab6470 100644
  #ifndef GL_ARB_gl_spirv
  #define GL_ARB_gl_spirv 1
  #define GL_SHADER_BINARY_FORMAT_SPIR_V_ARB 0x9551
-@@ -296,6 +323,13 @@ struct MOJOSHADER_glContext
+@@ -296,6 +326,15 @@ struct MOJOSHADER_glContext
      PFNGLVERTEXATTRIBDIVISORARBPROC glVertexAttribDivisorARB;
      PFNGLSHADERBINARYPROC glShaderBinary;
      PFNGLSPECIALIZESHADERARBPROC glSpecializeShaderARB;
@@ -46,17 +49,24 @@ index 57ce10c..bab6470 100644
 +    int program_cache_checked;
 +    int program_cache_enabled;
 +    uint64 program_cache_driver_hash;
++    size_t program_cache_bytes_since_prune;
++    int program_cache_saves_since_prune;
 +    char program_cache_dir[512];
  
      // interface for profile-specific things.
      int (*profileMaxUniforms)(MOJOSHADER_shaderType shader_type);
-@@ -780,6 +814,247 @@ static GLint impl_GLSL_GetAttribLocation(MOJOSHADER_glProgram *program, int idx)
+@@ -780,6 +819,362 @@ static GLint impl_GLSL_GetAttribLocation(MOJOSHADER_glProgram *program, int idx)
  } // impl_GLSL_GetAttribLocation
  
  
 +#ifdef __ANDROID__
 +#define TML_GLBIN_MAGIC 0x31424C47u /* "GLB1" */
 +#define TML_GLBIN_MAX_BYTES (4u * 1024u * 1024u)
++#define TML_GLBIN_CACHE_MAX_BYTES (64u * 1024u * 1024u)
++#define TML_GLBIN_CACHE_TARGET_BYTES (48u * 1024u * 1024u)
++#define TML_GLBIN_CACHE_MAX_FILES 2048u
++#define TML_GLBIN_PRUNE_TRIGGER_BYTES (4u * 1024u * 1024u)
++#define TML_GLBIN_PRUNE_TRIGGER_SAVES 64
 +
 +typedef struct TmlGlBinHeader
 +{
@@ -90,6 +100,98 @@ index 57ce10c..bab6470 100644
 +        hash *= 16777619u;
 +    }
 +    return hash;
++}
++
++typedef struct TmlGlBinCacheEntry
++{
++    char name[80];
++    size_t size;
++    time_t mtime;
++} TmlGlBinCacheEntry;
++
++static int tml_compare_glbin_entries_oldest_first(const void *a, const void *b)
++{
++    const TmlGlBinCacheEntry *ea = (const TmlGlBinCacheEntry *) a;
++    const TmlGlBinCacheEntry *eb = (const TmlGlBinCacheEntry *) b;
++    if (ea->mtime < eb->mtime) return -1;
++    if (ea->mtime > eb->mtime) return 1;
++    return 0;
++}
++
++static void tml_prune_gl_program_cache(const char *dirPath)
++{
++    DIR *dir = opendir(dirPath);
++    struct dirent *ent;
++    TmlGlBinCacheEntry *entries = NULL;
++    size_t count = 0;
++    size_t cap = 0;
++    size_t totalBytes = 0;
++    char fullPath[640];
++
++    if (dir == NULL)
++        return;
++
++    while ((ent = readdir(dir)) != NULL)
++    {
++        const char *name = ent->d_name;
++        size_t nameLen = strlen(name);
++        struct stat st;
++        int n;
++
++        if (name[0] == '.')
++            continue;
++        if (nameLen >= 4 && strcmp(name + nameLen - 4, ".tmp") == 0)
++        {
++            n = snprintf(fullPath, sizeof (fullPath), "%s/%s", dirPath, name);
++            if (n > 0 && (size_t) n < sizeof (fullPath))
++                unlink(fullPath);
++            continue;
++        }
++        if (nameLen < 6 || nameLen >= sizeof (entries[0].name) ||
++            strcmp(name + nameLen - 6, ".glbin") != 0)
++            continue;
++
++        n = snprintf(fullPath, sizeof (fullPath), "%s/%s", dirPath, name);
++        if (n <= 0 || (size_t) n >= sizeof (fullPath) || stat(fullPath, &st) != 0)
++            continue;
++
++        if (count == cap)
++        {
++            size_t newCap = cap ? cap * 2 : 128;
++            TmlGlBinCacheEntry *grown = (TmlGlBinCacheEntry *) realloc(entries, newCap * sizeof (*entries));
++            if (grown == NULL)
++                break;
++            entries = grown;
++            cap = newCap;
++        }
++        memcpy(entries[count].name, name, nameLen + 1);
++        entries[count].size = st.st_size > 0 ? (size_t) st.st_size : 0;
++        entries[count].mtime = st.st_mtime;
++        totalBytes += entries[count].size;
++        count++;
++    }
++    closedir(dir);
++
++    if (entries != NULL &&
++        (totalBytes > TML_GLBIN_CACHE_MAX_BYTES || count > TML_GLBIN_CACHE_MAX_FILES))
++    {
++        size_t targetFiles = (TML_GLBIN_CACHE_MAX_FILES * 3u) / 4u;
++        size_t remaining = count;
++        size_t i;
++        qsort(entries, count, sizeof (*entries), tml_compare_glbin_entries_oldest_first);
++        for (i = 0; i < count; i++)
++        {
++            int n;
++            if (totalBytes <= TML_GLBIN_CACHE_TARGET_BYTES && remaining <= targetFiles)
++                break;
++            n = snprintf(fullPath, sizeof (fullPath), "%s/%s", dirPath, entries[i].name);
++            if (n > 0 && (size_t) n < sizeof (fullPath))
++                unlink(fullPath);
++            totalBytes = totalBytes > entries[i].size ? (totalBytes - entries[i].size) : 0;
++            remaining--;
++        }
++    }
++    free(entries);
 +}
 +
 +static void tml_init_gl_program_cache(void)
@@ -142,6 +244,9 @@ index 57ce10c..bab6470 100644
 +    driverHash = tml_fnv1a_64_update(driverHash, ctx->profile, strlen(ctx->profile) + 1);
 +
 +    ctx->program_cache_driver_hash = driverHash;
++    ctx->program_cache_bytes_since_prune = 0;
++    ctx->program_cache_saves_since_prune = 0;
++    tml_prune_gl_program_cache(ctx->program_cache_dir);
 +    ctx->program_cache_enabled = 1;
 +}
 +
@@ -230,6 +335,7 @@ index 57ce10c..bab6470 100644
 +        remove(path);
 +        return 0;
 +    }
++    utimensat(AT_FDCWD, path, NULL, 0);
 +    return 1;
 +}
 +
@@ -284,7 +390,21 @@ index 57ce10c..bab6470 100644
 +        if (fclose(fp) == 0 && writeOk)
 +        {
 +            if (rename(tmpPath, path) != 0)
++            {
 +                remove(tmpPath);
++            }
++            else
++            {
++                ctx->program_cache_bytes_since_prune += sizeof (header) + (size_t) actualLen;
++                ctx->program_cache_saves_since_prune++;
++                if (ctx->program_cache_bytes_since_prune >= TML_GLBIN_PRUNE_TRIGGER_BYTES ||
++                    ctx->program_cache_saves_since_prune >= TML_GLBIN_PRUNE_TRIGGER_SAVES)
++                {
++                    ctx->program_cache_bytes_since_prune = 0;
++                    ctx->program_cache_saves_since_prune = 0;
++                    tml_prune_gl_program_cache(ctx->program_cache_dir);
++                }
++            }
 +        }
 +        else
 +        {
@@ -298,7 +418,7 @@ index 57ce10c..bab6470 100644
  static GLuint impl_GLSL_LinkProgram(MOJOSHADER_glShader *vshader,
                                      MOJOSHADER_glShader *pshader)
  {
-@@ -788,6 +1063,22 @@ static GLuint impl_GLSL_LinkProgram(MOJOSHADER_glShader *vshader,
+@@ -788,6 +1183,22 @@ static GLuint impl_GLSL_LinkProgram(MOJOSHADER_glShader *vshader,
      if (ctx->have_opengl_2)
      {
          const GLuint program = ctx->glCreateProgram();
@@ -321,7 +441,7 @@ index 57ce10c..bab6470 100644
  
          if (vshader != NULL) ctx->glAttachShader(program, vshader->handle);
          if (pshader != NULL) ctx->glAttachShader(program, pshader->handle);
-@@ -804,6 +1095,13 @@ static GLuint impl_GLSL_LinkProgram(MOJOSHADER_glShader *vshader,
+@@ -804,6 +1215,13 @@ static GLuint impl_GLSL_LinkProgram(MOJOSHADER_glShader *vshader,
              return 0;
          } // if
  
@@ -335,7 +455,7 @@ index 57ce10c..bab6470 100644
          return program;
      } // if
      else
-@@ -1289,6 +1587,10 @@ static void lookup_entry_points(MOJOSHADER_glGetProcAddress lookup, void *d)
+@@ -1289,6 +1707,10 @@ static void lookup_entry_points(MOJOSHADER_glGetProcAddress lookup, void *d)
      DO_LOOKUP(GL_ARB_ES2_compatibility, PFNGLSHADERBINARYPROC, glShaderBinary);
      DO_LOOKUP(GL_ARB_gl_spirv, PFNGLSPECIALIZESHADERARBPROC, glSpecializeShaderARB);
  
@@ -346,7 +466,7 @@ index 57ce10c..bab6470 100644
      #undef DO_LOOKUP
  } // lookup_entry_points
  
-@@ -2509,8 +2811,12 @@ void MOJOSHADER_glSetVertexShaderUniformF(unsigned int idx, const float *data,
+@@ -2509,8 +2931,12 @@ void MOJOSHADER_glSetVertexShaderUniformF(unsigned int idx, const float *data,
      {
          assert(sizeof (GLfloat) == sizeof (float));
          const uint cpy = (minuint(maxregs - idx, vec4n) * sizeof (*data)) * 4;
@@ -361,7 +481,7 @@ index 57ce10c..bab6470 100644
      } // if
  } // MOJOSHADER_glSetVertexShaderUniformF
  
-@@ -2536,8 +2842,12 @@ void MOJOSHADER_glSetVertexShaderUniformI(unsigned int idx, const int *data,
+@@ -2536,8 +2962,12 @@ void MOJOSHADER_glSetVertexShaderUniformI(unsigned int idx, const int *data,
      {
          assert(sizeof (GLint) == sizeof (int));
          const uint cpy = (minuint(maxregs - idx, ivec4n) * sizeof (*data)) * 4;
@@ -376,7 +496,7 @@ index 57ce10c..bab6470 100644
      } // if
  } // MOJOSHADER_glSetVertexShaderUniformI
  
-@@ -2592,8 +2902,12 @@ void MOJOSHADER_glSetPixelShaderUniformF(unsigned int idx, const float *data,
+@@ -2592,8 +3022,12 @@ void MOJOSHADER_glSetPixelShaderUniformF(unsigned int idx, const float *data,
      {
          assert(sizeof (GLfloat) == sizeof (float));
          const uint cpy = (minuint(maxregs - idx, vec4n) * sizeof (*data)) * 4;
@@ -391,7 +511,7 @@ index 57ce10c..bab6470 100644
      } // if
  } // MOJOSHADER_glSetPixelShaderUniformF
  
-@@ -2619,8 +2933,12 @@ void MOJOSHADER_glSetPixelShaderUniformI(unsigned int idx, const int *data,
+@@ -2619,8 +3053,12 @@ void MOJOSHADER_glSetPixelShaderUniformI(unsigned int idx, const int *data,
      {
          assert(sizeof (GLint) == sizeof (int));
          const uint cpy = (minuint(maxregs - idx, ivec4n) * sizeof (*data)) * 4;
@@ -582,7 +702,7 @@ index d46d467..44b994c 100644
  	}
  	MOJOSHADER_deleteEffect(glEffect);
  	SDL_free(effect);
-@@ -5728,11 +5800,175 @@ static void OPENGL_SetEffectTechnique(
+@@ -5728,11 +5800,172 @@ static void OPENGL_SetEffectTechnique(
  	FNA3D_Effect *effect,
  	MOJOSHADER_effectTechnique *technique
  ) {
@@ -678,11 +798,8 @@ index d46d467..44b994c 100644
 +				return OPENGL_PARAM_SNAPSHOT_UNTRACKABLE;
 +			}
 +			val = &effect->params[p].value;
-+			if (val->type.parameter_class == MOJOSHADER_SYMCLASS_OBJECT)
-+			{
-+				continue;
-+			}
-+			if (val->type.parameter_class == MOJOSHADER_SYMCLASS_STRUCT)
++			if (val->type.parameter_class == MOJOSHADER_SYMCLASS_OBJECT ||
++				val->type.parameter_class == MOJOSHADER_SYMCLASS_STRUCT)
 +			{
 +				*snapshotSize = 0;
 +				return OPENGL_PARAM_SNAPSHOT_UNTRACKABLE;

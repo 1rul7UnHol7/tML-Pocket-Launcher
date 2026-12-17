@@ -22,13 +22,27 @@ const RAIL_ROUTES: [(&str, u8); 6] = [
     ("settings", icon_id::SETTINGS),
 ];
 
-#[derive(Copy, Clone, Debug, Default)]
+#[derive(Copy, Clone, Debug)]
 pub struct SpringRect {
     pub x: f32,
     pub y: f32,
     pub w: f32,
     pub h: f32,
     pub initialized: bool,
+    pub settled: bool,
+}
+
+impl Default for SpringRect {
+    fn default() -> Self {
+        Self {
+            x: 0.0,
+            y: 0.0,
+            w: 0.0,
+            h: 0.0,
+            initialized: false,
+            settled: true,
+        }
+    }
 }
 
 impl SpringRect {
@@ -39,6 +53,7 @@ impl SpringRect {
             self.w = target.w;
             self.h = target.h;
             self.initialized = true;
+            self.settled = true;
             return;
         }
         let k = 1.0 - (-18.0 * dt.clamp(0.0, 0.05)).exp();
@@ -46,6 +61,19 @@ impl SpringRect {
         self.y += (target.y - self.y) * k;
         self.w += (target.w - self.w) * k;
         self.h += (target.h - self.h) * k;
+        if (target.x - self.x).abs() < 0.25
+            && (target.y - self.y).abs() < 0.25
+            && (target.w - self.w).abs() < 0.25
+            && (target.h - self.h).abs() < 0.25
+        {
+            self.x = target.x;
+            self.y = target.y;
+            self.w = target.w;
+            self.h = target.h;
+            self.settled = true;
+        } else {
+            self.settled = false;
+        }
     }
 
     pub fn as_rect(&self) -> Rect {
@@ -552,6 +580,9 @@ impl UiController {
             if motion {
                 let kd = 1.0 - (-18.0 * dt).exp();
                 self.dropdown_anim += (1.0 - self.dropdown_anim) * kd;
+                if (1.0 - self.dropdown_anim).abs() < 0.002 {
+                    self.dropdown_anim = 1.0;
+                }
             } else {
                 self.dropdown_anim = 1.0;
             }
@@ -566,7 +597,7 @@ impl UiController {
         if !self.pointer_down && self.scroll_vel.abs() > 1.0 && self.max_scroll > 0.5 {
             self.scroll_y = (self.scroll_y + self.scroll_vel * dt).clamp(0.0, self.max_scroll);
             self.scroll_vel *= (-10.0 * dt).exp();
-            if self.scroll_y <= 0.0 || self.scroll_y >= self.max_scroll {
+            if self.scroll_vel.abs() <= 1.0 || self.scroll_y <= 0.0 || self.scroll_y >= self.max_scroll {
                 self.scroll_vel = 0.0;
             }
         }
@@ -578,11 +609,67 @@ impl UiController {
         };
         let k = 1.0 - (-12.0 * dt).exp();
         self.dl_anim_fraction += (target_frac - self.dl_anim_fraction) * k;
+        if (target_frac - self.dl_anim_fraction).abs() < 0.001 {
+            self.dl_anim_fraction = target_frac;
+        }
         self.dl_indeterminate_phase = (self.dl_indeterminate_phase + dt * 1.15) % 1.0;
 
         let toast_target = if self.state.s_toast.is_empty() { 0.0 } else { 1.0 };
         let tk = if self.state.motion { 1.0 - (-16.0 * dt).exp() } else { 1.0 };
         self.toast_alpha += (toast_target - self.toast_alpha) * tk;
+        if (toast_target - self.toast_alpha).abs() < 0.001 {
+            self.toast_alpha = toast_target;
+        }
+    }
+
+    /// Returns `true` when any continuous animation, spring, scroll fling, text caret,
+    /// or download progress indicator requires another VSync frame.
+    pub fn needs_continuous_redraw(&self) -> bool {
+        if self.state.skin == Skin::Liquid
+            && self.state.motion
+            && self.state.flow_speed > 0
+            && self.state.flow_fade < 100
+        {
+            return true;
+        }
+        if self.pointer_down || self.press_glow_strength > 0.001 {
+            return true;
+        }
+        if self.open_dropdown_id.is_some() && self.dropdown_anim < 0.999 {
+            return true;
+        }
+        if !self.rail_lens.settled || !self.tab_lens.settled || !self.settings_cat_lens.settled {
+            return true;
+        }
+        if self.rail_lens_bounce.is_bouncing()
+            || self.tab_lens_bounce.is_bouncing()
+            || self.settings_cat_bounce.is_bouncing()
+            || !self.bounces.is_empty()
+        {
+            return true;
+        }
+        if !self.pointer_down && self.scroll_vel.abs() > 1.0 && self.max_scroll > 0.5 {
+            return true;
+        }
+        if !self.state.active_search_key.is_empty() {
+            return true;
+        }
+        if self.state.screen_mode == ScreenMode::DotnetDownload {
+            return true;
+        }
+        let target_frac = if self.state.download_progress >= 0 {
+            (self.state.download_progress.clamp(0, 100) as f32) / 100.0
+        } else {
+            0.0
+        };
+        if (self.dl_anim_fraction - target_frac).abs() > 0.002 {
+            return true;
+        }
+        let toast_target = if self.state.s_toast.is_empty() { 0.0 } else { 1.0 };
+        if (self.toast_alpha - toast_target).abs() > 0.002 {
+            return true;
+        }
+        !self.actions.is_empty()
     }
 
     fn clip_rect(r: Rect, clip: Option<Rect>) -> Option<Rect> {

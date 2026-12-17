@@ -1,3 +1,4 @@
+using System.Net.Sockets;
 using System.Text;
 
 namespace MobileLauncher.Host;
@@ -48,6 +49,11 @@ internal static class RuntimeLogging
                         $"[dotnet] UnhandledException terminating={eventArgs.IsTerminating}:\n{eventArgs.ExceptionObject}");
                 TaskScheduler.UnobservedTaskException += (_, eventArgs) =>
                 {
+                    if (IsExpectedSocketTeardownException(eventArgs.Exception))
+                    {
+                        eventArgs.SetObserved();
+                        return;
+                    }
                     Console.Error.WriteLine($"[dotnet] UnobservedTaskException:\n{eventArgs.Exception}");
                     eventArgs.SetObserved();
                 };
@@ -60,6 +66,39 @@ internal static class RuntimeLogging
             }
         }
     }
+
+    internal static bool IsExpectedSocketTeardownException(Exception? exception)
+    {
+        if (exception is null)
+        {
+            return false;
+        }
+
+        if (exception is AggregateException aggregate)
+        {
+            AggregateException flattened = aggregate.Flatten();
+            if (flattened.InnerExceptions.Count == 0)
+            {
+                return false;
+            }
+
+            foreach (Exception inner in flattened.InnerExceptions)
+            {
+                if (!IsExpectedSocketTeardownLeaf(inner))
+                {
+                    return false;
+                }
+            }
+
+            return true;
+        }
+
+        return IsExpectedSocketTeardownLeaf(exception);
+    }
+
+    private static bool IsExpectedSocketTeardownLeaf(Exception exception) =>
+        exception is SocketException or ObjectDisposedException ||
+        (exception is IOException io && io.InnerException is SocketException or ObjectDisposedException);
 
     private sealed class TeeTextWriter(TextWriter consoleWriter, TextWriter fileWriter) : TextWriter
     {

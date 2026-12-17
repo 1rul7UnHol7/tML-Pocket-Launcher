@@ -84,6 +84,7 @@ internal static class MobileKeyboardBindings
 
 	internal static bool HasPhysicalKeyDown()
 	{
+		if (MobileTextInputSystem.HasTextReader) return false;
 		KeyboardState state = Keyboard.GetState();
 		if (state == default) return false;
 		Keys[] pressed = state.GetPressedKeys();

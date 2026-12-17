@@ -170,6 +170,21 @@ pub unsafe extern "C" fn tml_ui_prepare_frame(engine: *mut RustUiEngine, dt_secs
     if e.atlas.has_pending_requests() { 1 } else { 0 }
 }
 
+/// Returns `1` if the UI has active animations or pending work requiring another VSync frame,
+/// or `0` when completely static/idle so the host Choreographer can pause.
+#[no_mangle]
+pub unsafe extern "C" fn tml_ui_needs_redraw(engine: *mut RustUiEngine) -> i32 {
+    if engine.is_null() {
+        return 0;
+    }
+    let e = &*engine;
+    if e.atlas.has_pending_requests() || e.controller.needs_continuous_redraw() {
+        1
+    } else {
+        0
+    }
+}
+
 /// Rebuilds the draw list after synchronous text-glyph upload and renders + swaps buffers.
 #[no_mangle]
 pub unsafe extern "C" fn tml_ui_render_frame(engine: *mut RustUiEngine, rebuild_layout: i32) {
@@ -324,5 +339,101 @@ mod tests {
             &mut engine.draw_list,
         );
         assert!(!engine.draw_list.ops.is_empty());
+    }
+
+    #[test]
+    fn idle_redraw_pauses_when_static_and_wakes_on_animation() {
+        let mut engine = RustUiEngine::new(3.0);
+        // Default Liquid skin with motion enabled keeps redrawing for flowing orbs.
+        engine.controller.state.skin = state::Skin::Liquid;
+        engine.controller.state.motion = true;
+        engine.controller.state.flow_speed = 100;
+        engine.controller.state.flow_fade = 0;
+        assert!(engine.controller.needs_continuous_redraw());
+
+        // Static skin (or motion disabled) settles to idle -> 0 VSync frames.
+        engine.controller.state.skin = state::Skin::Tml;
+        engine.controller.state.motion = false;
+        engine.controller.step_animations(0.016);
+        assert!(!engine.controller.needs_continuous_redraw());
+
+        // Active search caret wakes redraw.
+        engine.controller.state.active_search_key = "settings".to_owned();
+        assert!(engine.controller.needs_continuous_redraw());
+        engine.controller.state.active_search_key.clear();
+        assert!(!engine.controller.needs_continuous_redraw());
+
+        // Pointer press wakes redraw; releasing without motion settles back to idle.
+        engine.controller.pointer_down = true;
+        assert!(engine.controller.needs_continuous_redraw());
+        engine.controller.pointer_down = false;
+        assert!(!engine.controller.needs_continuous_redraw());
+    }
+
+    #[test]
+    fn ui_batcher_merges_compatible_quads_and_splits_on_state_boundaries() {
+        let mut atlas = TextureAtlas::new();
+        atlas.text_tex = 42;
+        atlas.icons[0] = atlas::IconTex { tex: 7, width: 32, height: 32 };
+        atlas.icons[1] = atlas::IconTex { tex: 8, width: 32, height: 32 };
+
+        let mut list = DrawList::new();
+        list.rect_rounded(renderer::Rect::new(0.0, 0.0, 100.0, 40.0), 8.0, 2.0, state::Rgba::WHITE);
+        list.ops.push(renderer::DrawOp::Text {
+            rect: renderer::Rect::new(10.0, 10.0, 50.0, 16.0),
+            u0: 0.0,
+            v0: 0.0,
+            u1: 0.5,
+            v1: 0.5,
+            color: state::Rgba::WHITE,
+        });
+        list.ops.push(renderer::DrawOp::Text {
+            rect: renderer::Rect::new(60.0, 10.0, 30.0, 16.0),
+            u0: 0.5,
+            v0: 0.0,
+            u1: 1.0,
+            v1: 0.5,
+            color: state::Rgba::WHITE,
+        });
+        // Different texture forces a new batch.
+        list.icon(renderer::Rect::new(0.0, 50.0, 24.0, 24.0), 0, state::Rgba::WHITE);
+        list.icon(renderer::Rect::new(30.0, 50.0, 24.0, 24.0), 0, state::Rgba::WHITE);
+        list.icon(renderer::Rect::new(60.0, 50.0, 24.0, 24.0), 1, state::Rgba::WHITE);
+        // Scissor splits batches.
+        list.push_scissor(renderer::Rect::new(0.0, 0.0, 200.0, 200.0));
+        list.rect_rounded(renderer::Rect::new(5.0, 5.0, 20.0, 20.0), 4.0, 2.0, state::Rgba::WHITE);
+        list.pop_scissor();
+
+        let mut verts = Vec::new();
+        let mut cmds = Vec::new();
+        renderer::build_ui_render_cmds(&list.ops, &atlas, &mut verts, &mut cmds);
+
+        // Expect: [UiBatch(3 quads=18v), UiBatch(2 icons=12v), UiBatch(1 icon=6v), PushScissor, UiBatch(1 rect=6v), PopScissor]
+        assert_eq!(verts.len(), 7 * 6);
+        assert_eq!(cmds.len(), 6);
+        match cmds[0] {
+            renderer::RenderCmd::UiBatch(b) => {
+                assert_eq!(b.start_vert, 0);
+                assert_eq!(b.vert_count, 18);
+                assert_eq!(b.tex, 42);
+            }
+            _ => panic!("expected merged rect+text UiBatch"),
+        }
+        match cmds[1] {
+            renderer::RenderCmd::UiBatch(b) => {
+                assert_eq!(b.start_vert, 18);
+                assert_eq!(b.vert_count, 12);
+                assert_eq!(b.tex, 7);
+            }
+            _ => panic!("expected merged same-icon UiBatch"),
+        }
+        match cmds[2] {
+            renderer::RenderCmd::UiBatch(b) => {
+                assert_eq!(b.start_vert, 30);
+                assert_eq!(b.vert_count, 6);
+                assert_eq!(b.tex, 8);
+            }
+            _ => panic!("expected second icon UiBatch"),
+        }
     }
 }

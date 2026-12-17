@@ -420,7 +420,18 @@ internal object RustSettingsPacker {
             )
         }
         if (supportsAstc) {
-            val astc = p.optBoolean("textureMemorySaving", false)
+            val deviceInfo = ui.state.optJSONObject("deviceInfo")
+            val totalRamMiB = deviceInfo?.optLong("totalRamMiB", ui.state.optLong("deviceTotalRamMiB", 0L))
+                ?: ui.state.optLong("deviceTotalRamMiB", 0L)
+            val recommendedTier = deviceInfo?.optString("recommendedEngineTier").orEmpty().ifBlank { "mid" }
+            val is64Bit = deviceInfo?.optBoolean("is64Bit", Process.is64Bit()) ?: Process.is64Bit()
+            val astc = GameRuntime.resolveTextureMemorySaving(
+                preferences = p,
+                supportsAstc = supportsAstc,
+                recommendedTier = recommendedTier,
+                totalRamMiB = totalRamMiB,
+                is64Bit = is64Bit,
+            ).enabled
             driversPanel.blocks.add(BlockOut.ToggleRow(ui.t("节省纹理内存（实验）"), ui.t("支持 ASTC 的设备可压缩游戏和模组纹理。首次启动可能较慢，贴图细节可能略有变化。重启游戏后生效。"), astc, action = "pref.bool:textureMemorySaving=${if (astc) 0 else 1}"))
             val disk = p.optBoolean("textureOriginalsOnDisk", true)
             driversPanel.blocks.add(BlockOut.ToggleRow(ui.t("纹理备份存到磁盘（实验）"), checked = disk, action = "pref.bool:textureOriginalsOnDisk=${if (disk) 0 else 1}"))
@@ -434,7 +445,7 @@ internal object RustSettingsPacker {
             val gles = p.optBoolean("glesDiscardTargets", false)
             driversPanel.blocks.add(BlockOut.ToggleRow(ui.t("GLES 离屏渲染优化（实验）"), checked = gles, action = "pref.bool:glesDiscardTargets=${if (gles) 0 else 1}"))
         }
-        if (renderer == "vulkan" || dxvk) {
+        if (renderer == "vulkan" || dxvk || isAngle) {
             val compat = ui.state.optBoolean("customVulkanSupported")
             val drivers = linkedMapOf("system" to ui.t("系统驱动（默认）"))
             if (compat) drivers["turnip"] = ui.t("Turnip（实验性，仅兼容 Adreno）")

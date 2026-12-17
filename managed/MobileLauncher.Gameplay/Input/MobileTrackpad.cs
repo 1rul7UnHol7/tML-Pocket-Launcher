@@ -98,7 +98,10 @@ internal static class MobileTrackpad
                 if (touch.Id == directPointerFinger || !otherTouch.HasValue && touch.State == TouchLocationState.Pressed
                     && !MobileJoystickInput.StartsOnDirectControl(touch)) otherTouch = touch;
             }
-            if (MobileTouchInput.UsingKeyboardMouse || PlayerInput.UsingGamepad) parkDirectPointer = false;
+            if (MobileTouchInput.UsingKeyboardMouse || PlayerInput.UsingGamepad ||
+                (pointerControlFingers.Count == 0 && !InputDeviceHud.CapturedThisSample && !InputDeviceHud.MouseVisible)) {
+                parkDirectPointer = false;
+            }
             if (parkDirectPointer && otherTouch is { } other) {
                 if (InputDeviceHud.CapturedThisSample || pointerControlFingers.Count != 0 || other.Id == directPointerFinger) {
                     // Keep the UI finger independent of the wheel finger.

@@ -326,7 +326,10 @@ public sealed class ImportedGameCompatibility : IDisposable
                     int bbH = getBbH(pp);
                     if (bbW > 0 && bbH > 0 && (bbW != targetW || bbH != targetH))
                     {
-                        bool transientPortraitSwap = bbW == targetH && bbH == targetW
+                        // Never ignore an inverted portrait backbuffer when targeting a landscape display;
+                        // leaving it unrecovered keeps backbuffer/TouchPanel desynced from Main.screenWidth/Height.
+                        bool transientPortraitSwap = targetW <= targetH
+                            && bbW == targetH && bbH == targetW
                             && portraitOrientation is not null
                             && Equals(displayOrientationProp?.GetValue(pp), portraitOrientation);
                         backBufferMismatch = !transientPortraitSwap;

@@ -418,14 +418,33 @@ Java_app_com_tmlpocket_core_platform_NativeCoreClr_nativeUpdateThermalState(
         static_cast<float>(headroom));
 }
 
+namespace {
+
+int memory_trim_severity_rank(std::int32_t level) {
+    if (level >= 80) return 7;               // TRIM_MEMORY_COMPLETE
+    if (level >= 60) return 6;               // TRIM_MEMORY_MODERATE
+    if (level >= 15 && level < 20) return 5; // TRIM_MEMORY_RUNNING_CRITICAL (also onLowMemory)
+    if (level >= 10 && level < 15) return 4; // TRIM_MEMORY_RUNNING_LOW
+    if (level >= 5 && level < 10) return 3;  // TRIM_MEMORY_RUNNING_MODERATE
+    if (level >= 40) return 2;               // TRIM_MEMORY_BACKGROUND
+    if (level >= 20) return 1;               // TRIM_MEMORY_UI_HIDDEN
+    return level > 0 ? 1 : 0;
+}
+
+}  // namespace
+
 extern "C" JNIEXPORT void JNICALL
 Java_app_com_tmlpocket_core_platform_NativeCoreClr_nativeReportMemoryTrim(
     JNIEnv*,
     jclass,
     jint level) {
     const std::int32_t incoming = static_cast<std::int32_t>(level);
+    const int incoming_rank = memory_trim_severity_rank(incoming);
+    if (incoming_rank <= 0) {
+        return;
+    }
     std::int32_t current = g_pending_memory_trim_level.load(std::memory_order_relaxed);
-    while (incoming > current &&
+    while (incoming_rank > memory_trim_severity_rank(current) &&
            !g_pending_memory_trim_level.compare_exchange_weak(
                current, incoming, std::memory_order_release, std::memory_order_relaxed)) {
     }
@@ -699,6 +718,10 @@ extern "C" int tml_pocket_bridge_is_frame_pacing_active() {
 
 extern "C" void tml_pocket_bridge_set_target_frame_rate(int fps) {
     mobile_launcher::swappy_set_target_fps(static_cast<std::int32_t>(fps));
+}
+
+extern "C" void tml_pocket_bridge_request_frame_pacing_reset() {
+    mobile_launcher::swappy_request_reset();
 }
 
 jobject mobile_launcher_get_activity_local_ref(JNIEnv* env) {

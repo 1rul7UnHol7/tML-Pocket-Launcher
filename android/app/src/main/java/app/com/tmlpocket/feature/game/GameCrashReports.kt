@@ -6,10 +6,12 @@ import android.content.ClipData
 import android.content.Intent
 import android.content.Context
 import android.net.Uri
+import app.com.tmlpocket.core.runtime.GameRuntime
 import app.com.tmlpocket.feature.installation.GameStorage
 import app.com.tmlpocket.feature.launcher.EngineEffectsConfig
 import app.com.tmlpocket.feature.launcher.LauncherSettings
 import app.com.tmlpocket.feature.patches.PatchRepository
+import app.com.tmlpocket.feature.renderers.Fna3dVersion
 import android.os.Build
 import android.os.Process
 import android.util.AtomicFile
@@ -129,7 +131,17 @@ internal object GameCrashReports {
                     .put("worldUpscaleFilter", prefs.optString("worldUpscaleFilter", "smooth"))
                     .put("shaderLowPrecision", prefs.optBoolean("shaderLowPrecision", false))
                     .put("highRefreshRate", prefs.optBoolean("highRefreshRate", true))
-                    .put("astc", prefs.optBoolean("textureMemorySaving", false))
+                    .put(
+                        "astc",
+                        GameRuntime.resolveTextureMemorySaving(
+                            preferences = prefs,
+                            supportsAstc = renderer == "native" || renderer == "angle" ||
+                                (renderer == "vulkan" && (Fna3dVersion.find(fna3dVersion) ?: Fna3dVersion.CURRENT).supportsVulkanAstc),
+                            recommendedTier = recommendedTier,
+                            totalRamMiB = totalRamMiB,
+                            is64Bit = is64Bit,
+                        ).enabled,
+                    )
                     .put("managedMemoryMode", prefs.optString("managedMemoryMode", "default"))
                     .put("managedHeapLimitMiB", prefs.optInt("managedHeapLimitMiB", 0))
                     .put("mobilePerfEnabled", mobilePerfEnabled)

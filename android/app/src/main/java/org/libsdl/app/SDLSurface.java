@@ -139,21 +139,22 @@ public class SDLSurface extends SurfaceView implements SurfaceHolder.Callback,
             SDLActivity.getContext().notifyAll();
         }
 
-        Log.v("SDL", "Window size: " + width + "x" + height);
-        Log.v("SDL", "Device size: " + nDeviceWidth + "x" + nDeviceHeight);
-        SDLActivity.nativeSetScreenResolution(width, height, nDeviceWidth, nDeviceHeight, density, mDisplay.getRefreshRate());
-        SDLActivity.onNativeResize();
-
         // Prevent a screen distortion glitch,
         // for instance when the device is in Landscape and a Portrait App is resumed.
         boolean skip = false;
         int requestedOrientation = SDLActivity.mSingleton.getRequestedOrientation();
 
-        if (requestedOrientation == ActivityInfo.SCREEN_ORIENTATION_PORTRAIT || requestedOrientation == ActivityInfo.SCREEN_ORIENTATION_SENSOR_PORTRAIT) {
+        if (requestedOrientation == ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+                || requestedOrientation == ActivityInfo.SCREEN_ORIENTATION_SENSOR_PORTRAIT
+                || requestedOrientation == ActivityInfo.SCREEN_ORIENTATION_REVERSE_PORTRAIT
+                || requestedOrientation == ActivityInfo.SCREEN_ORIENTATION_USER_PORTRAIT) {
             if (mWidth > mHeight) {
                skip = true;
             }
-        } else if (requestedOrientation == ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE || requestedOrientation == ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE) {
+        } else if (requestedOrientation == ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE
+                || requestedOrientation == ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+                || requestedOrientation == ActivityInfo.SCREEN_ORIENTATION_REVERSE_LANDSCAPE
+                || requestedOrientation == ActivityInfo.SCREEN_ORIENTATION_USER_LANDSCAPE) {
             if (mWidth < mHeight) {
                skip = true;
             }
@@ -170,9 +171,10 @@ public class SDLSurface extends SurfaceView implements SurfaceHolder.Callback,
            }
         }
 
-        // Don't skip if we might be multi-window or have popup dialogs
-        if (skip) {
-            if (Build.VERSION.SDK_INT >= 24 /* Android 7.0 (N) */) {
+        // Only bypass orientation skip on Android 7+ when actually in multi-window mode;
+        // otherwise transient portrait surfaceChanged during resume triggers a spurious Device Reset.
+        if (skip && Build.VERSION.SDK_INT >= 24 /* Android 7.0 (N) */) {
+            if (SDLActivity.mSingleton != null && SDLActivity.mSingleton.isInMultiWindowMode()) {
                 skip = false;
             }
         }
@@ -182,6 +184,11 @@ public class SDLSurface extends SurfaceView implements SurfaceHolder.Callback,
            mIsSurfaceReady = false;
            return;
         }
+
+        Log.v("SDL", "Window size: " + width + "x" + height);
+        Log.v("SDL", "Device size: " + nDeviceWidth + "x" + nDeviceHeight);
+        SDLActivity.nativeSetScreenResolution(width, height, nDeviceWidth, nDeviceHeight, density, mDisplay.getRefreshRate());
+        SDLActivity.onNativeResize();
 
         /* If the surface has been previously destroyed by onNativeSurfaceDestroyed, recreate it here */
         SDLActivity.onNativeSurfaceChanged();
@@ -226,9 +233,16 @@ public class SDLSurface extends SurfaceView implements SurfaceHolder.Callback,
     // Touch events
     static boolean isMousePointer(MotionEvent event, int index) {
         int tool = event.getToolType(index);
-        return tool == MotionEvent.TOOL_TYPE_MOUSE ||
-            (event.isFromSource(InputDevice.SOURCE_MOUSE) &&
-             (tool == MotionEvent.TOOL_TYPE_UNKNOWN || tool == MotionEvent.TOOL_TYPE_FINGER));
+        if (tool == MotionEvent.TOOL_TYPE_MOUSE) {
+            return true;
+        }
+        if (!event.isFromSource(InputDevice.SOURCE_MOUSE) || tool != MotionEvent.TOOL_TYPE_UNKNOWN) {
+            return false;
+        }
+        InputDevice device = event.getDevice();
+        return device != null && !device.isVirtual() &&
+            (device.getSources() & InputDevice.SOURCE_MOUSE) == InputDevice.SOURCE_MOUSE &&
+            (device.getSources() & InputDevice.SOURCE_TOUCHSCREEN) != InputDevice.SOURCE_TOUCHSCREEN;
     }
 
     void recordMouse(MotionEvent event, int index, boolean relative) {

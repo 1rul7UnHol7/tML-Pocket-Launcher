@@ -74,6 +74,10 @@ public sealed class NullAndroidBridge : IAndroidBridge
     {
     }
 
+    public void RequestFramePacingReset()
+    {
+    }
+
     public bool HasPermission(string permission) => false;
 
     public void RequestPermission(string permission, int requestCode)

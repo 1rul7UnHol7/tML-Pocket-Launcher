@@ -515,6 +515,8 @@ internal static partial class MobileJoystickInput
 			if (Main.hasFocus && config?.EnableMobileControls == true && (MobileInventorySystem.Active || MobileChatSystem.Enabled && (MobileChatSystem.IsOpen || Main.drawingPlayerChat)) && !Main.gameMenu && !Main.dedServ && !Main.ingameOptionsWindow && !Main.inFancyUI)
 				ReadTouchContacts(config);
 			else {
+				touchFingerIds.Clear();
+				currentTouchFingerIds.Clear();
 				mouseWasDown = false;
 				waitForMouseRelease = !Main.hasFocus || PlayerInput.MouseInfo.LeftButton == Microsoft.Xna.Framework.Input.ButtonState.Pressed;
 			}
@@ -637,7 +639,7 @@ internal static partial class MobileJoystickInput
 		return HitsDirectControl(contact, Layout);
 	}
 
-	internal static bool StartsOnDirectControl(TouchLocation touch, bool pointerControlsOnly = false)
+	internal static bool StartsOnDirectControl(TouchLocation touch, bool pointerControlsOnly = false, bool checkExistingOwners = true)
 	{
 		var config = MobileJoystickConfig.Instance;
 		if (!ShouldUseControls(config) || !config.EnableTouchInput) return false;
@@ -651,8 +653,8 @@ internal static partial class MobileJoystickInput
 			&& TopButtonAt(contact.Position, layout) is { } button)
 			return !pointerControlsOnly || InventoryGameplayControls || ShowNpcControls
 				|| button.Launcher?.Type == "touchpad" || WheelAction(button).HasValue;
-		if (MobileInventorySystem.OwnsContact(touch.Id) || MobileNpcDialogSystem.OwnsContact(touch.Id)
-			|| MobileChatSystem.OwnsContact(touch.Id)) return false;
+		if (checkExistingOwners && (MobileInventorySystem.OwnsContact(touch.Id) || MobileNpcDialogSystem.OwnsContact(touch.Id)
+			|| MobileChatSystem.OwnsContact(touch.Id))) return false;
 		if (!pointerControlsOnly && MobileInventorySystem.HotbarDetailsContains(contact.Position)) return true;
 		if (ShowNpcControls && HitsHudControl(contact.Position, layout, pointerControlsOnly)) return true;
 		return !MobileInventorySystem.BlocksControl(contact.Position) && !MobileNativeInventorySlots.Contains(contact.Position)

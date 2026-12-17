@@ -1,13 +1,20 @@
-use std::ffi::{c_void, CStr, CString};
+use std::collections::{HashSet, VecDeque};
+#[cfg(any(unix, test))]
+use std::ffi::CString;
+use std::ffi::{c_void, CStr};
 use std::fs::{self, File};
 use std::io::{Read, Seek, SeekFrom, Write};
-use std::mem::{align_of, offset_of, size_of};
+#[cfg(any(unix, target_pointer_width = "32"))]
+use std::mem::offset_of;
+use std::mem::{align_of, size_of};
 use std::os::raw::{c_char, c_int, c_uint, c_ulong};
 #[cfg(unix)]
 use std::os::unix::io::FromRawFd;
 use std::path::{Path, PathBuf};
 use std::ptr;
 use std::slice;
+#[cfg(not(target_os = "android"))]
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
 use std::thread::{self, JoinHandle};
 
@@ -15,6 +22,8 @@ const BLOCK_DIM: usize = 6;
 const MULTI_THREAD_PIXEL_THRESHOLD: usize = 65_536; // >= 256x256 benefits from parallel ASTC encoding
 const CACHE_BUDGET: usize = 384 * 1024 * 1024;
 const SPOOL_BUDGET: u64 = 384 * 1024 * 1024;
+const MAX_BG_CACHE_QUEUE_BYTES: usize = 16 * 1024 * 1024;
+const MAX_BG_CACHE_QUEUE_ITEMS: usize = 16;
 const MAGIC: [u8; 4] = *b"TA62";
 const HEADER_SIZE: usize = 4 + 8 * 2 + 4 * 2; // 28 bytes
 
@@ -32,9 +41,6 @@ const Z_STREAM_END: c_int = 1;
 const Z_NO_FLUSH: c_int = 0;
 const Z_BEST_SPEED: c_int = 1;
 const ZLIB_VERSION_BYTES: &[u8] = b"1.2.8\0";
-
-#[cfg(target_os = "android")]
-const PRIO_PROCESS: c_int = 0;
 
 #[repr(C)]
 struct AstcencContext {
@@ -114,6 +120,11 @@ const _: () = {
     assert!(align_of::<AstcencConfig>() == 8);
     assert!(size_of::<AstcencImage>() == 24);
     assert!(size_of::<AstcencSwizzle>() == 16);
+};
+
+// On LP64 Unix/Android targets c_ulong is 8 bytes (ZStream = 112B); Windows x64 is LLP64 (c_ulong = 4B).
+#[cfg(all(target_pointer_width = "64", unix))]
+const _: () = {
     assert!(size_of::<ZStream>() == 112);
     assert!(align_of::<ZStream>() == 8);
     assert!(offset_of!(ZStream, next_in) == 0);
@@ -151,7 +162,7 @@ extern "C" {
 extern "C" {
     fn pthread_self() -> c_ulong;
     fn pthread_setname_np(thread: c_ulong, name: *const c_char) -> c_int;
-    fn setpriority(which: c_int, who: c_int, prio: c_int) -> c_int;
+    fn SDL_GetHintBoolean(name: *const c_char, default_value: bool) -> bool;
 
     fn astcenc_config_init(
         profile: c_int,
@@ -203,21 +214,112 @@ extern "C" {
 #[allow(non_snake_case)]
 mod stubs {
     use super::*;
-    pub unsafe fn astcenc_config_init(_p: c_int, _bx: c_uint, _by: c_uint, _bz: c_uint, _q: f32, _f: c_uint, _c: *mut AstcencConfig) -> c_int { -1 }
-    pub unsafe fn astcenc_context_alloc(_c: *const AstcencConfig, _t: c_uint, _o: *mut *mut AstcencContext, _p: *const AstcencContext) -> c_int { -1 }
-    pub unsafe fn astcenc_compress_image(_c: *mut AstcencContext, _i: *mut AstcencImage, _s: *const AstcencSwizzle, _d: *mut u8, _l: usize, _t: c_uint) -> c_int { -1 }
+    pub static TEST_GAMEPLAY_CACHE_ONLY: AtomicBool = AtomicBool::new(false);
+
+    pub unsafe fn SDL_GetHintBoolean(name: *const c_char, default_value: bool) -> bool {
+        if !name.is_null() {
+            if let Ok("TML_ASTC_GAMEPLAY_CACHE_ONLY") = CStr::from_ptr(name).to_str() {
+                return TEST_GAMEPLAY_CACHE_ONLY.load(Ordering::Acquire);
+            }
+        }
+        default_value
+    }
+
+    pub unsafe fn astcenc_config_init(
+        _p: c_int,
+        _bx: c_uint,
+        _by: c_uint,
+        _bz: c_uint,
+        _q: f32,
+        _f: c_uint,
+        _c: *mut AstcencConfig,
+    ) -> c_int {
+        ASTCENC_SUCCESS
+    }
+    pub unsafe fn astcenc_context_alloc(
+        _c: *const AstcencConfig,
+        _t: c_uint,
+        out: *mut *mut AstcencContext,
+        _p: *const AstcencContext,
+    ) -> c_int {
+        if !out.is_null() {
+            *out = 1usize as *mut AstcencContext;
+        }
+        ASTCENC_SUCCESS
+    }
+    pub unsafe fn astcenc_compress_image(
+        _c: *mut AstcencContext,
+        image: *mut AstcencImage,
+        _s: *const AstcencSwizzle,
+        data_out: *mut u8,
+        data_len: usize,
+        thread_index: c_uint,
+    ) -> c_int {
+        if thread_index == 0 && !data_out.is_null() && data_len > 0 {
+            let seed = if !image.is_null() && !(*image).data.is_null() && !(*(*image).data).is_null() {
+                *((*(*image).data) as *const u8)
+            } else {
+                0x5Au8
+            };
+            let out = slice::from_raw_parts_mut(data_out, data_len);
+            for (i, b) in out.iter_mut().enumerate() {
+                *b = seed.wrapping_add((i as u8).wrapping_mul(31));
+            }
+        }
+        ASTCENC_SUCCESS
+    }
     pub unsafe fn astcenc_compress_reset(_c: *mut AstcencContext) -> c_int { 0 }
     pub unsafe fn astcenc_context_free(_c: *mut AstcencContext) {}
-    pub unsafe fn crc32(_crc: c_ulong, _buf: *const u8, _len: c_uint) -> c_ulong { 0 }
+    pub unsafe fn crc32(crc: c_ulong, buf: *const u8, len: c_uint) -> c_ulong {
+        if buf.is_null() || len == 0 {
+            return crc;
+        }
+        let mut h: u32 = (crc as u32) ^ 0x811c_9dc5;
+        for &b in slice::from_raw_parts(buf, len as usize) {
+            h ^= b as u32;
+            h = h.wrapping_mul(0x0100_0193);
+        }
+        h as c_ulong
+    }
     pub unsafe fn compressBound(source_len: c_ulong) -> c_ulong { source_len + (source_len >> 12) + 16 }
-    pub unsafe fn compress2(_d: *mut u8, _dl: *mut c_ulong, _s: *const u8, _sl: c_ulong, _lv: c_int) -> c_int { -1 }
-    pub unsafe fn uncompress(_d: *mut u8, _dl: *mut c_ulong, _s: *const u8, _sl: c_ulong) -> c_int { -1 }
+    pub unsafe fn compress2(
+        dest: *mut u8,
+        dest_len: *mut c_ulong,
+        source: *const u8,
+        source_len: c_ulong,
+        _lv: c_int,
+    ) -> c_int {
+        if dest.is_null() || dest_len.is_null() || source.is_null() || *dest_len < source_len {
+            return -1;
+        }
+        ptr::copy_nonoverlapping(source, dest, source_len as usize);
+        *dest_len = source_len;
+        Z_OK
+    }
+    pub unsafe fn uncompress(
+        dest: *mut u8,
+        dest_len: *mut c_ulong,
+        source: *const u8,
+        source_len: c_ulong,
+    ) -> c_int {
+        if dest.is_null() || dest_len.is_null() || source.is_null() || *dest_len < source_len {
+            return -1;
+        }
+        ptr::copy_nonoverlapping(source, dest, source_len as usize);
+        *dest_len = source_len;
+        Z_OK
+    }
     pub unsafe fn inflateInit_(_st: *mut ZStream, _v: *const c_char, _sz: c_int) -> c_int { -1 }
     pub unsafe fn inflate(_st: *mut ZStream, _f: c_int) -> c_int { -1 }
     pub unsafe fn inflateEnd(_st: *mut ZStream) -> c_int { 0 }
 }
 #[cfg(not(target_os = "android"))]
 use stubs::*;
+
+#[inline]
+fn is_gameplay_cache_only() -> bool {
+    unsafe { SDL_GetHintBoolean(b"TML_ASTC_GAMEPLAY_CACHE_ONLY\0".as_ptr() as *const c_char, false) }
+}
 
 #[inline]
 const fn mix64(mut x: u64) -> u64 {
@@ -358,6 +460,27 @@ struct PoolShared {
     done_cv: Condvar,
 }
 
+struct BgCacheJob {
+    width: i32,
+    height: i32,
+    rgba: Vec<u8>,
+    blk_size: usize,
+    content_hash: [u64; 2],
+    path: PathBuf,
+}
+
+struct BgCacheState {
+    queue: VecDeque<BgCacheJob>,
+    queued_bytes: usize,
+    in_flight_paths: HashSet<PathBuf>,
+    shutdown: bool,
+}
+
+struct BgCacheShared {
+    state: Mutex<BgCacheState>,
+    cv: Condvar,
+}
+
 struct EncoderInner {
     context: *mut AstcencContext,
     multi_context: *mut AstcencContext,
@@ -367,9 +490,11 @@ struct EncoderInner {
 unsafe impl Send for EncoderInner {}
 
 pub struct TmlAstcEncoder {
-    inner: Mutex<EncoderInner>,
+    inner: Arc<Mutex<EncoderInner>>,
     pool: Arc<PoolShared>,
     workers: Vec<JoinHandle<()>>,
+    bg_cache: Arc<BgCacheShared>,
+    bg_worker: Mutex<Option<JoinHandle<()>>>,
     directory: String,
     spool: Option<Arc<Mutex<AstcSpool>>>,
 }
@@ -384,6 +509,186 @@ pub struct TmlAstcOriginal {
     offset: u64,
     cache_offset: u64,
     content_hash: [u64; 2],
+}
+
+fn enqueue_bg_cache_job(
+    enc: &TmlAstcEncoder,
+    width: i32,
+    height: i32,
+    rgba_slice: &[u8],
+    blk_size: usize,
+    content_hash: [u64; 2],
+    path: PathBuf,
+) {
+    if enc.directory.is_empty() || rgba_slice.is_empty() || rgba_slice.len() > MAX_BG_CACHE_QUEUE_BYTES {
+        return;
+    }
+
+    {
+        let mut guard = match enc.bg_cache.state.lock() {
+            Ok(g) => g,
+            Err(e) => e.into_inner(),
+        };
+        if guard.shutdown
+            || guard.queue.len() >= MAX_BG_CACHE_QUEUE_ITEMS
+            || guard.queued_bytes.saturating_add(rgba_slice.len()) > MAX_BG_CACHE_QUEUE_BYTES
+            || guard.in_flight_paths.contains(&path)
+        {
+            return;
+        }
+        let mut rgba = Vec::new();
+        if rgba.try_reserve_exact(rgba_slice.len()).is_err() {
+            return;
+        }
+        rgba.extend_from_slice(rgba_slice);
+        guard.queued_bytes = guard.queued_bytes.saturating_add(rgba.len());
+        guard.in_flight_paths.insert(path.clone());
+        guard.queue.push_back(BgCacheJob {
+            width,
+            height,
+            rgba,
+            blk_size,
+            content_hash,
+            path,
+        });
+    }
+
+    {
+        let mut worker_slot = match enc.bg_worker.lock() {
+            Ok(g) => g,
+            Err(e) => e.into_inner(),
+        };
+        if worker_slot.is_none() {
+            let bg_shared = Arc::clone(&enc.bg_cache);
+            let inner_shared = Arc::clone(&enc.inner);
+            if let Ok(handle) = thread::Builder::new().spawn(move || {
+                #[cfg(target_os = "android")]
+                unsafe {
+                    pthread_setname_np(pthread_self(), b"tml-astc-bg\0".as_ptr() as *const c_char);
+                }
+                bg_cache_worker_loop(bg_shared, inner_shared);
+            }) {
+                *worker_slot = Some(handle);
+            }
+        }
+    }
+    enc.bg_cache.cv.notify_one();
+}
+
+fn bg_cache_worker_loop(bg: Arc<BgCacheShared>, inner_mutex: Arc<Mutex<EncoderInner>>) {
+    let mut bg_ctx: *mut AstcencContext = ptr::null_mut();
+    unsafe {
+        let mut config: AstcencConfig = std::mem::zeroed();
+        if astcenc_config_init(
+            ASTCENC_PRF_LDR,
+            BLOCK_DIM as c_uint,
+            BLOCK_DIM as c_uint,
+            1,
+            ASTCENC_PRE_FASTEST,
+            0,
+            &mut config,
+        ) == ASTCENC_SUCCESS
+        {
+            let _ = astcenc_context_alloc(&config, 1, &mut bg_ctx, ptr::null());
+        }
+    }
+
+    loop {
+        let job = {
+            let mut guard = match bg.state.lock() {
+                Ok(g) => g,
+                Err(e) => e.into_inner(),
+            };
+            while !guard.shutdown && guard.queue.is_empty() {
+                guard = match bg.cv.wait(guard) {
+                    Ok(g) => g,
+                    Err(e) => e.into_inner(),
+                };
+            }
+            if guard.shutdown && guard.queue.is_empty() {
+                break;
+            }
+            let Some(job) = guard.queue.pop_front() else {
+                continue;
+            };
+            guard.queued_bytes = guard.queued_bytes.saturating_sub(job.rgba.len());
+            job
+        };
+
+        if !bg_ctx.is_null() && !job.path.exists() {
+            let max_compressed = unsafe { compressBound(job.rgba.len() as c_ulong) as usize };
+            let mut zipped = Vec::new();
+            let mut blocks = Vec::new();
+            if zipped.try_reserve_exact(max_compressed).is_ok()
+                && blocks.try_reserve_exact(job.blk_size).is_ok()
+            {
+                zipped.resize(max_compressed, 0);
+                blocks.resize(job.blk_size, 0);
+                let mut dest_len = max_compressed as c_ulong;
+                let zrc = unsafe {
+                    compress2(
+                        zipped.as_mut_ptr(),
+                        &mut dest_len,
+                        job.rgba.as_ptr(),
+                        job.rgba.len() as c_ulong,
+                        Z_BEST_SPEED,
+                    )
+                };
+                if zrc == Z_OK {
+                    zipped.truncate(dest_len as usize);
+                    let mut planes = [job.rgba.as_ptr() as *mut c_void];
+                    let mut image = AstcencImage {
+                        dim_x: job.width as c_uint,
+                        dim_y: job.height as c_uint,
+                        dim_z: 1,
+                        data_type: ASTCENC_TYPE_U8,
+                        data: planes.as_mut_ptr(),
+                    };
+                    let swizzle = AstcencSwizzle {
+                        r: ASTCENC_SWZ_R,
+                        g: ASTCENC_SWZ_G,
+                        b: ASTCENC_SWZ_B,
+                        a: ASTCENC_SWZ_A,
+                    };
+                    let err = unsafe {
+                        let rc = astcenc_compress_image(
+                            bg_ctx,
+                            &mut image,
+                            &swizzle,
+                            blocks.as_mut_ptr(),
+                            blocks.len(),
+                            0,
+                        );
+                        astcenc_compress_reset(bg_ctx);
+                        rc
+                    };
+                    if err == ASTCENC_SUCCESS {
+                        let mut inner = match inner_mutex.lock() {
+                            Ok(g) => g,
+                            Err(e) => e.into_inner(),
+                        };
+                        let _ = save_blocks(
+                            &mut inner,
+                            &job.path,
+                            job.content_hash,
+                            &blocks,
+                            &zipped,
+                        );
+                    }
+                }
+            }
+        }
+
+        let mut guard = match bg.state.lock() {
+            Ok(g) => g,
+            Err(e) => e.into_inner(),
+        };
+        guard.in_flight_paths.remove(&job.path);
+    }
+
+    if !bg_ctx.is_null() {
+        unsafe { astcenc_context_free(bg_ctx) };
+    }
 }
 
 fn append_to_spool(
@@ -567,7 +872,6 @@ pub unsafe extern "C" fn TmlAstc_CreateEncoder(
                 #[cfg(target_os = "android")]
                 unsafe {
                     pthread_setname_np(pthread_self(), b"tml-astc\0".as_ptr() as *const c_char);
-                    setpriority(PRIO_PROCESS, 0, 10);
                 }
                 let mut seen_gen = 0u64;
                 loop {
@@ -668,7 +972,10 @@ pub unsafe extern "C" fn TmlAstc_CreateEncoder(
         }
     }
 
+    #[cfg(unix)]
     let mut spool = None;
+    #[cfg(not(unix))]
+    let spool = None;
     #[cfg(unix)]
     if originals_on_disk != 0 && !directory.is_empty() {
         let mut tpl = String::with_capacity(directory.len() + 20);
@@ -691,13 +998,23 @@ pub unsafe extern "C" fn TmlAstc_CreateEncoder(
     let _ = originals_on_disk;
 
     Box::into_raw(Box::new(TmlAstcEncoder {
-        inner: Mutex::new(EncoderInner {
+        inner: Arc::new(Mutex::new(EncoderInner {
             context,
             multi_context,
             cache_bytes,
-        }),
+        })),
         pool,
         workers,
+        bg_cache: Arc::new(BgCacheShared {
+            state: Mutex::new(BgCacheState {
+                queue: VecDeque::new(),
+                queued_bytes: 0,
+                in_flight_paths: HashSet::new(),
+                shutdown: false,
+            }),
+            cv: Condvar::new(),
+        }),
+        bg_worker: Mutex::new(None),
         directory,
         spool,
     }))
@@ -709,6 +1026,23 @@ pub unsafe extern "C" fn TmlAstc_DestroyEncoder(encoder: *mut TmlAstcEncoder) {
         return;
     }
     let mut enc = Box::from_raw(encoder);
+    {
+        let mut guard = match enc.bg_cache.state.lock() {
+            Ok(g) => g,
+            Err(e) => e.into_inner(),
+        };
+        guard.shutdown = true;
+        guard.queue.clear();
+        guard.queued_bytes = 0;
+    }
+    enc.bg_cache.cv.notify_all();
+    let bg_handle = match enc.bg_worker.lock() {
+        Ok(mut g) => g.take(),
+        Err(e) => e.into_inner().take(),
+    };
+    if let Some(handle) = bg_handle {
+        let _ = handle.join();
+    }
     if !enc.workers.is_empty() {
         {
             let mut guard = match enc.pool.state.lock() {
@@ -800,18 +1134,27 @@ pub unsafe extern "C" fn TmlAstc_Encode(
     };
 
     if let Some(ref path) = cache_path {
-        if let Some((cached_comp_size, cached_zipped)) =
-            load_blocks(path, content_hash, blocks_slice, enc.spool.is_some())
+        if let Some((cached_comp_size, _)) =
+            load_blocks(path, content_hash, blocks_slice, false)
         {
             original.compressed_size = cached_comp_size;
             original.content_hash = content_hash;
             original.cache_path = Some(path.clone());
             original.cache_offset = (HEADER_SIZE + blk_size) as u64;
-            if let Some(zipped_buf) = cached_zipped {
-                append_to_spool(&enc.spool, &mut original, &zipped_buf);
-            }
             return Box::into_raw(original);
         }
+    }
+
+    // #33: During active gameplay, never block the main render thread on synchronous CPU ASTC
+    // encoding. Let FNA3D upload uncompressed RGBA8 immediately while pre-warming the .ta6 disk
+    // cache asynchronously for subsequent launches.
+    if is_gameplay_cache_only() {
+        if let Some(path) = cache_path {
+            enqueue_bg_cache_job(enc, width, height, rgba_slice, blk_size, content_hash, path);
+        }
+        free(blocks_ptr as *mut c_void);
+        *blocks = ptr::null_mut();
+        return ptr::null_mut();
     }
 
     let ram_budget = rgba_size - blk_size - size_of::<TmlAstcOriginal>();
@@ -939,7 +1282,7 @@ pub unsafe extern "C" fn TmlAstc_Encode(
                 offloaded = true;
             }
         }
-        if append_to_spool(&enc.spool, &mut original, &zipped) {
+        if !offloaded && append_to_spool(&enc.spool, &mut original, &zipped) {
             offloaded = true;
         }
         if offloaded {
@@ -1138,4 +1481,150 @@ mod tests {
             "/cache/512x256-0123456789abcdeffedcba9876543210.ta6"
         );
     }
+
+    #[test]
+    fn cache_hit_skips_spool_and_reads_exact_rgba() {
+        let _guard = TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        TEST_GAMEPLAY_CACHE_ONLY.store(false, Ordering::Release);
+        let dir = std::env::temp_dir().join(format!(
+            "tml-astc-test-hit-{}",
+            std::process::id()
+        ));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let c_dir = CString::new(dir.to_str().unwrap()).unwrap();
+
+        let width = 64;
+        let height = 64;
+        let rgba: Vec<u8> = (0..(width * height * 4)).map(|i| ((i * 7 + 13) & 0xFF) as u8).collect();
+
+        unsafe {
+            let enc = TmlAstc_CreateEncoder(c_dir.as_ptr(), 1);
+            assert!(!enc.is_null());
+
+            // 1. Cache miss: saves .ta6 file, does not duplicate into spool.
+            let mut blocks: *mut u8 = ptr::null_mut();
+            let mut block_size: usize = 0;
+            let orig1 = TmlAstc_Encode(
+                enc,
+                width as c_int,
+                height as c_int,
+                rgba.as_ptr() as *const c_void,
+                rgba.len(),
+                &mut blocks,
+                &mut block_size,
+            );
+            assert!(!orig1.is_null());
+            assert!(!blocks.is_null());
+            assert!(block_size > 0);
+            assert!((*orig1).cache_path.is_some());
+            assert!((*orig1).spool.is_none());
+            TmlAstc_FreeBlocks(blocks);
+            TmlAstc_FreeOriginal(orig1);
+
+            // 2. Cache hit: loads blocks without writing to spool, TmlAstc_Read returns exact RGBA.
+            let mut blocks2: *mut u8 = ptr::null_mut();
+            let mut block_size2: usize = 0;
+            let orig2 = TmlAstc_Encode(
+                enc,
+                width as c_int,
+                height as c_int,
+                rgba.as_ptr() as *const c_void,
+                rgba.len(),
+                &mut blocks2,
+                &mut block_size2,
+            );
+            assert!(!orig2.is_null());
+            assert!(!blocks2.is_null());
+            assert_eq!(block_size2, block_size);
+            assert!((*orig2).cache_path.is_some());
+            assert!((*orig2).spool.is_none());
+
+            let mut out = vec![0u8; rgba.len()];
+            let read_ok = TmlAstc_Read(
+                orig2,
+                0,
+                0,
+                width as c_int,
+                height as c_int,
+                out.as_mut_ptr() as *mut c_void,
+                out.len(),
+            );
+            assert_eq!(read_ok, 1);
+            assert_eq!(out, rgba);
+
+            TmlAstc_FreeBlocks(blocks2);
+            TmlAstc_FreeOriginal(orig2);
+            TmlAstc_DestroyEncoder(enc);
+        }
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn gameplay_cache_only_returns_null_on_miss_and_hits_after_bg_warm() {
+        let _guard = TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let dir = std::env::temp_dir().join(format!(
+            "tml-astc-test-bg-{}",
+            std::process::id()
+        ));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let c_dir = CString::new(dir.to_str().unwrap()).unwrap();
+
+        let width = 64;
+        let height = 64;
+        let rgba: Vec<u8> = (0..(width * height * 4)).map(|i| ((i * 11 + 5) & 0xFF) as u8).collect();
+        let hash = compute_content_hash(&rgba, width as i32, height as i32);
+        let expected_path = format_cache_path(dir.to_str().unwrap(), width as i32, height as i32, hash).unwrap();
+
+        unsafe {
+            let enc = TmlAstc_CreateEncoder(c_dir.as_ptr(), 1);
+            assert!(!enc.is_null());
+
+            TEST_GAMEPLAY_CACHE_ONLY.store(true, Ordering::Release);
+            let mut blocks: *mut u8 = ptr::null_mut();
+            let mut block_size: usize = 0;
+            let orig_miss = TmlAstc_Encode(
+                enc,
+                width as c_int,
+                height as c_int,
+                rgba.as_ptr() as *const c_void,
+                rgba.len(),
+                &mut blocks,
+                &mut block_size,
+            );
+            assert!(orig_miss.is_null(), "Gameplay miss must not block on sync ASTC encode");
+            assert!(blocks.is_null());
+
+            // Wait for background pre-cache worker to write .ta6 file.
+            for _ in 0..100 {
+                if expected_path.exists() {
+                    break;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(10));
+            }
+            assert!(expected_path.exists(), "Background worker should populate .ta6 cache file");
+
+            // Second lookup during active gameplay hits the .ta6 cache immediately.
+            let orig_hit = TmlAstc_Encode(
+                enc,
+                width as c_int,
+                height as c_int,
+                rgba.as_ptr() as *const c_void,
+                rgba.len(),
+                &mut blocks,
+                &mut block_size,
+            );
+            assert!(!orig_hit.is_null(), "Gameplay cache hit should return ASTC blocks");
+            assert!(!blocks.is_null());
+
+            TmlAstc_FreeBlocks(blocks);
+            TmlAstc_FreeOriginal(orig_hit);
+            TEST_GAMEPLAY_CACHE_ONLY.store(false, Ordering::Release);
+            TmlAstc_DestroyEncoder(enc);
+        }
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    static TEST_LOCK: Mutex<()> = Mutex::new(());
 }

@@ -38,6 +38,7 @@ internal class RustLauncherView(
     private var handle: Long = 0L
     private var surfaceAttached = false
     private var iconsUploaded = false
+    @Volatile
     private var renderPaused = false
     private var lastFrameNanos = 0L
     private var choreographer: Choreographer? = null
@@ -60,7 +61,11 @@ internal class RustLauncherView(
         val uploaded = if (needsText) RustUiBridge.servicePendingTextRequests(handle, textPaint, font) else false
         RustUiBridge.nativeRenderFrame(handle, uploaded)
         drainActionsOnRenderThread()
-        scheduleNextFrameOnRenderThread()
+        if (uploaded || RustUiBridge.nativeNeedsRedraw(handle)) {
+            scheduleNextFrameOnRenderThread()
+        } else {
+            lastFrameNanos = 0L
+        }
     }
 
     init {
@@ -141,6 +146,9 @@ internal class RustLauncherView(
             if (handle != 0L) {
                 RustUiBridge.nativeBack(handle)
                 drainActionsOnRenderThread()
+                if (surfaceAttached && !renderPaused) {
+                    scheduleNextFrameOnRenderThread()
+                }
             }
         }
     }
@@ -155,6 +163,7 @@ internal class RustLauncherView(
             choreographer?.removeFrameCallback(frameCallback)
             vsyncScheduled.set(false)
             surfaceAttached = false
+            iconsUploaded = false
             if (handle != 0L) {
                 RustUiBridge.nativeSetSurface(handle, null)
                 RustUiBridge.nativeDestroy(handle)
@@ -207,7 +216,7 @@ internal class RustLauncherView(
             choreographer?.removeFrameCallback(frameCallback)
             vsyncScheduled.set(false)
             surfaceAttached = false
-            iconsUploaded = false
+            // EGLContext and uploaded icon/atlas textures persist across surface detach/reattach.
             pendingThumbs.clear()
             if (handle != 0L) {
                 RustUiBridge.nativeSetSurface(handle, null)

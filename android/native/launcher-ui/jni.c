@@ -13,6 +13,7 @@ extern int32_t tml_ui_set_state(void *engine, const uint8_t *data, int32_t len);
 extern void tml_ui_touch(void *engine, int32_t action, float x, float y);
 extern int32_t tml_ui_back(void *engine);
 extern int32_t tml_ui_prepare_frame(void *engine, float dt_secs);
+extern int32_t tml_ui_needs_redraw(void *engine);
 extern void tml_ui_render_frame(void *engine, int32_t rebuild_layout);
 extern int32_t tml_ui_poll_text_request(void *engine, uint8_t *out_buf, int32_t capacity);
 extern void tml_ui_upload_text_glyph(
@@ -137,6 +138,15 @@ TML_UI_JNI(jboolean, nativePrepareFrame)(JNIEnv *env, jclass cls, jlong handle, 
         return JNI_FALSE;
     }
     return tml_ui_prepare_frame((void *)(uintptr_t)handle, dt_secs) != 0 ? JNI_TRUE : JNI_FALSE;
+}
+
+TML_UI_JNI(jboolean, nativeNeedsRedraw)(JNIEnv *env, jclass cls, jlong handle) {
+    (void)env;
+    (void)cls;
+    if (handle == 0) {
+        return JNI_FALSE;
+    }
+    return tml_ui_needs_redraw((void *)(uintptr_t)handle) != 0 ? JNI_TRUE : JNI_FALSE;
 }
 
 TML_UI_JNI(void, nativeRenderFrame)(JNIEnv *env, jclass cls, jlong handle, jboolean rebuild_layout) {

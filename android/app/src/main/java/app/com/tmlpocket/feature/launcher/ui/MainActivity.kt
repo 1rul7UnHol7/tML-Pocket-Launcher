@@ -30,10 +30,12 @@ import android.view.WindowInsets
 import android.view.WindowInsetsController
 import app.com.tmlpocket.BuildConfig
 import app.com.tmlpocket.R
+import app.com.tmlpocket.core.runtime.GameRuntime
 import app.com.tmlpocket.feature.game.GameActivity
 import app.com.tmlpocket.feature.game.GameHostActivity
 import app.com.tmlpocket.feature.game.GameLayoutEditor
 import app.com.tmlpocket.feature.game.GameCrashReports
+import app.com.tmlpocket.feature.renderers.Fna3dVersion
 import app.com.tmlpocket.feature.installation.GameStorage
 import app.com.tmlpocket.feature.installation.MobileTerrariaChannel
 import app.com.tmlpocket.feature.launcher.LauncherController
@@ -727,11 +729,22 @@ class MainActivity : ComponentActivity() {
             if (soc.isNotEmpty()) append(" · $soc (${cpuCores}C)") else append(" · ${cpuCores}C")
             if (gpu.isNotEmpty()) append(" · $gpu")
         }
+        val engineVer = Fna3dVersion.find(p.optString("fna3dVersion")) ?: Fna3dVersion.CURRENT
+        val rendererOpts = ui.state.optJSONArray("renderers").objects()
+        val isAngle = rendererOpts.any { it.optString("identity") == rName && it.optString("backend") == "angle" }
+        val supportsAstc = rName == "native" || isAngle || (rName == "vulkan" && engineVer.supportsVulkanAstc)
+        val astcEnabled = GameRuntime.resolveTextureMemorySaving(
+            preferences = p,
+            supportsAstc = supportsAstc,
+            recommendedTier = recTier,
+            totalRamMiB = totalRam.toLong(),
+            is64Bit = is64,
+        ).enabled
         val report = buildString {
             appendLine("Device: $deviceLine")
             if (totalRam > 0) appendLine("RAM: ${fmtM(totalRam)} total (${fmtM(availRam)} free)")
             appendLine("Profile: ${p.optString("performanceProfile", "balanced")} | FPS Cap: $fpsText | ADPF: ${if (p.optBoolean("adpfEnabled", true)) "on" else "off"} | Swappy: ${if (p.optBoolean("swappyEnabled", true)) "on" else "off"} | FastLoad: ${if (p.optBoolean("modLoadFastPath", true)) "on" else "off"}")
-            appendLine("Renderer: $rName$vkSuffix [sdl3] | Res: $resText | ASTC: ${if (p.optBoolean("textureMemorySaving", false)) "on" else "off"} | HighHz: ${if (p.optBoolean("highRefreshRate", true)) "on" else "off"}")
+            appendLine("Renderer: $rName$vkSuffix [sdl3] | Res: $resText | ASTC: ${if (astcEnabled) "on" else "off"} | HighHz: ${if (p.optBoolean("highRefreshRate", true)) "on" else "off"}")
             appendLine("Game Effects: ${if (mobilePerfOn) "on ($effectsTier)" else "off"} (recommended: $recTier)")
             appendLine("GC mode: $curGc | Heap limit: ${if (savedHeap > 0) "$savedHeap MiB" else "auto ($autoHeap MiB)"}")
             appendLine("Mods: ${enabledMods.size} enabled" + if (heavyNames.isNotEmpty()) " (heavy: ${heavyNames.joinToString(", ")})" else "")

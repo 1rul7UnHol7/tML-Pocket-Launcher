@@ -1235,7 +1235,7 @@ index 076288a..713a235 100644
      commandBuffer->computeReadOnlyDescriptorSet = VK_NULL_HANDLE;
      commandBuffer->computeReadWriteDescriptorSet = VK_NULL_HANDLE;
      commandBuffer->computeUniformDescriptorSet = VK_NULL_HANDLE;
-@@ -11612,6 +12064,62 @@ static bool VULKAN_WaitForFences(
+@@ -11612,6 +12064,70 @@ static bool VULKAN_WaitForFences(
      return true;
  }
  
@@ -1246,13 +1246,7 @@ index 076288a..713a235 100644
 +    VulkanCommandBuffer *batchObjs[17];
 +    VkCommandBuffer batchVk[17];
 +    Uint32 batchCount = 0;
-+
-+    for (Uint32 i = 0; i < renderer->pendingSubmitCount; i += 1) {
-+        batchObjs[batchCount] = renderer->pendingSubmitCommandBuffers[i];
-+        batchVk[batchCount] = batchObjs[batchCount]->commandBuffer;
-+        batchCount += 1;
-+    }
-+    renderer->pendingSubmitCount = 0;
++    VulkanCommandBuffer *extraInitCmd = NULL;
 +
 +    if (renderer->pendingInitBarrierCmdBuf != NULL &&
 +        SDL_GetCurrentThreadID() == renderer->createDeviceThreadId) {
@@ -1262,8 +1256,21 @@ index 076288a..713a235 100644
 +        if (!VULKAN_INTERNAL_EndCommandBuffer(renderer, initCmd)) {
 +            return false;
 +        }
-+        batchObjs[batchCount] = initCmd;
-+        batchVk[batchCount] = initCmd->commandBuffer;
++        if (renderer->pendingSubmitCount < 16) {
++            renderer->pendingSubmitCommandBuffers[renderer->pendingSubmitCount++] = initCmd;
++        } else {
++            extraInitCmd = initCmd;
++        }
++    }
++
++    for (Uint32 i = 0; i < renderer->pendingSubmitCount; i += 1) {
++        batchObjs[batchCount] = renderer->pendingSubmitCommandBuffers[i];
++        batchVk[batchCount] = batchObjs[batchCount]->commandBuffer;
++        batchCount += 1;
++    }
++    if (extraInitCmd != NULL) {
++        batchObjs[batchCount] = extraInitCmd;
++        batchVk[batchCount] = extraInitCmd->commandBuffer;
 +        batchCount += 1;
 +    }
 +
@@ -1287,6 +1294,7 @@ index 076288a..713a235 100644
 +        CHECK_VULKAN_ERROR_AND_RETURN(res, vkQueueSubmit, false);
 +    }
 +
++    renderer->pendingSubmitCount = 0;
 +    for (Uint32 i = 0; i < batchCount; i += 1) {
 +        batchObjs[i]->inFlightFence = fence;
 +        (void)SDL_AtomicIncRef(&fence->referenceCount);
@@ -1325,7 +1333,7 @@ index 076288a..713a235 100644
          if (!VULKAN_INTERNAL_DefragmentMemory(renderer, vulkanCommandBuffer))
          {
              SDL_LogError(SDL_LOG_CATEGORY_GPU, "%s", "Failed to defragment memory, likely OOM!");
-@@ -11724,6 +12241,54 @@ static bool VULKAN_Submit(
+@@ -11724,6 +12241,58 @@ static bool VULKAN_Submit(
          return false;
      }
  
@@ -1358,6 +1366,11 @@ index 076288a..713a235 100644
 +        return true;
 +    }
 +
++    if (initCmd != NULL && renderer->pendingSubmitCount < 16) {
++        renderer->pendingSubmitCommandBuffers[renderer->pendingSubmitCount++] = initCmd;
++        initCmd = NULL;
++    }
++
 +    VulkanCommandBuffer *batchedPrefix[17];
 +    VkCommandBuffer submitCmdBufs[18];
 +    Uint32 prefixCount = 0;
@@ -1367,7 +1380,6 @@ index 076288a..713a235 100644
 +        submitCmdBufs[prefixCount] = batchedPrefix[prefixCount]->commandBuffer;
 +        prefixCount += 1;
 +    }
-+    renderer->pendingSubmitCount = 0;
 +
 +    if (initCmd != NULL) {
 +        batchedPrefix[prefixCount] = initCmd;
@@ -1391,10 +1403,11 @@ index 076288a..713a235 100644
  
      submitInfo.pWaitDstStageMask = waitStages;
      submitInfo.pWaitSemaphores = vulkanCommandBuffer->waitSemaphores;
-@@ -11755,6 +12320,12 @@ static bool VULKAN_Submit(
+@@ -11755,6 +12320,13 @@ static bool VULKAN_Submit(
          CHECK_VULKAN_ERROR_AND_RETURN(vulkanResult, vkQueueSubmit, false);
      }
  
++    renderer->pendingSubmitCount = 0;
 +    for (Uint32 i = 0; i < prefixCount; i += 1) {
 +        batchedPrefix[i]->inFlightFence = vulkanCommandBuffer->inFlightFence;
 +        (void)SDL_AtomicIncRef(&vulkanCommandBuffer->inFlightFence->referenceCount);

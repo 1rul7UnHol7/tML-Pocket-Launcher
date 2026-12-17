@@ -170,150 +170,163 @@ object EngineEffectsConfig {
         else -> -1
     }
 
-    fun preset(tier: String): JSONObject = when (tier) {
-        "low" -> JSONObject()
-            .put("GcSustainedLowLatency", true)
-            .put("OffscreenDustCulling", true)
-            .put("OffscreenGoreCulling", true)
-            .put("MaxActiveDustBudget", 600)
-            .put("LightingUpdateBudget", 2)
-            .put("RenderTargetCadence", 3)
-            .put("TileBatching", true)
-            .put("SpriteBatchFastPath", false)
-            .put("HotLoopPooling", true)
-            .put("SimdLightBlur", true)
-            .put("BigLittleParallelTuning", true)
-            .put("AssetLookupCache", true)
-            .put("OffscreenVisualDrawCulling", true)
-            .put("LowEndCullMargins", true)
-            .put("ThermalAutoStepDown", true)
-            .put("ThermalStepDownMode", "on")
-            .put("CompactMemory", true)
-            .put("PoolAssetBuffers", true)
-            .put("LazyMusic", true)
-            .put("TrimHookMemory", true)
-            .put("LazyTextures", true)
-            .put("BackgroundXnbPreload", true)
-            .put("InterfaceListPerTick", true)
-            .put("PreframeSections", true)
-            .put("ModPackFixes", true)
-            .put("SpreadWorldUpdate", true)
-            .put("BlurLightInBackground", true)
-            .put("ReplayEntityDraws", true)
-            .put("SplitTicks", true)
-            .put("BlockClientTileSpawns", true)
-            .put("TileStreaming", true)
-            .put("SmoothOtherPlayers", true)
-            .put("WeakPcMode", false)
-            .put("HideOtherPlayersAttacks", false)
+    internal fun presetBigLittleParallelTuning(tier: String): Boolean =
+        presetValues(tier)["BigLittleParallelTuning"] as? Boolean ?: true
 
-        "high" -> JSONObject()
-            .put("GcSustainedLowLatency", true)
-            .put("OffscreenDustCulling", true)
-            .put("OffscreenGoreCulling", true)
-            .put("MaxActiveDustBudget", 3500)
-            .put("LightingUpdateBudget", 1)
-            .put("RenderTargetCadence", 2)
-            .put("TileBatching", true)
-            .put("SpriteBatchFastPath", false)
-            .put("HotLoopPooling", true)
-            .put("SimdLightBlur", true)
-            .put("BigLittleParallelTuning", true)
-            .put("AssetLookupCache", true)
-            .put("OffscreenVisualDrawCulling", true)
-            .put("LowEndCullMargins", false)
-            .put("ThermalAutoStepDown", true)
-            .put("ThermalStepDownMode", "light")
-            .put("CompactMemory", true)
-            .put("PoolAssetBuffers", true)
-            .put("LazyMusic", true)
-            .put("TrimHookMemory", true)
-            .put("LazyTextures", true)
-            .put("BackgroundXnbPreload", true)
-            .put("InterfaceListPerTick", true)
-            .put("PreframeSections", true)
-            .put("ModPackFixes", true)
-            .put("SpreadWorldUpdate", true)
-            .put("BlurLightInBackground", true)
-            .put("ReplayEntityDraws", true)
-            .put("SplitTicks", true)
-            .put("BlockClientTileSpawns", true)
-            .put("TileStreaming", true)
-            .put("SmoothOtherPlayers", true)
-            .put("WeakPcMode", false)
-            .put("HideOtherPlayersAttacks", false)
+    internal fun presetValues(tier: String): Map<String, Any> = when (tier) {
+        "low" -> linkedMapOf(
+            "GcSustainedLowLatency" to true,
+            "OffscreenDustCulling" to true,
+            "OffscreenGoreCulling" to true,
+            "MaxActiveDustBudget" to 600,
+            "LightingUpdateBudget" to 2,
+            "RenderTargetCadence" to 3,
+            "TileBatching" to true,
+            "SpriteBatchFastPath" to false,
+            "HotLoopPooling" to true,
+            "SimdLightBlur" to true,
+            "BigLittleParallelTuning" to true,
+            "AssetLookupCache" to true,
+            "OffscreenVisualDrawCulling" to true,
+            "LowEndCullMargins" to true,
+            "ThermalAutoStepDown" to true,
+            "ThermalStepDownMode" to "on",
+            "CompactMemory" to true,
+            "PoolAssetBuffers" to true,
+            "LazyMusic" to true,
+            "TrimHookMemory" to true,
+            "LazyTextures" to true,
+            "BackgroundXnbPreload" to false,
+            "InterfaceListPerTick" to true,
+            "PreframeSections" to true,
+            "ModPackFixes" to true,
+            "SpreadWorldUpdate" to true,
+            "BlurLightInBackground" to false,
+            "ReplayEntityDraws" to false,
+            "SplitTicks" to false,
+            "BlockClientTileSpawns" to true,
+            "TileStreaming" to true,
+            "SmoothOtherPlayers" to true,
+            "WeakPcMode" to true,
+            "HideOtherPlayersAttacks" to false,
+        )
 
-        "flagship" -> JSONObject()
-            .put("GcSustainedLowLatency", true)
-            .put("OffscreenDustCulling", false)
-            .put("OffscreenGoreCulling", false)
-            .put("MaxActiveDustBudget", 6000)
-            .put("LightingUpdateBudget", 1)
-            .put("RenderTargetCadence", 2)
-            .put("TileBatching", true)
-            .put("SpriteBatchFastPath", false)
-            .put("HotLoopPooling", true)
-            .put("SimdLightBlur", true)
-            .put("BigLittleParallelTuning", false)
-            .put("AssetLookupCache", true)
-            .put("OffscreenVisualDrawCulling", true)
-            .put("LowEndCullMargins", false)
-            .put("ThermalAutoStepDown", false)
-            .put("ThermalStepDownMode", "off")
-            .put("CompactMemory", true)
-            .put("PoolAssetBuffers", true)
-            .put("LazyMusic", true)
-            .put("TrimHookMemory", true)
-            .put("LazyTextures", true)
-            .put("BackgroundXnbPreload", true)
-            .put("InterfaceListPerTick", true)
-            .put("PreframeSections", true)
-            .put("ModPackFixes", true)
-            .put("SpreadWorldUpdate", true)
-            .put("BlurLightInBackground", true)
-            .put("ReplayEntityDraws", true)
-            .put("SplitTicks", true)
-            .put("BlockClientTileSpawns", true)
-            .put("TileStreaming", true)
-            .put("SmoothOtherPlayers", true)
-            .put("WeakPcMode", false)
-            .put("HideOtherPlayersAttacks", false)
+        "high" -> linkedMapOf(
+            "GcSustainedLowLatency" to true,
+            "OffscreenDustCulling" to true,
+            "OffscreenGoreCulling" to true,
+            "MaxActiveDustBudget" to 3500,
+            "LightingUpdateBudget" to 1,
+            "RenderTargetCadence" to 2,
+            "TileBatching" to true,
+            "SpriteBatchFastPath" to false,
+            "HotLoopPooling" to true,
+            "SimdLightBlur" to true,
+            "BigLittleParallelTuning" to true,
+            "AssetLookupCache" to true,
+            "OffscreenVisualDrawCulling" to true,
+            "LowEndCullMargins" to false,
+            "ThermalAutoStepDown" to true,
+            "ThermalStepDownMode" to "light",
+            "CompactMemory" to true,
+            "PoolAssetBuffers" to true,
+            "LazyMusic" to true,
+            "TrimHookMemory" to true,
+            "LazyTextures" to true,
+            "BackgroundXnbPreload" to true,
+            "InterfaceListPerTick" to true,
+            "PreframeSections" to true,
+            "ModPackFixes" to true,
+            "SpreadWorldUpdate" to true,
+            "BlurLightInBackground" to true,
+            "ReplayEntityDraws" to true,
+            "SplitTicks" to true,
+            "BlockClientTileSpawns" to true,
+            "TileStreaming" to true,
+            "SmoothOtherPlayers" to true,
+            "WeakPcMode" to false,
+            "HideOtherPlayersAttacks" to false,
+        )
 
-        else -> JSONObject() // "mid" (recommended)
-            .put("GcSustainedLowLatency", true)
-            .put("OffscreenDustCulling", true)
-            .put("OffscreenGoreCulling", true)
-            .put("MaxActiveDustBudget", 2000)
-            .put("LightingUpdateBudget", 1)
-            .put("RenderTargetCadence", 3)
-            .put("TileBatching", true)
-            .put("SpriteBatchFastPath", false)
-            .put("HotLoopPooling", true)
-            .put("SimdLightBlur", true)
-            .put("BigLittleParallelTuning", true)
-            .put("AssetLookupCache", true)
-            .put("OffscreenVisualDrawCulling", true)
-            .put("LowEndCullMargins", false)
-            .put("ThermalAutoStepDown", true)
-            .put("ThermalStepDownMode", "on")
-            .put("CompactMemory", true)
-            .put("PoolAssetBuffers", true)
-            .put("LazyMusic", true)
-            .put("TrimHookMemory", true)
-            .put("LazyTextures", true)
-            .put("BackgroundXnbPreload", true)
-            .put("InterfaceListPerTick", true)
-            .put("PreframeSections", true)
-            .put("ModPackFixes", true)
-            .put("SpreadWorldUpdate", true)
-            .put("BlurLightInBackground", true)
-            .put("ReplayEntityDraws", true)
-            .put("SplitTicks", true)
-            .put("BlockClientTileSpawns", true)
-            .put("TileStreaming", true)
-            .put("SmoothOtherPlayers", true)
-            .put("WeakPcMode", false)
-            .put("HideOtherPlayersAttacks", false)
+        "flagship" -> linkedMapOf(
+            "GcSustainedLowLatency" to true,
+            "OffscreenDustCulling" to true,
+            "OffscreenGoreCulling" to true,
+            "MaxActiveDustBudget" to 6000,
+            "LightingUpdateBudget" to 1,
+            "RenderTargetCadence" to 2,
+            "TileBatching" to true,
+            "SpriteBatchFastPath" to false,
+            "HotLoopPooling" to true,
+            "SimdLightBlur" to true,
+            "BigLittleParallelTuning" to true,
+            "AssetLookupCache" to true,
+            "OffscreenVisualDrawCulling" to true,
+            "LowEndCullMargins" to false,
+            "ThermalAutoStepDown" to true,
+            "ThermalStepDownMode" to "light",
+            "CompactMemory" to true,
+            "PoolAssetBuffers" to true,
+            "LazyMusic" to true,
+            "TrimHookMemory" to true,
+            "LazyTextures" to true,
+            "BackgroundXnbPreload" to true,
+            "InterfaceListPerTick" to true,
+            "PreframeSections" to true,
+            "ModPackFixes" to true,
+            "SpreadWorldUpdate" to true,
+            "BlurLightInBackground" to true,
+            "ReplayEntityDraws" to true,
+            "SplitTicks" to true,
+            "BlockClientTileSpawns" to true,
+            "TileStreaming" to true,
+            "SmoothOtherPlayers" to true,
+            "WeakPcMode" to false,
+            "HideOtherPlayersAttacks" to false,
+        )
+
+        else -> linkedMapOf( // "mid" (recommended)
+            "GcSustainedLowLatency" to true,
+            "OffscreenDustCulling" to true,
+            "OffscreenGoreCulling" to true,
+            "MaxActiveDustBudget" to 2000,
+            "LightingUpdateBudget" to 1,
+            "RenderTargetCadence" to 2,
+            "TileBatching" to true,
+            "SpriteBatchFastPath" to false,
+            "HotLoopPooling" to true,
+            "SimdLightBlur" to true,
+            "BigLittleParallelTuning" to true,
+            "AssetLookupCache" to true,
+            "OffscreenVisualDrawCulling" to true,
+            "LowEndCullMargins" to false,
+            "ThermalAutoStepDown" to true,
+            "ThermalStepDownMode" to "on",
+            "CompactMemory" to true,
+            "PoolAssetBuffers" to true,
+            "LazyMusic" to true,
+            "TrimHookMemory" to true,
+            "LazyTextures" to true,
+            "BackgroundXnbPreload" to true,
+            "InterfaceListPerTick" to true,
+            "PreframeSections" to true,
+            "ModPackFixes" to true,
+            "SpreadWorldUpdate" to true,
+            "BlurLightInBackground" to true,
+            "ReplayEntityDraws" to true,
+            "SplitTicks" to true,
+            "BlockClientTileSpawns" to true,
+            "TileStreaming" to true,
+            "SmoothOtherPlayers" to true,
+            "WeakPcMode" to false,
+            "HideOtherPlayersAttacks" to false,
+        )
+    }
+
+    fun preset(tier: String): JSONObject = JSONObject().apply {
+        for ((k, v) in presetValues(tier)) {
+            put(k, v)
+        }
     }
 
     fun normalizeThermalMode(raw: Any?, fallback: String = "on"): String = when (raw) {

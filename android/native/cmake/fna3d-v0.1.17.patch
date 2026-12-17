@@ -216,14 +216,16 @@ index 52ca67a..5466614 100644
 -	}
  	MOJOSHADER_effectSetTechnique(fnaEffect->effect, technique);
  }
-@@ -5896,9 +5833,4 @@ static OPENGL_ParamSnapshotResult OPENGL_INTERNAL_SyncShaderParamSnapshot(
- 				continue;
- 			}
--			if (val->type.parameter_class == MOJOSHADER_SYMCLASS_STRUCT)
--			{
+@@ -5893,9 +5830,7 @@ static OPENGL_ParamSnapshotResult OPENGL_INTERNAL_SyncShaderParamSnapshot(
+ 			val = &effect->params[p].value;
+-			if (val->type.parameter_class == MOJOSHADER_SYMCLASS_OBJECT ||
+-				val->type.parameter_class == MOJOSHADER_SYMCLASS_STRUCT)
++			if (val->type.parameter_class == MOJOSHADER_SYMCLASS_OBJECT)
+ 			{
 -				*snapshotSize = 0;
 -				return OPENGL_PARAM_SNAPSHOT_UNTRACKABLE;
--			}
++				continue;
+ 			}
  			bytes = val->value_count * 4u;
  			if (bytes == 0)
 @@ -7244,7 +7176,4 @@ FNA3D_Device* OPENGL_CreateDevice(
