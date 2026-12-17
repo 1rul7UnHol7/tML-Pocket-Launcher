@@ -524,8 +524,8 @@ internal class LauncherController(private val context: Context) {
                                 "logs" -> JSONObject().put("text", GameCrashReports.readLogs(context))
                                 "storage" -> storage()
                                 "controls.art" -> {
-                                    val art = installer.layoutControlArt(settings.read().optString("controlTextureSource"))
-                                    MobileControlArtPreview.read(context, art)
+                                    val source = settings.read().optString("controlTextureSource")
+                                    MobileControlArtPreview.read(context, installer.layoutControlArt(source), source)
                                 }
                                 "terraria.mobile.inspect" -> MobileTerrariaPackage.inspect(context, installer)
                                     .put("targetTml", MobileTerrariaPackage.TARGET_TML)
@@ -934,10 +934,7 @@ internal class LauncherController(private val context: Context) {
                     }
                     backups.withSaveAccess { root ->
                         runCatching {
-                            val processes = context.getSystemService(android.app.ActivityManager::class.java)?.runningAppProcesses
-                            check(processes != null && processes.none {
-                                it.processName == "${context.packageName}:game" || it.processName == "${context.packageName}:server"
-                            } && !handedOff && concurrentLaunch == null) { "请先关闭游戏和服务器，再管理存档。" }
+                            check(gameAndServerStopped()) { "请先关闭游戏和服务器，再管理存档。" }
                             check(root.toFile().canonicalFile == dataRoot.canonicalFile && instances.activeId() == params.getString("instance"))
                             val result = stores.request("saves.manage", args) as JSONObject
                             result.optJSONArray("migratedStars")?.let { keys ->
@@ -1125,6 +1122,10 @@ internal class LauncherController(private val context: Context) {
                     gameStorage.enableShared(cancelled)
                     gameStorage.preparePackages(cancelled, ::progress)
                     storage()
+                }
+                "gameConfig.reset" -> {
+                    check(gameAndServerStopped()) { "请先关闭游戏和服务器，再重置游戏配置。" }
+                    instances.resetGameConfig(params.getString("instance"), params.getBoolean("includeSettings"))
                 }
                 "cache.clear" -> {
                     // Only launcher-owned temporary files; never WebView data, saves or mods.
@@ -1602,6 +1603,8 @@ internal class LauncherController(private val context: Context) {
             var result = runCatching {
                 val cancelled = { token.get() || Thread.currentThread().isInterrupted }
                 if (cancelled()) throw InterruptedIOException("操作已取消")
+                // A repair must work even if game package migration or validation is failing.
+                if (name == "gameConfig.reset") return@runCatching action(cancelled)
                 if (!gameRunning() && !gameStorage.sharedEnabled && gameStorage.granted && name != "storage.enable") {
                     progress("正在准备共享游戏目录…", -1)
                     refreshModsOnly = false
@@ -1612,7 +1615,7 @@ internal class LauncherController(private val context: Context) {
             }
             val refreshed = runCatching {
                 when {
-                    name == "saves.manage" || concurrentLaunch != null || handedOff -> null
+                    name == "saves.manage" || name == "gameConfig.reset" || concurrentLaunch != null || handedOff -> null
                     refreshModsOnly -> JSONObject().put("mods", mods.list()) to null
                     else -> readState()
                 }
@@ -1653,7 +1656,7 @@ internal class LauncherController(private val context: Context) {
                 retry =
                     if (
                         error != null &&
-                            name != "launch.check" && name != "saves.manage" &&
+                            name != "launch.check" && name != "saves.manage" && name != "gameConfig.reset" &&
                             !name.startsWith("store.")
                     )
                         again
@@ -1989,6 +1992,13 @@ internal class LauncherController(private val context: Context) {
             .put("backedUp", backedUp)
             .put("backupDir", if (backedUp > 0) backupRoot.absolutePath else "")
             .put("errors", errors)
+    }
+
+    private fun gameAndServerStopped(): Boolean {
+        val processes = context.getSystemService(ActivityManager::class.java)?.runningAppProcesses ?: return false
+        return !handedOff && concurrentLaunch == null && processes.none {
+            it.processName == "${context.packageName}:game" || it.processName == "${context.packageName}:server"
+        }
     }
 
     private fun gameRunning(): Boolean =

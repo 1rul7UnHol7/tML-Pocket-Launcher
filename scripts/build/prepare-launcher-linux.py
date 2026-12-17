@@ -355,8 +355,8 @@ def prepare_launcher_assets(arm32: bool = False) -> None:
         for extra in asset_root.rglob(pattern):
             extra.unlink()
 
-    # Keep touch-drawings.json loose for TouchDrawings.kt (never read from extracted filesDir/launcher).
-    loose_assets = {"touch-drawings.json"}
+    # Keep drawing recipes loose for TouchDrawings.kt (never read from extracted filesDir/launcher).
+    loose_assets = {"touch-drawings.json", "calamity-drawings.json"}
     payload_files: list[tuple[str, Path]] = []
     hashes: dict[str, str] = {}
     for file_path in sorted(p for p in asset_root.rglob("*") if p.is_file()):

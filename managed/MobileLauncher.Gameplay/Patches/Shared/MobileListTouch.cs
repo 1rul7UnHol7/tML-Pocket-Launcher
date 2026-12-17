@@ -34,10 +34,13 @@ public sealed partial class MobileExternalUiSystem
             Reset();
             if (state == null || Main.mouseItem is { IsAir: false } || HandlesPanelScroll.Exists(handles => handles(state))) return;
             if (page) {
-                scale = MobileUiScale.EffectiveModScale;
+                // Page touches arrive before UserInterface.Update fits the title list.
+                using var menu = Main.gameMenu && ReferenceEquals(Main.MenuUI?.CurrentState, state)
+                    ? new MobileModMenuLayout(Main.MenuUI) : default;
+                scale = menu.Active ? menu.Scale : MobileUiScale.CurrentScale;
                 if (!(scale > 0f) || !float.IsFinite(scale)) return;
                 var point = MobileModPopupTouch.LocalPoint(screen, scale);
-                using var scope = new MobileUiScale.ModScope(true, setInput: false, fullScreenPage: true, drawnScale: scale);
+                using var scope = new MobileUiScale.ViewportScope(scale, setInput: false);
                 using var pointer = new HitPosition(point);
                 button = state.GetElementAt(point);
             } else {
@@ -64,7 +67,7 @@ public sealed partial class MobileExternalUiSystem
             UIElement root = list;
             while (root?.Parent != null) root = root.Parent;
             bool valid = ReferenceEquals(root, owner) && ReferenceEquals(BarFor(list), bar)
-                && (page || ReferenceEquals(InputInterfaceFor(owner)?.CurrentState, owner) && LastDrawScale(owner) > 0f);
+                && (page || ReferenceEquals(InputInterfaceFor(owner)?.CurrentState, owner) && DrawnUnscaled(owner).HasValue);
             if (!valid || screen.X < 0 || screen.Y < 0) { Reset(); return Phase.Up; }
             if (scrolling) {
                 var a = page ? last : MobileSpriteLayerLayout.NativeScreenPoint(owner, last);
@@ -76,7 +79,7 @@ public sealed partial class MobileExternalUiSystem
             }
             if (!released && Math.Abs(delta.X) < threshold && ++waits < 7) return Phase.Hover;
             var local = MobileModPopupTouch.LocalPoint(page ? start : MobileSpriteLayerLayout.NativeScreenPoint(owner, start), scale);
-            using var scope = new MobileUiScale.ModScope(true, setInput: false, fullScreenPage: page, drawnScale: scale);
+            using var scope = new MobileUiScale.ViewportScope(scale, setInput: false);
             using var pointer = new HitPosition(local);
             bool same = ReferenceEquals(owner.GetElementAt(local), button);
             Reset();

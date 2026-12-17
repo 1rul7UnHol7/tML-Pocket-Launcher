@@ -108,12 +108,13 @@ public partial class MobileInventorySystem
 		aimOnlyTouchThisFrame = touchAimMode && (worldAimOnly || aimOnlyTouchThisFrame && !MobileTouchInput.HasRawContacts
 			&& Terraria.GameInput.PlayerInput.MouseInfo.LeftButton == ButtonState.Pressed);
 		Vector2 padPosition = default;
-		bool padDown = MobileTrackpad.Enabled && MobileTrackpad.ReadPointer(ref padPosition);
+		bool trackpad = MobileTrackpad.Enabled || MobileJoystickInput.TouchpadActive;
+		bool padDown = trackpad && MobileTrackpad.ReadPointer(ref padPosition);
 		bool padStart = padDown && !trackpadWasDown;
 		trackpadWasDown = padDown;
 		if (MobileJoystickInput.AimStickHeld || !CanUseOutsideBag || player.dead || player.noItems || player.CCed
 			|| worldUseFinger >= 0 && (worldAimOnly != touchAimMode || !worldAimOnly && !WorldItemStillSelected(player))) { ClearWorldUse(); return; }
-		if (MobileTrackpad.Enabled) {
+		if (trackpad) {
 			if (padDown && Accept(TrackpadWorldContact, padPosition, padStart)) return;
 		}
 		else {

@@ -7,6 +7,7 @@ internal static class MobileControlGeometry
 {
 	internal static Rectangle Bounds(MobileControlButton button)
 	{
+		if (button.ToolbarFace.Width > 0) return button.ToolbarFace;
 		if (button.Launcher == null) return button.Bounds;
 		float radians = MathHelper.ToRadians(button.Launcher.Number("rotation"));
 		float sin = MathF.Abs(MathF.Sin(radians)), cos = MathF.Abs(MathF.Cos(radians));
@@ -23,7 +24,7 @@ internal static class MobileControlGeometry
 
 	internal static bool Overlaps(MobileControlButton button, Rectangle panel)
 	{
-		if (button.Launcher != null || button.Action is MobileControlAction.Inventory or MobileControlAction.Chat
+		if (button.ToolbarFace.Width > 0 || button.Launcher != null || button.Action is MobileControlAction.Inventory or MobileControlAction.Chat
 			or MobileControlAction.Map or MobileControlAction.MapStyle or MobileControlAction.Settings)
 			return Bounds(button).Intersects(panel);
 		return CircleOverlaps(button.Center, button.Radius, panel);

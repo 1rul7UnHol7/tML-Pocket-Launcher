@@ -39,8 +39,7 @@ internal static class MobileTargetLock
 			return;
 		}
 		if (!MobileJoystickInput.CanUseWorldItem) return;
-		if (MobileJoystickInput.AimOnlyWorld) cursorScreen = MobileJoystickInput.AimOnlyCursor;
-		else if (MobileWorldInteraction.DirectUseHeld) cursorScreen = MobileWorldInteraction.PrecisionPosition;
+		if (MobileWorldInteraction.DirectUseHeld) cursorScreen = MobileWorldInteraction.PrecisionPosition;
 		else if (MobileJoystickInput.HasTouchAimPosition) cursorScreen = MobileJoystickInput.TouchAimPosition;
 		else if (MobileTrackpad.Enabled) cursorScreen = MobileTrackpad.ScreenPosition;
 	}

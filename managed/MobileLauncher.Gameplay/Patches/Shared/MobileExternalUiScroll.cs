@@ -88,8 +88,9 @@ public sealed partial class MobileExternalUiSystem
 			foreach (var touch in touches) {
 				if (touch.State != TouchLocationState.Pressed || MobileJoystickInput.ButtonOwnsContact(touch.Id) || MobileJoystickInput.IsStickFinger(touch.Id)
 					|| MobileInventorySystem.OwnsContact(touch.Id) || MobileNpcDialogSystem.OwnsContact(touch.Id)) continue;
-				Vector2 pos = MobileJoystickInput.ScaleTouchPosition(touch.Position);
-				if (!TryFindForeignScrollbar(pos, out UIScrollbar bar, out float scale, out var state)) continue;
+				Vector2 pos = MobileJoystickInput.ScaleTouchPosition(MobileTouchInput.UiPress(touch));
+				if (!TryFindForeignScrollbar(pos, out UIScrollbar bar, out float scale, out var state)
+					|| MobileJoystickInput.StartsOnHudControl(touch)) continue;
 				if (!TryReadUiScrollbarMetrics(bar, out float viewPos, out float viewSize, out float maxViewSize, out Rectangle handleRect, includeHandleRect: true))
 					continue;
 				foreignScrollFinger = touch.Id;
@@ -116,7 +117,7 @@ public sealed partial class MobileExternalUiSystem
 		foreach (var touch in touches) {
 			if (touch.State == TouchLocationState.Invalid || MobileJoystickInput.ButtonOwnsContact(touch.Id) || MobileJoystickInput.IsStickFinger(touch.Id)) continue;
 			Vector2 pos = MobileJoystickInput.ScaleTouchPosition(touch.Position);
-			if (BlocksInventory(pos)) {
+			if (BlocksInventory(pos) && !MobileJoystickInput.StartsOnHudControl(touch)) {
 				foreignPanelTouchActive = true;
 				if (Main.myPlayer >= 0 && Main.myPlayer < Main.maxPlayers) {
 					Main.LocalPlayer.mouseInterface = true;
@@ -179,7 +180,7 @@ public sealed partial class MobileExternalUiSystem
 				var panel = panels[i];
 				if (!ReferenceEquals(panel.Interface.CurrentState, panel.State) || !layerOrder.ContainsKey(panel.LayerName)
 					|| pass == 1 && finishedLayers.Contains(panel.LayerName)) continue;
-				using var scope = new MobileUiScale.ModScope(true, setInput: false, drawnScale: panel.Scale);
+				using var scope = new MobileUiScale.ViewportScope(panel.Scale, setInput: false);
 				Vector2 uiPoint = MobileModPopupTouch.LocalPoint(MobileSpriteLayerLayout.NativeScreenPoint(panel.State, screenPoint), panel.Scale);
 				UIElement hit = panel.State.GetElementAt(uiPoint);
 				if (hit == null) continue;

@@ -44,6 +44,10 @@
         "Label": "Empuje el joystick para saltar",
         "Tooltip": ""
       },
+      "MoveStickAim": {
+        "Label": "Apuntar con el stick de movimiento",
+        "Tooltip": ""
+      },
       "ShowTopButtons": {
         "Label": "Mostrar los botones principales",
         "Tooltip": ""
@@ -514,6 +518,7 @@
     "LauncherLayerSectorSelected": "Sector seleccionado",
     "LauncherLayerIndicator": "Indicador táctil",
     "ControlTextureSource": "Texturas de interfaz y controles",
+    "CalamityTextures": "Texturas de Calamity",
     "DefaultTextures": "Texturas de PC",
     "MobileTextures": "Texturas de PE",
     "MobileTexturesUnavailable": "Texturas de PE (importa los recursos móviles)",
@@ -625,6 +630,7 @@
     "CursorLightness": "Ligereza del cursor",
     "CursorOpacity": "Cursor opacidad",
     "CursorSaturation": "Saturación del cursor",
+    "LimitCursorRange": "Limitar el alcance del cursor",
     "CursorSensitivity": "Sensibilidad del cursor",
     "CrosshairSensitivity": "Sensibilidad de la mira",
     "PinchZoom": "Pulsera para ampliar",
@@ -770,6 +776,9 @@
     "PropertyPngError": "PNG ≤ 256 × 256, 128 KiB",
     "MoreControlProperties": "Más propiedades",
     "InterfaceLayoutEditor": "Editor de diseño de interfaz",
+    "InterfaceEditTitle": "Editar IU",
+    "InterfaceHudScene": "HUD",
+    "InterfacePauseScene": "Pausa",
     "InventoryCameraShift": "Desplazar cámara al abrir inventario o PNJ",
     "InvasionProgress": "Progresos en la invasión",
     "Inventory": "Inventario",
@@ -791,6 +800,7 @@
     "LabelSeparator": ": ",
     "Large": "Grande",
     "LeftStickUpToJump": "Seguido izquierdo arriba para saltar",
+    "MoveStickAim": "Apuntar con el stick de movimiento",
     "LightingMode": "Modo de iluminación",
     "Loadout1": "Conjunto 1",
     "Loadout2": "Conjunto 2",
@@ -824,7 +834,6 @@
     "CalamityFlightBar": "Calamidad · Tiempo de vuelo",
     "ModdedEquipmentExtensionsAreUnavailable": "Las extensiones de equipo modificadas no están disponibles",
     "MouseTouchSimulation": "simulación de tacto ratón",
-    "SingleTapLeftClick": "Grifo único como clic izquierdo",
     "ShowMouseCursor": "Mostrar cursor del ratón (modo trackpad)",
     "TogglePointerMode": "Interruptor entre el tacto y el ratón",
     "DirectTouchMode": "Modo de pantalla táctil",

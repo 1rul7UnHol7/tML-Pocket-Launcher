@@ -1711,6 +1711,8 @@ class MainActivity : ComponentActivity() {
 
             // ---- Phase 3: Storage & About ----
             action == "storage.clearCache" -> rustCfg.clearCache(ui)
+            action.startsWith("storage.resetInput:") -> rustCfg.resetGameConfig(ui, action.substringAfter(':'), includeSettings = false)
+            action.startsWith("storage.resetGame:") -> rustCfg.resetGameConfig(ui, action.substringAfter(':'), includeSettings = true)
             action.startsWith("storage.open:") -> ui.action("storage.openFolder", params("folder" to action.removePrefix("storage.open:")))
             action == "storage.enableShared" -> rustCfg.enableSharedStorage(ui)
             action == "about.checkUpdate" -> rustCfg.checkLauncherUpdate(ui)

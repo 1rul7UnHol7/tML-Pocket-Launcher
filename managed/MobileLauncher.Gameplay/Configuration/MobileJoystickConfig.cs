@@ -30,6 +30,16 @@ public class MobileJoystickConfig
 	[JsonExtensionData]
 	internal IDictionary<string, Newtonsoft.Json.Linq.JToken> Extra { get; set; }
 
+	[System.Runtime.Serialization.OnDeserialized]
+	private void DiscardRetiredSettings(System.Runtime.Serialization.StreamingContext context)
+	{
+		// Older profiles can contain these keys. Do not write them back as extension data.
+		Extra?.Remove("CursorThickness");
+		Extra?.Remove("ModUiScale");
+		Extra?.Remove("ModUIScale");
+		Extra?.Remove("SingleTapLeftClick");
+	}
+
 	internal string ActiveLayoutPackId => Extra?.TryGetValue("LauncherActiveLayoutPack", out var id) == true ? id.ToString() : null;
 
 	internal static void Load()
@@ -45,8 +55,6 @@ public class MobileJoystickConfig
 			MobileControlsSession.Logger.Warn("Could not read mobile controls settings", error);
 			config = new MobileJoystickConfig();
 		}
-		// Discard the retired setting instead of round-tripping it as extension data.
-		config.Extra?.Remove("CursorThickness");
 		// Previous profiles serialized both defaults. Migrate each size independently.
 		if (config.CursorSizeVersion < 1) {
 			if (config.AimReticleSize == 28f) config.AimReticleSize = DefaultCursorSize;
@@ -104,8 +112,6 @@ public class MobileJoystickConfig
 
 	public bool EnableMouseFallback { get; set; } = true;
 
-	public bool SingleTapLeftClick { get; set; }
-
 	private bool showMouseCursor;
 	public bool ShowMouseCursor {
 		get => showMouseCursor;
@@ -125,6 +131,8 @@ public class MobileJoystickConfig
 	public bool QuickStackToNearbyChests { get; set; } = true;
 
 	public bool JoystickUpJumps { get; set; } = true;
+
+	public bool MoveStickAim { get; set; } = true;
 
 	public bool ShowTopButtons { get; set; } = true;
 
@@ -162,7 +170,36 @@ public class MobileJoystickConfig
 
 	public System.Collections.Generic.List<MobileCustomPreset> CustomPresets { get; set; } = new();
 
-	public MobileInterfaceLayoutProfile InterfaceLayout { get; set; }
+	// Old saves and shipped layout packs supply the initial layout for every slot.
+	// Editors clone it on entry. Only an applied edit creates an override.
+	[JsonProperty("InterfaceLayout", NullValueHandling = NullValueHandling.Ignore)]
+	private MobileInterfaceLayoutProfile InitialInterfaceLayout { get; set; }
+
+	[JsonProperty(NullValueHandling = NullValueHandling.Ignore)]
+	private Dictionary<string, MobileInterfaceLayoutProfile> InterfaceLayouts { get; set; }
+
+	private static readonly string[] CustomLayoutKeys = { "Custom1", "Custom2", "Custom3", "Custom4" };
+	private static string LayoutKey(MobileControlLayoutMode mode, int slot) => mode switch {
+		MobileControlLayoutMode.Simple => "Simple",
+		MobileControlLayoutMode.Custom => CustomLayoutKeys[Math.Clamp(slot, 0, CustomLayoutKeys.Length - 1)],
+		_ => "Advanced"
+	};
+
+	internal MobileInterfaceLayoutProfile InterfaceLayoutFor(MobileControlLayoutMode mode, int slot)
+		=> InterfaceLayouts?.GetValueOrDefault(LayoutKey(mode, slot)) ?? InitialInterfaceLayout;
+
+	internal MobileInterfaceLayoutProfile InterfaceOverride
+		=> InterfaceLayouts?.GetValueOrDefault(LayoutKey(ControlLayout, ActiveCustomPresetIndex));
+
+	[JsonIgnore]
+	public MobileInterfaceLayoutProfile InterfaceLayout {
+		get => InterfaceOverride ?? InitialInterfaceLayout;
+		set {
+			string key = LayoutKey(ControlLayout, ActiveCustomPresetIndex);
+			if (value != null) (InterfaceLayouts ??= new(StringComparer.Ordinal))[key] = value;
+			else if (InterfaceLayouts?.Remove(key) == true && InterfaceLayouts.Count == 0) InterfaceLayouts = null;
+		}
+	}
 
 	public bool EditorSnap { get; set; } = true;
 	public float EditorToolbarScale { get; set; } = 1f;
@@ -190,12 +227,6 @@ public class MobileJoystickConfig
 	// larger body size than the old 0.65-0.9 multipliers produced.
 	public float UIFontScale { get; set; } = 1.18f;
 
-	private float modUiScale = MobileUiScale.Default;
-	public float ModUiScale {
-		get => modUiScale;
-		set => modUiScale = float.IsFinite(value) ? MobileUiScale.Preference(MathF.Round(value * 100f) / 100f) : MobileUiScale.Default;
-	}
-
 	public int EdgePadding { get; set; } = 18;
 
 
@@ -210,6 +241,8 @@ public class MobileJoystickConfig
 	public float JoystickDeadzone { get; set; } = 0.25f;
 
 	public int AimDistance { get; set; } = 440;
+
+	public bool LimitCursorRange { get; set; } = true;
 
 	public float CursorSensitivity { get; set; } = 1f;
 
@@ -280,7 +313,14 @@ public class MobileJoystickConfig
 		RightStickOffsetY = Math.Clamp(RightStickOffsetY, -800f, 800f);
 
 		Instance = this;
-		InterfaceLayout?.Validate();
+		InitialInterfaceLayout?.Validate();
+		if (InterfaceLayouts != null) {
+			foreach (string key in new List<string>(InterfaceLayouts.Keys)) {
+				if (InterfaceLayouts[key] == null || key is not ("Simple" or "Advanced") && Array.IndexOf(CustomLayoutKeys, key) < 0)
+					InterfaceLayouts.Remove(key);
+				else InterfaceLayouts[key].Validate();
+			}
+		}
 		MobileCustomControls.EnsureInitialized(this);
 	}
 }

@@ -57,15 +57,13 @@ public class MobileJoystickPlayer
 		}
 
 		// Vanilla sees the fallback mouse press too. Preserve independent keyboard use.
-		if ((MobileJoystickInput.HasAnyControlTouch || MobileJoystickInput.HasExternalUiTouch) && !KeyboardUseItemHeld()) {
+		if ((MobileJoystickInput.HasAnyControlTouch && !MobileJoystickInput.TouchpadLeft || MobileJoystickInput.HasExternalUiTouch) && !KeyboardUseItemHeld()) {
 			player.controlUseItem = false;
 		}
 		if (mobileBag && (!MobileTouchInput.UsingKeyboardMouse || MobileInventorySystem.BlocksWorldUse))
 			player.controlUseItem = player.controlUseTile = false;
 
 		bool canUseWorldItem = MobileJoystickInput.CanUseWorldItem;
-		bool swapUse = MobileJoystickInput.IsActionDown(MobileControlAction.SwapUseInteract);
-		if (canUseWorldItem && swapUse && MobileWorldInteraction.UsesRightTrigger) player.controlUseTile = true;
 		if (MobileInventorySystem.ConsumeSelectedUse() && Main.mouseItem.IsAir) {
 			// This is an explicit UI action; vanilla's previous UI hover must not
 			// discard its one-update press through delayUseItem.
@@ -76,7 +74,7 @@ public class MobileJoystickPlayer
 			player.mouseInterface = false;
 			Main.blockMouse = false;
 		}
-		if (MobileJoystickInput.StickAiming && canUseWorldItem) {
+		if ((MobileJoystickInput.StickAiming || MobileJoystickInput.MoveStickAiming) && canUseWorldItem) {
 			ApplyTouchAim();
 			// Mod controls may cache facing before the vanilla ItemCheck pass.
 			if (MobileJoystickInput.AttackHeld) FaceStickAttack(player);
@@ -86,8 +84,7 @@ public class MobileJoystickPlayer
 			// Explicit world-use controls are never UI clicks; clear stale UI latches, re-arm on slot transitions,
 			// and re-arm held melee swings when an alternate swing consumed the press.
 			player.delayUseItem = false;
-			if (MobileJoystickInput.AttackJustPressed || MobileJoystickInput.WasActionPressed(MobileControlAction.UseItem)
-				|| MobileJoystickInput.WasActionPressed(MobileControlAction.SwapUseInteract)
+			if (MobileJoystickInput.FreshPrimary
 				|| ReadyForHeldMelee(player)
 				|| !hadWorldItemUse || lastUsedItemSlot != player.selectedItem) {
 				player.releaseUseItem = true;
@@ -108,10 +105,6 @@ public class MobileJoystickPlayer
 			player.releaseHook = true;
 			player.controlHook = true;
 		}
-		if (MobileJoystickInput.IsActionDown(MobileControlAction.SmartInteract)) player.controlUseTile = true;
-
-		// QuickMount is consumed before SetControls; injected in PostUpdateInput.
-		if (MobileJoystickInput.IsActionDown(MobileControlAction.AutoSelect)) PlayerInput.Triggers.Current.SmartSelect = true;
 
 		// Keep smart cursor active when mining with touch sticks while the mobile bag is open,
 		// without overwriting keyboard/mouse smart cursor state or mutating it while unfocused.
@@ -123,7 +116,7 @@ public class MobileJoystickPlayer
 
 		// QuickBuff/QuickHeal/QuickMana/QuickMount are injected via PlayerInput.Triggers in PostUpdateInput.
 		MobileWorldInteraction.SetControls(player);
-		if (MobileCalamityUiSystem.Dragging && !MobileJoystickInput.AttackHeld && !MobileJoystickInput.IsActionDown(MobileControlAction.UseItem))
+		if (MobileCalamityUiSystem.Dragging && !MobileJoystickInput.AttackHeld && !MobileJoystickInput.IsActionDown(MobileJoystickInput.PrimaryButton))
 			player.controlUseItem = player.controlUseTile = false;
 		// A direct world finger owns the final aim; movement, jumping and hook input have already been applied.
 		if (mobileBag) CursorUseApplied = MobileInventorySystem.ApplyCursorUse(player);
@@ -203,8 +196,11 @@ public class MobileJoystickPlayer
 
 	internal static Vector2 GetTouchAimPointer()
 	{
+		if (MobileJoystickInput.IsActionDown(MobileControlAction.SmartInteract) && MobileWorldInteraction.SmartPointer is { } smart) return smart;
+		if (MobileJoystickInput.TouchpadPointer is { } pointer) return pointer;
 		if (MobileJoystickInput.WeaponPointer is { } weapon) return weapon;
-		if (MobileJoystickInput.HasInteractAim || MobileJoystickInput.GrappleOwnsCursor) return MobileJoystickInput.TouchAimPosition;
+		if (MobileJoystickInput.HasInteractAim || MobileJoystickInput.GrappleOwnsCursor || MobileJoystickInput.MoveStickAiming)
+			return MobileJoystickInput.TouchAimPosition;
 		if (MobileJoystickInput.AimOnlyWorld) return MobileJoystickInput.AimOnlyCursor;
 		Player player = Main.LocalPlayer;
 		MobileJoystickConfig config = MobileJoystickConfig.Instance;

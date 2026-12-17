@@ -47,6 +47,14 @@ internal static class NativeControlTheme
 		Item rightClickItem = showRightClickItem ? MobileJoystickInput.GetHeldItem() : null;
 		bool hasRightClickItem = rightClickItem is { IsAir: false };
 		bool analogStick = role is MobileJoystickRole.Move or MobileJoystickRole.Aim;
+		if (!analogStick && UiTextureAssets.UseCalamityTextures) {
+			var action = role == MobileJoystickRole.Grapple ? MobileControlAction.Grapple : MobileControlAction.Unbound;
+			if (offset != Vector2.Zero)
+				Legacy(batch, "PhoneGrapplePad", center, radius * 2.6f, color * .42f);
+			MobileControlArtwork.DrawButton(batch, action, center + offset * radius, radius, color * knobOpacity,
+				pressed || selected, textureName: defaultKnob ? null : textureName);
+			return;
+		}
 		if (!DefaultControlTextures.TryDrawDefault(batch, "JoystickPad", center, radius * 2f, color) && analogStick) {
 			DrawMask(batch, "Disc", center, radius * 2f, color * .28f);
 			Outline(batch, center, radius, 2f, color * .7f);
@@ -61,6 +69,7 @@ internal static class NativeControlTheme
 		string knobTexture = !defaultKnob ? textureName : role switch {
 			MobileJoystickRole.Move => "JoystickKnob",
 			MobileJoystickRole.Aim when !hasRightClickItem => MobileControlArtwork.AimKnobTexture,
+			MobileJoystickRole.Aim when UiTextureAssets.UseCalamityTextures => "AttackAimUse",
 			_ => "ItemButtonFrame"
 		};
 		bool customKnob = DefaultControlTextures.TryDraw(batch, knobTexture, knob, radius,
@@ -269,8 +278,8 @@ internal static class NativeControlTheme
 	internal static void Radial(SpriteBatch batch, Vector2 center, float radius, Color color)
 	{
 		float diameter = radius * 5.6f;
-		DefaultControlTextures.TryDrawDefault(batch, RadialBaseTexture, center, diameter, color);
-		Color ringColor = color.MultiplyRGB(new Color(142, 124, 220));
+		DefaultControlTextures.TryDrawDefault(batch, UiTextureAssets.UseCalamityTextures ? "JoystickPad" : RadialBaseTexture, center, diameter, color);
+		Color ringColor = UiTextureAssets.UseCalamityTextures ? color : color.MultiplyRGB(new Color(142, 124, 220));
 		DefaultControlTextures.TryDrawDefault(batch, RadialRingTexture, center, diameter, ringColor);
 		DefaultControlTextures.TryDrawDefault(batch, RadialCenterTexture, center, radius * 2f, color);
 	}
@@ -289,7 +298,7 @@ internal static class NativeControlTheme
 	// Resolve pack artwork first, then generated geometry or Terraria assets.
 	internal static Texture2D Texture(string name)
 	{
-		if (UiTextureAssets.UseMobileTextures && DefaultControlTextures.GetTexture(name) is { } mobile) return mobile;
+		if (DefaultControlTextures.GetTexture(name) is { } packed) return packed;
 		int item = name switch {
 			"Settings" or "PhoneMenuGlyph" => ItemID.Wrench,
 			"GrappleHook" or "GrappleHookIdle" or "PhoneGrappleGlyph" => ItemID.GrapplingHook,
@@ -300,7 +309,6 @@ internal static class NativeControlTheme
 			_ => 0
 		};
 		if (item > 0) { Main.instance.LoadItem(item); return TextureAssets.Item[item].Value; }
-		if (DefaultControlTextures.GetTexture(name) is Texture2D packed) return packed;
 		return Mask(Symbol(name));
 	}
 

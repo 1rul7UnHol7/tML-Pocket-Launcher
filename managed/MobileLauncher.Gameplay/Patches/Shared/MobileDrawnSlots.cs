@@ -117,7 +117,7 @@ public partial class MobileInventorySystem
 				Custom: new(layer.Name, mod, null));
 			MobileModPopupTouch.OverrideForDraw(sample);
 			using var pointer = new MobileModPopupTouch.PointerScope(sample,
-				layer.ScaleType == InterfaceScaleType.UI ? Main.UIScale : 1f, state, syntheticClick: true);
+				layer.ScaleType == InterfaceScaleType.UI ? MobileUiScale.GameplayLayerScale : 1f, state, syntheticClick: true);
 			try { return orig(layer); }
 			finally { MobileSpriteLayerLayout.RestoreActivePointer(); }
 		} finally {

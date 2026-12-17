@@ -59,7 +59,8 @@ internal readonly struct MobileMenuLayout
 	}
 	public Rectangle Tab(int index)
 	{
-		if (!UiTextureAssets.UseMobileTextures) return At(20 + index * 62, 24, 62, 46);
+		// Seven tabs, with a wider break between display/audio and input/mods.
+		if (!UiTextureAssets.UseMobileTextures) return At(14 + index * 72 + (index >= 4 ? 8 : 0), 24, 68, 46);
 		// Split the settings and input groups, covering the full width without rounding gaps.
 		int count = MobileSettingsCatalog.VisibleCategories.Length;
 		int gap = index >= 4 ? 10 : 0;
@@ -67,10 +68,12 @@ internal readonly struct MobileMenuLayout
 		int right = Panel.X + (int)((10 + gap + (index + 1) * 506f / count) * Scale);
 		return new Rectangle(left, Panel.Y + (int)(22 * Scale), Math.Max(1, right - left), Math.Max(1, (int)(46 * Scale)));
 	}
-	public int ListHeight => UiTextureAssets.UseMobileTextures ? 312 : 326;
-	public Rectangle ListViewport => At(12, 84, 512, ListHeight);
+	// Six complete rows. The cursor page uses its own pinned colour preview.
+	public int ListHeight => 6 * 52;
+	public int ListTop => UiTextureAssets.UseMobileTextures ? 84 : 92;
+	public Rectangle ListViewport => At(12, ListTop, 512, ListHeight);
 	public Rectangle Viewport => At(12, 84, 512, 326);
-	public Rectangle Row(int index, float scroll) => At(12, 84 + index * 52 - scroll, 502, 46);
+	public Rectangle Row(int index, float scroll) => At(12, ListTop + index * 52 - scroll, 502, 46);
 	public Rectangle CursorAdjustmentRow(int index) => At(12, 170 + index * 48, 502, 44);
 	public Rectangle Back => At(12, 426, 174, 42);
 	public Rectangle PauseButton(int index) => At(12, 12 + index * 60, 312, 54);

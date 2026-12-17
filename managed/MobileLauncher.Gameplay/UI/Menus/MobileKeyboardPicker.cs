@@ -43,7 +43,8 @@ public partial class MobileMenuSystem
 				Label(sb, T(i == 0 ? "BasicActions" : i == 1 ? "ModKeybinds" : "FullKeyboard"), tab, .75f, true, i == 2 ? Color.Gold : Color.White);
 				if (Hit(tab)) { bindingCategory = (BindingCategory)i; bindingPage = 0; }
 			}
-			var blue = Texture("EditorSelected");
+			var normal = Texture(UiTextureAssets.UseMobileTextures ? "EditorSelected" : "EditorButton");
+			var selected = Texture("EditorSelected");
 			var teal = Texture("EditorActionTeal");
 			var pressedFace = Texture("EditorPressed");
 			foreach (var cap in KeyboardPickerLayout.Caps) {
@@ -53,9 +54,9 @@ public partial class MobileMenuSystem
 					UpdateKeyboardSummary();
 				}
 				bool active = keyboardDraft.Contains(cap.Id);
-				var face = EditorPressed(box) ? pressedFace : cap.Alternate ? teal : blue;
+				var face = EditorPressed(box) ? pressedFace : active && !UiTextureAssets.UseMobileTextures ? selected : cap.Alternate ? teal : normal;
 				MobileMenuFrame.Draw(sb, face, box, active ? Color.White : new Color(220, 223, 238), layout.Scale, 8);
-				if (active) {
+				if (active && (UiTextureAssets.UseMobileTextures || MobileInterfaceSkin.Active)) {
 					int t = Math.Max(1, (int)MathF.Round(4 * unit));
 					var pixel = TextureAssets.MagicPixel.Value;
 					var gold = new Color(255, 211, 86);

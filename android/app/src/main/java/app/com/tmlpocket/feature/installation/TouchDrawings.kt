@@ -5,6 +5,8 @@ import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
+import android.graphics.RectF
+import android.util.Base64
 import androidx.core.graphics.PathParser
 import java.io.File
 import java.nio.ByteBuffer
@@ -26,6 +28,8 @@ internal class TouchDrawings private constructor(val recipes: JSONObject, privat
 
         fun peExtras(context: Context) = read(context, "mobile-controls/pe-extras.json", "pe-touch-v1")
 
+        fun calamity(context: Context) = read(context, "launcher/calamity-drawings.json", "calamity-touch-v1")
+
         private fun read(context: Context, path: String, cache: String) =
             context.assets.open(path).use { stream ->
                 val bytes = stream.readBytes()
@@ -41,7 +45,7 @@ internal class TouchDrawings private constructor(val recipes: JSONObject, privat
         val bitmap = Bitmap.createBitmap(size.getInt(0), size.getInt(1), Bitmap.Config.ARGB_8888)
         val canvas = Canvas(bitmap)
         canvas.scale(bitmap.width / viewport.number(0), bitmap.height / viewport.number(1))
-        draw(canvas, recipe.getJSONArray(2))
+        draw(canvas, recipe.getJSONArray(2), viewport)
         return bitmap
     }
 
@@ -89,13 +93,28 @@ internal class TouchDrawings private constructor(val recipes: JSONObject, privat
 
     private fun JSONArray.number(index: Int) = getDouble(index).toFloat()
 
-    private fun draw(canvas: Canvas, paths: JSONArray) {
+    private fun draw(canvas: Canvas, paths: JSONArray, viewport: JSONArray) {
         val brush = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             strokeCap = Paint.Cap.ROUND
             strokeJoin = Paint.Join.ROUND
         }
         for (index in 0 until paths.length()) {
             val op = paths.getJSONArray(index)
+            if (op.getString(0) == "pixels") {
+                val w = op.getInt(1)
+                val h = op.getInt(2)
+                val colors = op.getJSONArray(3)
+                val palette = IntArray(colors.length()) { Color.parseColor(colors.getString(it)) }
+                val indices = Base64.decode(op.getString(4), Base64.NO_WRAP)
+                require(indices.size == w * h)
+                val rgba = IntArray(indices.size) { palette[indices[it].toInt() and 255] }
+                val tile = Bitmap.createBitmap(rgba, w, h, Bitmap.Config.ARGB_8888)
+                try {
+                    val bounds = RectF(0f, 0f, viewport.number(0), viewport.number(1))
+                    canvas.drawBitmap(tile, null, bounds, Paint().apply { isFilterBitmap = false })
+                } finally { tile.recycle() }
+                continue
+            }
             val path = PathParser.createPathFromPathData(op.getString(1))
             if (!op.isNull(2)) {
                 brush.style = Paint.Style.FILL

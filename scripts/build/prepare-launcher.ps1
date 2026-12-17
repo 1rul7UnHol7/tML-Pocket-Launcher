@@ -65,7 +65,7 @@ Copy-Item -LiteralPath (Join-Path $repoRoot 'external/tML-Pocket-Patches/bin/Rel
 Copy-Item -LiteralPath (Join-Path $repoRoot 'external/tML-Pocket-Patches/bin/Release/net10.0/Pocket.Patches.Abstractions.dll') -Destination $assetRoot -Force
 Copy-Item -LiteralPath (Join-Path $repoRoot 'external/tML-Pocket-Patches/LICENSE') -Destination (Join-Path $assetRoot 'RotatingartLauncher-LICENSE.txt') -Force
 $hashes = [ordered]@{}
-Get-ChildItem -LiteralPath $assetRoot -Recurse -File | Where-Object { $_.Name -ne 'touch-drawings.json' } | ForEach-Object {
+Get-ChildItem -LiteralPath $assetRoot -Recurse -File | Where-Object { $_.Name -notin @('touch-drawings.json', 'calamity-drawings.json') } | ForEach-Object {
     $relative = $_.FullName.Substring($assetRoot.Length + 1).Replace('\', '/')
     $stream = [IO.File]::OpenRead($_.FullName)
     $sha256 = [Security.Cryptography.SHA256]::Create()
@@ -79,7 +79,7 @@ Get-ChildItem -LiteralPath $assetRoot -Recurse -File | Where-Object { $_.Name -n
 foreach ($required in @('MobileLauncher.Host.dll', 'MobileLauncher.Host.deps.json', 'MobileLauncher.Host.runtimeconfig.json', 'MobileLauncher.Bootstrap.dll', 'MobileLauncher.Patches.dll', 'MobileLauncher.Gameplay.dll')) {
     if (-not $hashes.Contains($required)) { throw "Launcher publish is missing $required" }
 }
-python -c "import io, lzma, pathlib, tarfile; root = pathlib.Path(r'$assetRoot'); files = sorted([(p.relative_to(root).as_posix(), p) for p in root.rglob('*') if p.is_file() and p.name != 'touch-drawings.json'], key=lambda x: (pathlib.Path(x[0]).suffix.lower(), pathlib.Path(x[0]).name.lower(), x[0])); buf = io.BytesIO(); tf = tarfile.open(fileobj=buf, mode='w', format=tarfile.USTAR_FORMAT); [tf.addfile(type('T', (), {})() if False else (lambda ti: (setattr(ti, 'size', len(d)), setattr(ti, 'mtime', 0), setattr(ti, 'mode', 0o644), ti)[-1])(tarfile.TarInfo(r)), io.BytesIO(d)) for r, p in files for d in [p.read_bytes()]]; tf.close(); (root / 'payload.tar.xz').write_bytes(lzma.compress(buf.getvalue(), format=lzma.FORMAT_XZ, check=lzma.CHECK_CRC64, filters=[{'id': lzma.FILTER_LZMA2, 'preset': 9 | lzma.PRESET_EXTREME, 'dict_size': 8*1024*1024}])); [p.unlink() for _, p in files]"
+python -c "import io, lzma, pathlib, tarfile; root = pathlib.Path(r'$assetRoot'); files = sorted([(p.relative_to(root).as_posix(), p) for p in root.rglob('*') if p.is_file() and p.name not in ('touch-drawings.json', 'calamity-drawings.json')], key=lambda x: (pathlib.Path(x[0]).suffix.lower(), pathlib.Path(x[0]).name.lower(), x[0])); buf = io.BytesIO(); tf = tarfile.open(fileobj=buf, mode='w', format=tarfile.USTAR_FORMAT); [tf.addfile(type('T', (), {})() if False else (lambda ti: (setattr(ti, 'size', len(d)), setattr(ti, 'mtime', 0), setattr(ti, 'mode', 0o644), ti)[-1])(tarfile.TarInfo(r)), io.BytesIO(d)) for r, p in files for d in [p.read_bytes()]]; tf.close(); (root / 'payload.tar.xz').write_bytes(lzma.compress(buf.getvalue(), format=lzma.FORMAT_XZ, check=lzma.CHECK_CRC64, filters=[{'id': lzma.FILTER_LZMA2, 'preset': 9 | lzma.PRESET_EXTREME, 'dict_size': 8*1024*1024}])); [p.unlink() for _, p in files]"
 if ($LASTEXITCODE -ne 0) { throw 'Launcher payload archiving failed' }
 Get-ChildItem -LiteralPath $assetRoot -Recurse -Directory | Sort-Object { $_.FullName.Length } -Descending | Where-Object { -not (Get-ChildItem -LiteralPath $_.FullName -Force) } | Remove-Item -Force
 $runtimeVersion = if ($Arm32) { '11.0.0' } else { [IO.File]::ReadAllText((Join-Path $repoRoot 'android/runtime/runtime-version.txt')).Trim() }

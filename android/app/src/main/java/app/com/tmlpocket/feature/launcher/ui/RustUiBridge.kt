@@ -18,6 +18,7 @@ import android.util.Log
 import android.view.Surface
 import androidx.core.content.ContextCompat
 import app.com.tmlpocket.R
+import app.com.tmlpocket.core.platform.loadNativeLibrary
 import app.com.tmlpocket.feature.game.GameCrashReports
 import app.com.tmlpocket.feature.launcher.launcherThemeStyle
 import app.com.tmlpocket.feature.launcher.launcherThemeMode
@@ -40,7 +41,7 @@ internal object RustUiBridge {
     private const val TAG = "tMLRustUI"
 
     val isLoaded: Boolean = try {
-        System.loadLibrary("tml_ui")
+        loadNativeLibrary("tml_ui")
         true
     } catch (error: UnsatisfiedLinkError) {
         Log.w(TAG, "libtml_ui.so unavailable; falling back to Compose UI", error)

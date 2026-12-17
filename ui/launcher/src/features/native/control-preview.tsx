@@ -591,6 +591,23 @@ export function ControlFace({ entry, textures, builtIn, mode, jumpHint, width, h
   const { t } = useTranslation();
   const data = entry.Launcher?.Data;
   const style = entry.Appearance?.Data;
+  const radial = data?.type === 'radialmenu' || entry.Kind === 2 || entry.Kind === 'RadialMenu';
+  const paint = data ?? style;
+  if (radial && textures['Radial/Hub'] && (!paint || (paint.gameArtwork && !paint.customShape))) {
+    const selected = entry.TextureName || String(paint?.nativeTexture || '');
+    const face = selected && selected !== 'DirectionalArrowsOriginal' && selected !== 'mobile.joystick.directional-arrows-original'
+      && textures[selected] ? selected : 'Radial/Hub';
+    return <>
+      {entry.CustomTexture && !paint?.paintOverTexture
+        ? <img className="controls-art-texture" src={entry.CustomTexture} alt="" draggable={false} />
+        : <Artwork name={face} textures={textures} />}
+      <RadialPreview data={data ?? {
+        type: 'radialmenu', gameArtwork: true, sectorCount: 4, expandedScale: 2.8, expandDuration: style?.expandDuration ?? 160,
+        showDividers: style?.showDividers,
+        sectors: entry.RadialModKeybinds?.map(key => ({ keycode: key ? 'TRIGGER_' + key : '', label: '' })),
+      }} textures={textures} hideModLabels={entry.HideModKeybindLabel} />
+    </>;
+  }
   const wheel = (entry.Kind === 1 || entry.Kind === 'Button') && wheelGlyphs[data ? String(data.keycode) : ACTIONS[enumIndex(entry.Action, ACTIONS)]];
   if (wheel) {
     const paint = data ?? style;
@@ -640,7 +657,7 @@ export function ControlFace({ entry, textures, builtIn, mode, jumpHint, width, h
     {data?.type === 'button' && (!entry.CustomTexture || data.paintOverTexture === true) && <ButtonSurface data={data} width={width} height={height} />}
     <ControlArtwork control={entry} mode={mode === 1 ? 'Advanced' : 'Simple'} data={data}
       textures={textures} builtIn={builtIn} jumpHint={jumpHint} />
-    {data?.type === 'radialmenu' && <RadialPreview data={data} hideModLabels={entry.HideModKeybindLabel} />}
+    {data?.type === 'radialmenu' && <RadialPreview data={data} textures={textures} hideModLabels={entry.HideModKeybindLabel} />}
   </>;
 }
 

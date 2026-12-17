@@ -126,7 +126,7 @@ class LauncherSettings(private val context: Context) {
         for (key in patch.keys()) {
             val value = patch.get(key)
             when (key) {
-                "controlTextureSource" -> require(value in listOf("drawn", "pe"))
+                "controlTextureSource" -> require(value in GameInstances.CONTROL_TEXTURE_SOURCES)
                 "dotnetRuntime" -> require(DotnetRuntime.supported.any { it.major == value })
                 "componentRuntime" -> require(value == DotnetRuntime.FOLLOW_GAME || DotnetRuntime.supported.any { it.major == value })
                 "cpuScheduling" -> require(value in listOf("system", "performance"))

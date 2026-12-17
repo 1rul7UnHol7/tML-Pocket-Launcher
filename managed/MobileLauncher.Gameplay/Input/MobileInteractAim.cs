@@ -33,9 +33,9 @@ internal static partial class MobileJoystickInput
     private static long weaponHoldAt;
     // A fast swipe may be committed on up. A held weapon stays in alternate use
     // even when the finger returns to the center or starts moving after the delay.
-    internal static bool WorldRightCombat => WorldInteractHeld && !PlaceButtonUsesLeft
+    internal static bool WorldRightCombat => !UseInteractSwapped && WorldInteractHeld && !PlaceButtonUsesLeft
         && (interactDragging || !interactCommitted && weaponHold);
-    internal static bool WorldNpcButtonHeld => WorldInteractHeld && !WorldRightCombat && !PlaceButtonUsesLeft
+    internal static bool WorldNpcButtonHeld => WorldSecondaryHeld && !WorldRightCombat
         && MobileInteractionTarget.NpcAt(MobileWorldInteraction.ToWorld(TouchAimPosition)) != null;
     private static int inventoryRepeatCountdown;
     internal static bool InventoryInteractRepeat { get; private set; }
@@ -43,12 +43,17 @@ internal static partial class MobileJoystickInput
     private const int InventoryHoldDelay = 20, InventoryRepeatDelay = 7;
     private static bool CanHoldInteractInWorld => CanUseWorldItem && !Main.playerInventory && Main.LocalPlayer.talkNPC < 0;
     internal static Vector2 InteractKnobOffset { get; private set; }
-    internal static MobileControlButton InteractButton => interactButton;
+    internal static bool IsInteractStick(MobileControlButton button) => InteractHeld
+        && button.Action == MobileControlAction.Interact && IsCapturedButton(interactFingerId, button)
+        && (InteractDragging || !MobileInteractionArtwork.HasTarget);
     internal static bool InteractHeld => interactFingerId != int.MinValue;
     internal static bool InteractDragging => InteractHeld && interactDragging;
     internal static bool WorldInteractHeld => interactHoldInWorld && !awaitingWeaponDirection && (InteractHeld || interactCommitted);
-    internal static bool HasInteractAim => InteractDragging || interactCommitted && interactDragging
-        || (WorldInteractHeld || IsActionDown(MobileControlAction.Interact)) && interactTapPosition.HasValue;
+    internal static bool WorldSecondaryHeld => UseInteractSwapped
+        ? CanHoldInteractInWorld && IsActionDown(SecondaryButton) : WorldInteractHeld && !PlaceButtonUsesLeft;
+    private static bool HasInteractDirection => interactDragging && (InteractHeld || interactCommitted);
+    internal static bool HasInteractAim => HasInteractDirection
+        || (WorldInteractHeld || IsActionDown(SecondaryButton)) && interactTapPosition.HasValue;
     internal static Vector2? InventoryRightCursor => HasInteractAim ? InteractAimPosition : interactTapPosition;
     private static bool IsInteractContact(int id) => id == interactFingerId || id == interactContactThisFrame;
 
@@ -72,9 +77,11 @@ internal static partial class MobileJoystickInput
         float radius = System.Math.Max(1f, interactButton.Radius);
         float threshold = System.Math.Max(4f, radius * .2f);
         bool outside = delta.LengthSquared() >= threshold * threshold;
-        interactDragging |= outside;
-        if (interactDragging)
-            InteractKnobOffset = interactHoldInWorld && !outside ? Vector2.Zero : StickOffset(delta, radius);
+        // Once steering, crossing the center must not aim at the player's feet.
+        // Resume as soon as the finger leaves the dead zone in any direction.
+        if (!outside && (interactHoldInWorld || !interactDragging)) return;
+        interactDragging = true;
+        InteractKnobOffset = StickOffset(delta, radius);
     }
 
     private static void UpdateInteractAim()
@@ -110,7 +117,7 @@ internal static partial class MobileJoystickInput
                         CurrentActions.Add(MobileControlAction.Interact);
                     }
                 }
-                else if (interactStartedInBag && !interactDragging && --inventoryRepeatCountdown == 0) {
+                else if (interactStartedInBag && !UseInteractSwapped && !interactDragging && --inventoryRepeatCountdown == 0) {
                     InventoryInteractRepeat = true;
                     inventoryRepeatCountdown = InventoryRepeatDelay;
                 }
@@ -139,7 +146,7 @@ internal static partial class MobileJoystickInput
                     interactTapPosition = DrawnCursor;
                     interactDragging = false;
                     InteractKnobOffset = Vector2.Zero;
-                    awaitingWeaponDirection = interactHoldInWorld && !PlaceButtonUsesLeft;
+                    awaitingWeaponDirection = interactHoldInWorld && !PlaceButtonUsesLeft && !UseInteractSwapped;
                     weaponHold = awaitingWeaponDirection && FullWeaponCursor;
                     if (awaitingWeaponDirection) {
                         if (weaponHold && StartWeaponPressNow()) awaitingWeaponDirection = false;
@@ -154,7 +161,11 @@ internal static partial class MobileJoystickInput
         }
         if (awaitingWeaponDirection && (!InteractHeld || interactDragging
             || weaponHold && (MainAimActive || System.Environment.TickCount64 >= weaponHoldAt))) awaitingWeaponDirection = false;
-        if (WorldInteractHeld) CurrentActions.Add(PlaceButtonUsesLeft ? MobileControlAction.UseItem : MobileControlAction.Interact);
+        if (!InteractHeld && !interactCommitted) {
+            interactDragging = false;
+            InteractKnobOffset = Vector2.Zero;
+        }
+        if (WorldInteractHeld) CurrentActions.Add(PlaceButtonUsesLeft && !UseInteractSwapped ? MobileControlAction.UseItem : MobileControlAction.Interact);
         if (interactContactThisFrame != int.MinValue) HasAnyControlTouch = true;
     }
 
@@ -163,7 +174,7 @@ internal static partial class MobileJoystickInput
     private static void JoinWeaponButtons()
     {
         if (!awaitingWeaponDirection || !weaponHold || !InteractHeld
-            || !(AttackHeld && AimAndUseMode || IsActionDown(MobileControlAction.UseItem))) return;
+            || !(AttackHeld && AimAndUseMode || IsActionDown(PrimaryButton))) return;
         awaitingWeaponDirection = false;
         CurrentActions.Add(MobileControlAction.Interact);
         PressedActions.Add(MobileControlAction.Interact);
@@ -189,11 +200,13 @@ internal static partial class MobileJoystickInput
     private static Vector2 MainAimPoint => MobilePrecisionMagnifier.VisibleLockCursor ?? WeaponPointer ?? MainAimPosition;
     internal static Vector2 RightControlCursor => MainAimActive ? MainAimPoint
         : HasInteractAim ? InteractAimPosition : VisibleCursor() ?? RestingWorldCursor;
+    internal static Vector2 SmartActionCursor => VisibleCursor() ?? DrawnCursor
+        ?? (HasTouchAimPosition ? TouchAimPosition : MobileMouseButtons.LastPointer);
 
     private static void ResolveInteractTap()
     {
-        if (interactDragging && (InteractHeld || interactCommitted)) return;
-        if (!InteractHeld && !interactCommitted && !IsActionDown(MobileControlAction.Interact)) return;
+        if (HasInteractDirection) return;
+        if (!InteractHeld && !interactCommitted && !IsActionDown(SecondaryButton)) return;
         Vector2? cursor = VisibleCursor();
         if (Main.playerInventory) interactTapPosition = cursor ?? interactTapPosition;
         else interactTapPosition = cursor ?? RestingWorldCursor;

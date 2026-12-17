@@ -10,7 +10,11 @@ namespace MobileJoystick;
 
 public sealed partial class MobileExternalUiSystem
 {
-	private readonly record struct DrawnInterface(UserInterface Interface, UIState State, float Scale, string LayerName);
+	// Remember the layer's native coordinate space, never a previous slider value.
+	private readonly record struct DrawnInterface(UserInterface Interface, UIState State, bool Unscaled, string LayerName)
+	{
+		internal float Scale => Unscaled ? 1f : MobileUiScale.GameplayLayerScale;
+	}
 	private static List<DrawnInterface> visibleInterfaces = new(), drawingInterfaces = new();
 
 	private readonly struct HitPosition : IDisposable
@@ -27,24 +31,26 @@ public sealed partial class MobileExternalUiSystem
 		}
 	}
 
-	private readonly record struct DrawnRoot(UIElement Root, UserInterface Interface, float Scale, string LayerName)
+	private readonly record struct DrawnRoot(UIElement Root, UserInterface Interface, bool Unscaled, string LayerName)
 	{
+		internal float Scale => Unscaled ? 1f : MobileUiScale.GameplayLayerScale;
 		internal bool Available => Root.Parent == null && (Interface != null
 			? ReferenceEquals(Interface.CurrentState, Root) : RootCanInteract(Root));
 
 		internal UIElement Hit(Vector2 screenPoint, out Vector2 point)
 		{
 			point = default;
-			if (!Available || !float.IsFinite(Scale) || Scale <= 0) return null;
+			float pixels = Scale;
+			if (!Available || !float.IsFinite(pixels) || pixels <= 0) return null;
 			// Custom ContainsPoint implementations also inspect Main.UIScale, the viewport
 			// and Main.MouseScreen. The caller can be in inventory or world coordinates.
-			point = MobileModPopupTouch.LocalPoint(MobileSpriteLayerLayout.NativeScreenPoint(Root, screenPoint), Scale);
-			using var scale = new MobileUiScale.ModScope(Program.IsMainThread, setInput: false, drawnScale: Scale);
+			point = MobileModPopupTouch.LocalPoint(MobileSpriteLayerLayout.NativeScreenPoint(Root, screenPoint), pixels);
+			using var viewport = new MobileUiScale.ViewportScope(Program.IsMainThread ? pixels : 0f, setInput: false);
 			using var pointer = new HitPosition(point);
 			var hit = Root.GetElementAt(point);
 			if (ReferenceEquals(Root, starsDialogueRoot) && hit == starsDialogueArea && hit != null
 				&& !StarsDialogueTextContains(point)) return null;
-			return hit != null && !hit.IgnoresMouseInteraction && !IsViewportContainer(hit, Root, Scale)
+			return hit != null && !hit.IgnoresMouseInteraction && !IsViewportContainer(hit, Root, pixels)
 				&& (Interface == null || hit != Root) ? hit : null;
 		}
 	}
@@ -65,8 +71,11 @@ public sealed partial class MobileExternalUiSystem
 	private static readonly HashSet<string> finishedLayers = new();
 	private static readonly Dictionary<string, int> layerOrder = new();
 	private static string drawingUiLayer;
+	private static bool drawingUnscaled;
+	private static readonly HashSet<GameInterfaceLayer> baseLayers = new(), modLayers = new();
 	private static MobileModPopupTouch.Sample? layerSample;
 	private static UserInterface drawingInterface;
+	private static bool drewInterfaceChild;
 	// A mod can call state.Draw directly while a separate UserInterface dispatches its input.
 	private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<UIState, UserInterface> inputInterfaces = new();
 
@@ -209,7 +218,8 @@ public sealed partial class MobileExternalUiSystem
 			On_GameInterfaceLayer.Draw -= DrawInterfaceLayer;
 			On_UIElement.Draw -= RecordDrawnElement;
 		}
-		MobileUiScale.ClearLayers();
+		baseLayers.Clear();
+		modLayers.Clear();
 		MobileSpriteLayerLayout.Unload();
 		ClearObservedLayouts();
 		UnbindHeroSearch();
@@ -226,6 +236,21 @@ public sealed partial class MobileExternalUiSystem
 		storageRules.Clear();
 		itemSearchTargets.Clear();
 		ClearForeignInterfaces();
+	}
+
+	// Layer ownership is used to route touches and item drops only.
+	internal static void RememberBaseLayers(List<GameInterfaceLayer> layers)
+	{
+		baseLayers.Clear();
+		baseLayers.UnionWith(layers);
+	}
+
+	internal static void IdentifyModLayers(List<GameInterfaceLayer> layers)
+	{
+		modLayers.Clear();
+		foreach (var layer in layers)
+			if (!baseLayers.Contains(layer)) modLayers.Add(layer);
+		baseLayers.Clear();
 	}
 
 	internal static void CaptureLayerOrder(List<GameInterfaceLayer> layers)
@@ -293,29 +318,25 @@ public sealed partial class MobileExternalUiSystem
 		if (MobileMenuSystem.ShouldHideModLayer(layer)) return true;
 		if (statSign != null && layer.Name == "Fargos: Stat Sheet Toggler" && MobileMenuSystem.DrawingModLayout) return true;
 		bool passive = MobileMenuSystem.DrawingEditorScene && layer.Name != MobileMenuSystem.EditorLayerName;
-		bool left = Main.mouseLeft, right = Main.mouseRight, leftRelease = Main.mouseLeftRelease, rightRelease = Main.mouseRightRelease;
-		bool inventory = Main.playerInventory;
-		if (passive) {
-			Main.playerInventory = MobileMenuSystem.DrawingEditorInventory;
-			Main.mouseLeft = Main.mouseRight = Main.mouseLeftRelease = Main.mouseRightRelease = false;
-		}
+		using var editorScene = new MobileMenuSystem.EditorSceneScope(passive);
 		string previous = drawingUiLayer;
+		bool previousUnscaled = drawingUnscaled;
 		var previousSample = layerSample;
 		string oldMod = drawingSlotMod, oldLayer = drawingSlotLayer;
-		drawingUiLayer = layer.Active && (layer.ScaleType == InterfaceScaleType.UI || MobileUiScale.UsesModScale(layer))
+		bool modLayer = layer.Active && layer.ScaleType != InterfaceScaleType.Game && modLayers.Contains(layer);
+		drawingUnscaled = modLayer && layer.ScaleType == InterfaceScaleType.None;
+		drawingUiLayer = layer.Active && (layer.ScaleType == InterfaceScaleType.UI || modLayer)
 			&& !string.IsNullOrEmpty(layer.Name) && !Main.gameMenu
 			&& MobileJoystickConfig.Instance?.EnableMobileControls == true ? layer.Name : null;
 		try {
-			bool modLayer = MobileUiScale.UsesModScale(layer);
 			drawingSlotLayer = layer.Name;
 			drawingSlotMod = modLayer && !passive && !Main.gameMenu && Main.playerInventory && !string.IsNullOrEmpty(layer.Name)
 				? MobileMenuSystem.GetLayerModName(layer) : null;
-			using var modScale = new MobileUiScale.ModScope(modLayer,
-				drawnScale: modLayer && layer.ScaleType == InterfaceScaleType.None ? 1f : 0f);
+			using var viewport = new MobileUiScale.ViewportScope(drawingUnscaled && !Main.gameMenu ? 1f : 0f);
 			// SpriteBatch-only panels often poll their buttons inside the layer's draw callback.
 			var drawInput = layerSample = modLayer && !passive ? MobileModPopupTouch.ForLayer(layer.Name) : null;
 			using var pointer = new MobileModPopupTouch.PointerScope(drawInput,
-				layer.ScaleType == InterfaceScaleType.UI ? Main.UIScale : 1f, null, customPanel: true, receiver: new(layer.Name, null, null));
+				layer.ScaleType == InterfaceScaleType.UI ? MobileUiScale.GameplayLayerScale : 1f, null, customPanel: true, receiver: new(layer.Name, null, null));
 			using var spriteScope = MobileSpriteLayerLayout.Begin(layer);
 			if (drawingUiLayer != null && (HasSavedLegacyLayer(drawingUiLayer) || HasSavedSilkyLayout(layer)))
 				MobileSpriteLayerLayout.PreferElementAdapter();
@@ -333,58 +354,55 @@ public sealed partial class MobileExternalUiSystem
 		}
 		finally {
 			drawingUiLayer = previous;
+			drawingUnscaled = previousUnscaled;
 			layerSample = previousSample;
 			drawingSlotMod = oldMod; drawingSlotLayer = oldLayer;
-			if (passive) {
-				Main.mouseLeft = left; Main.mouseRight = right;
-				Main.mouseLeftRelease = leftRelease; Main.mouseRightRelease = rightRelease;
-				Main.playerInventory = inventory;
-			}
 		}
 	}
 
 	private static void RecordDrawnInterface(On_UserInterface.orig_Draw orig, UserInterface ui, SpriteBatch batch, GameTime time)
 	{
 		var previous = drawingInterface;
-		drawingInterface = ui;
+		bool previousChild = drewInterfaceChild;
 		var state = ui.CurrentState;
 		using var menu = new MobileModMenuLayout(ui);
 		bool page = menu.Active || (IsFullScreenModPage(ui) && MobileJoystickConfig.Instance?.EnableMobileControls == true);
 		bool overlay = drawingUiLayer != null && IsForeignState(state);
-		using var modScale = new MobileUiScale.ModScope(page || overlay, fullScreenPage: page, drawnScale: menu.Scale);
+		using var viewport = new MobileUiScale.ViewportScope(menu.Scale);
 		float scale = Main.UIScale;
-		var previousMatrix = MobileItemDrawing.Transform(batch);
-		bool changeMatrix = (page || overlay && previousMatrix.M12 == 0 && previousMatrix.M21 == 0
-			&& previousMatrix.M41 == 0 && previousMatrix.M42 == 0 && previousMatrix.M11 == previousMatrix.M22
-			&& previousMatrix.M11 == MobileUiScale.GameplayLayerScale) && previousMatrix != Main.UIScaleMatrix;
+		var previousMatrix = menu.Active ? MobileItemDrawing.Transform(batch) : default;
+		bool changeMatrix = menu.Active && previousMatrix != Main.UIScaleMatrix;
 		var sample = page && Main.hasFocus && MobileJoystickConfig.Instance is { EnableMobileControls: true, EnableTouchInput: true }
 			? MobileTouchInput.PointerForPage(state) : null;
 		using var pointer = new MobileModPopupTouch.PointerScope(page ? sample : drawingUiLayer != null && IsForeignState(state)
 			? MobileModPopupTouch.ForState(state) : null, scale, state);
 		try {
+			drawingInterface = ui;
+			drewInterfaceChild = false;
 			if (changeMatrix) MobileItemDrawing.RestartWithTransform(batch, Main.UIScaleMatrix);
 			if (page || overlay) RefreshModLayout(ui, menu.NeedsRecalculate);
 			orig(ui, batch, time);
-			if (overlay && ReferenceEquals(ui.CurrentState, state)) MobileModPopupTouch.CompleteWithdrawal(state);
+			if (overlay && ReferenceEquals(ui.CurrentState, state)) {
+				MobileModPopupTouch.CompleteWithdrawal(state);
+				// A HUD can stay attached while its Draw returns early. Only publish
+				// a custom root that skipped base.Draw if it actually drew children.
+				if (drewInterfaceChild) RecordInterface(ui, state);
+			}
 		}
 		finally {
 			drawingInterface = previous;
+			drewInterfaceChild = previousChild;
 			if (changeMatrix) MobileItemDrawing.RestartWithTransform(batch, previousMatrix);
 		}
-		// StarsAbove keeps hidden HUD states attached and returns before base.Draw.
-		// RecordDrawnElement registers those panels when their element tree actually draws.
-		if (drawingUiLayer != null && ReferenceEquals(ui.CurrentState, state) && IsForeignState(state)
-			&& state.GetType().Assembly != starsAboveAssembly)
-			RecordInterface(ui, state, scale);
 	}
 
-	private static void RecordInterface(UserInterface ui, UIState state, float scale)
+	private static void RecordInterface(UserInterface ui, UIState state)
 	{
 		foreach (var panel in drawingInterfaces)
 			if (ReferenceEquals(panel.Interface, ui) && ReferenceEquals(panel.State, state) && panel.LayerName == drawingUiLayer) return;
 		BindStarsDialogue(state);
-		drawingInterfaces.Add(new DrawnInterface(ui, state, scale, drawingUiLayer));
-		drawingRoots.Add(new DrawnRoot(state, ui, scale, drawingUiLayer));
+		drawingInterfaces.Add(new DrawnInterface(ui, state, drawingUnscaled, drawingUiLayer));
+		drawingRoots.Add(new DrawnRoot(state, ui, drawingUnscaled, drawingUiLayer));
 		InterfaceDrawn?.Invoke(state);
 	}
 
@@ -409,6 +427,8 @@ public sealed partial class MobileExternalUiSystem
 
 	private static void RecordDrawnElement(On_UIElement.orig_Draw orig, UIElement element, SpriteBatch batch)
 	{
+		if (!drewInterfaceChild && element.Parent is UIState parent && ReferenceEquals(parent, drawingInterface?.CurrentState))
+			drewInterfaceChild = true;
 		if (statSign != null) {
 			if (element == statSign.Root) {
 				statSign.Apply();
@@ -439,8 +459,8 @@ public sealed partial class MobileExternalUiSystem
 			managed ? (UIState)element : null, customPanel: !managed, receiver: new(drawingUiLayer, null, element));
 		orig(element, batch);
 		if (scale <= 0f) return;
-		if (managed) RecordInterface(ui, (UIState)element, scale);
-		else drawingRoots.Add(new DrawnRoot(element, null, scale, drawingUiLayer));
+		if (managed) RecordInterface(ui, (UIState)element);
+		else drawingRoots.Add(new DrawnRoot(element, null, drawingUnscaled, drawingUiLayer));
 	}
 
 	private static DrawnRoot? FrontmostPanel(Vector2 screenPoint, out UIElement element, out Vector2 point)
@@ -498,7 +518,32 @@ public sealed partial class MobileExternalUiSystem
 		return null;
 	}
 	internal static bool HitsModPopup(Vector2 point) => !Main.hideUI && !Main.mapFullscreen && !Main.gameMenu
-		&& (HitsForeignInterface(point) || CellAt(point).HasValue || CreateWandUiAt(point) != null || PlacedSpriteAt(point).HasValue);
+		&& (CreateWandUiAt(point) != null || (HitsForeignInterface(point) || CellAt(point).HasValue || PlacedSpriteAt(point).HasValue)
+			&& !HotbarAbovePanels(point));
+
+	// The hotbar replaces the vanilla layer and can be below a real popup even
+	// when the sticks are painted last. Only its visible slots occlude lower UI.
+	internal static bool HotbarAbovePanels(Vector2 point) =>
+		layerOrder.TryGetValue(MobileJoystickSystem.HotbarLayerName, out int hotbar)
+		&& MobileJoystickInput.VisibleHotbarSlotAt(point) && !HasPanelAbove(point, hotbar);
+
+	// The final HUD pass is above every mod. When the HUD was drawn in the layer
+	// list instead, only a later panel can intercept a press on a visible control.
+	internal static bool CoversControl(Vector2 point)
+	{
+		if (!MobileJoystickSystem.ControlsDrawnInLayer ||
+			!layerOrder.TryGetValue(MobileJoystickSystem.ControlsLayerName, out int hud)) return false;
+		return HasPanelAbove(point, hud);
+	}
+
+	private static bool HasPanelAbove(Vector2 point, int hud)
+	{
+		bool Above(string layer) => layer != null && layerOrder.TryGetValue(layer, out int index) && index > hud;
+		return HitsLegacyView(point, hud + 1) || HitsSilkyPanel(drawingSilkyPanels, point, hud + 1)
+			|| HitsSilkyPanel(visibleSilkyPanels, point, hud + 1)
+			|| Above(FrontmostPanel(point, out _, out _)?.LayerName)
+			|| Above(CellAt(point)?.Layer) || Above(PlacedSpriteAt(point)?.Layer);
+	}
 
 	private static int starsTouchTraceCount;
 	internal static void TraceStarsPress(MobileTouchContact contact)
@@ -538,7 +583,8 @@ public sealed partial class MobileExternalUiSystem
 	{
 		CalculatedStyle bounds = element.GetDimensions(), viewport = root.GetDimensions();
 		var screen = new Rectangle(0, 0, Terraria.GameInput.PlayerInput.RealScreenWidth, Terraria.GameInput.PlayerInput.RealScreenHeight);
-		return CoversViewport(ScreenBounds(bounds.X, bounds.Y, bounds.Width, bounds.Height, scale), screen)
+		var pixels = ScreenBounds(bounds.X, bounds.Y, bounds.Width, bounds.Height, scale);
+		return CoversViewport(pixels, screen) || IsPaddedCanvas(element, pixels, screen, scale)
 			|| CoversViewport(ScreenBounds(viewport.X, viewport.Y, viewport.Width, viewport.Height, scale), screen)
 				&& bounds.X <= viewport.X + 1 && bounds.Y <= viewport.Y + 1
 				&& bounds.X + bounds.Width >= viewport.X + viewport.Width - 1

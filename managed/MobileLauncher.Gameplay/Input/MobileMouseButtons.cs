@@ -247,6 +247,7 @@ internal static class MobileMouseButtons
 		var selectionPoint = MobileInventorySystem.SelectedRightPointer;
 		if (selectionPoint is { } point) PositionPointer(point);
 		active = heldControlButtons | InputDeviceHud.ApplyMouse() | (middle ? Buttons.Middle : Buttons.None) | (both ? Buttons.Left | Buttons.Right : Buttons.None);
+		if (MobileJoystickInput.TouchpadLeft) active |= Buttons.Left;
 		// SDL can keep emulating left while another HUD finger remains down.
 		// A deliberate chord still supplies Buttons.Left, which wins in Merge.
 		maskTouchLeft = MobileWorldInteraction.MaskAimTouchMouse

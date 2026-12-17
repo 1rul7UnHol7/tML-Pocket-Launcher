@@ -490,22 +490,50 @@
   outline: none;
 }
 .controls-expanded-wheel {
-  display: none;
+  opacity: 0;
+  scale: var(--wheel-rest);
+  transition: scale var(--wheel-close) ease-in, opacity var(--wheel-close) ease-in;
   position: absolute;
   top: 50%;
   left: 50%;
   translate: -50% -50%;
   border-radius: 50%;
   background-color: rgb(35 40 46 / 90%);
+  background-size: 100% 100%;
+  image-rendering: pixelated;
   color: white;
   pointer-events: none;
+}
+.controls-expanded-wheel > img {
+  position: absolute;
+  left: 50%;
+  translate: -50% -50%;
+  pointer-events: none;
+}
+.controls-expanded-wheel > .wheel-hub {
+  top: 50%;
+  width: 31.25%;
+}
+.controls-expanded-wheel > .wheel-divider {
+  top: 19.792%;
+  width: 29.167%;
+  transform-origin: 50% 153.571%;
 }
 .controls-expanded-wheel > span {
   position: absolute;
   translate: -50% -50%;
+  text-shadow: 0 1px 2px #100c1b;
 }
 .controls-preview-node:is(:active, [aria-pressed='true']) > .controls-expanded-wheel {
-  display: block;
+  opacity: 1;
+  scale: 1;
+  transition: scale var(--wheel-open) cubic-bezier(.22, .86, .42, 1.15), opacity var(--wheel-open) ease-out;
+}
+@media (prefers-reduced-motion: reduce) {
+  .controls-preview-node > .controls-expanded-wheel,
+  .controls-preview-node:is(:active, [aria-pressed='true']) > .controls-expanded-wheel {
+    transition: none;
+  }
 }
 .controls-preview-node:active {
   z-index: 3;

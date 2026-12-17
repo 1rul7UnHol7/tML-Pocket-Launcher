@@ -1,6 +1,7 @@
 using System;
 using Microsoft.Xna.Framework;
 using Newtonsoft.Json.Linq;
+using Terraria;
 
 namespace MobileJoystick;
 
@@ -40,18 +41,23 @@ internal static class RalControlStyle
 	internal sealed class SurfacePaint
 	{
 		private readonly Vector2 dimensions;
-		private readonly bool circle;
+		private readonly bool circle, ellipse;
+		internal bool IsPolygon => polygon != null;
 		private readonly string cornerSide;
 		private readonly Vector2[] polygon;
 		private readonly float radius, corner, width;
-		private readonly Color fill, border;
+		private readonly Color fill, border, tint;
 
 		internal SurfacePaint(JObject data, Vector2 dimensions, bool pressed)
 		{
 			this.dimensions = dimensions;
 			string type = data.Value<string>("type"), shape = data.Value<string>("shape");
 			bool joystick = type == "joystick";
+			bool native = type == "button" && data.Value<bool?>("gameArtwork") == true;
+			bool defaultFace = native && data.Value<bool?>("customShape") != true;
+			if (defaultFace) shape = UiTextureAssets.UseCalamityTextures ? "RECTANGLE" : "CIRCLE";
 			circle = joystick || type == "radialmenu" || shape == "CIRCLE";
+			ellipse = circle && native;
 			radius = Math.Min(dimensions.X, dimensions.Y) / 2;
 			cornerSide = data.Value<string>("cornerSide");
 			corner = Math.Min(data.Value<float?>("cornerRadius") ?? 8, radius);
@@ -61,6 +67,7 @@ internal static class RalControlStyle
 					polygon[i] = new Vector2(points[i].Value<float>("x"), points[i].Value<float>("y")) * dimensions;
 			}
 			Color background = LauncherControlArtwork.ColorValue(data, "bgColor", 0x4D000000);
+			tint = background;
 			Color stroke = LauncherControlArtwork.ColorValue(data, "strokeColor", 0x66FFFFFF);
 			float opacity = data.Value<float?>("opacity") ?? .5f;
 			float borderOpacity = data.Value<float?>("borderOpacity") ?? 1;
@@ -70,6 +77,7 @@ internal static class RalControlStyle
 				width = joystick ? 1.5f : 1;
 				borderOpacity = joystick ? opacity * .3f : borderOpacity * .6f;
 			}
+			if (defaultFace) width = 0;
 			float multiplier = pressed && !joystick ? 1.2f : 1;
 			fill = Paint(background, opacity * (joystick ? .8f : multiplier));
 			border = Paint(stroke, borderOpacity * multiplier);
@@ -77,6 +85,7 @@ internal static class RalControlStyle
 
 		internal float Distance(Vector2 uv)
 		{
+			if (ellipse) return (Vector2.Distance(uv, new Vector2(.5f)) * 2 - 1) * radius;
 			Vector2 position = uv * dimensions;
 			Vector2 p = position - dimensions / 2;
 			if (circle) return p.Length() - radius;
@@ -104,6 +113,14 @@ internal static class RalControlStyle
 			if (coverage == 0) return Color.Transparent;
 			float edge = width <= 0 ? 0 : Math.Min(coverage, Coverage(-distance - width, footprint));
 			return Over(border * edge, fill * coverage);
+		}
+
+		internal Color SampleArtwork(Color surface, float distance, float footprint)
+		{
+			float coverage = Coverage(distance, footprint);
+			if (coverage == 0) return Color.Transparent;
+			float edge = width <= 0 ? 0 : Math.Min(coverage, Coverage(-distance - width, footprint));
+			return Over(border * edge, surface.MultiplyRGB(tint) * (fill.A / 255f * coverage));
 		}
 	}
 }

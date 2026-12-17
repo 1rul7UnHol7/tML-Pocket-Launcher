@@ -54,6 +54,11 @@ Configs: {
 			// Tooltip: ""
 		}
 
+		MoveStickAim: {
+			Label: 移动摇杆瞄准
+			Tooltip: ""
+		}
+
 		ShowTopButtons: {
 			Label: 显示右上角工具栏
 			// Tooltip: ""
@@ -629,6 +634,7 @@ UI: {
 	LauncherLayerIndicator: 触摸指示器
 	ControlTextureSource: 界面与控件纹理
 	DefaultTextures: PC 纹理
+	CalamityTextures: 灾厄纹理
 	MobileTextures: PE 纹理
 	MobileTexturesUnavailable: PE 纹理（需先导入手机版资源）
 	LauncherControlPacks: 启动器控件包
@@ -740,6 +746,7 @@ UI: {
 	CursorLightness: 光标亮度
 	CursorOpacity: 光标不透明度
 	CursorSaturation: 光标饱和度
+	LimitCursorRange: 指针范围限制
 	CursorSensitivity: 光标灵敏度
 	CrosshairSensitivity: 十字准星灵敏度
 	PinchZoom: 双指缩放
@@ -885,6 +892,9 @@ UI: {
 	PropertyPngError: "请选择不超过 256 × 256、128 KiB 的 PNG。"
 	MoreControlProperties: 更多属性
 	InterfaceLayoutEditor: 界面布局编辑器
+	InterfaceEditTitle: 界面编辑
+	InterfaceHudScene: 游戏中
+	InterfacePauseScene: 暂停
 	InventoryCameraShift: 打开背包或对话时移动镜头
 	InvasionProgress: 入侵进度条
 	Inventory: 背包
@@ -906,6 +916,7 @@ UI: {
 	LabelSeparator: ：
 	Large: 大
 	LeftStickUpToJump: 左摇杆上推跳跃
+	MoveStickAim: 移动摇杆瞄准
 	LightingMode: 照明模式
 	Loadout1: 配装 1
 	Loadout2: 配装 2
@@ -945,7 +956,6 @@ UI: {
 	CalamityEnchant: 灾厄 · 女巫注炼
 	ModdedEquipmentExtensionsAreUnavailable: 模组装备扩展暂不可用
 	MouseTouchSimulation: 鼠标模拟触摸
-	SingleTapLeftClick: 单指点按映射为左键
 	ShowMouseCursor: 显示鼠标光标（触控板模式）
 	TogglePointerMode: 切换触屏和鼠标
 	DirectTouchMode: 已切换到触屏模式
@@ -989,7 +999,7 @@ UI: {
 	NoCompatibleExternalModUIIsAvailable: 当前没有可编辑的外部模组 UI。
 	OpenModPanelForLayoutPreview: 打开模组面板后，可在这里预览它的位置。
 	InventoryArtwork: "背包贴图"
-	InventoryEditElements: "单个部件"
+	InventoryEditElements: "单个"
 	InventoryEditGroups: "整组"
 	InventoryLeftPanel: "左侧背包"
 	InventoryRightPanel: "右侧制作／饰品"
@@ -1226,7 +1236,6 @@ UI: {
 		'''
 	UIFontSize: 界面字体大小
 	UIScale: 界面比例
-	ModUIScale: 模组界面比例
 	UnableToSaveSettings: 无法保存设置
 	Unbind: 取消绑定
 	Unbound: 未绑定

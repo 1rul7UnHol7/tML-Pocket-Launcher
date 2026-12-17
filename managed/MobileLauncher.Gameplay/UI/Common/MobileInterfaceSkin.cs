@@ -8,7 +8,7 @@ namespace MobileJoystick;
 
 internal static class MobileInterfaceSkin
 {
-	private static string Style => Main.gameMenu || UiTextureAssets.UseMobileTextures ? null : MobileJoystickConfig.Instance?.InterfaceLayout?.Style;
+	private static string Style => Main.gameMenu || UiTextureAssets.Source != UiTextureSource.Pc ? null : MobileJoystickConfig.Instance?.InterfaceLayout?.Style;
 	internal static bool Active => Style is "calamity" or "player";
 	internal static bool DrawPanel(SpriteBatch batch, Rectangle bounds, Color tint, bool accent = false)
 	{

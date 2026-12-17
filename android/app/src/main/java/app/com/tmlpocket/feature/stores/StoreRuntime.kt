@@ -10,6 +10,7 @@ import android.system.OsConstants
 import android.system.StructPollfd
 import app.com.tmlpocket.R
 import app.com.tmlpocket.core.platform.NativeCoreClr
+import app.com.tmlpocket.core.platform.loadNativeLibrary
 import app.com.tmlpocket.core.runtime.AssetBootstrap
 import app.com.tmlpocket.core.runtime.DotnetRuntime
 import app.com.tmlpocket.core.runtime.GameRuntime
@@ -42,7 +43,7 @@ internal object StoreRuntime {
                 {
                     try {
                         val (runtime, launcher) = AssetBootstrap.prepareLauncher(context, storeRuntime)
-                        System.loadLibrary("main")
+                        loadNativeLibrary("main")
                         GameRuntime.loadAndroidCryptoProvider(runtime.absolutePath, storeRuntime)
                         for ((name, value) in
                             mapOf(

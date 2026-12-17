@@ -196,7 +196,17 @@ public class MobileSelectionSystem : MobileSystem
 		if (IsHostBrowser) MobileMultiplayerSystem.DrawFrame(new(PlayerInput.RealScreenWidth, PlayerInput.RealScreenHeight), true);
 		else {
 			Nine("MultiplayerPanel", layout.Panel, Color.White);
-			Nine("MultiplayerTitle", layout.Title, Color.White); Label(state is UICharacterSelect ? T("SelectPlayer") : T("SelectWorld"), layout.Title, 1.5f, display: true);
+			Nine("MultiplayerTitle", layout.Title, Color.White);
+			bool player = state is UICharacterSelect;
+			Rectangle title = layout.Title;
+			if (!UiTextureAssets.UseMobileTextures) {
+				DrawResourceIcon(UiTextureAssets.Request(player ? "MobileInventory/EmptyHead" : "MobileHud/Map").Value,
+					layout.At(506, 30, 32, 32));
+				DrawResourceIcon(player ? UiTextureAssets.Request("MobileInventory/Category10").Value : Tex("WorldSeed"),
+					layout.At(742, 30, 32, 32));
+				title = layout.At(542, 24, 196, 44);
+			}
+			Label(player ? T("SelectPlayer") : T("SelectWorld"), title, 1.5f, display: true);
 		}
 		Button(T("Back"), layout.Back, 1.2f, "Back");
 		Button(T("New"), layout.New, 1.2f, "+");
@@ -224,6 +234,11 @@ public class MobileSelectionSystem : MobileSystem
 		bool isWorld = item is UIWorldListItem;
 		Rectangle picture = layout.CardAt(card, 8, 8, 76, isWorld ? 70 : 76);
 		if (!isWorld) Nine("PreviewFrame", picture, Color.White);
+		else if (!UiTextureAssets.UseMobileTextures) {
+			// The native world thumbnail is transparent. Leave room for the inset rim.
+			MobileMenuFrame.DrawTexture(Main.spriteBatch, Tex("PreviewFrame"), picture, Color.White, layout.Scale, 20);
+			picture = Inset(picture, 6 * layout.Scale);
+		}
 		string name, info, difficulty, extra; bool favorite; Color difficultyColor = Color.White;
 		if (item is UICharacterListItem player) {
 			name = player.Data.Name; favorite = player.IsFavorite;
@@ -243,7 +258,14 @@ public class MobileSelectionSystem : MobileSystem
 		}
 		Label(name, layout.CardAt(card, 96, 9, 385, 30), 1.25f, false, display: true);
 		Icon("Images/UI/ButtonFavorite" + (favorite ? "Active" : "Inactive"), layout.CardAt(card, 489, 9, 22, 22), favorite ? Color.White : Color.White * .5f);
-		Main.spriteBatch.Draw(TextureAssets.MagicPixel.Value, layout.CardAt(card, 86, 40, 430, 2), new Color(63, 91, 100));
+		var divider = ResourcePackUi.FromPack("Images/UI/Divider");
+		Color rule = UiTextureAssets.Source switch {
+			UiTextureSource.Calamity => new Color(215, 126, 64),
+			UiTextureSource.Pc => new Color(94, 155, 176),
+			_ => new Color(63, 91, 100)
+		};
+		Main.spriteBatch.Draw(divider ?? TextureAssets.MagicPixel.Value, layout.CardAt(card, 86, 40, 430, 2),
+			divider != null ? Color.White : rule);
 		if (item is UICharacterListItem) {
 			DrawCharacterResources((UICharacterListItem)item, layout.CardAt(card, 96, 51, 194, 26));
 			Info(difficulty, layout.CardAt(card, 296, 51, 110, 26), difficultyColor);
@@ -304,7 +326,8 @@ public class MobileSelectionSystem : MobileSystem
 	private void Info(string text, Rectangle r, Color? color = null) { Nine("Stat", r, Color.White); Label(text, r, .95f, true, color); }
 	private void Button(string text, Rectangle r, float size, string icon = null)
 	{
-		Nine("MultiplayerButton", r, Color.White);
+		bool play = icon == "Images/UI/ButtonPlay" && !UiTextureAssets.UseMobileTextures;
+		Nine(play ? "CreationOptionSelected" : "MultiplayerButton", r, Color.White);
 		if (icon != null) {
 			Rectangle image = new(r.X + (int)(9 * layout.Scale), r.Y + (int)(10 * layout.Scale), (int)(26 * layout.Scale), (int)(26 * layout.Scale));
 			if (icon == "Back") Main.spriteBatch.Draw(Tex("Back"), image, Color.White);
@@ -324,20 +347,25 @@ public class MobileSelectionSystem : MobileSystem
 			"Images/UI/ButtonFavoriteActive" or "Images/UI/ButtonFavoriteInactive" => "MobileFavorite",
 			_ => null
 		};
-		Texture2D tex = mobile == null ? Main.Assets.Request<Texture2D>(asset).Value
-			: MobileMenuFrame.MenuTexture(mobile);
-		if (asset == "Images/UI/ButtonFavoriteInactive") color *= .45f;
+		Texture2D tex = ResourcePackUi.FromPack(asset);
+		if (tex == null) {
+			tex = mobile == null ? Main.Assets.Request<Texture2D>(asset).Value : MobileMenuFrame.MenuTexture(mobile);
+			if (asset == "Images/UI/ButtonFavoriteInactive") color *= .45f;
+		}
 		float fit = Math.Min(bounds.Width / (float)tex.Width, bounds.Height / (float)tex.Height);
 		Main.spriteBatch.Draw(tex, bounds.Center.ToVector2(), null, color, 0, tex.Size() / 2, fit, SpriteEffects.None, 0);
 	}
 	private static Texture2D Tex(string name) => MobileMenuFrame.MenuTexture(name);
 	private void Nine(string name, Rectangle r, Color color)
 	{
-		int requestedCorner = name switch {
-			"MultiplayerTitle" or "MultiplayerPanel" or "MultiplayerButton" or "SelectionSelected" or "SelectionNormal" or "PreviewFrame" => 20,
-			_ => 8
-		};
-		MobileMenuFrame.DrawTexture(Main.spriteBatch, Tex(name), r, color, layout.Scale, requestedCorner);
+		if (name == "Stat") {
+			var inner = ResourcePackUi.FromPack("Images/UI/InnerPanelBackground");
+			MobileMenuFrame.DrawTexture(Main.spriteBatch, inner ?? Tex(name), r, color, layout.Scale, 8);
+		} else if (name == "PreviewFrame") {
+			var preview = ResourcePackUi.FromPack("Images/UI/PlayerBackground");
+			if (preview != null) Main.spriteBatch.Draw(preview, r, color);
+			else MobileMenuFrame.DrawTexture(Main.spriteBatch, Tex(name), r, color, layout.Scale, 20);
+		} else MobileMenuFrame.DrawMenuPanel(Main.spriteBatch, name, r, color, layout.Scale, 20);
 	}
 	private void Label(string text, Rectangle r, float size, bool center = true, Color? color = null, bool display = false)
 	{

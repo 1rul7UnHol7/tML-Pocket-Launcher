@@ -259,7 +259,8 @@ internal sealed partial class MobileMultiplayerSystem
 	private static void Nine(string name, Rectangle destination, Color tint)
 	{
 		float scale = Math.Min(PlayerInput.RealScreenWidth / 1280f, PlayerInput.RealScreenHeight / 576f);
-		MobileMenuFrame.Draw(Main.spriteBatch, Texture(name), destination, tint, scale);
+		if (!ResourcePackUi.TryDrawPanel(Main.spriteBatch, name, destination, tint, scale))
+			MobileMenuFrame.Draw(Main.spriteBatch, Texture(name), destination, tint, scale);
 	}
 	private static void Label(string text, Rectangle bounds, float size, bool center = true, Color? color = null, bool display = false)
 	{

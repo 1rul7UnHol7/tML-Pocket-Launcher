@@ -22,6 +22,11 @@ internal static class MobileStickMotion
 	internal static Vector2 Displacement(Vector2 fingerDelta, float sensitivity) =>
 		fingerDelta * (3f * sensitivity);
 
+	internal static Vector2 Truncate(Vector2 value) => new((int)value.X, (int)value.Y);
+
+	internal static Vector2 TouchAxis(Vector2 finger, float radius) =>
+		Truncate(finger / radius * 1000f + new Vector2(.0005f)) / 1000f;
+
 	// A pad near the bottom-right screen corner has less travel to the right and down.
 	// Preserve fine motion near its center, then reach every edge before the finger runs out of room.
 	internal static Vector2 ExtendThrow(Vector2 delta, Vector2 finger, Vector2 pad, float radius,

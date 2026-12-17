@@ -40,6 +40,7 @@ import androidx.savedstate.setViewTreeSavedStateRegistryOwner
 import app.com.tmlpocket.R
 import app.com.tmlpocket.core.platform.AndroidBridge
 import app.com.tmlpocket.core.platform.NativeCoreClr
+import app.com.tmlpocket.core.platform.loadNativeLibrary
 import app.com.tmlpocket.core.runtime.GameRuntime
 import app.com.tmlpocket.feature.launcher.ui.launcherColors
 import androidx.compose.ui.graphics.toArgb
@@ -441,7 +442,7 @@ abstract class GameHostActivity : Activity(), InputManager.InputDeviceListener {
             crashSession?.let { GameCrashReports.stage(this, it, "加载原生组件: $library") }
             try {
                 Log.i(TAG, "Loading game library $library")
-                SDL.loadLibrary(library, this)
+                loadNativeLibrary(library) { SDL.loadLibrary(it, this) }
             } catch (failure: Throwable) {
                 failed = true
                 crashSession?.let { GameCrashReports.failed(this, it, failure) }

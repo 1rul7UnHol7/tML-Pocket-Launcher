@@ -385,7 +385,7 @@ public partial class MobileInventorySystem
 		float header = 0f;
 		Rectangle panel = recipeDetailsBounds = DetailsBounds(cachedDetailDesiredWidth, cachedDetailContentHeight + padding * 2 + header, containerGrid);
 		drawnDetailBounds = panel;
-		InventoryFrame(panel, "Slot", new Color(90, 90, 140, 235) * opacity);
+		InventoryFrame(panel, "Slot", (UiTextureAssets.UseMobileTextures ? new Color(90, 90, 140, 235) : Color.White * .92f) * opacity);
 
 		Rectangle oldClip = Main.instance.GraphicsDevice.ScissorRectangle;
 		Main.spriteBatch.End();

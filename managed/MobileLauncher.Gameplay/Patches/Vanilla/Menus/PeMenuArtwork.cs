@@ -38,7 +38,7 @@ internal sealed class PeMenuArtwork : MobileSystem
     }
 
     private static bool Stock(Texture2D texture, ref Asset<Texture2D> asset, string path) =>
-        texture == (asset ??= Main.Assets.Request<Texture2D>(path)).Value;
+        texture == (asset ??= Main.Assets.Request<Texture2D>(path)).Value && ResourcePackUi.FromPack(asset) == null;
 
     private void Panel(On_UIPanel.orig_DrawPanel orig, UIPanel panel, SpriteBatch batch, Texture2D texture, Color color)
     {
@@ -47,7 +47,7 @@ internal sealed class PeMenuArtwork : MobileSystem
             return;
         }
         painted = null;
-        if (!Active || color.A == 0 || !Stock(texture, ref background, "Images/UI/PanelBackground")) {
+        if (!Active || color.A == 0 || !Stock(texture, ref background, "Images/UI/PanelBackground") || ResourcePackUi.HasPanel) {
             orig(panel, batch, texture, color);
             return;
         }

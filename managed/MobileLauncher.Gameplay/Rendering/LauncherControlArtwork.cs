@@ -11,8 +11,12 @@ namespace MobileJoystick;
 
 internal static class LauncherControlArtwork
 {
-	private readonly record struct SurfaceKey(long RenderId, Point Size, Vector2 Dimensions, int Sector, int Count, bool Pressed);
-	private sealed record Surface(Texture2D Texture, int PixelCount) { internal long LastUsed, Revision; }
+	private readonly record struct SurfaceKey(long RenderId, Point Size, Vector2 Dimensions, int Sector, int Count, bool Pressed, ControlPlate Plate);
+	private sealed record Surface(Texture2D Texture, int PixelCount) {
+		internal long LastUsed, Revision;
+		internal Vector2 IconOffset;
+		internal float IconRadius;
+	}
 	private readonly record struct ModLabelKey(string Text, int Width, int Height);
 	private readonly record struct FittedModLabel(string Line1, string Line2, float Scale, Vector2 Origin1, Vector2 Origin2);
 	private static readonly Dictionary<SurfaceKey, Surface> surfaces = new();
@@ -20,7 +24,7 @@ internal static class LauncherControlArtwork
 	private static ReLogic.Graphics.DynamicSpriteFont modLabelFont;
 	private static long useCounter;
 	private static int cachedPixels;
-	internal static void Unload() { foreach (var surface in surfaces.Values) surface.Texture.Dispose(); surfaces.Clear(); modLabelCache.Clear(); modLabelFont = null; cachedPixels = 0; }
+	internal static void Unload() { foreach (var surface in surfaces.Values) surface.Texture.Dispose(); surfaces.Clear(); ControlPlate.Clear(); modLabelCache.Clear(); modLabelFont = null; cachedPixels = 0; }
 	internal static Color ColorValue(JObject data, string key, uint fallback)
 	{
 		uint value = unchecked((uint)(data.Value<long?>(key) ?? fallback));
@@ -34,10 +38,10 @@ internal static class LauncherControlArtwork
 	private static void Sprite(SpriteBatch batch, Texture2D texture, Vector2 center, Vector2 dimensions, float rotation, Color color)
 		=> batch.Draw(texture, center, null, color, MathHelper.ToRadians(rotation), new Vector2(texture.Width, texture.Height) / 2,
 			dimensions / new Vector2(texture.Width, texture.Height), SpriteEffects.None, 0);
-	private static Surface SurfaceFor(MobileLauncherControl control, Vector2 dimensions, int sector = -1, int count = 8, bool pressed = false)
+	private static Surface SurfaceFor(MobileLauncherControl control, Vector2 dimensions, int sector = -1, int count = 8, bool pressed = false, ControlPlate plate = null)
 	{
 		Point size = RasterSize(dimensions);
-		var key = new SurfaceKey(control.RenderId, size, dimensions, sector, count, pressed);
+		var key = new SurfaceKey(control.RenderId, size, dimensions, sector, count, pressed, plate);
 		if (surfaces.TryGetValue(key, out Surface surface) && surface.Revision == control.SurfaceRevision) { surface.LastUsed = ++useCounter; return surface; }
 		int width = size.X, height = size.Y;
 		// Editor drags change dimensions repeatedly. Bound GPU memory for generated masks.
@@ -48,14 +52,21 @@ internal static class LauncherControlArtwork
 		float footprint = Math.Max(dimensions.X / width, dimensions.Y / height);
 		var paint = new RalControlStyle.SurfacePaint(control.Data, dimensions, pressed);
 		var pixels = new Color[width * height];
-		for (int y = 0; y < height; y++) {
-			float v = (y + .5f) / height;
-			int row = y * width;
-			for (int x = 0; x < width; x++) {
-				Vector2 uv = new((x + .5f) / width, v);
-				if (sector < 0) pixels[row + x] = paint.Sample(uv, footprint);
-				else if (LauncherControlBindings.Sector(uv - new Vector2(.5f), count) != sector) pixels[row + x] = Color.Transparent;
-				else pixels[row + x] = Color.White * RalControlStyle.Coverage(paint.Distance(uv), footprint);
+		float radius = Math.Min(dimensions.X, dimensions.Y) * .5f;
+		float iconRadius = radius;
+		Vector2 iconOffset = Vector2.Zero;
+		if (plate != null) {
+			(iconOffset, iconRadius) = plate.Rasterize(paint, dimensions, size, pixels);
+		} else {
+			for (int y = 0; y < height; y++) {
+				float v = (y + .5f) / height;
+				int row = y * width;
+				for (int x = 0; x < width; x++) {
+					Vector2 uv = new((x + .5f) / width, v);
+					if (sector < 0) pixels[row + x] = paint.Sample(uv, footprint);
+					else if (LauncherControlBindings.Sector(uv - new Vector2(.5f), count) != sector) pixels[row + x] = Color.Transparent;
+					else pixels[row + x] = Color.White * RalControlStyle.Coverage(paint.Distance(uv), footprint);
+				}
 			}
 		}
 		if (surface == null) {
@@ -63,14 +74,16 @@ internal static class LauncherControlArtwork
 			cachedPixels += pixels.Length;
 		}
 		surface.Texture.SetData(pixels);
+		surface.IconOffset = iconOffset;
+		surface.IconRadius = iconRadius;
 		surface.LastUsed = ++useCounter;
 		surface.Revision = control.SurfaceRevision;
 		return surface;
 	}
-	internal static void DrawSurface(SpriteBatch batch, MobileLauncherControl style, Vector2 center, float radius, Color color, bool pressed)
+	internal static void DrawSurface(SpriteBatch batch, MobileLauncherControl style, Vector2 center, float radius, Color color, bool pressed, float scale = 1f)
 	{
 		Vector2 size = new(radius * 2);
-		Sprite(batch, SurfaceFor(style, size, pressed: pressed).Texture, center, size, 0, color);
+		Sprite(batch, SurfaceFor(style, size, pressed: pressed).Texture, center, size * scale, 0, color);
 	}
 
 	internal static Color TextureTint(MobileLauncherControl style, Color color) => style == null ? color
@@ -112,12 +125,11 @@ internal static class LauncherControlArtwork
 		if (radius <= 0) return true;
 		float rotation = style.Number("rotation");
 		Vector2 center = button.Center;
-		bool transform = rotation != 0 || size.X != size.Y;
+		bool transform = rotation != 0;
 		if (transform) {
 			// Both the editor and the HUD use the same screen-space SpriteBatch.
 			batch.End();
-			var matrix = Matrix.CreateScale(size.X / (2 * radius), size.Y / (2 * radius), 1)
-				* Matrix.CreateRotationZ(MathHelper.ToRadians(rotation)) * Matrix.CreateTranslation(center.X, center.Y, 0);
+			var matrix = Matrix.CreateRotationZ(MathHelper.ToRadians(rotation)) * Matrix.CreateTranslation(center.X, center.Y, 0);
 			batch.Begin(SpriteSortMode.Deferred, BlendState.AlphaBlend, SamplerState.LinearClamp, DepthStencilState.None,
 				RasterizerState.CullCounterClockwise, null, matrix);
 			center = Vector2.Zero;
@@ -127,8 +139,8 @@ internal static class LauncherControlArtwork
 			if (string.IsNullOrEmpty(texture) && action is (MobileControlAction.PreviousHotbarSlot or MobileControlAction.NextHotbarSlot))
 				texture = style.String("nativeTexture");
 			if (!style.Flag("paintOverTexture") && !MobileControlArtwork.ShowLockedTarget(action) && CustomControlTextures.Draw(batch, button.CustomTexture,
-				center, new Vector2(radius * 2), TextureTint(style, color))) return true;
-			if (style.GameSurface) {
+				center, size, TextureTint(style, color))) return true;
+			if (style.GameSurface && size.X == size.Y) {
 				var tint = ArtworkTint(style, color);
 				if (mod || keyboard) NativeControlTheme.Legacy(batch, string.IsNullOrEmpty(texture) ? "ItemButtonFrame" : texture, center, radius * 2, tint);
 				else {
@@ -137,13 +149,23 @@ internal static class LauncherControlArtwork
 						MobileControlArtwork.DrawButton(batch, action, center, radius, tint, textureName: texture, highlighted: pressed && tint == Color.White);
 				}
 			} else {
-				DrawSurface(batch, style, center, radius, color, pressed);
-				if (action == MobileControlAction.QuickPotions) MobileControlArtwork.DrawPotionIcons(batch, center, radius, color);
-				else if (!mod && !keyboard) {
+				var entry = DefaultControlTextures.FindTexture(texture);
+				string background = entry?.Category == "surface" ? texture : MobileControlArtwork.GetButtonBackground(action) ?? "PhoneTealCircle";
+				var plate = ControlPlate.Get(pressed ? "PhonePressedCircle" : background);
+				var surface = SurfaceFor(style, size, pressed: pressed, plate: plate);
+				Sprite(batch, surface.Texture, center, size, 0, color);
+				center += surface.IconOffset;
+				radius = surface.IconRadius;
+				bool chosenIcon = entry != null && entry.Category != "surface" && !MobileControlArtwork.ShowLockedTarget(action)
+					&& !MobileControlArtwork.UsesDefaultTexture(texture, MobileJoystickLayout.GetDefaultTexture(action));
+				bool drewIcon = chosenIcon && MobileControlArtwork.DrawSelectedIcon(batch, entry, center, radius * (4f / 3f), color);
+				if (!drewIcon && action == MobileControlAction.QuickPotions) MobileControlArtwork.DrawPotionIcons(batch, center, radius, color);
+				else if (!drewIcon && !mod && !keyboard) {
 					var face = new Rectangle((int)(center.X - radius), (int)(center.Y - radius), (int)(2 * radius), (int)(2 * radius));
 					if (!MobileHudArtwork.DrawToolbar(batch, action, texture, face, color, pressed, glyphOnly: true)
-						&& !MobileControlArtwork.DrawActionIcon(batch, action, center, radius * 1.35f, color))
-						NativeControlTheme.Legacy(batch, texture, center, radius * 1.35f, color);
+						&& !(action == MobileControlAction.Interact && MobileInteractionArtwork.DrawTarget(batch, center, radius * 1.35f, color))
+						&& !MobileControlArtwork.DrawActionIcon(batch, action, center, radius * (4f / 3f), color))
+						NativeControlTheme.Legacy(batch, texture, center, radius * (4f / 3f), color);
 				}
 			}
 			if (keyboard) {
@@ -176,17 +198,11 @@ internal static class LauncherControlArtwork
 			strokeWidth: style.Number("strokeWidth", 1.5f), baseRatio: 1f);
 	}
 
-	internal static void DrawStyledButton(SpriteBatch batch, MobileControlButton button, Color color, bool pressed, bool live = false)
+	internal static void DrawStyledButton(SpriteBatch batch, MobileControlButton button, Color color, bool pressed)
 	{
 		var style = button.Appearance;
 		Vector2 center = button.Center;
 		float radius = button.Radius;
-		if (live && button.Action == MobileControlAction.Interact && MobileJoystickInput.InteractHeld
-			&& MobileJoystickInput.InteractButton.Equals(button) && !MobileInteractionArtwork.HasTarget) {
-			DrawSurface(batch, style, center, radius * 1.4f, color, true);
-			center += MobileJoystickInput.InteractKnobOffset * radius * .64f;
-			radius *= .7f;
-		}
 		DrawSurface(batch, style, center, radius, color, pressed);
 		switch (button.Action) {
 			case MobileControlAction.Interact:
@@ -383,55 +399,72 @@ internal static class LauncherControlArtwork
 				data.Number("opacity", .35f), userStroke ? data.Number("borderOpacity", .5f) : data.Number("opacity", .35f) * .3f,
 				data.Number("stickOpacity", .7f), strokeWidth: userStroke ? data.Number("strokeWidth", 1.5f) : 1.5f);
 		}
-		bool peWheel = data.Type == "radialmenu" && data.GameSurface && UiTextureAssets.UseMobileTextures && !selected;
-		float peProgress = peWheel ? PeRadialMotion.Sample(button, gesture != null) : 0f;
-		if (data.Type == "radialmenu" && (gesture != null || selected || peProgress > 0)) {
-			int count = (int)data.Number("sectorCount", 8);
-			float progress = gesture == null || data.Number("expandDuration") <= 0 ? 1 : Math.Clamp((float)((System.Diagnostics.Stopwatch.GetTimestamp() / (double)System.Diagnostics.Stopwatch.Frequency - gesture.Started) * 1000 / data.Number("expandDuration")), 0, 1);
-			progress = progress * progress * (3 - 2 * progress);
-			if (peWheel) progress = peProgress;
-			Vector2 expanded = dimensions * MathHelper.Lerp(1, data.Number("expandedScale", 2.5f), progress);
-			Vector2 fullDimensions = dimensions * data.Number("expandedScale", 2.5f);
-			if (peWheel) {
-				expanded = fullDimensions * MathHelper.Lerp(.5f, 1f, progress);
-				NativeControlTheme.PeRadial(batch, center, Math.Min(expanded.X, expanded.Y), Math.Min(dimensions.X, dimensions.Y) / 2,
-					ArtworkTint(data, color), gesture?.Sector < 0);
-			}
-			else if (data.GameSurface)
-				MobileControlArtwork.DrawRadialFrame(batch, center, Math.Min(expanded.X, expanded.Y) / 5.6f, ArtworkTint(data, color));
-			else Sprite(batch, SurfaceFor(data, dimensions).Texture, center, expanded, rotation, color);
-			if (gesture?.Sector is >= 0) {
-				Surface highlight = SurfaceFor(data, fullDimensions, sector: gesture.Sector, count: count);
-				Sprite(batch, highlight.Texture, center, expanded, rotation, ColorValue(data.Data, "selectedColor", 0x99FFFFFF) * (peWheel ? progress : 1f));
-			}
-			var sectors = data.Data["sectors"] as JArray;
-			for (int i = 0; i < count; i++) {
-				Vector2 direction = Vector2.Transform(Direction(i, count), Matrix.CreateRotationZ(MathHelper.ToRadians(rotation)));
-				float distance = peWheel
-					? MathHelper.Lerp(Math.Min(dimensions.X, dimensions.Y) * .25f, Math.Min(fullDimensions.X, fullDimensions.Y) * .36f, progress)
-					: Math.Min(expanded.X, expanded.Y) * .36f;
-				Vector2 position = center + direction * distance;
-				if (sectors != null && i < sectors.Count) {
-					string code = sectors[i].Value<string>("keycode");
-					bool mod = MobileModKeybinds.IsModTrigger(code);
-					bool drawn = mod && ModKeybindArtwork.DrawRadialIcon(batch, code[8..], position,
-						Math.Min(Math.Min(dimensions.X, dimensions.Y) * .65f, (peWheel ? Math.Min(fullDimensions.X, fullDimensions.Y) : Math.Min(expanded.X, expanded.Y)) * 1.6f / count), color);
-					if (!drawn && !(mod && button.CustomControl?.HideModKeybindLabel == true))
-						Label(batch, sectors[i].Value<string>("label") is { Length: > 0 } label ? label : (i + 1).ToString(), position, dimensions * .7f, color);
-				}
-				if (data.Flag("showDividers", true)) {
-					float angle = (i + .5f) * MathHelper.TwoPi / count + MathHelper.ToRadians(rotation) - MathHelper.PiOver2;
-					batch.Draw(TextureAssets.MagicPixel.Value, center, new Rectangle(0, 0, 1, 1), ColorValue(data.Data, "dividerColor", 0x66FFFFFF) * (peWheel ? progress : 1f), angle, Vector2.Zero,
-						new Vector2(Math.Min(expanded.X, expanded.Y) / 2, 1), SpriteEffects.None, 0);
-				}
-			}
-		}
+		if (selected && data.Type == "radialmenu")
+			DrawExpandedMenu(batch, button, color, RadialPose.Expanded);
 		string text = data.Type == "button" && !mouseBinding && !dashBinding && !wheelAction.HasValue && !showLockedTarget ? data.String("name") : "";
 		if (!hideLabel && !custom && !string.IsNullOrWhiteSpace(text)) {
 			var ink = RalControlStyle.Paint(ColorValue(data.Data, "textColor", 0xFFFFFFFF), data.Number("textOpacity", .9f)) * (color.A / 255f);
 			if (data.String("keycode").StartsWith(MobileKeyboardBindings.LauncherPrefix, StringComparison.Ordinal))
 				DrawFittedButtonLabel(batch, text, center, dimensions, ink, rotation);
 			else Label(batch, text, center, dimensions * .8f, ink);
+		}
+	}
+	// Draw after the other HUD controls so the expanded menu stays above
+	// neighboring buttons. The editor requests a stationary expanded pose.
+	internal static void DrawExpandedMenu(SpriteBatch batch, MobileControlButton button, Color color, RadialPose pose)
+	{
+		var data = button.Launcher;
+		var center = button.Center;
+		var dimensions = button.Dimensions;
+		int count = (int)data.Number("sectorCount", 8);
+		float rotation = data.Number("rotation");
+		float radians = MathHelper.ToRadians(rotation);
+		float scale = data.Number("expandedScale", 2.5f);
+		float size = Math.Min(dimensions.X, dimensions.Y);
+		float diameter = pose.Diameter(size, size * scale);
+		Vector2 expanded = dimensions * pose.Diameter(1f, scale);
+		bool pixel = data.GameSurface && RadialArtwork.Available;
+		bool pe = data.GameSurface && UiTextureAssets.UseMobileTextures;
+		Color tint = color * pose.Opacity;
+		if (pixel)
+			RadialArtwork.Draw(batch, center, diameter, ArtworkTint(data, tint), pose, count, radians, data, size);
+		else if (pe)
+			NativeControlTheme.PeRadial(batch, center, diameter, size / 2, ArtworkTint(data, tint), pose.Selected < 0);
+		else if (data.GameSurface)
+			NativeControlTheme.Radial(batch, center, diameter / 5.6f, ArtworkTint(data, tint));
+		else
+			Sprite(batch, SurfaceFor(data, dimensions).Texture, center, expanded, rotation, tint);
+		if (!pixel && pose.Selected >= 0) {
+			Surface highlight = SurfaceFor(data, dimensions * scale, sector: pose.Selected, count: count);
+			Color fill = ColorValue(data.Data, "selectedColor", 0x99FFFFFF);
+			Sprite(batch, highlight.Texture, center, expanded, rotation, RalControlStyle.Paint(fill, fill.A / 255f * pose.Opacity));
+		}
+		var sectors = data.Data["sectors"] as JArray;
+		float distance = MathHelper.Lerp(size * .25f, size * scale * (pixel ? .336f : .36f), pose.Travel);
+		float iconSize = Math.Min(size * .65f, size * scale * Math.Min(pixel ? .185f : .4f, 1.6f / count)) * pose.IconScale;
+		float cellSize = Math.Min(size * .7f, size * scale * 1.68f / count) * pose.IconScale;
+		bool lines = !pixel && data.Flag("showDividers", true);
+		Color line = lines ? ColorValue(data.Data, "dividerColor", 0x66FFFFFF) : default;
+		for (int i = 0; i < count; i++) {
+			float angle = i * MathHelper.TwoPi / count + radians;
+			Vector2 position = center + new Vector2(MathF.Sin(angle), -MathF.Cos(angle)) * distance;
+			if (pose.Symbols > 0 && sectors != null && i < sectors.Count) {
+				string code = sectors[i].Value<string>("keycode");
+				bool mod = MobileModKeybinds.IsModTrigger(code);
+				Color ink = (pose.Selected == i ? Color.White : color) * pose.Symbols;
+				if (pixel && code == "UNKNOWN") ink *= .45f;
+				bool drawn = mod && ModKeybindArtwork.DrawRadialIcon(batch, code[8..], position, iconSize, ink);
+				string label = sectors[i].Value<string>("label");
+				if (!drawn && pixel && string.IsNullOrEmpty(label) && code?.StartsWith("ACTION_", StringComparison.Ordinal) == true
+					&& Enum.TryParse(code.AsSpan(7), out MobileControlAction action))
+					drawn = MobileControlArtwork.DrawActionIcon(batch, action, position, iconSize, ink);
+				if (!drawn && !(mod && button.CustomControl?.HideModKeybindLabel == true))
+					Label(batch, string.IsNullOrEmpty(label) ? (i + 1).ToString() : label, position, new Vector2(cellSize), ink);
+			}
+			if (lines)
+				batch.Draw(TextureAssets.MagicPixel.Value, center, new Rectangle(0, 0, 1, 1),
+					RalControlStyle.Paint(line, line.A / 255f * pose.Opacity), angle + MathHelper.Pi / count - MathHelper.PiOver2,
+					Vector2.Zero, new Vector2(diameter / 2, 1), SpriteEffects.None, 0);
 		}
 	}
 	internal static Vector2 Direction(int slot, int count) => new(MathF.Sin(slot * MathHelper.TwoPi / count), -MathF.Cos(slot * MathHelper.TwoPi / count));

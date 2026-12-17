@@ -189,18 +189,20 @@ public sealed class MobileControlsSession : IDisposable
     {
         if (!ready) { next(time); return; }
         MobileJoystickInput.ClearSynthesizedWorldMouseLeft();
-        using var scale = new MobileUiScale.ModScope(true);
+        using var input = new MobileUiScale.ModScope(true);
         using var pointer = new MobileModPopupTouch.PointerScope(true, Main.UIScale, customPanel: true);
-        next(time);
+        using (new MobileMenuSystem.EditorSceneScope(Main.ingameOptionsWindow && MobileMenuSystem.EditingInterfaceLayout))
+            next(time);
         MobileModPopupTouch.CompleteWithdrawal(null);
     }
 
     private void ModifyLayers(Action<List<GameInterfaceLayer>> next, List<GameInterfaceLayer> layers)
     {
         if (!ready) { next(layers); return; }
-        MobileUiScale.RememberBaseLayers(layers);
-        next(layers);
-        MobileUiScale.IdentifyModLayers(layers);
+        MobileExternalUiSystem.RememberBaseLayers(layers);
+        using (new MobileMenuSystem.EditorSceneScope(Main.ingameOptionsWindow && MobileMenuSystem.EditingInterfaceLayout))
+            next(layers);
+        MobileExternalUiSystem.IdentifyModLayers(layers);
         foreach (var system in loaded) system.ModifyInterfaceLayers(layers);
         MobileExternalUiSystem.CaptureLayerOrder(layers);
         PublishInventoryOpen(inventoryWorldActive && !Main.gameMenu && Main.playerInventory);

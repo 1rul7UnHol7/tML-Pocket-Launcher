@@ -742,7 +742,7 @@ pub struct ControlsState {
     pub error: String,
     pub show_bg: bool,
     pub bg_thumb_id: u64,
-    pub texture_is_pe: bool,
+    pub texture_source: u8,
     pub can_pe: bool,
     pub selected_id: String,
     pub active_id: String,
@@ -760,6 +760,7 @@ pub struct ControlsState {
     pub s_delete: String,
     pub s_tex_label: String,
     pub s_tex_drawn: String,
+    pub s_tex_calamity: String,
     pub s_tex_pe: String,
     pub s_bg_label: String,
     pub s_notes_label: String,
@@ -2242,7 +2243,7 @@ impl UiState {
                 let error = r.read_str()?;
                 let show_bg = r.read_bool()?;
                 let bg_thumb_id = r.read_u64()?;
-                let texture_is_pe = r.read_bool()?;
+                let texture_source = r.read_u8()?;
                 let can_pe = r.read_bool()?;
                 let selected_id = r.read_str()?;
                 let active_id = r.read_str()?;
@@ -2260,6 +2261,7 @@ impl UiState {
                 let s_delete = r.read_str()?;
                 let s_tex_label = r.read_str()?;
                 let s_tex_drawn = r.read_str()?;
+                let s_tex_calamity = r.read_str()?;
                 let s_tex_pe = r.read_str()?;
                 let s_bg_label = r.read_str()?;
                 let s_notes_label = r.read_str()?;
@@ -2302,7 +2304,7 @@ impl UiState {
                     error,
                     show_bg,
                     bg_thumb_id,
-                    texture_is_pe,
+                    texture_source,
                     can_pe,
                     selected_id,
                     active_id,
@@ -2320,6 +2322,7 @@ impl UiState {
                     s_delete,
                     s_tex_label,
                     s_tex_drawn,
+                    s_tex_calamity,
                     s_tex_pe,
                     s_bg_label,
                     s_notes_label,

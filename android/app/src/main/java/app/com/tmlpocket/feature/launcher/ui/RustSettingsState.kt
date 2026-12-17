@@ -302,6 +302,17 @@ internal class RustSettingsState(
         }
     }
 
+    fun resetGameConfig(ui: LauncherUi, instance: String, includeSettings: Boolean) {
+        scope.launch {
+            ui.libraryCall {
+                val changed = ui.request("gameConfig.reset", params("instance" to instance, "includeSettings" to includeSettings)) as Boolean
+                // Control previews read UIScale from config.json. Rebuild on the next visit.
+                if (changed && includeSettings) loadedControlPackInstance = ""
+                ui.notify(if (changed) "已备份并重置配置，下次启动游戏时生效。" else "当前实例没有需要重置的配置。")
+            }
+        }
+    }
+
     fun clearCache(ui: LauncherUi) {
         scope.launch {
             ui.libraryCall {

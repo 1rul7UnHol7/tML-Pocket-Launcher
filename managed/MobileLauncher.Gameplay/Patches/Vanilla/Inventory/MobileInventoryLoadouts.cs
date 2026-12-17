@@ -39,7 +39,11 @@ public partial class MobileInventorySystem
 	private bool loadoutOpen;
 	private Texture2D loadoutIcons;
 	private LoadoutPickerLayout LoadoutPicker => new(layout.LoadoutButton.Bounds, layout.SafeViewport);
-	private static string LoadoutMaterial(int index) => index switch { 1 => "SlotNew", 2 => "SlotPink", _ => "SlotGreen" };
+	private static string LoadoutMaterial(int index) => index switch {
+		1 => UiTextureAssets.UseMobileTextures ? "SlotNew" : "SlotPurple",
+		2 => "SlotPink",
+		_ => "SlotGreen"
+	};
 
 	private void SelectLoadout(Point point)
 	{
@@ -57,7 +61,7 @@ public partial class MobileInventorySystem
 	private void DrawLoadoutPicker()
 	{
 		var picker = LoadoutPicker;
-		InventoryFrame(picker.Panel, "Tool", new Color(95, 115, 127) * .96f);
+		InventoryFrame(picker.Panel, "Tool", (UiTextureAssets.UseMobileTextures ? new Color(95, 115, 127) : Color.White) * .96f);
 		for (int i = 0; i < Math.Min(3, Main.LocalPlayer.Loadouts.Length); i++) {
 			var cell = picker.Option(i);
 			InventorySurface(cell, "Tool", Color.White);

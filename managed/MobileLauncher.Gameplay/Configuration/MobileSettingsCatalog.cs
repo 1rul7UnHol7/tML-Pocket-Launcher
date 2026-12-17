@@ -20,7 +20,8 @@ internal enum MobileSettingKind { Toggle, Slider, Choice, Action, CursorStyle }
 internal sealed class MobileSetting
 {
 	public Func<string> LabelText;
-	public string Label => LabelText();
+	public string LabelKey;
+	public string Label => LabelText?.Invoke() ?? MobileSettingsCatalog.Text(LabelKey);
 	public MobileSettingKind Kind;
 	public Func<float> Read;
 	public Func<float, Color> TrackColor;
@@ -64,10 +65,10 @@ internal static class MobileSettingsCatalog
 		var items = new List<MobileSetting>();
 		MobileJoystickConfig c = MobileJoystickConfig.Instance;
 		void Toggle(string key, Func<bool> get, Action<bool> set, bool mod = false) => items.Add(new MobileSetting {
-			LabelText = () => Text(key), Kind = MobileSettingKind.Toggle, Read = () => get() ? 1 : 0,
+			LabelKey = key, Kind = MobileSettingKind.Toggle, Read = () => get() ? 1 : 0,
 			Write = v => set(v > .5f), ModSetting = mod });
 		void Slider(string key, Func<float> get, Action<float> set, float min, float max, bool mod = false, bool percent = true) => items.Add(new MobileSetting {
-			LabelText = () => Text(key), Kind = MobileSettingKind.Slider, Read = get, Write = set, Min = min, Max = max,
+			LabelKey = key, Kind = MobileSettingKind.Slider, Read = get, Write = set, Min = min, Max = max,
 			Display = () => percent ? $"{get() * 100:0}%" : $"{get():0}", ModSetting = mod });
 		void ControlSizeSlider() {
 			float unit = c.IsDefaultLayoutPack ? c.MaxControlScale : 1f;
@@ -76,10 +77,10 @@ internal static class MobileSettingsCatalog
 				MobileJoystickConfig.MinControlScale / unit, c.MaxControlScale / unit, true);
 		}
 		void Choice(string key, Func<string[]> choices, Func<int> get, Action<int> set) => items.Add(new MobileSetting {
-			LabelText = () => Text(key), Kind = MobileSettingKind.Choice, ChoiceTexts = choices,
+			LabelKey = key, Kind = MobileSettingKind.Choice, ChoiceTexts = choices,
 			Read = () => get(), Write = v => set((int)v) });
 		void Action(string key, System.Action action) => items.Add(new MobileSetting {
-			LabelText = () => Text(key), Kind = MobileSettingKind.Action, Activate = action });
+			LabelKey = key, Kind = MobileSettingKind.Action, Activate = action });
 
 		switch (category) {
 			case 0:
@@ -108,7 +109,6 @@ internal static class MobileSettingsCatalog
 				items[^1].ModSetting = true;
 				Slider("UIScale", () => MobileUiScale.SliderValue, v => Main.UIScale = MobileUiScale.Preference(MathF.Round(v * 100f) / 100f),
 					MobileUiScale.Minimum, MobileUiScale.Maximum);
-				Slider("ModUIScale", () => c.ModUiScale, v => c.ModUiScale = v, MobileUiScale.Minimum, MobileUiScale.Maximum, true);
 				Slider("UIFontSize", () => c.UIFontScale, v => c.UIFontScale = v, .9f, 1.4f, true);
 				Slider("GameZoom", () => Main.GameZoomTarget, v => Main.GameZoomTarget = v, 1f, 2f);
 				Slider("MinimapScale", () => MobileUiScale.MinimapPreference(Main.MapScale), v => Main.MapScale = MobileUiScale.MinimapPreference(v),
@@ -162,12 +162,13 @@ internal static class MobileSettingsCatalog
 				Toggle("SmartBlockPlacement", () => Player.SmartCursorSettings.SmartBlocksEnabled, v => Player.SmartCursorSettings.SmartBlocksEnabled = v);
 				Toggle("SmartAxeAfterPickaxe", () => Player.SmartCursorSettings.SmartAxeAfterPickaxe, v => Player.SmartCursorSettings.SmartAxeAfterPickaxe = v);
 				Toggle("LeftStickUpToJump", () => c.JoystickUpJumps, v => c.JoystickUpJumps = v, true);
+				Toggle("MoveStickAim", () => c.MoveStickAim, v => c.MoveStickAim = v, true);
 				Action("KeyBindings", keybinds);
 				Choice("AimMode", () => new[] { Text("AimByCategory"), Text("AimAndUse") },
 					() => (int)c.AimMode, v => c.AimMode = (MobileAimMode)v);
 				items[^1].ModSetting = true;
 				items.Add(new MobileSetting {
-					LabelText = () => Text("CursorStyle"), Kind = MobileSettingKind.CursorStyle,
+					LabelKey = "CursorStyle", Kind = MobileSettingKind.CursorStyle,
 					Read = () => (int)c.CursorStyle, Write = v => c.CursorStyle = (MobileCursorStyle)(int)v, ModSetting = true
 				});
 				Action("CursorAndBorderColors", cursorColors);
@@ -178,12 +179,11 @@ internal static class MobileSettingsCatalog
 			case 5:
 				Action("TouchControls", () => MobileMenuSystem.OpenTouchEditor());
 				Choice("ControlTextureSource", () => new[] { Text("DefaultTextures"),
-					Text(UiTextureAssets.HasMobileTextures ? "MobileTextures" : "MobileTexturesUnavailable") },
-					() => UiTextureAssets.UseMobileTextures ? 1 : 0, v => UiTextureAssets.SelectTextureSource(v == 1));
-				items[^1].ChoiceEnabled = v => v == 0 || UiTextureAssets.HasMobileTextures;
+					Text(UiTextureAssets.HasMobileTextures ? "MobileTextures" : "MobileTexturesUnavailable"), Text("CalamityTextures") },
+					() => (int)UiTextureAssets.Source, v => UiTextureAssets.SelectTextureSource((UiTextureSource)v));
+				items[^1].ChoiceEnabled = v => UiTextureAssets.CanSelect((UiTextureSource)v);
 				Action("LauncherControlPacks", MobileMenuSystem.OpenLauncherControlPacks);
 				Toggle("TouchInput", () => c.EnableTouchInput, v => c.EnableTouchInput = v, true);
-				Toggle("SingleTapLeftClick", () => c.SingleTapLeftClick, v => c.SingleTapLeftClick = v, true);
 				Toggle("MouseTouchSimulation", () => c.EnableMouseFallback, v => c.EnableMouseFallback = v, true);
 				Toggle("ShowMouseCursor", () => c.ShowMouseCursor, v => c.ShowMouseCursor = v, true);
 				Toggle("PinchZoom", () => c.EnablePinchZoom, v => c.EnablePinchZoom = v, true);
@@ -194,6 +194,7 @@ internal static class MobileSettingsCatalog
 				ControlSizeSlider();
 				Slider("ControlOpacity", () => c.Opacity, v => c.Opacity = v, .35f, 1, true);
 				Slider("StickDeadzone", () => c.JoystickDeadzone, v => c.JoystickDeadzone = v, .05f, .55f, true);
+				Toggle("LimitCursorRange", () => c.LimitCursorRange, v => c.LimitCursorRange = v, true);
 				Slider("CursorSensitivity", () => c.CursorSensitivity, v => c.CursorSensitivity = v, .25f, 3f, true);
 				Slider("CrosshairSensitivity", () => c.CrosshairSensitivity, v => c.CrosshairSensitivity = v, .25f, 3f, true);
 				Slider("CursorOpacity", () => c.CursorOpacity, v => c.CursorOpacity = v, .4f, 1f, true);

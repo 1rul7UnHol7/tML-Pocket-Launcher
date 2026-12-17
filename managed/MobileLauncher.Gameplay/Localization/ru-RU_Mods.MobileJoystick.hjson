@@ -44,6 +44,10 @@
         "Label": "Прыжок при движении левого стика вверх",
         "Tooltip": ""
       },
+      "MoveStickAim": {
+        "Label": "Прицеливание стиком движения",
+        "Tooltip": ""
+      },
       "ShowTopButtons": {
         "Label": "Показывать верхние кнопки",
         "Tooltip": ""
@@ -514,6 +518,7 @@
     "LauncherLayerSectorSelected": "Выбранный сектор",
     "LauncherLayerIndicator": "Индикатор нажатий",
     "ControlTextureSource": "Текстуры интерфейса и управления",
+    "CalamityTextures": "Текстуры Calamity",
     "DefaultTextures": "Текстуры ПК",
     "MobileTextures": "Текстуры PE",
     "MobileTexturesUnavailable": "Текстуры PE (импортируйте мобильные ресурсы)",
@@ -625,6 +630,7 @@
     "CursorLightness": "Яркость курсора",
     "CursorOpacity": "Прозрачность курсора",
     "CursorSaturation": "Насыщенность курсора",
+    "LimitCursorRange": "Ограничить дальность курсора",
     "CursorSensitivity": "Чувствительность курсора",
     "CrosshairSensitivity": "Чувствительность прицела",
     "PinchZoom": "Зум Сводом Двух Пальцев",
@@ -770,6 +776,9 @@
     "PropertyPngError": "PNG ≤ 256 × 256, 128 KiB",
     "MoreControlProperties": "Дополнительные свойства",
     "InterfaceLayoutEditor": "Редактор макета интерфейса",
+    "InterfaceEditTitle": "Интерфейс",
+    "InterfaceHudScene": "Игра",
+    "InterfacePauseScene": "Пауза",
     "InventoryCameraShift": "Сдвигать камеру при открытии инвентаря или НИП",
     "InvasionProgress": "Ход вторжения",
     "Inventory": "Инвентарь",
@@ -791,6 +800,7 @@
     "LabelSeparator": ": ",
     "Large": "Большой",
     "LeftStickUpToJump": "Прыжок при движении левого стика вверх",
+    "MoveStickAim": "Прицеливание стиком движения",
     "LightingMode": "Режим освещения",
     "Loadout1": "Комплект 1",
     "Loadout2": "Комплект 2",
@@ -824,7 +834,6 @@
     "CalamityFlightBar": "Calamity · Время полёта",
     "ModdedEquipmentExtensionsAreUnavailable": "Дополнительные ячейки экипировки модов недоступны",
     "MouseTouchSimulation": "Эмуляция мыши касанием",
-    "SingleTapLeftClick": "Одиночное касание — левый щелчок",
     "ShowMouseCursor": "Показывать курсор мыши в режиме тачпада",
     "TogglePointerMode": "Переключить сенсорный ввод и мышь",
     "DirectTouchMode": "Режим сенсорного экрана",

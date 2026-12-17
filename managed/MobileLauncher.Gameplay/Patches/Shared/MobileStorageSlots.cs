@@ -148,7 +148,7 @@ public partial class MobileInventorySystem
 				&& target.SameSlot(hit) && ReferenceEquals(hit.Element, target.Element);
 			if (silky is { } slot) MobileExternalUiSystem.DispatchSilkyDrop(slot, position, split);
 			else if (StillOverSlot()) {
-				using var scale = new MobileUiScale.ModScope(true, drawnScale: target.Scale);
+				using var viewport = new MobileUiScale.ViewportScope(target.Scale);
 				var down = new MobileModPopupTouch.Sample(MobileSpriteLayerLayout.NativeScreenPoint(target.Root, position), MobileModPopupTouch.Phase.Down, target.State);
 				var evt = new UIMouseEvent(target.Element, target.Point);
 				using (new MobileModPopupTouch.PointerScope(down, target.Scale, target.State, syntheticClick: true))

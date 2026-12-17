@@ -27,8 +27,8 @@ internal static class MobileTrackpad
     private static bool cursorButtonDown, cursorOwnsControl;
     private static long startedAt, lastTapAt = -DoubleTapMilliseconds - 1;
 
-    // Direct touch normally places the mouse under the finger. A touchpad or wheel button
-    // owns its finger but keeps the mouse over the UI the player is operating.
+    // A HUD finger must never become a native mouse press on the panel below it.
+    // Keep the mouse parked unless a separate finger is operating the UI.
     private static readonly HashSet<int> pointerControlFingers = new();
     private static bool parkDirectPointer;
     private static int directPointerFinger = NoContact;
@@ -37,9 +37,8 @@ internal static class MobileTrackpad
     internal static bool Enabled => !MobileTouchInput.UsingKeyboardMouse && MobileJoystickConfig.Instance?.ShowMouseCursor == true;
     private static bool DirectModPage => MobileExternalUiSystem.IsFullScreenModPage(Main.gameMenu ? Main.MenuUI : Main.InGameUI)
         && MobileJoystickConfig.Instance is { EnableMobileControls: true, EnableTouchInput: true };
-    internal static bool WantsTapMouse => Main.hasFocus && (!Enabled || DirectModPage)
-        && MobileJoystickConfig.Instance is { EnableTouchInput: true } config
-        && (Main.gameMenu || Main.inFancyUI || config.SingleTapLeftClick)
+    internal static bool WantsTapMouse => Main.hasFocus && (Main.gameMenu || Main.inFancyUI)
+        && MobileJoystickConfig.Instance is { EnableTouchInput: true } && (!Enabled || DirectModPage)
         && !MobileMenuSystem.UsesDirectEditorTouch && switchingContacts.Count == 0;
     internal static TouchCollection ControlContacts { get; private set; } = EmptyContacts;
     internal static IReadOnlyList<MobileTouchContact> PinchContacts => pinchContacts;
@@ -55,6 +54,10 @@ internal static class MobileTrackpad
 
     internal static bool ReadPointer(ref Vector2 position)
     {
+        if (MobileJoystickInput.TouchpadActive && MobileJoystickInput.TouchpadPointer is { } pointer) {
+            position = pointer;
+            return MobileJoystickInput.TouchpadLeft;
+        }
         position = ScreenPosition;
         return pressed;
     }

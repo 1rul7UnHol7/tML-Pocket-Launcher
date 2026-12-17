@@ -35,6 +35,8 @@ set(fna_vulkan_astc_patch "${CMAKE_CURRENT_LIST_DIR}/fna3d-vulkan-astc.patch")
 set(fna_perf_wave2_patch "${CMAKE_CURRENT_LIST_DIR}/fna3d-android-perf-wave2.patch")
 set(fna_hyperos_mailbox_patch "${CMAKE_CURRENT_LIST_DIR}/fna3d-hyperos-vulkan-mailbox.patch")
 set(gles_patch "${CMAKE_CURRENT_LIST_DIR}/fna3d-android-gles.patch")
+set(gles_sdf_patch "${CMAKE_CURRENT_LIST_DIR}/fna3d-gles-sdf.patch")
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${gles_sdf_patch}")
 set(gles_color_framebuffer_patch "${CMAKE_CURRENT_LIST_DIR}/fna3d-gles-color-framebuffer.patch")
 set(sampler_state_patch "${CMAKE_CURRENT_LIST_DIR}/fna3d-sampler-state.patch")
 set(prerotation_patch "${CMAKE_CURRENT_LIST_DIR}/fna3d-vulkan-prerotation.patch")
@@ -63,7 +65,7 @@ foreach(header FNA3D_Driver_OpenGL.h FNA3D_Driver_OpenGL_glfuncs.h FNA3D_Driver_
     configure_file("${LIBS_DIR}/FNA3D/src/${header}" "${fna_overlay}/src/${header}" COPYONLY)
 endforeach()
 get_target_property(mojo_sources mojoshader SOURCES)
-foreach(mojo_source MojoShader/mojoshader_opengl.c MojoShader/mojoshader_sdlgpu.c MojoShader/profiles/mojoshader_profile_glsl.c)
+foreach(mojo_source MojoShader/mojoshader_opengl.c MojoShader/mojoshader_effects.c MojoShader/mojoshader_sdlgpu.c MojoShader/profiles/mojoshader_profile_glsl.c)
     configure_file("${LIBS_DIR}/FNA3D/${mojo_source}" "${fna_overlay}/${mojo_source}" COPYONLY)
     list(REMOVE_ITEM mojo_sources "${mojo_source}")
     list(APPEND mojo_sources "${fna_overlay}/${mojo_source}")
@@ -73,7 +75,7 @@ if(BUILD_DXVK_NATIVE)
     list(REMOVE_ITEM mojo_sources "MojoShader/mojoshader_d3d11.c")
     list(APPEND mojo_sources "${fna_overlay}/MojoShader/mojoshader_d3d11.c")
 endif()
-target_include_directories(mojoshader PRIVATE "${LIBS_DIR}/FNA3D/MojoShader/profiles")
+target_include_directories(mojoshader PRIVATE "${LIBS_DIR}/FNA3D/MojoShader/profiles" "${CMAKE_CURRENT_LIST_DIR}")
 set_property(TARGET mojoshader PROPERTY SOURCES "${mojo_sources}")
 execute_process(
     COMMAND "${GIT_EXECUTABLE}" --git-dir=.unused-git-dir apply --ignore-space-change "${fna_patch}" "${gles_patch}" "${astc_patch}" "${dxvk_patch}"
@@ -81,7 +83,7 @@ execute_process(
     COMMAND_ERROR_IS_FATAL ANY
 )
 execute_process(
-    COMMAND "${GIT_EXECUTABLE}" --git-dir=.unused-git-dir apply --ignore-space-change "${fna_perf_patch}"
+    COMMAND "${GIT_EXECUTABLE}" --git-dir=.unused-git-dir apply --ignore-space-change "${fna_perf_patch}" "${gles_sdf_patch}"
     WORKING_DIRECTORY "${fna_overlay}"
     COMMAND_ERROR_IS_FATAL ANY
 )
