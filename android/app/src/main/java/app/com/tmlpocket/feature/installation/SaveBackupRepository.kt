@@ -1156,7 +1156,7 @@ internal class SaveBackupRepository(
     }
 }
 
-private fun syncAndroidDirectory(path: Path) {
+internal fun syncAndroidDirectory(path: Path) {
     val descriptor = Os.open(path.toString(), OsConstants.O_RDONLY or OsConstants.O_NOFOLLOW, 0)
     try {
         Os.fsync(descriptor)

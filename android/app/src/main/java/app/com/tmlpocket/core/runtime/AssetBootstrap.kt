@@ -9,6 +9,7 @@ import app.com.tmlpocket.feature.installation.GamePackageInstaller
 import app.com.tmlpocket.feature.installation.MobileTerrariaPackage
 import app.com.tmlpocket.feature.installation.MobileTerrariaConverter
 import app.com.tmlpocket.feature.installation.GameStorage
+import app.com.tmlpocket.feature.installation.deleteTree
 import app.com.tmlpocket.feature.mods.LegacyTouchMod
 import java.io.BufferedInputStream
 import java.io.BufferedOutputStream
@@ -45,6 +46,9 @@ object AssetBootstrap {
 
     fun isRuntimeInstalledOnDisk(context: Context, runtime: DotnetRuntime): Boolean {
         val root = File(context.filesDir, runtime.assets)
+        val directory = AssetDirectory(root)
+        // Discovery runs before prepareLauncher and must see an interrupted install after restart.
+        if (directory.hasPrevious()) withLauncherLock(context) { directory.recover() }
         val manifest = runCatching {
             JSONObject(context.assets.open("${runtime.assets}/file-sha256.json").bufferedReader().use { it.readText() })
         }.getOrNull()
@@ -134,6 +138,8 @@ object AssetBootstrap {
         try {
             progress("正在安装 .NET ${runtime.major} 运行时", 100)
             withLauncherLock(context) {
+                val directory = AssetDirectory(File(context.filesDir, runtime.assets))
+                directory.recover()
                 val text = context.assets.open("${runtime.assets}/file-sha256.json").bufferedReader().use { it.readText() }
                 val manifest = JSONObject(text)
                 val staging = createStagingDirectory(context.filesDir, "net${runtime.major}.staging", "无法创建运行时暂存目录")
@@ -169,7 +175,7 @@ object AssetBootstrap {
                     writeVerifiedStamp(staging, manifest, currentApkStamp(context), sha256(text.toByteArray()), stagingCrypto)
                     check(File(staging, VERIFIED_STAMP_FILE).isFile)
                     if (cancelled()) throw InterruptedIOException("已取消")
-                    replaceDirectory(staging, File(context.filesDir, runtime.assets))
+                    directory.publish(staging)
                 } finally {
                     deleteTreeBestEffort(staging)
                 }
@@ -196,6 +202,10 @@ object AssetBootstrap {
     private fun prepareLauncherAssets(context: Context, runtime: DotnetRuntime): Pair<File, File> {
         val runtimeRoot = File(context.filesDir, runtime.assets)
         val launcherRoot = File(context.filesDir, "launcher")
+        val runtimeDirectory = AssetDirectory(runtimeRoot)
+        val launcherDirectory = AssetDirectory(launcherRoot)
+        runtimeDirectory.recover()
+        launcherDirectory.recover()
         val apkStamp = currentApkStamp(context)
         val runtimeManifestText = context.assets.open("${runtime.assets}/file-sha256.json").bufferedReader().use { it.readText() }
         val runtimeManifest = JSONObject(runtimeManifestText)
@@ -227,7 +237,7 @@ object AssetBootstrap {
                     check(runtimeManifestMatchesDigests(runtimeManifest, extractedDigests)) {
                         "解压后的 .NET 运行时校验失败"
                     }
-                    replaceDirectory(staging, runtimeRoot)
+                    runtimeDirectory.publish(staging)
                 } catch (failure: Throwable) {
                     deleteTreeBestEffort(staging)
                     throw failure
@@ -259,7 +269,7 @@ object AssetBootstrap {
                         copyAssetTree(context, LAUNCHER_ASSET, staging)
                         check(launcherAssetsAreReady(staging, packagedManifest)) { "启动器文件校验失败" }
                     }
-                    replaceDirectory(staging, launcherRoot)
+                    launcherDirectory.publish(staging)
                 } catch (failure: Throwable) {
                     deleteTreeBestEffort(staging)
                     throw failure
@@ -584,17 +594,6 @@ object AssetBootstrap {
     }
 
     private fun deleteTreeBestEffort(root: File) {
-        runCatching {
-            if (!root.exists()) return
-            root.walkBottomUp().forEach { entry ->
-                if (!entry.canWrite()) entry.setWritable(true, false)
-                entry.delete()
-            }
-        }
-    }
-
-    private fun replaceDirectory(staging: File, target: File) {
-        if (target.exists()) deleteTreeBestEffort(target)
-        Files.move(staging.toPath(), target.toPath(), StandardCopyOption.ATOMIC_MOVE)
+        runCatching { deleteTree(root) }
     }
 }
