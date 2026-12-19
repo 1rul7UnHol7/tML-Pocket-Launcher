@@ -31,8 +31,14 @@ internal static class MobileTrackpad
     private static long pairStartedAt;
     private static bool pairMoved, pairFirstReleased, pairSecondReleased;
     private static bool rightPulse;
-    // A two-finger tap is delivered as a right click on the frame both fingers lift.
-    internal static bool RightPulse => rightPulse && Enabled;
+    // A two-finger tap is latched on release until the mouse publisher consumes it, so
+    // the click is not lost if the input sample and publish passes are ordered either way.
+    internal static bool ConsumeRightPulse()
+    {
+        bool pulse = rightPulse && Enabled;
+        rightPulse = false;
+        return pulse;
+    }
 
     // Direct touch normally places the mouse under the finger. A touchpad or wheel button
     // owns its finger but keeps the mouse over the UI the player is operating.
@@ -68,7 +74,6 @@ internal static class MobileTrackpad
 
     internal static (Vector2 Position, bool Pressed)? Sample()
     {
-        rightPulse = false;
         if (InputDeviceHud.HasTargets || InputDeviceHud.CapturedThisSample) {
             var remaining = MobileTouchInput.GetState();
             if (InputDeviceHud.CapturedThisSample && !MobileTouchInput.UsingKeyboardMouse) {
