@@ -45,6 +45,7 @@ internal object RustSettingsPacker {
         SearchHit("游戏渲染", "渲染模式", "OpenGL ES 3、SDL GPU Vulkan 或 MobileGlues 渲染插件", "renderer fna3d sdl3 vulkan opengl gles mobileglues plugin"),
         SearchHit("性能与运行", ".NET 堆内存上限", "自定义 CoreCLR 托管堆内存上限（仅 64 位）", "heap limit ram allocator memory xmx dotnet coreclr"),
         SearchHit("性能与运行", "游戏特效与流畅度", "按手机配置选择低配、中配、高配或旗舰，自定义粒子上限、光照速度与流畅度开关", "game effects speed preset low mid high flagship particles dust lighting thermal cull custom perfconfig", flag = "effects"),
+        SearchHit("性能与运行", "配置预设", "导出或导入性能与游戏渲染设置", "import export settings preset json performance rendering dotnet angle low mid high custom"),
         SearchHit("性能与运行", "设备与内存信息", "查看机型、内存与模组负载，并提供建议内存配置", "device model specs ram memory mods recommended", flag = "adv"),
         SearchHit("性能与运行", ".NET 内存回收", "调整 CoreCLR 垃圾回收频率，缓解低内存设备闪退", "gc memory ram oom dotnet managed", flag = "adv"),
         SearchHit("性能与运行", "ADPF 性能提示", "向系统报告帧耗时与游戏状态，关闭可恢复系统默认调度", "adpf performance hint game state clock cpu throttle", flag = "adv"),
@@ -636,6 +637,17 @@ internal object RustSettingsPacker {
                 background, action = "pref.bool:backgroundModLoading=${if (background) 0 else 1}",
             ))
         }
+        val presetBusy = ui.state.optBoolean("busy")
+        memPanel.blocks.add(
+            BlockOut.ActionRow(
+                title = ui.t("配置预设"),
+                detail = ui.t("导出或导入性能与游戏渲染设置。"),
+                buttons = listOf(
+                    BtnOut(ui.t("导出"), "settings.exportPreset", enabled = !presetBusy),
+                    BtnOut(ui.t("导入"), "settings.importPreset", enabled = !presetBusy),
+                ),
+            ),
+        )
         out.add(memPanel)
 
         // --- Panel 4: Advanced & Power-User Settings (Collapsed by default for normal users!) ---
