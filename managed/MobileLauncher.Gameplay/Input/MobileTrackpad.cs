@@ -26,6 +26,13 @@ internal static class MobileTrackpad
     private const int CursorContact = 0;
     private static bool cursorButtonDown, cursorOwnsControl;
     private static long startedAt, lastTapAt = -DoubleTapMilliseconds - 1;
+    private static int pairFirst = NoContact, pairSecond = NoContact;
+    private static Vector2 pairFirstStart, pairSecondStart;
+    private static long pairStartedAt;
+    private static bool pairMoved, pairFirstReleased, pairSecondReleased;
+    private static bool rightPulse;
+    // A two-finger tap is delivered as a right click on the frame both fingers lift.
+    internal static bool RightPulse => rightPulse && Enabled;
 
     // Direct touch normally places the mouse under the finger. A touchpad or wheel button
     // owns its finger but keeps the mouse over the UI the player is operating.
@@ -61,6 +68,7 @@ internal static class MobileTrackpad
 
     internal static (Vector2 Position, bool Pressed)? Sample()
     {
+        rightPulse = false;
         if (InputDeviceHud.HasTargets || InputDeviceHud.CapturedThisSample) {
             var remaining = MobileTouchInput.GetState();
             if (InputDeviceHud.CapturedThisSample && !MobileTouchInput.UsingKeyboardMouse) {
@@ -156,6 +164,9 @@ internal static class MobileTrackpad
         int previousFinger = fingerId;
         TouchLocation? nextPress = null;
         int activeContacts = 0;
+        bool pairActive = pairFirst != NoContact;
+        TouchLocation pairDownFirst = default, pairDownSecond = default;
+        bool pairDownFirstFound = false, pairDownSecondFound = false;
         foreach (var touch in touches) {
             bool down = touch.State is TouchLocationState.Pressed or TouchLocationState.Moved;
             if (down) activeContacts++;
@@ -165,18 +176,50 @@ internal static class MobileTrackpad
                     || MobileJoystickInput.AimOnlyWorld && Main.LocalPlayer.talkNPC < 0 && !MobileExternalUiSystem.BlocksInventory(MobileJoystickInput.ScaleTouchPosition(touch.Position))
                     && !MobileChatSystem.BlocksControl(MobileJoystickInput.ScaleTouchPosition(touch.Position));
                 directControls[touch.Id] = direct;
-                if (!direct) {
+                if (!direct && !pairActive) {
                     if (previousFinger == NoContact && fingerId == NoContact) BeginGesture(touch, now);
                     else if (previousFinger != NoContact && touch.State == TouchLocationState.Pressed)
                         nextPress ??= touch;
                 }
             }
             if (direct) controlSamples.Add(touch);
-            else if (canPinch && down)
-                pinchContacts.Add(new MobileTouchContact(touch.Id, MobileJoystickInput.ScaleTouchPosition(touch.Position), touch.State));
+            else {
+                if (canPinch && down)
+                    pinchContacts.Add(new MobileTouchContact(touch.Id, MobileJoystickInput.ScaleTouchPosition(touch.Position), touch.State));
+                if (!pairActive && down) {
+                    if (!pairDownFirstFound) { pairDownFirst = touch; pairDownFirstFound = true; }
+                    else if (!pairDownSecondFound) { pairDownSecond = touch; pairDownSecondFound = true; }
+                }
+            }
             if (!down) directControls.Remove(touch.Id);
             if (touch.Id == fingerId) selected = touch;
         }
+
+        float slop = Math.Max(4f, Math.Min(bounds.X, bounds.Y) * .008f);
+        if (pairFirst != NoContact) {
+            Vector2 firstPosition = pairFirstStart, secondPosition = pairSecondStart;
+            bool firstDown = false, secondDown = false;
+            foreach (var touch in touches) {
+                bool down = touch.State is TouchLocationState.Pressed or TouchLocationState.Moved;
+                if (touch.Id == pairFirst) { firstDown = down; if (down) firstPosition = touch.Position; }
+                else if (touch.Id == pairSecond) { secondDown = down; if (down) secondPosition = touch.Position; }
+            }
+            if (!firstDown) pairFirstReleased = true;
+            else if (Vector2.DistanceSquared(firstPosition, pairFirstStart) > slop * slop) pairMoved = true;
+            if (!secondDown) pairSecondReleased = true;
+            else if (Vector2.DistanceSquared(secondPosition, pairSecondStart) > slop * slop) pairMoved = true;
+            if (!pairMoved && now - pairStartedAt > TapMilliseconds) pairMoved = true;
+            if (pairFirstReleased && pairSecondReleased) {
+                if (!pairMoved && now - pairStartedAt <= TapMilliseconds) rightPulse = true;
+                ResetPair();
+            }
+        }
+        if (pairFirst == NoContact && pairDownSecondFound) {
+            bool tracked = fingerId != NoContact && fingerId == pairDownFirst.Id;
+            BeginPair(pairDownFirst, pairDownSecond, tracked && (moved || dragging || now - startedAt > TapMilliseconds), now);
+            selected = default;
+        }
+        if (pairFirst != NoContact) selected = default;
 
         bool mapTap = false;
         mapPressEligible &= activeContacts <= 1;
@@ -185,10 +228,10 @@ internal static class MobileTrackpad
             lastTapAt = -DoubleTapMilliseconds - 1;
         }
         else if (selected.State != TouchLocationState.Invalid) {
-            float slop = Math.Max(4f, Math.Min(bounds.X, bounds.Y) * .008f);
             moved |= Vector2.DistanceSquared(selected.Position, fingerStart) >= slop * slop;
             if (moved || dragging) {
-                Vector2 delta = (selected.Position - lastFinger) / Vector2.Max(bounds - Vector2.One, Vector2.One);
+                float gain = config?.CursorSensitivity ?? 1f;
+                Vector2 delta = (selected.Position - lastFinger) * gain / Vector2.Max(bounds - Vector2.One, Vector2.One);
                 cursor = Vector2.Clamp(cursor + delta, Vector2.Zero, Vector2.One);
                 lastFinger = selected.Position;
             }
@@ -211,7 +254,7 @@ internal static class MobileTrackpad
         else fingerId = NoContact;
 
         // Finish the previous gesture before claiming a fresh press from this sample.
-        if (pinchContacts.Count < 2 && fingerId == NoContact && nextPress is { } next) {
+        if (pairFirst == NoContact && pinchContacts.Count < 2 && fingerId == NoContact && nextPress is { } next) {
             BeginGesture(next, now);
             mapPressEligible &= activeContacts <= 1;
         }
@@ -252,6 +295,27 @@ internal static class MobileTrackpad
         lastTapAt = -DoubleTapMilliseconds - 1;
     }
 
+    private static void BeginPair(TouchLocation first, TouchLocation second, bool movedBeforePair, long now)
+    {
+        pairFirst = first.Id;
+        pairSecond = second.Id;
+        pairFirstStart = first.Position;
+        pairSecondStart = second.Position;
+        pairStartedAt = now;
+        pairMoved = movedBeforePair;
+        pairFirstReleased = pairSecondReleased = false;
+        fingerId = NoContact;
+        pressed = false;
+        mapPressEligible = false;
+        lastTapAt = -DoubleTapMilliseconds - 1;
+    }
+
+    private static void ResetPair()
+    {
+        pairFirst = pairSecond = NoContact;
+        pairMoved = pairFirstReleased = pairSecondReleased = false;
+    }
+
     private static bool ContainsContact(TouchCollection touches, int id)
     {
         foreach (var touch in touches)
@@ -280,6 +344,8 @@ internal static class MobileTrackpad
         cursorButtonDown = cursorOwnsControl = false;
         fingerId = NoContact;
         lastTapAt = -DoubleTapMilliseconds - 1;
+        rightPulse = false;
+        ResetPair();
         directControls.Clear();
         pinchContacts.Clear();
         ControlContacts = EmptyContacts;
@@ -293,5 +359,7 @@ internal static class MobileTrackpad
         directPointerFinger = NoContact;
         parkDirectPointer = false;
         cursor = new(.5f, .5f);
+        rightPulse = false;
+        ResetPair();
     }
 }

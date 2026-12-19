@@ -215,7 +215,9 @@ internal static class MobileMouseButtons
 		// Native slots receive their single explicit ItemSlot callback below the input pass.
 		var selectionPoint = MobileInventorySystem.SelectedRightPointer;
 		if (selectionPoint is { } point) PositionPointer(point);
-		active = heldControlButtons | InputDeviceHud.ApplyMouse() | (middle ? Buttons.Middle : Buttons.None) | (both ? Buttons.Left | Buttons.Right : Buttons.None);
+		bool trackpadRight = MobileTrackpad.RightPulse;
+		if (trackpadRight) PositionPointer(MobileTrackpad.ScreenPosition);
+		active = heldControlButtons | InputDeviceHud.ApplyMouse() | (trackpadRight ? Buttons.Right : Buttons.None) | (middle ? Buttons.Middle : Buttons.None) | (both ? Buttons.Left | Buttons.Right : Buttons.None);
 		maskTouchLeft = MobileWorldInteraction.MaskAimTouchMouse;
 		// World interaction already publishes the logical right-click edges, including repeats.
 		// Mirror the hold only in the mouse snapshots so those edges are not recomputed.

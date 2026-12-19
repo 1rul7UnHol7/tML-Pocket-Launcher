@@ -215,9 +215,10 @@ internal fun InputSettings(ui: LauncherUi) {
             Triple("SingleTapLeftClick", "单指点按映射为鼠标左键", "直接触控时，单指轻点会在触点位置单击左键。下次启动游戏时生效。"),
             Triple("AutoHideControlsForKeyboardMouse", "键鼠自动隐藏触控", "使用实体键盘或鼠标时自动隐藏触控按键并切换为桌面快捷栏，轻触屏幕恢复触控。"),
             Triple("ShowModHotkeyWheel", "模组快捷键轮盘", "在游戏内提供 4 向模组快捷轮盘，自动填充怒气、肾上腺素、冲刺与和谐法杖等常用模组键位。"),
+            Triple("ShowMouseCursor", "虚拟鼠标", "将触控屏用作触控板：滑动按相对位移移动虚拟光标，轻点单击左键，双击并按住拖动，双指轻点单击右键，双指捏合缩放。下次启动游戏时生效。"),
         )) {
             SettingsRow(ui, title, description) {
-                val default = field != "SingleTapLeftClick"
+                val default = field != "SingleTapLeftClick" && field != "ShowMouseCursor"
                 LauncherSwitch(
                     checked = profile?.optBoolean(field, default) ?: default,
                     enabled = profile != null && !saving,

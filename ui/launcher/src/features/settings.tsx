@@ -121,6 +121,7 @@ const searchableSettings: SearchableSetting[] = [
   { tab: 'controls', title: '单指点按映射为鼠标左键', description: '直接触控单指轻点映射为左键点击', keywords: 'tap click touch mouse', nativeOnly: true },
   { tab: 'controls', title: '键鼠自动隐藏触控', description: '使用实体键盘鼠标时自动隐藏触控并切换桌面快捷栏', keywords: 'kbm keyboard mouse auto hide hotbar', nativeOnly: true },
   { tab: 'controls', title: '模组快捷键轮盘', description: '4 向模组快捷轮盘（怒气、肾上腺素、冲刺等）', keywords: 'hotkey wheel calamity rage adrenaline dash', nativeOnly: true },
+  { tab: 'controls', title: '虚拟鼠标', description: '滑动按相对位移移动虚拟光标（触控板模式）', keywords: 'virtual mouse cursor trackpad touchpad relative pointer', nativeOnly: true },
   { tab: 'appearance', title: '界面语言', description: '切换启动器显示语言', keywords: 'language locale i18n' },
   { tab: 'appearance', title: '主题模式与样式', description: '浅色/深色、泰拉风、玻璃风与液态玻璃效果', keywords: 'theme dark light tml liquid glass skin' },
   { tab: 'appearance', title: '启动器方向', description: '横屏或竖屏显示启动器', keywords: 'orientation landscape portrait' },
