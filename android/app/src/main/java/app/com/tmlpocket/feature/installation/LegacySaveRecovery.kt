@@ -17,14 +17,19 @@ internal enum class SaveKind(val folder: String, val primary: String, val compan
     }
 }
 
-/** Recover interrupted individual-save operations from older launchers. */
+/** Undo interrupted Workshop imports and individual-save operations from older launchers. */
 internal class LegacySaveRecovery(data: File) {
     private val root = data.absoluteFile.parentFile!!.canonicalFile.toPath().resolve(data.name)
-    private val transaction = root.resolve(".individual-save-transaction")
-    private val garbage = root.resolve(".individual-save-complete")
+    val transaction = root.resolve(".individual-save-transaction")
+    val completed = root.resolve(".individual-save-complete")
+
+    fun importPlan(paths: List<Path>): String {
+        require(paths.isNotEmpty() && paths.all(::allowedPath)) { "存档恢复路径无效。" }
+        return paths.joinToString("\n", prefix = "import\n") { root.relativize(it).toString() }
+    }
 
     fun recover() {
-        if (directoryExists(garbage)) deleteTree(garbage.toFile())
+        if (directoryExists(completed)) deleteTree(completed.toFile())
         if (!directoryExists(transaction)) return
         val plan = transaction.resolve("plan")
         if (Files.exists(plan, NOFOLLOW_LINKS)) {

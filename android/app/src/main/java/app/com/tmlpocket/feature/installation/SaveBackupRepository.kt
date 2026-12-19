@@ -431,6 +431,57 @@ internal class SaveBackupRepository(
         }
     }
 
+    /** Keep the trailing Workshop ID recognizable and reserve the entire save family under the save lock. */
+    fun importWorkshopWorld(title: String, id: String, world: File, sidecar: File?) = withSaveAccess { data ->
+        val worlds = data.resolve("Worlds")
+        if (!exists(worlds)) {
+            Files.createDirectory(worlds)
+            syncDirectory(data)
+        }
+        directory(worlds)
+        fun key(name: String) = Normalizer.normalize(name, Normalizer.Form.NFC).lowercase(Locale.ROOT)
+        val occupied = hashSetOf<String>()
+        Files.newDirectoryStream(worlds).use { entries ->
+            for (entry in entries) {
+                val name = entry.fileName.toString()
+                val suffix = SaveKind.WORLD.suffix(name) ?: continue
+                occupied.add(key(name.dropLast(suffix.length)))
+            }
+        }
+        val stem = generateSequence(1) { it + 1 }.map { copy ->
+            val suffix = if (copy == 1) " [$id]" else " ($copy) [$id]"
+            // Leave room for the longest backup extension on byte-limited storage.
+            var prefix = title
+            while ((prefix + suffix + ".twld.bak2").toByteArray().size > 255) {
+                prefix = prefix.substring(0, prefix.offsetByCodePoints(prefix.length, -1))
+            }
+            prefix + suffix
+        }.first { key(it) !in occupied }
+
+        // Stage only the new files. The existing individual-save journal undoes any
+        // published files until the transaction directory is renamed to completed.
+        val recovery = LegacySaveRecovery(data.toFile())
+        val transaction = Files.createDirectory(recovery.transaction)
+        try {
+            syncDirectory(data)
+            val sources = listOfNotNull(sidecar, world)
+            val targets = sources.mapIndexed { index, file ->
+                val source = file.absoluteFile.parentFile!!.canonicalFile.toPath().resolve(file.name)
+                val attrs = regular(source)
+                checkBackup(attrs.size() > 0) { "工坊世界文件为空。" }
+                copyFile(source, attrs, transaction.resolve(index.toString()), { false })
+                val extension = if (file == world) ".wld" else ".twld"
+                worlds.resolve(stem + extension)
+            }
+            writeMarker(transaction, "plan", recovery.importPlan(targets))
+            // Publish the playable .wld last, after its optional companion is in place.
+            targets.forEachIndexed { index, target -> move(transaction.resolve(index.toString()), target) }
+            move(transaction, recovery.completed)
+        } finally {
+            recovery.recover()
+        }
+    }
+
     /** Share the undo/recovery boundary with individual save imports and removals. */
     fun <T> withSaveAccess(action: (Path) -> T): T = locked { data, backups ->
         recoverLocked(data, backups)

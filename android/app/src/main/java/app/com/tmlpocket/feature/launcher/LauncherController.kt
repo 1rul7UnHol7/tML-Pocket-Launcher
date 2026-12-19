@@ -1385,7 +1385,7 @@ internal class LauncherController(private val context: Context) {
             val matchesItem = if (params.has("id")) result.getString("id") == params.getString("id")
                 else params.getInt("appId") == 1281930 && params.optString("expectedMod").isNotBlank()
             require(result.getInt("appId") == params.getInt("appId") && matchesItem) { "下载的工坊项目与请求不一致" }
-            val modId = WorkshopContentInstaller(gameStorage.userData(), mods).install(
+            val modId = WorkshopContentInstaller(gameStorage.userData(), { mods }, { backups }).install(
                 result.getInt("appId"), result.getString("id"), params.optString("title", result.optString("fileName")), file,
                 instances.versionId()?.let { id -> installer.installedVersions().find { it.id == id }?.version }
                     ?: installer.packageStatus(PackageKind.TMODLOADER),
