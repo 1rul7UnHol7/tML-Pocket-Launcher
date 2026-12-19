@@ -14,10 +14,18 @@ internal static class MobilePerformanceHud
 	[DllImport("main", EntryPoint = "tml_pocket_bridge_recent_process_pss_kib")]
 	private static extern int RecentProcessPssKiB();
 
-	private enum Style { Off, Circle, Strip }
+	private enum Style { Off, Circle, Strip, StripGraph }
 	private static Style style;
+	private const int GraphSamples = 256;
+	private const float GraphMaxMs = 50f;
+	private const float StripHeight = 45f;
+	private const float GraphHeight = 54f;
 	private static readonly Color Accent = new(92, 196, 255);
 	private static readonly Color Surface = new Color(14, 22, 33) * .92f;
+	private static readonly Color GraphSurface = new Color(9, 15, 24) * .94f;
+	private static readonly Color Warn = new(255, 190, 80);
+	private static readonly Color Slow = new(255, 92, 92);
+	private static readonly float[] graphHistory = new float[GraphSamples];
 	private static readonly string[] labels = { "FPS", "ms", "1% LOW", "RAM · MiB", "P95 · ms", "MAX · ms", "GC · MiB", "RES" };
 	private static readonly string[] values = new string[labels.Length];
 	private static readonly Vector2[] valueSizes = new Vector2[labels.Length], labelSizes = new Vector2[labels.Length];
@@ -52,10 +60,11 @@ internal static class MobilePerformanceHud
 	}
 
 	internal static bool Visible => style != Style.Off;
+	private static bool IsStrip => style is Style.Strip or Style.StripGraph;
 
 	internal static void Cycle()
 	{
-		style = style switch { Style.Off => Style.Circle, Style.Circle => Style.Strip, _ => Style.Off };
+		style = style switch { Style.Off => Style.Circle, Style.Circle => Style.Strip, Style.Strip => Style.StripGraph, _ => Style.Off };
 		ClearBounds();
 		Drag.ResetAnchor();
 		nextRefresh = 0;
@@ -87,9 +96,11 @@ internal static class MobilePerformanceHud
 		}
 
 		bool circle = style == Style.Circle;
+		bool graph = style == Style.StripGraph;
 		int count = detail switch { 0 => 1, 1 => 4, _ => labels.Length };
-		int height = circle ? 66 + 16 * detail : 45;
+		int height = circle ? 66 + 16 * detail : graph ? (int)(StripHeight + GraphHeight) : 45;
 		int width = circle ? height : 72 * count + (detail == 2 ? 26 : 0);
+		if (graph) width = Math.Max(width, 240);
 		var entry = (MobileMenuSystem.InterfaceLayoutDraft ?? config.InterfaceLayout)?.Get(MobileInterfaceRegion.PerformanceHud);
 		bool edited = entry != null && float.IsFinite(entry.CenterX) && float.IsFinite(entry.CenterY);
 		float scale = MathHelper.Clamp(h / 720f, .75f, 1.5f);
@@ -113,7 +124,7 @@ internal static class MobilePerformanceHud
 		hasBounds = true;
 
 		if (circle) DrawCircle(batch, font, bounds, detail);
-		else DrawStrip(batch, font, bounds, count);
+		else DrawStrip(batch, font, bounds, count, graph);
 	}
 
 	private static void CenterText(SpriteBatch batch, DynamicSpriteFont font, string text, Vector2 size,
@@ -140,20 +151,69 @@ internal static class MobilePerformanceHud
 				d * (i == 0 ? .8f : .66f), d * .15f, Color.White);
 	}
 
-	private static void DrawStrip(SpriteBatch batch, DynamicSpriteFont font, Rectangle box, int count)
+	private static void DrawStrip(SpriteBatch batch, DynamicSpriteFont font, Rectangle box, int count, bool graph)
 	{
 		var pixel = TextureAssets.MagicPixel.Value;
-		batch.Draw(pixel, box, Surface);
-		batch.Draw(pixel, new Rectangle(box.X, box.Y, box.Width, Math.Max(1, box.Height / 22)), Accent);
-		float unit = box.Width / (count == labels.Length ? count + 26f / 72 : count);
+		Rectangle strip = box;
+		Rectangle plot = default;
+		if (graph) {
+			int stripHeight = Math.Max(1, (int)MathF.Round(box.Height * StripHeight / (StripHeight + GraphHeight)));
+			strip = new Rectangle(box.X, box.Y, box.Width, stripHeight);
+			plot = new Rectangle(box.X, box.Y + stripHeight, box.Width, box.Height - stripHeight);
+			batch.Draw(pixel, plot, GraphSurface);
+		}
+		batch.Draw(pixel, strip, Surface);
+		batch.Draw(pixel, new Rectangle(strip.X, strip.Y, strip.Width, Math.Max(1, strip.Height / 22)), Accent);
+		float unit = strip.Width / (count == labels.Length ? count + 26f / 72 : count);
 		for (int i = 0; i < count; i++) {
-			float x = box.Left + unit * i;
-			float cell = i + 1 == count ? box.Right - x : unit;
-			if (i > 0) batch.Draw(pixel, new Rectangle((int)x, box.Y + box.Height / 5, 1, box.Height * 3 / 5), Color.White * .25f);
-			CenterText(batch, font, labels[i], labelSizes[i], x + cell / 2, box.Y + box.Height * .31f,
-				cell * .9f, box.Height * .32f, Accent);
-			CenterText(batch, font, values[i], valueSizes[i], x + cell / 2, box.Y + box.Height * .7f,
-				cell * .92f, box.Height * .48f, Color.White);
+			float x = strip.Left + unit * i;
+			float cell = i + 1 == count ? strip.Right - x : unit;
+			if (i > 0) batch.Draw(pixel, new Rectangle((int)x, strip.Y + strip.Height / 5, 1, strip.Height * 3 / 5), Color.White * .25f);
+			CenterText(batch, font, labels[i], labelSizes[i], x + cell / 2, strip.Y + strip.Height * .31f,
+				cell * .9f, strip.Height * .32f, Accent);
+			CenterText(batch, font, values[i], valueSizes[i], x + cell / 2, strip.Y + strip.Height * .7f,
+				cell * .92f, strip.Height * .48f, Color.White);
+		}
+		if (graph) DrawGraph(batch, plot);
+	}
+
+	private static void DrawGraph(SpriteBatch batch, Rectangle box)
+	{
+		var pixel = TextureAssets.MagicPixel.Value;
+		batch.Draw(pixel, new Rectangle(box.X, box.Y, box.Width, 1), Color.White * .18f);
+		int padTop = Math.Max(2, box.Height / 10);
+		int padBottom = Math.Max(1, box.Height / 14);
+		int plotTop = box.Y + padTop;
+		int plotBottom = box.Bottom - padBottom;
+		int plotHeight = Math.Max(1, plotBottom - plotTop);
+		int guide60 = plotBottom - (int)MathF.Round((float)(1000.0 / 60.0) / GraphMaxMs * plotHeight);
+		if (guide60 >= plotTop && guide60 < plotBottom)
+			batch.Draw(pixel, new Rectangle(box.X, guide60, box.Width, 1), Accent * .22f);
+		int guide30 = plotBottom - (int)MathF.Round((float)(1000.0 / 30.0) / GraphMaxMs * plotHeight);
+		if (guide30 >= plotTop && guide30 < plotBottom)
+			batch.Draw(pixel, new Rectangle(box.X, guide30, box.Width, 1), Slow * .28f);
+
+		var read = AppContext.GetData("MobileLauncher.FrameHistory") as Func<float[], int>;
+		int samples = read?.Invoke(graphHistory) ?? 0;
+		if (samples <= 0) return;
+		int columns = Math.Max(1, box.Width - 2);
+		int left = box.X + 1;
+		for (int column = 0; column < columns; column++) {
+			int slotStart = column * GraphSamples / columns;
+			int slotEnd = (column + 1) * GraphSamples / columns;
+			if (slotEnd <= slotStart) slotEnd = slotStart + 1;
+			float worst = 0f;
+			for (int slot = slotStart; slot < slotEnd; slot++) {
+				int index = samples - GraphSamples + slot;
+				if (index < 0 || index >= samples) continue;
+				float ms = graphHistory[index];
+				if (float.IsFinite(ms) && ms > worst) worst = ms;
+			}
+			if (worst <= 0f) continue;
+			float clamped = Math.Min(worst, GraphMaxMs);
+			int height = Math.Max(1, (int)MathF.Round(clamped / GraphMaxMs * plotHeight));
+			Color color = worst > 1000f / 30f ? Slow : worst > 20f ? Warn : Accent;
+			batch.Draw(pixel, new Rectangle(left + column, plotBottom - height, 1, height), color);
 		}
 	}
 
@@ -166,11 +226,11 @@ internal static class MobilePerformanceHud
 		values[0] = sample.Fps > 0 ? sample.Fps.ToString("F0") : "—";
 		values[1] = Time(sample.MeanMs);
 		values[2] = sample.LowFps > 0 ? sample.LowFps.ToString("F0") : "—";
-		if ((detail > 0 && style == Style.Strip) || detail == 2) {
+		if ((detail > 0 && IsStrip) || detail == 2) {
 			int pss = RecentProcessPssKiB();
 			values[3] = pss > 0 ? ((pss + 512L) / 1024).ToString() : "—";
 		}
-		if (detail == 2 && style == Style.Strip) {
+		if (detail == 2 && IsStrip) {
 			values[4] = Time(sample.P95Ms);
 			values[5] = Time(sample.WorstMs);
 			values[6] = (GC.GetGCMemoryInfo().TotalCommittedBytes / (1024L * 1024)).ToString();
