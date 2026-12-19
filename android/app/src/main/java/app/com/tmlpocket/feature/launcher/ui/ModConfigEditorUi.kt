@@ -25,6 +25,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 import org.json.JSONArray
 import org.json.JSONObject
+import org.json.JSONTokener
 
 private data class ConfigFieldModel(
     val key: String,
@@ -53,7 +54,15 @@ private data class ConfigTabModel(
     val fromAssembly: Boolean,
     val fields: List<ConfigFieldModel>,
     val initialJson: String,
+    val rawOnly: Boolean,
 )
+
+internal fun parseModConfigDraft(text: String): JSONObject {
+    val input = JSONTokener(text)
+    val draft = JSONObject(input)
+    require(input.nextClean() == '\u0000') { "JSON 末尾含有多余内容" }
+    return draft
+}
 
 private fun parseFieldArray(arr: JSONArray?): List<ConfigFieldModel> {
     if (arr == null) return emptyList()
@@ -94,7 +103,8 @@ private fun parseConfigTabs(schema: JSONObject): List<ConfigTabModel> {
             existsOnDisk = obj.optBoolean("existsOnDisk"),
             fromAssembly = obj.optBoolean("fromAssembly"),
             fields = parseFieldArray(obj.optJSONArray("fields")),
-            initialJson = obj.optString("rawJson", "{}"),
+            initialJson = obj.getString("rawJson"),
+            rawOnly = obj.optBoolean("rawOnly"),
         )
     }
 }
@@ -102,6 +112,7 @@ private fun parseConfigTabs(schema: JSONObject): List<ConfigTabModel> {
 private fun valuesDiffer(current: Any?, defaultVal: Any?): Boolean {
     if (defaultVal == null || current == null) return false
     return when {
+        current === JSONObject.NULL -> true
         current is Number && defaultVal is Number -> abs(current.toDouble() - defaultVal.toDouble()) > 1e-4
         current is Boolean && defaultVal is Boolean -> current != defaultVal
         current is JSONObject && defaultVal is JSONObject -> current.toString() != defaultVal.toString()
@@ -171,9 +182,10 @@ internal fun ModConfigEditorTab(
         activeIndex = safe
         val tab = tabs[safe]
         rawJson = tab.initialJson
-        draftJson = runCatching { JSONObject(tab.initialJson) }.getOrDefault(JSONObject())
+        draftJson = if (tab.rawOnly) null else runCatching { parseModConfigDraft(rawJson) }.getOrNull()
+        if (draftJson == null) rawMode = true
         dirty = false
-        errorMsg = ""
+        errorMsg = if (draftJson == null) ui.t("当前 Raw JSON 有语法错误，请修正后再切回可视化视图") else ""
     }
 
     fun loadSchema() {
@@ -200,7 +212,7 @@ internal fun ModConfigEditorTab(
     val activeTab = configTabs.getOrNull(activeIndex)
 
     fun mutateJson(action: (JSONObject) -> Unit) {
-        val current = draftJson ?: JSONObject()
+        val current = draftJson ?: return
         val copy = JSONObject(current.toString())
         action(copy)
         draftJson = copy
@@ -212,7 +224,7 @@ internal fun ModConfigEditorTab(
         val tab = activeTab ?: return
         if (gameRunning || saving) return
         val textToSave = if (rawMode) rawJson else (draftJson?.toString(2) ?: rawJson)
-        val parsed = runCatching { JSONObject(textToSave) }.getOrElse { err ->
+        val parsed = runCatching { parseModConfigDraft(textToSave) }.getOrElse { err ->
             errorMsg = "${ui.t("JSON 格式无效")}：${err.message}"
             return
         }
@@ -227,7 +239,7 @@ internal fun ModConfigEditorTab(
                 rawJson = res.optString("content", parsed.toString(2))
                 draftJson = runCatching { JSONObject(rawJson) }.getOrDefault(parsed)
                 configTabs = configTabs.mapIndexed { i, t ->
-                    if (i == activeIndex) t.copy(existsOnDisk = true, initialJson = rawJson) else t
+                    if (i == activeIndex) t.copy(existsOnDisk = true, initialJson = rawJson, rawOnly = false) else t
                 }
                 dirty = false
                 ui.notify("${ui.t("已保存配置")} (${tab.displayName})")
@@ -319,9 +331,10 @@ internal fun ModConfigEditorTab(
                     }
                     Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
                         TextButton(
+                            enabled = draftJson != null || dirty,
                             onClick = {
                                 if (rawMode) {
-                                    val parsed = runCatching { JSONObject(rawJson) }.getOrNull()
+                                    val parsed = runCatching { parseModConfigDraft(rawJson) }.getOrNull()
                                     if (parsed == null) {
                                         errorMsg = ui.t("当前 Raw JSON 有语法错误，请修正后再切回可视化视图")
                                     } else {
@@ -535,8 +548,7 @@ private fun ConfigFieldGrid(
     if (!twoCol) {
         Column(verticalArrangement = Arrangement.spacedBy(7.dp)) {
             fields.forEach { field ->
-                val curVal = if (container.has(field.key) && !container.isNull(field.key)) container.opt(field.key) else field.defaultValue
-                SchemaConfigFieldRow(ui, field, curVal, enabled) { nextVal -> onMutateKey(field.key, nextVal) }
+                SchemaConfigFieldRow(ui, field, container, enabled) { nextVal -> onMutateKey(field.key, nextVal) }
             }
         }
         return
@@ -554,18 +566,15 @@ private fun ConfigFieldGrid(
                 if (right != null) {
                     Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(7.dp)) {
                         Box(Modifier.weight(1f).fillMaxHeight()) {
-                            val lv = if (container.has(left.key) && !container.isNull(left.key)) container.opt(left.key) else left.defaultValue
-                            SchemaConfigFieldRow(ui, left, lv, enabled) { onMutateKey(left.key, it) }
+                            SchemaConfigFieldRow(ui, left, container, enabled) { onMutateKey(left.key, it) }
                         }
                         Box(Modifier.weight(1f).fillMaxHeight()) {
-                            val rv = if (container.has(right.key) && !container.isNull(right.key)) container.opt(right.key) else right.defaultValue
-                            SchemaConfigFieldRow(ui, right, rv, enabled) { onMutateKey(right.key, it) }
+                            SchemaConfigFieldRow(ui, right, container, enabled) { onMutateKey(right.key, it) }
                         }
                     }
                     i += 2
                 } else {
-                    val lv = if (container.has(left.key) && !container.isNull(left.key)) container.opt(left.key) else left.defaultValue
-                    SchemaConfigFieldRow(ui, left, lv, enabled) { onMutateKey(left.key, it) }
+                    SchemaConfigFieldRow(ui, left, container, enabled) { onMutateKey(left.key, it) }
                     i += 1
                 }
             }
@@ -574,8 +583,7 @@ private fun ConfigFieldGrid(
         for (f in fields) {
             if (isFullWidth(f)) {
                 flushPending()
-                val curVal = if (container.has(f.key) && !container.isNull(f.key)) container.opt(f.key) else f.defaultValue
-                SchemaConfigFieldRow(ui, f, curVal, enabled) { onMutateKey(f.key, it) }
+                SchemaConfigFieldRow(ui, f, container, enabled) { onMutateKey(f.key, it) }
             } else {
                 pending += f
             }
@@ -588,13 +596,15 @@ private fun ConfigFieldGrid(
 private fun SchemaConfigFieldRow(
     ui: LauncherUi,
     field: ConfigFieldModel,
-    currentValue: Any?,
+    container: JSONObject,
     enabled: Boolean,
     onUpdate: (Any) -> Unit,
 ) {
     val colors = MaterialTheme.colorScheme
     val shape = MaterialTheme.shapes.small
     val btnShape = if (LocalLauncherSkin.current == "liquid") RoundedCornerShape(999.dp) else shape
+    // opt returns the JSON null sentinel for an explicit null and Kotlin null for an absent key.
+    val currentValue = container.opt(field.key) ?: field.defaultValue
     val modified = valuesDiffer(currentValue, field.defaultValue)
 
     val dark = colors.surface.isDarkSurface()
@@ -648,6 +658,17 @@ private fun SchemaConfigFieldRow(
     }
 
     val borderCol = if (modified) colors.primary.copy(alpha = 0.65f) else colors.outline
+
+    if (currentValue === JSONObject.NULL && field.kind != "string") {
+        Row(
+            Modifier.fillMaxWidth().border(1.dp, borderCol, shape).padding(horizontal = 10.dp, vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Box(Modifier.weight(1f)) { headerLabel() }
+            Text("null", fontFamily = FontFamily.Monospace, color = colors.onSurfaceVariant)
+        }
+        return
+    }
 
     when (field.kind) {
         "bool" -> {
@@ -926,8 +947,7 @@ private fun SchemaConfigFieldRow(
                     HorizontalDivider(color = colors.outline.copy(alpha = 0.6f))
                     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         field.nestedFields.forEach { child ->
-                            val childVal = if (subObj.has(child.key) && !subObj.isNull(child.key)) subObj.opt(child.key) else child.defaultValue
-                            SchemaConfigFieldRow(ui, child, childVal, enabled) { nextChildVal ->
+                            SchemaConfigFieldRow(ui, child, subObj, enabled) { nextChildVal ->
                                 val copy = JSONObject(subObj.toString())
                                 copy.put(child.key, nextChildVal)
                                 onUpdate(copy)
@@ -938,7 +958,9 @@ private fun SchemaConfigFieldRow(
             }
         }
         "string" -> {
-            var draft by remember(field.key, currentValue) { mutableStateOf(currentValue?.toString().orEmpty()) }
+            var draft by remember(field.key, currentValue) {
+                mutableStateOf(if (currentValue === JSONObject.NULL) "" else currentValue?.toString().orEmpty())
+            }
             Column(
                 Modifier
                     .fillMaxWidth()
@@ -951,6 +973,7 @@ private fun SchemaConfigFieldRow(
                 OutlinedTextField(
                     value = draft,
                     onValueChange = { draft = it; onUpdate(it) },
+                    placeholder = { if (currentValue === JSONObject.NULL) Text("null", fontFamily = FontFamily.Monospace) },
                     enabled = enabled,
                     singleLine = true,
                     textStyle = LocalTextStyle.current.copy(fontSize = 12.sp),
