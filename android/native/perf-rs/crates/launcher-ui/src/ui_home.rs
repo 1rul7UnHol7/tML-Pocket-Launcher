@@ -2099,7 +2099,7 @@ impl UiController {
             let (tw, _) = measure_text_w(atlas, &item.label, 12.5 * dp, item.selected, max_menu_w - 46.0 * dp);
             widest = widest.max(tw + 48.0 * dp);
         }
-        let menu_w = widest.clamp(dd.anchor.w.max(156.0 * dp), max_menu_w);
+        let menu_w = widest.min(max_menu_w);
 
         let pad = 6.0 * dp;
         let max_menu_h = (height - 28.0 * dp).max(120.0 * dp);
@@ -2194,5 +2194,90 @@ impl UiController {
             ry += item_h;
         }
         list.pop_scissor();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::state::{SettingBlock, SettingPanel, SettingsState};
+
+    fn languages() -> Vec<SettingChip> {
+        ["English", "German"]
+            .into_iter()
+            .map(|label| SettingChip {
+                label: label.into(),
+                action: format!("language:{label}"),
+                selected: label == "English",
+                enabled: true,
+                progress: -1,
+            })
+            .collect()
+    }
+
+    fn tap(ctrl: &mut UiController, action: &str, dp: f32) {
+        let r = ctrl.hits.iter().find(|h| h.action.starts_with(action)).unwrap().rect;
+        for event in [0, 1] {
+            ctrl.on_touch(event, r.x + r.w * 0.5, r.y + r.h * 0.5, dp);
+        }
+    }
+
+    #[test]
+    fn stacked_settings_dropdown_opens_and_selects_across_the_width_cap() {
+        for width in [340.0, 380.0, 390.0] {
+            let dp = 3.0;
+            let mut ctrl = UiController::new();
+            ctrl.state.motion = false;
+            ctrl.state.screen_mode = ScreenMode::Settings;
+            ctrl.state.library = LibraryPayload::Settings(SettingsState {
+                panels: vec![SettingPanel {
+                    blocks: vec![SettingBlock::ChipsRow {
+                        title: "Language".into(),
+                        detail: String::new(),
+                        warning: String::new(),
+                        chips: languages(),
+                    }],
+                    ..Default::default()
+                }],
+                ..Default::default()
+            });
+            let mut atlas = TextureAtlas::new();
+            let mut list = DrawList::new();
+            let mut frame = |ctrl: &mut UiController| {
+                ctrl.step_animations(0.016);
+                ctrl.build_frame(width * dp, 800.0 * dp, dp, 0.016, &mut atlas, &mut list);
+            };
+            frame(&mut ctrl);
+            tap(&mut ctrl, "dropdown.toggle:", dp);
+            frame(&mut ctrl);
+            let anchor = ctrl.active_dropdown.as_ref().unwrap().anchor;
+            assert_eq!(anchor.w, (width - 60.0) * dp);
+            let row = ctrl.hits.iter().find(|h| h.action.starts_with("dropdown.pick:")).unwrap().rect;
+            assert_eq!(row.w + 12.0 * dp, anchor.w.min(320.0 * dp));
+            tap(&mut ctrl, "dropdown.pick:language:German", dp);
+            assert_eq!(ctrl.actions.pop_front().as_deref(), Some("language:German"));
+            assert!(ctrl.open_dropdown_id.is_none());
+        }
+    }
+
+    #[test]
+    fn wide_picker_stays_inside_the_window() {
+        let mut ctrl = UiController::new();
+        ctrl.dropdown_anim = 1.0;
+        let state = UiState::default();
+        let palette = ThemePalette::for_skin(state.skin, state.dark);
+        for width in [800.0, 1440.0] {
+            ctrl.hits.clear();
+            ctrl.active_dropdown = Some(OpenDropdown {
+                anchor: Rect::new(width - 672.0, 80.0, 648.0, 36.0),
+                items: languages(),
+            });
+            ctrl.draw_open_dropdown(
+                &state, &palette, width, 480.0, 1.0, &mut TextureAtlas::new(), &mut DrawList::new(),
+            );
+            let row = ctrl.hits.iter().find(|h| h.action.starts_with("dropdown.pick:")).unwrap().rect;
+            assert_eq!(row.w + 12.0, 320.0);
+            assert_eq!(row.right() + 6.0, width - 24.0);
+        }
     }
 }
