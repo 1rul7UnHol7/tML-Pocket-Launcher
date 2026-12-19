@@ -774,7 +774,28 @@ abstract class GameHostActivity : Activity(), InputManager.InputDeviceListener {
         sdlSurface()?.let { it.translationX = if (visible) 0f else it.width.toFloat() }
     }
 
+    protected var isSdlFullscreen = true
+        private set
+
+    @Suppress("DEPRECATION")
+    protected fun applySdlWindowStyle(fullscreen: Boolean) {
+        isSdlFullscreen = fullscreen
+        if (fullscreen) {
+            enterImmersiveMode()
+            return
+        }
+        window.clearFlags(WindowManager.LayoutParams.FLAG_FULLSCREEN)
+        window.addFlags(WindowManager.LayoutParams.FLAG_FORCE_NOT_FULLSCREEN)
+        window.decorView.systemUiVisibility = View.SYSTEM_UI_FLAG_LAYOUT_STABLE
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            window.setDecorFitsSystemWindows(true)
+            window.insetsController?.show(WindowInsets.Type.systemBars())
+        }
+    }
+
     fun enterImmersiveMode() {
+        // A focus change, resume or delayed SDL callback must not undo a fullscreen exit.
+        if (!isSdlFullscreen) return
         window.clearFlags(WindowManager.LayoutParams.FLAG_FORCE_NOT_FULLSCREEN)
         window.addFlags(WindowManager.LayoutParams.FLAG_FULLSCREEN)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) window.attributes = window.attributes.apply {
