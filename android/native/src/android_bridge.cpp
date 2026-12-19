@@ -322,6 +322,7 @@ Java_app_com_tmlpocket_core_platform_NativeCoreClr_nativeRegisterBridgeActivity(
 
 #if defined(__aarch64__)
 extern "C" bool gpu_clock_pin_set(bool on);
+extern "C" bool gpu_clock_pin_is_running();
 namespace {
 std::mutex gpu_clock_mutex;
 bool gpu_clock_initialized = false;
@@ -332,7 +333,11 @@ bool gpu_clock_active = false;
 
 void sync_gpu_clock() { // caller holds gpu_clock_mutex
     const bool wanted = gpu_clock_enabled && !gpu_clock_paused && !gpu_clock_hot;
-    if (wanted == gpu_clock_active) return;
+    const bool worker_running = gpu_clock_pin_is_running();
+    if ((wanted && gpu_clock_active && worker_running) ||
+        (!wanted && !gpu_clock_active && !worker_running)) {
+        return;
+    }
     if (gpu_clock_pin_set(wanted)) {
         gpu_clock_active = wanted;
         mobile_launcher::log_info(wanted ? "Adreno GPU high clock requested" : "Adreno GPU clock released");
