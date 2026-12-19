@@ -17,12 +17,38 @@ import java.io.IOException
 import java.util.concurrent.FutureTask
 import org.tukaani.xz.XZInputStream
 
+internal class GpuTurboPolicy {
+    var requested = false
+        private set
+    var activityResumed = false
+        private set
+    var thermallyThrottled = false
+        private set
+
+    val shouldBeActive: Boolean
+        get() = requested && activityResumed && !thermallyThrottled
+
+    fun request(enabled: Boolean) {
+        requested = enabled
+    }
+
+    fun setActivityResumed(resumed: Boolean) {
+        activityResumed = resumed
+    }
+
+    fun setThermallyThrottled(throttled: Boolean) {
+        thermallyThrottled = throttled
+    }
+}
+
 object TurnipDriver {
     private const val TAG = "tMLPocketTurnip"
     private const val DRIVER_TAG = "turnip-51359de9"
 
     @Volatile private var libraryLoaded = false
-    @Volatile private var turboRequested = false
+    private val turboLock = Any()
+    private val turboPolicy = GpuTurboPolicy()
+    private var turboActive = false
     @Volatile private var activeMarker: File? = null
     @Volatile var lastFallbackReason: String? = null
         private set
@@ -105,23 +131,51 @@ object TurnipDriver {
         }
     }
 
+    private fun syncTurboLocked() {
+        val wanted = libraryLoaded && turboPolicy.shouldBeActive
+        if (wanted == turboActive) return
+        val applied = runCatching { setTurbo(wanted) }.getOrDefault(false)
+        if (applied) {
+            turboActive = wanted
+        } else {
+            Log.w(TAG, "Could not ${if (wanted) "enable" else "disable"} Turnip GPU turbo")
+        }
+    }
+
     fun setGpuTurbo(enabled: Boolean) {
-        turboRequested = enabled
-        if (libraryLoaded) runCatching { setTurbo(enabled) }
+        synchronized(turboLock) {
+            turboPolicy.request(enabled)
+            syncTurboLocked()
+        }
     }
 
     fun onActivityPaused() {
-        if (libraryLoaded && turboRequested) runCatching { setTurbo(false) }
+        synchronized(turboLock) {
+            turboPolicy.setActivityResumed(false)
+            syncTurboLocked()
+        }
     }
 
     fun onActivityResumed() {
-        if (libraryLoaded && turboRequested) runCatching { setTurbo(true) }
+        synchronized(turboLock) {
+            turboPolicy.setActivityResumed(true)
+            syncTurboLocked()
+        }
+    }
+
+    fun onThermalPressure(pressure: Int) {
+        synchronized(turboLock) {
+            turboPolicy.setThermallyThrottled(pressure >= 2)
+            syncTurboLocked()
+        }
     }
 
     fun onActivityDestroyed() {
-        val wasActive = libraryLoaded && turboRequested
-        turboRequested = false
-        if (wasActive) runCatching { setTurbo(false) }
+        synchronized(turboLock) {
+            turboPolicy.request(false)
+            turboPolicy.setActivityResumed(false)
+            syncTurboLocked()
+        }
     }
 
     internal fun isElfAlignedForPageSize(file: File, pageSize: Long): Boolean {
@@ -212,7 +266,10 @@ object TurnipDriver {
             pending.parentFile?.mkdirs()
             runCatching { pending.writeText(token) }
             val ok = prepare(context.applicationInfo.nativeLibraryDir + "/", dir.absolutePath + "/", driver.name)
-            libraryLoaded = ok
+            synchronized(turboLock) {
+                libraryLoaded = ok
+                syncTurboLocked()
+            }
             if (ok) activeMarker = pending else {
                 runCatching { pending.delete() }
                 lastFallbackReason = "Custom Vulkan driver failed to initialize; using system Vulkan."

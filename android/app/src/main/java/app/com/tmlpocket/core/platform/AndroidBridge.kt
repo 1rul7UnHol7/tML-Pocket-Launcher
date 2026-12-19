@@ -441,6 +441,7 @@ object AndroidBridge {
             }
         val pressure = classifyThermalPressure(headroom, status)
         NativeCoreClr.nativeUpdateThermalState(pressure, headroom)
+        app.com.tmlpocket.feature.renderers.TurnipDriver.onThermalPressure(pressure)
         val previous = synchronized(thermalLock) {
             val prev = lastThermalPressure
             lastThermalPressure = pressure

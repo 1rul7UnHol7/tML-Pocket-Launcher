@@ -12,6 +12,41 @@ import org.junit.Test
 import org.junit.rules.TemporaryFolder
 
 class TurnipDriverElfAlignmentTest {
+    @Test
+    fun turboRequestedDuringPauseWaitsForResume() {
+        val policy = GpuTurboPolicy()
+        policy.request(true)
+        assertFalse(policy.shouldBeActive)
+        policy.setActivityResumed(true)
+        assertTrue(policy.shouldBeActive)
+        policy.setActivityResumed(false)
+        assertFalse(policy.shouldBeActive)
+        policy.setActivityResumed(true)
+        assertTrue(policy.shouldBeActive)
+    }
+
+    @Test
+    fun thermalThrottleOverridesTurboUntilPressureClears() {
+        val policy = GpuTurboPolicy()
+        policy.request(true)
+        policy.setActivityResumed(true)
+        assertTrue(policy.shouldBeActive)
+        policy.setThermallyThrottled(true)
+        assertFalse(policy.shouldBeActive)
+        policy.setThermallyThrottled(false)
+        assertTrue(policy.shouldBeActive)
+    }
+
+    @Test
+    fun disablingRequestRemainsOffAcrossLifecycleChanges() {
+        val policy = GpuTurboPolicy()
+        policy.setActivityResumed(true)
+        policy.request(false)
+        assertFalse(policy.shouldBeActive)
+        policy.setActivityResumed(false)
+        policy.setActivityResumed(true)
+        assertFalse(policy.shouldBeActive)
+    }
     @get:Rule val temp = TemporaryFolder()
 
     private fun writeElf64(name: String, pOffset: Long, pVaddr: Long, pAlign: Long): File {
