@@ -23,8 +23,8 @@ internal static class MobilePerformanceHud
 	private static readonly Color Accent = new(92, 196, 255);
 	private static readonly Color Surface = new Color(14, 22, 33) * .92f;
 	private static readonly Color GraphSurface = new Color(9, 15, 24) * .94f;
-	private static readonly Color Warn = new(255, 190, 80);
-	private static readonly Color Slow = new(255, 92, 92);
+	private static readonly Color Warn = new(255, 158, 66);
+	private static readonly Color Slow = new(255, 78, 78);
 	private static readonly float[] graphHistory = new float[GraphSamples];
 	private static readonly string[] labels = { "FPS", "ms", "1% LOW", "RAM · MiB", "P95 · ms", "MAX · ms", "GC · MiB", "RES" };
 	private static readonly string[] values = new string[labels.Length];
@@ -186,18 +186,20 @@ internal static class MobilePerformanceHud
 		int plotTop = box.Y + padTop;
 		int plotBottom = box.Bottom - padBottom;
 		int plotHeight = Math.Max(1, plotBottom - plotTop);
-		int guide60 = plotBottom - (int)MathF.Round((float)(1000.0 / 60.0) / GraphMaxMs * plotHeight);
-		if (guide60 >= plotTop && guide60 < plotBottom)
-			batch.Draw(pixel, new Rectangle(box.X, guide60, box.Width, 1), Accent * .22f);
 		int guide30 = plotBottom - (int)MathF.Round((float)(1000.0 / 30.0) / GraphMaxMs * plotHeight);
 		if (guide30 >= plotTop && guide30 < plotBottom)
-			batch.Draw(pixel, new Rectangle(box.X, guide30, box.Width, 1), Slow * .28f);
+			batch.Draw(pixel, new Rectangle(box.X, guide30, box.Width, 1), Warn * .14f);
+		batch.Draw(pixel, new Rectangle(box.X, plotBottom, box.Width, 1), Color.White * .12f);
 
 		var read = AppContext.GetData("MobileLauncher.FrameHistory") as Func<float[], int>;
 		int samples = read?.Invoke(graphHistory) ?? 0;
 		if (samples <= 0) return;
 		int columns = Math.Max(1, box.Width - 2);
 		int left = box.X + 1;
+		int lineHeight = Math.Max(1, (int)MathF.Round(box.Height / 34f));
+		int lineWidth = Math.Max(1, lineHeight);
+		int previousY = plotBottom;
+		bool hasPrevious = false;
 		for (int column = 0; column < columns; column++) {
 			int slotStart = column * GraphSamples / columns;
 			int slotEnd = (column + 1) * GraphSamples / columns;
@@ -209,12 +211,36 @@ internal static class MobilePerformanceHud
 				float ms = graphHistory[index];
 				if (float.IsFinite(ms) && ms > worst) worst = ms;
 			}
-			if (worst <= 0f) continue;
+			if (worst <= 0f) {
+				hasPrevious = false;
+				continue;
+			}
 			float clamped = Math.Min(worst, GraphMaxMs);
-			int height = Math.Max(1, (int)MathF.Round(clamped / GraphMaxMs * plotHeight));
-			Color color = worst > 1000f / 30f ? Slow : worst > 20f ? Warn : Accent;
-			batch.Draw(pixel, new Rectangle(left + column, plotBottom - height, 1, height), color);
+			int y = plotBottom - Math.Max(1, (int)MathF.Round(clamped / GraphMaxMs * plotHeight));
+			y = Math.Clamp(y, plotTop, plotBottom);
+			var color = FrameColor(worst);
+			int x = left + column;
+			int fillTop = (hasPrevious ? Math.Min(previousY, y) : y) + Math.Max(1, lineHeight / 2);
+			if (fillTop < plotBottom)
+				batch.Draw(pixel, new Rectangle(x, fillTop, 1, plotBottom - fillTop), color * .16f);
+			int top = (hasPrevious ? Math.Min(previousY, y) : y) - lineHeight / 2;
+			int bottom = (hasPrevious ? Math.Max(previousY, y) : y) + (lineHeight + 1) / 2;
+			top = Math.Max(plotTop, top);
+			bottom = Math.Min(plotBottom, bottom);
+			if (bottom > top)
+				batch.Draw(pixel, new Rectangle(x, top, lineWidth, bottom - top), color);
+			previousY = y;
+			hasPrevious = true;
 		}
+	}
+
+	private static Color FrameColor(float ms)
+	{
+		const float warnStart = 25f;
+		const float warnEnd = 1000f / 30f;
+		if (ms <= warnStart) return Accent;
+		if (ms <= warnEnd) return Color.Lerp(Accent, Warn, (ms - warnStart) / (warnEnd - warnStart));
+		return Color.Lerp(Warn, Slow, MathHelper.Clamp((ms - warnEnd) / (GraphMaxMs - warnEnd), 0f, 1f));
 	}
 
 	private static void Refresh(DynamicSpriteFont font, int detail)
