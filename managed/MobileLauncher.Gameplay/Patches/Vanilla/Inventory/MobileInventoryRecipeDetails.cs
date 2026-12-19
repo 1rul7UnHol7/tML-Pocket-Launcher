@@ -32,6 +32,9 @@ public partial class MobileInventorySystem
 	private readonly Item emptyHoverItem = new();
 	private readonly RasterizerState recipeDetailsClip = new() { ScissorTestEnable = true, CullMode = CullMode.None };
 	private bool recipeDetailCacheValid, detailHudButtonHeld;
+	// Player stats and mod hooks can change tooltip lines without changing the item key.
+	private const ulong DetailRefreshTicks = 15; // 250 ms at 60 UI ticks per second.
+	private ulong cachedDetailTick;
 	private bool cachedDetailIsItem, cachedDetailExpanded, cachedDetailGuideSession, cachedDetailGuideQuery, cachedDetailStaticName;
 	private int cachedDetailRecipe = -1, cachedDetailType, cachedDetailStack, cachedDetailPrefix;
 	private bool cachedDetailFavorited;
@@ -285,7 +288,9 @@ public partial class MobileInventorySystem
 		float minLineHeight = 20 * layout.Scale;
 		string setBonus = Main.LocalPlayer?.setBonus ?? string.Empty;
 		var font = FontAssets.MouseText.Value;
+		ulong now = InventoryUiTick;
 		bool cacheHit = recipeDetailCacheValid
+			&& now - cachedDetailTick < DetailRefreshTicks
 			&& ReferenceEquals(cachedDetailFont, font)
 			&& cachedDetailItem != null
 			&& cachedDetailIsItem == itemDetails
@@ -371,12 +376,12 @@ public partial class MobileInventorySystem
 			cachedDetailDesiredWidth = desiredWidth;
 			cachedDetailContentHeight = contentHeight;
 			cachedDetailMaterialsPerRow = materialsPerRow;
+			cachedDetailTick = now;
 			recipeDetailCacheValid = true;
 		}
 
 		Item item = cachedDetailItem;
 		bool drawStaticItemName = cachedDetailStaticName;
-		ulong now = InventoryUiTick;
 		float opacity = now >= recipeDetailsExpires ? 0f : Math.Min(1f, (recipeDetailsExpires - now) / 60f);
 		Main.HoverItem = item;
 		Main.hoverItemName = item.HoverName;
