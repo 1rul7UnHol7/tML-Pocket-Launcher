@@ -19,9 +19,10 @@ internal sealed class MobilePrecisionMagnifier : MobileSystem
 	private bool capturing, capturedScene, warned;
 	private Texture2D fallback;
 	private Color[] pixels;
-	private Rectangle fallbackScreenSample;
+	private Rectangle fallbackScreenSample, fallbackTextureSample;
+	private Vector2 fallbackPoint;
+	private (Vector2 Offset, Vector2 Zoom) fallbackGrid;
 	private bool fallbackReady;
-	private Vector2 capturedCamera, capturedZoom;
 	private RasterizerState lensClip;
 	private double nextReadback;
 	private const float FrameFractionOfShortEdge = 225f / 1080f;
@@ -107,35 +108,36 @@ internal sealed class MobilePrecisionMagnifier : MobileSystem
 
 	private void CaptureBeforeInterface(On_Main.orig_DrawInterface orig, Main self, GameTime time)
 	{
-		if (MobileWorldInteraction.ShowMagnifier && !capturedScene) {
+		// A new press resets the deadline. Motion must not force a GPU readback every frame.
+		if (MobileWorldInteraction.ShowMagnifier && !capturedScene && Now >= nextReadback) {
 			var device = self.GraphicsDevice;
 			int width = PlayerInput.RealScreenWidth, height = PlayerInput.RealScreenHeight;
 			Vector2 point = MobileWorldInteraction.PrecisionPosition;
 			var screenSample = SampleBounds(point, width, height);
 			var source = ToTexture(screenSample, width, height, device.PresentationParameters.BackBufferWidth,
 				device.PresentationParameters.BackBufferHeight);
-			// Limit stationary readbacks only. New presses and changed samples need the current frame.
-			if (!fallbackReady || screenSample != fallbackScreenSample || Main.screenPosition != capturedCamera
-				|| Main.GameViewMatrix.Zoom != capturedZoom || Now >= nextReadback) {
+			try {
+				// Grow in blocks as zoom changes, but transfer and draw only the populated rectangle.
+				if (fallback == null || fallback.IsDisposed || fallback.Width < source.Width || fallback.Height < source.Height) {
+					fallback?.Dispose();
+					fallback = new Texture2D(device, (source.Width + 31) & ~31, (source.Height + 31) & ~31);
+					pixels = new Color[fallback.Width * fallback.Height];
+				}
+				int count = source.Width * source.Height;
+				var region = new Rectangle(0, 0, source.Width, source.Height);
+				device.GetBackBufferData(source, pixels, 0, count);
+				fallback.SetData(0, region, pixels, 0, count);
 				fallbackScreenSample = screenSample;
-				capturedCamera = Main.screenPosition;
-				capturedZoom = Main.GameViewMatrix.Zoom;
-				try {
-					if (fallback == null || fallback.IsDisposed || fallback.Width != source.Width || fallback.Height != source.Height) {
-						fallback?.Dispose();
-						fallback = new Texture2D(device, source.Width, source.Height);
-						pixels = new Color[source.Width * source.Height];
-					}
-					device.GetBackBufferData(source, pixels, 0, pixels.Length);
-					fallback.SetData(pixels);
-					fallbackReady = true;
-				}
-				catch (Exception error) when (error is InvalidOperationException or NotSupportedException) {
-					fallbackReady = false;
-					if (!warned) { MobileControlsSession.Logger.Warn("Touch magnifier capture unavailable: " + error.Message); warned = true; }
-				}
-				nextReadback = Now + .05;
+				fallbackTextureSample = region;
+				fallbackPoint = point;
+				fallbackGrid = PrecisionGridAt(point);
+				fallbackReady = true;
 			}
+			catch (Exception error) when (error is InvalidOperationException or NotSupportedException) {
+				fallbackReady = false;
+				if (!warned) { MobileControlsSession.Logger.Warn("Touch magnifier capture unavailable: " + error.Message); warned = true; }
+			}
+			nextReadback = Now + .05;
 		}
 		orig(self, time);
 		capturedScene = false;
@@ -311,7 +313,7 @@ internal sealed class MobilePrecisionMagnifier : MobileSystem
 	// Scene touches and the aim stick share one marker policy. Only the image is
 	// magnified; the marker retains a readable size inside the lens.
 	internal static void DrawAimMarker(SpriteBatch batch, Vector2 point, float scale,
-		Rectangle? lens = null, Rectangle? sampled = null)
+		Rectangle? lens = null, Rectangle? sampled = null, (Vector2 Offset, Vector2 Zoom)? sampledGrid = null)
 	{
 		Vector2 ratio = lens.HasValue ? lens.Value.Size() / sampled.Value.Size() : Vector2.One;
 		Vector2 offset = lens.HasValue ? lens.Value.Location.ToVector2() - sampled.Value.Location.ToVector2() * ratio : Vector2.Zero;
@@ -323,26 +325,30 @@ internal sealed class MobilePrecisionMagnifier : MobileSystem
 			} else DrawRing(batch, marker, scale);
 		} else {
 			if (UsesHeldItemStyle) ResetReticleTracking();
-			DrawPrecisionCross(batch, point, marker, scale, ratio);
+			DrawPrecisionCross(batch, point, marker, scale, ratio, sampledGrid);
 		}
 	}
 
-	internal static void DrawPrecisionCross(SpriteBatch batch, Vector2 point, Vector2 marker, float scale, Vector2 ratio)
+	private static (Vector2 Offset, Vector2 Zoom) PrecisionGridAt(Vector2 point)
+	{
+		// Match the two mouse truncations and inverted gravity in SetPointer and SetZoom_MouseInWorld.
+		Vector2 viewport = new(PlayerInput.RealScreenWidth, PlayerInput.RealScreenHeight);
+		Vector2 middle = viewport * .5f;
+		Vector2 local = (middle + (point.ToPoint().ToVector2() - middle) / Main.GameViewMatrix.Zoom.X).ToPoint().ToVector2();
+		if (Main.LocalPlayer.gravDir == -1f) local.Y = viewport.Y - local.Y;
+		Point tile = (Main.screenPosition + local).ToTileCoordinates();
+		return (MobileWorldInteraction.ToScreen(tile.ToWorldCoordinates()) - point, Main.GameViewMatrix.Zoom);
+	}
+
+	internal static void DrawPrecisionCross(SpriteBatch batch, Vector2 point, Vector2 marker, float scale, Vector2 ratio,
+		(Vector2 Offset, Vector2 Zoom)? sampledGrid = null)
 	{
 		if (Main.MouseShowBuildingGrid && UsesPrecisionGrid(Main.LocalPlayer.HeldItem, MobileJoystickInput.SmartCursorEnabled)) {
-			// DrawTileGridOption snaps the grid to tile * 16 + 8. Keep the cross at the unsnapped pointer.
-			// SetPointer and PlayerInput.SetZoom_MouseInWorld each truncate to integer mouse coordinates.
-			// Match both steps at tile boundaries, including Terraria's inverted-gravity mouse Y.
-			Vector2 viewport = new(PlayerInput.RealScreenWidth, PlayerInput.RealScreenHeight);
-			Vector2 middle = viewport * .5f;
-			Vector2 local = (middle + (point.ToPoint().ToVector2() - middle) / Main.GameViewMatrix.Zoom.X).ToPoint().ToVector2();
-			if (Main.LocalPlayer.gravDir == -1f) local.Y = viewport.Y - local.Y;
-			Point tile = (Main.screenPosition + local).ToTileCoordinates();
-			Vector2 tileCenter = MobileWorldInteraction.ToScreen(tile.ToWorldCoordinates());
+			var (offset, zoom) = sampledGrid ?? PrecisionGridAt(point);
 			Texture2D grid = TextureAssets.CursorRadial.Value;
 			float opacity = .35f * MathHelper.Clamp(1f - Main.LocalPlayer.velocity.Length() / 6f, 0f, 1f);
-			batch.Draw(grid, marker + (tileCenter - point) * ratio, null, Color.White * opacity,
-				0f, grid.Size() * .5f, Main.GameViewMatrix.Zoom * ratio, SpriteEffects.None, 0f);
+			batch.Draw(grid, marker + offset * ratio, null, Color.White * opacity,
+				0f, grid.Size() * .5f, zoom * ratio, SpriteEffects.None, 0f);
 		}
 		DrawWorldCross(batch, marker, scale);
 	}
@@ -364,7 +370,7 @@ internal sealed class MobilePrecisionMagnifier : MobileSystem
 		if (texture == null || texture.IsDisposed || (!capturedScene && !fallbackReady)) return true;
 		Rectangle screenSample = capturedScene ? SampleBounds(point, width, height) : fallbackScreenSample;
 		Rectangle sample = capturedScene ? ToTexture(screenSample, width, height, texture.Width, texture.Height)
-			: new Rectangle(0, 0, texture.Width, texture.Height);
+			: fallbackTextureSample;
 		var batch = Main.spriteBatch;
 		var device = batch.GraphicsDevice;
 		batch.Draw(TextureAssets.MagicPixel.Value, frame, Color.Black);
@@ -375,7 +381,9 @@ internal sealed class MobilePrecisionMagnifier : MobileSystem
 		batch.Begin(SpriteSortMode.Deferred, BlendState.AlphaBlend, SamplerState.PointClamp, DepthStencilState.None, lensClip);
 		try {
 			batch.Draw(texture, lens, sample, Color.White);
-			DrawAimMarker(batch, point, MarkerScale * .5f, lens, screenSample);
+			// The frame follows the finger, but aim and grid must describe the pixels inside it.
+			DrawAimMarker(batch, capturedScene ? point : fallbackPoint, MarkerScale * .5f, lens, screenSample,
+				capturedScene ? null : fallbackGrid);
 		}
 		finally {
 			batch.End();
