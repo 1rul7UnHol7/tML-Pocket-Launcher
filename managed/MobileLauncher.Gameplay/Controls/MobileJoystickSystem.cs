@@ -133,7 +133,7 @@ public partial class MobileJoystickSystem : MobileSystem
 		orig(player);
 	}
 
-	private static bool HideNativeCursor => !PlayerInput.UsingGamepad && !MobileTouchInput.UsingKeyboardMouse
+	private static bool HideNativeCursor => !PlayerInput.UsingGamepad && !MobileTouchInput.UsingKeyboardMouse && !MobileTrackpad.Enabled
 		&& (MobileJoystickInput.EnabledThisFrame && !Main.mapFullscreen && !Main.hideUI && !MobileMenuSystem.DrawingEditorHud
 			&& (MobileJoystickInput.ShowTouchCrosshair || MobileJoystickInput.GrappleOwnsCursor || MobileJoystickInput.KeepPrecisionAim)
 			|| !InputDeviceHud.MouseVisible && (MobileJoystickConfig.Instance?.ShowMouseCursor != true || MobileJoystickInput.AimOnlyWorld || MobileJoystickInput.HasButtonAimContact));
@@ -403,7 +403,7 @@ public partial class MobileJoystickSystem : MobileSystem
 			MobileJoystickInput.DrawnCursor = cursor;
 			if (MobileJoystickInput.CategoryPlacement) MobilePrecisionMagnifier.DrawAimMarker(spriteBatch, cursor, MobilePrecisionMagnifier.MarkerScale);
 			else MobilePrecisionMagnifier.DrawPrecisionCross(spriteBatch, cursor, cursor, MobilePrecisionMagnifier.MarkerScale, Vector2.One);
-		} else if (MobileJoystickInput.ShowTouchCrosshair || !inventoryOverlay && !editingHud && !Main.mapFullscreen && MobileJoystickInput.KeepPrecisionAim) {
+		} else if (!MobileTrackpad.Enabled && (MobileJoystickInput.ShowTouchCrosshair || !inventoryOverlay && !editingHud && !Main.mapFullscreen && MobileJoystickInput.KeepPrecisionAim)) {
 			Vector2 crosshairPosition = MobileJoystickInput.TouchCrosshairPosition;
 			MobileJoystickInput.DrawnCursor = crosshairPosition;
 			MobilePrecisionMagnifier.DrawAimMarker(spriteBatch, crosshairPosition, MobilePrecisionMagnifier.MarkerScale);
