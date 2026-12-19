@@ -39,7 +39,11 @@ import org.json.JSONObject
  * Readers outside this repository must call recover() before using saves after a restart;
  * two directory renames cannot provide a simultaneous switch to a running game.
  */
-internal class SaveBackupRepository(private val userData: File, private val backupRoot: File) {
+internal class SaveBackupRepository(
+    private val userData: File,
+    private val backupRoot: File,
+    private val flushDirectory: (Path) -> Unit = ::syncAndroidDirectory,
+) {
     fun list(): JSONArray = locked { data, backups ->
         recoverLocked(data, backups)
         JSONArray(archives(backups).sortedByDescending { Files.getLastModifiedTime(it, NOFOLLOW_LINKS).toMillis() }
@@ -135,6 +139,128 @@ internal class SaveBackupRepository(private val userData: File, private val back
             checkBackup(count > 0) { "所选内容中没有 Players 或 Worlds 存档文件。" }
             count
         }.getInt("files")
+    }
+
+    /** Resolve the whole selection before contacting Steam. Only a single source may supply a save family. */
+    private fun cloudDestinations(files: JSONArray): List<String> {
+        checkBackup(files.length() in 1..MAX_DIRECTORY_ENTRIES) { "请选择有效数量的云存档。" }
+        val names = Names()
+        val sources = mutableMapOf<String, Pair<Int, String>>()
+        val primaries = mutableSetOf<String>()
+        val destinations = List(files.length()) { index ->
+            val entry = files.getJSONObject(index)
+            val appId = entry.getInt("appId")
+            val source = entry.getString("filename").replace('\\', '/')
+            val leaf = source.substringAfterLast('/')
+            val ext = leaf.substringAfterLast('.', "").lowercase(Locale.ROOT)
+            val kind = SaveKind.values().firstOrNull { ext == it.primary || ext == it.companion }
+            checkBackup((appId == 105600 || appId == 1281930) && kind != null &&
+                leaf.substringBeforeLast('.').isNotBlank()) { "无效的云存档：$leaf" }
+            val folder = requireNotNull(kind).folder
+            val family = Normalizer.normalize("$folder/${leaf.substringBeforeLast('.')}", Normalizer.Form.NFC)
+                .lowercase(Locale.ROOT)
+            val origin = appId to source.substringBeforeLast('.')
+            val previous = sources.putIfAbsent(family, origin)
+            checkBackup(previous == null || previous == origin) { "云存档同名，请只选择一个来源：$leaf" }
+            if (ext == kind.primary) primaries.add(family)
+            names.add("$folder/$leaf")
+        }
+        checkBackup(primaries.size == sources.size) { "请同时选择云存档主文件和对应的模组存档。" }
+        return destinations
+    }
+
+    fun importCloud(
+        files: JSONArray,
+        cacheDir: File,
+        cancelled: () -> Boolean,
+        download: (Int, JSONObject, File) -> Unit,
+    ): JSONObject {
+        val paths = cloudDestinations(files)
+        val staging = Files.createTempDirectory(cacheDir.canonicalFile.toPath(), "steam-cloud-")
+        try {
+            // No network waits under the cross-process save lock. Use private, per-request filenames.
+            val downloads = paths.indices.map { index ->
+                checkCancelled(cancelled)
+                val output = staging.resolve(index.toString())
+                val entry = files.getJSONObject(index)
+                download(index, entry, output.toFile())
+                checkCancelled(cancelled)
+                verifyCloudFile(output, entry, cancelled)
+                output
+            }
+            return locked { data, backups ->
+                recoverLocked(data, backups)
+                var backup: Path? = null
+                var backedUp = 0
+                val selected = paths.mapTo(hashSetOf()) { it.lowercase(Locale.ROOT) }
+                restoreTransaction(data, "", null, cancelled, merge = true) { incoming ->
+                    val originals = incoming.resolve("cloud-originals")
+                    var total = 0L
+                    for ((index, relative) in paths.withIndex()) {
+                        checkCancelled(cancelled)
+                        val source = downloads[index]
+                        val attrs = regular(source)
+                        total += attrs.size()
+                        checkBackup(total <= MAX_BYTES) { "导入存档的总大小超过 16 GiB。" }
+                        copyFile(source, attrs, incoming.resolve(relative), cancelled)
+                        val live = data.resolve(relative)
+                        if (!exists(live.parent)) continue
+                        directory(live.parent)
+                        val kind = SaveKind.values().first { it.folder == relative.substringBefore('/') }
+                        if (relative.endsWith(".${kind.primary}", ignoreCase = true)) {
+                            val sidecar = relative.substringBeforeLast('.') + "." + kind.companion
+                            checkBackup(sidecar.lowercase(Locale.ROOT) in selected || !exists(data.resolve(sidecar))) {
+                                "本地存在同名模组存档，请同时选择配套文件：$sidecar"
+                            }
+                        }
+                        if (exists(live)) {
+                            val copy = originals.resolve(relative)
+                            Files.createDirectories(copy.parent)
+                            copyFile(live, regular(live), copy, cancelled)
+                            backedUp++
+                        }
+                    }
+                    if (backedUp > 0) {
+                        val parent = data.resolve("CloudBackups")
+                        if (!exists(parent)) Files.createDirectory(parent)
+                        directory(parent)
+                        syncDirectory(data)
+                        syncTreeDirectories(originals)
+                        val stamp = java.text.SimpleDateFormat("yyyyMMdd-HHmmss", Locale.US).format(java.util.Date())
+                        val target = parent.resolve("$stamp-${UUID.randomUUID()}")
+                        move(originals, target)
+                        backup = target
+                    }
+                    paths.size
+                }
+                JSONObject().put("imported", paths.size).put("backedUp", backedUp)
+                    .put("backupDir", backup?.toString().orEmpty()).put("errors", JSONArray())
+            }
+        } finally {
+            removeTree(staging)
+        }
+    }
+
+    private fun verifyCloudFile(path: Path, entry: JSONObject, cancelled: () -> Boolean) {
+        val size = regular(path).size()
+        val listed = entry.optLong("fileSize")
+        val sha = entry.optString("sha")
+        checkBackup(size in 1..(256L shl 20) && (listed == size || (listed <= 0 && sha.isNotBlank()))) {
+            "云存档大小不匹配，请刷新列表后重试。"
+        }
+        if (sha.isBlank()) return
+        val digest = java.security.MessageDigest.getInstance("SHA-1")
+        Files.newInputStream(path, READ, NOFOLLOW_LINKS).use { input ->
+            val buffer = ByteArray(64 * 1024)
+            while (true) {
+                checkCancelled(cancelled)
+                val read = input.read(buffer)
+                if (read < 0) break
+                digest.update(buffer, 0, read)
+            }
+        }
+        val actual = digest.digest().joinToString("") { "%02x".format(it) }
+        checkBackup(actual.equals(sha, ignoreCase = true)) { "云存档校验失败，请刷新列表后重试。" }
     }
 
     private class ImportBatch {
@@ -838,15 +964,7 @@ internal class SaveBackupRepository(private val userData: File, private val back
 
     private fun syncDirectory(path: Path) {
         directory(path)
-        val descriptor = Os.open(path.toString(), OsConstants.O_RDONLY or OsConstants.O_NOFOLLOW, 0)
-        try {
-            Os.fsync(descriptor)
-        } catch (failure: ErrnoException) {
-            // Some shared Android volumes cannot fsync directories.
-            if (failure.errno !in setOf(OsConstants.EINVAL, OsConstants.EOPNOTSUPP, OsConstants.ENOSYS)) throw failure
-        } finally {
-            Os.close(descriptor)
-        }
+        flushDirectory(path)
     }
 
     /** Never follows links, including during rollback/cleanup. Limit damage from corrupt staging. */
@@ -984,6 +1102,18 @@ internal class SaveBackupRepository(private val userData: File, private val back
         val STAGING = Regex("\\.backup-${ID.pattern}\\.tmp")
         val RESERVED_NAMES = setOf("CON", "PRN", "AUX", "NUL") + (1..9).flatMap { listOf("COM$it", "LPT$it") }
 
+    }
+}
+
+private fun syncAndroidDirectory(path: Path) {
+    val descriptor = Os.open(path.toString(), OsConstants.O_RDONLY or OsConstants.O_NOFOLLOW, 0)
+    try {
+        Os.fsync(descriptor)
+    } catch (failure: ErrnoException) {
+        // Some shared Android volumes cannot fsync directories.
+        if (failure.errno !in setOf(OsConstants.EINVAL, OsConstants.EOPNOTSUPP, OsConstants.ENOSYS)) throw failure
+    } finally {
+        Os.close(descriptor)
     }
 }
 

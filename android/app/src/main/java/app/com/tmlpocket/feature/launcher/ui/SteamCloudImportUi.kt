@@ -63,6 +63,11 @@ internal fun SteamCloudImportSheet(
     val selectedModIds = remember { mutableStateMapOf<String, JSONObject>() }
 
     fun cloudKey(item: JSONObject) = "${item.optInt("appId")}:${item.optString("filename")}"
+    fun cloudFamily(item: JSONObject) = Triple(
+        item.optInt("appId"), item.optString("kind"), item.optString("filename").replace('\\', '/').substringBeforeLast('.'),
+    )
+
+    val families = remember(worlds, players) { (worlds + players).groupBy(::cloudFamily) }
 
     fun loadCloud() {
         scope.launch {
@@ -77,7 +82,9 @@ internal fun SteamCloudImportSheet(
                     .filter { it.optString("id").isNotBlank() }
                     .distinctBy { it.optString("id") }
                 selectedModIds.keys.retainAll(subscribedMods.map { it.optString("id") }.toSet())
-                selectedCloudKeys.keys.retainAll((worlds + players).map(::cloudKey).toSet())
+                val selected = selectedCloudKeys.values.mapTo(hashSetOf(), ::cloudFamily)
+                selectedCloudKeys.clear()
+                (worlds + players).filter { cloudFamily(it) in selected }.forEach { selectedCloudKeys[cloudKey(it)] = it }
                 diagnostics = data.optJSONArray("diagnostics").storeStrings()
             } catch (e: CancellationException) {
                 throw e
@@ -216,7 +223,11 @@ internal fun SteamCloudImportSheet(
                                             .background(if (checked) Color(0xff1c4663) else Color(0xff1b2b3b))
                                             .border(1.dp, if (checked) steamBlue else Color.Transparent, shape)
                                             .toggleable(checked, enabled = !importing, role = Role.Checkbox) {
-                                                if (it) selectedCloudKeys[key] = file else selectedCloudKeys.remove(key)
+                                                val checkedNow = it
+                                                for (member in families.getValue(cloudFamily(file))) {
+                                                    if (checkedNow) selectedCloudKeys[cloudKey(member)] = member
+                                                    else selectedCloudKeys.remove(cloudKey(member))
+                                                }
                                             }
                                             .padding(horizontal = 12.dp, vertical = 6.dp),
                                         verticalAlignment = Alignment.CenterVertically,
