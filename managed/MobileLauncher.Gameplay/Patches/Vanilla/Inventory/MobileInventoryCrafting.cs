@@ -6,6 +6,7 @@ using Terraria;
 using Terraria.GameContent;
 using Terraria.GameContent.Creative;
 using Terraria.GameContent.UI.States;
+using Terraria.Localization;
 using Terraria.UI;
 
 namespace MobileJoystick;
@@ -36,6 +37,7 @@ public partial class MobileInventorySystem
 	private int[] cachedCraftSource;
 	private ulong cachedCraftAvailableHash, cachedCraftHashTick;
 	private string cachedCraftSearch;
+	private GameCulture cachedCraftSearchCulture;
 	private bool cachedCraftGuideSession, cachedCraftGuideQuery, cachedCraftGuideAir;
 
 	private static string CraftCategoryName(int index) => index switch {
@@ -67,10 +69,12 @@ public partial class MobileInventorySystem
 	{
 		bool guideAir = guideSession && guideQuery && guideSlot[0].IsAir;
 		int numAvailable = Main.numAvailableRecipes;
+		GameCulture searchCulture = craftingSearch.Length == 0 ? null : Language.ActiveCulture;
 		int guideHash = guideSession && guideQuery && !guideAir ? (guideSlot[0].type * 397) ^ guideSlot[0].stack : 0;
 		bool dirty = numAvailable != cachedCraftNumAvailable
 			|| craftingCategory != cachedCraftCategory
 			|| !string.Equals(craftingSearch, cachedCraftSearch, StringComparison.Ordinal)
+			|| searchCulture != cachedCraftSearchCulture
 			|| guideSession != cachedCraftGuideSession
 			|| guideQuery != cachedCraftGuideQuery
 			|| guideAir != cachedCraftGuideAir
@@ -99,6 +103,7 @@ public partial class MobileInventorySystem
 			cachedCraftNumAvailable = numAvailable;
 			cachedCraftCategory = craftingCategory;
 			cachedCraftSearch = craftingSearch;
+			cachedCraftSearchCulture = searchCulture;
 			cachedCraftGuideSession = guideSession;
 			cachedCraftGuideQuery = guideQuery;
 			cachedCraftGuideAir = guideAir;
