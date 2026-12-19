@@ -14,6 +14,7 @@ import java.io.BufferedInputStream
 import java.io.BufferedOutputStream
 import java.io.File
 import java.io.FileOutputStream
+import java.io.InputStream
 import java.nio.file.Files
 import java.nio.file.StandardCopyOption
 import java.security.MessageDigest
@@ -30,6 +31,9 @@ object AssetBootstrap {
     private const val TAG = "tMLPocketCoreClr"
     private const val LAUNCHER_ASSET = "launcher"
     private const val VERIFIED_STAMP_FILE = ".verified-stamp.json"
+    // The APK stores the .NET 10 patch flat, while the installed file keeps its full manifest path.
+    private val net10CryptoPath = DotnetRuntime.NET10.cryptoLibrary
+    private val net10CryptoAsset = "${DotnetRuntime.NET10.assets}/${net10CryptoPath.substringAfterLast('/')}"
     internal val cryptoLibraryMode = OsConstants.S_IRUSR or OsConstants.S_IXUSR
 
     private const val DOWNLOAD_REQUIRED_ANY = "请先下载 .NET 10 或 .NET 11 运行时"
@@ -45,12 +49,12 @@ object AssetBootstrap {
             JSONObject(context.assets.open("${runtime.assets}/file-sha256.json").bufferedReader().use { it.readText() })
         }.getOrNull()
         if (manifest == null || manifest.length() == 0) return false
-        val packagedCryptoDigest = if (runtime == DotnetRuntime.NET10) {
-            runCatching { context.assets.open("runtime/${runtime.cryptoLibrary}").use(::sha256) }.getOrNull()
-        } else {
-            null
-        }
-        return runtimeIsReady(root, manifest, runtime.cryptoLibrary, packagedCryptoDigest)
+        return runtimeIsReady(root, manifest, packagedCryptoDigest(runtime, context.assets::open))
+    }
+
+    internal fun packagedCryptoDigest(runtime: DotnetRuntime, openAsset: (String) -> InputStream): String? {
+        if (runtime != DotnetRuntime.NET10) return null
+        return runCatching { openAsset(net10CryptoAsset).use(::sha256) }.getOrNull()
     }
 
     fun isRuntimeAvailable(context: Context, runtime: DotnetRuntime): Boolean =
@@ -197,11 +201,7 @@ object AssetBootstrap {
         val runtimeManifest = JSONObject(runtimeManifestText)
         val runtimeManifestDigest = sha256(runtimeManifestText.toByteArray(Charsets.UTF_8))
         val cryptoTarget = File(runtimeRoot, runtime.cryptoLibrary)
-        val packagedCryptoDigest = if (runtime == DotnetRuntime.NET10) {
-            runCatching { context.assets.open("runtime/${cryptoTarget.name}").use(::sha256) }.getOrNull()
-        } else {
-            null
-        }
+        val packagedCryptoDigest = packagedCryptoDigest(runtime, context.assets::open)
 
         if (runtimeMatchesStamp(
                 runtimeRoot,
@@ -213,7 +213,7 @@ object AssetBootstrap {
             )) {
             android.util.Log.i(TAG, "Runtime verified via stamp (${runtimeManifest.length()} files)")
         } else {
-            if (!runtimeIsReady(runtimeRoot, runtimeManifest, runtime.cryptoLibrary, packagedCryptoDigest)) {
+            if (!runtimeIsReady(runtimeRoot, runtimeManifest, packagedCryptoDigest)) {
                 check(hasBundledArchive(context, runtime)) {
                     when (runtime) {
                         DotnetRuntime.NET10 -> DOWNLOAD_REQUIRED_NET10
@@ -312,36 +312,42 @@ object AssetBootstrap {
     private fun runtimeIsReady(
         root: File,
         manifest: JSONObject,
-        alternatePath: String? = null,
-        alternateDigest: String? = null,
+        packagedCryptoDigest: String? = null,
+        requirePatchedCrypto: Boolean = false,
     ): Boolean {
         if (!root.isDirectory || manifest.length() == 0) return false
         return manifest.keys().asSequence().all { relative ->
-            val file = File(root, relative)
-            val actual = if (file.isFile) sha256(file) else null
-            val expected = manifest.getString(relative)
-            // NET10 replaces the shipped Android crypto library with a patched asset; accept either digest.
-            val valid = actual != null && (
-                actual.equals(expected, ignoreCase = true) ||
-                    (alternatePath != null &&
-                        alternateDigest != null &&
-                        relative == alternatePath &&
-                        actual.equals(alternateDigest, ignoreCase = true))
-            )
+            val valid = runtimeFileMatches(root, relative, manifest.getString(relative), packagedCryptoDigest, requirePatchedCrypto)
             if (!valid) android.util.Log.w(TAG, "Runtime file missing or changed: $relative")
             valid
         }
     }
 
+    internal fun runtimeFileMatches(
+        root: File,
+        relative: String,
+        expected: String,
+        packagedCryptoDigest: String? = null,
+        requirePatchedCrypto: Boolean = false,
+    ): Boolean {
+        val file = File(root, relative)
+        if (!file.isFile) return false
+        val actual = sha256(file)
+        if (packagedCryptoDigest != null && relative == net10CryptoPath) {
+            if (actual.equals(packagedCryptoDigest, ignoreCase = true)) return true
+            if (requirePatchedCrypto) return false
+        }
+        return actual.equals(expected, ignoreCase = true)
+    }
+
     private fun installAndroidCrypto(context: Context, target: File, precomputedDigest: String? = null) {
-        val asset = "runtime/${target.name}"
-        val packagedDigest = precomputedDigest ?: context.assets.open(asset).use(::sha256)
+        val packagedDigest = precomputedDigest ?: context.assets.open(net10CryptoAsset).use(::sha256)
         if (target.isFile && sha256(target) == packagedDigest) return
         val pending = File.createTempFile(".android-crypto-", ".tmp", target.parentFile)
         try {
             pending.outputStream().use { output ->
                 Os.fchmod(output.fd, cryptoLibraryMode)
-                context.assets.open(asset).use { it.copyTo(output) }
+                context.assets.open(net10CryptoAsset).use { it.copyTo(output) }
             }
             Files.move(pending.toPath(), target.toPath(), StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
         } finally {
@@ -367,13 +373,13 @@ object AssetBootstrap {
         apkStamp: String,
         manifestDigest: String,
         cryptoTarget: File,
-        alternateCryptoDigest: String?,
+        packagedCryptoDigest: String?,
     ): Boolean {
         if (!root.isDirectory || manifest.length() == 0 || !cryptoTarget.isFile) return false
         val stamp = readVerifiedStamp(root) ?: return false
         if (stamp.optString("apkStamp") != apkStamp || stamp.optString("manifestSha256") != manifestDigest) return false
-        val cryptoRelativePath = cryptoTarget.relativeTo(root).path.replace(File.separatorChar, '/')
-        return runtimeIsReady(root, manifest, cryptoRelativePath, alternateCryptoDigest)
+        // An original library is valid for discovery but must still go through patch installation.
+        return runtimeIsReady(root, manifest, packagedCryptoDigest, requirePatchedCrypto = true)
     }
 
     private fun launcherMatchesStamp(
@@ -452,7 +458,7 @@ object AssetBootstrap {
 
     private fun sha256(file: File): String = file.inputStream().use(::sha256)
 
-    private fun sha256(input: java.io.InputStream): String {
+    private fun sha256(input: InputStream): String {
         val digest = MessageDigest.getInstance("SHA-256")
         val buffer = ByteArray(DEFAULT_BUFFER_SIZE)
         while (true) {
