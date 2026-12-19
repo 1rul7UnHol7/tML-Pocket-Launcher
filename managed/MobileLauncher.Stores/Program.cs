@@ -54,15 +54,26 @@ async Task HandleAsync(Socket socket)
                 return;
             }
             var isTransfer = method is "steam.download" or "workshop.download" or "gog.download" or "gog.import";
-            // Each transfer owns a socket, cancellation source and staging directory.
-            if (!isTransfer && method is not ("steam.verify" or "steam.cloud.list" or "steam.cloud.download" or "workshop.query" or "workshop.details" or "workshop.checkMods" or "workshop.changeHistory" or "workshop.comments.get" or "workshop.comments.post" or "workshop.vote" or "mods.configSchema" or "gog.installers"))
+            // The caller's timeout includes queueing. A probe uses its own connection, independent of account state.
+            var budget = TimeSpan.FromSeconds(method == "steam.probe" ? 120 : 90);
+            var deadline = Environment.TickCount64 + (long)budget.TotalMilliseconds;
+            using var timeout = new CancellationTokenSource(budget);
+            var ct = timeout.Token;
+            void CheckRequest()
             {
-                await gate.WaitAsync();
+                // One request per socket. Recheck after each wait, even if the timeout callback is delayed.
+                ct.ThrowIfCancellationRequested();
+                if (Environment.TickCount64 >= deadline || (socket.Poll(0, SelectMode.SelectRead) && socket.Available == 0))
+                    throw new OperationCanceledException();
+            }
+
+            if (!isTransfer && method is not ("steam.probe" or "steam.verify" or "steam.cloud.list" or "steam.cloud.download" or "workshop.query" or "workshop.details" or "workshop.checkMods" or "workshop.changeHistory" or "workshop.comments.get" or "workshop.comments.post" or "workshop.vote" or "mods.configSchema" or "gog.installers"))
+            {
+                await gate.WaitAsync(ct);
                 entered = true;
+                CheckRequest();
             }
             object? result;
-            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(method == "steam.probe" ? 120 : 90));
-            var ct = timeout.Token;
             switch (method)
             {
                 case "tml.resources": result = TmlResources.Read(data["assembly"]!.GetValue<string>()); break;
@@ -76,16 +87,17 @@ async Task HandleAsync(Socket socket)
                     static object Profile(JsonObject snapshot, string idKey, string nameKey)
                     {
                         var phase = snapshot["phase"]?.ToString();
-                        return new {
+                        return new
+                        {
                             phase,
                             id = phase == "ready" ? snapshot[idKey]?.ToString() ?? "" : "",
                             name = phase == "ready" ? snapshot[nameKey]?.ToString() ?? "" : "",
                             avatarUrl = phase == "ready" ? snapshot["avatarUrl"]?.ToString() ?? "" : ""
                         };
                     }
-                    result = new { steam = Profile(steam.Snapshot(), "steamId", "displayName"), gog = Profile(gog.Snapshot(), "userId", "account") };
+                    result = new { steam = Profile(steam.Snapshot(), "steamId", "displayName"), gog = Profile(await gog.SnapshotAsync(false, ct), "userId", "account") };
                     break;
-                case "status": result = new { steam = steam.Snapshot(true), gog = gog.Snapshot(true) }; break;
+                case "status": result = new { steam = steam.Snapshot(true), gog = await gog.SnapshotAsync(true, ct) }; break;
                 case "steam.login": steam.Begin(data); result = steam.Snapshot(); break;
                 case "steam.guard": steam.SubmitCode(data["code"]!.GetValue<string>()); result = steam.Snapshot(); break;
                 case "steam.reconnect": steam.Reconnect(); result = steam.Snapshot(); break;
@@ -165,9 +177,9 @@ async Task HandleAsync(Socket socket)
                             token), ct);
                     break;
                 case "gog.auth": result = new { url = gog.AuthorizationUrl(data["state"]!.GetValue<string>()) }; break;
-                case "gog.login": await gog.LoginAsync(data["code"]!.GetValue<string>(), false, ct); result = gog.Snapshot(true); break;
-                case "gog.restore": await gog.LoginAsync(data["refreshToken"]!.GetValue<string>(), true, ct); result = gog.Snapshot(true); break;
-                case "gog.logout": gog.Logout(); result = true; break;
+                case "gog.login": result = await gog.LoginAsync(data["code"]!.GetValue<string>(), false, CheckRequest, ct); break;
+                case "gog.restore": result = await gog.LoginAsync(data["refreshToken"]!.GetValue<string>(), true, CheckRequest, ct); break;
+                case "gog.logout": await gog.LogoutAsync(CheckRequest, ct); result = true; break;
                 case "gog.installers": result = await gog.InstallersAsync(ct); break;
                 case "steam.download":
                 case "workshop.download":
