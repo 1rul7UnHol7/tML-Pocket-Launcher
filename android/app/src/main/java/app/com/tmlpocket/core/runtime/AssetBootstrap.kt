@@ -41,19 +41,16 @@ object AssetBootstrap {
 
     fun isRuntimeInstalledOnDisk(context: Context, runtime: DotnetRuntime): Boolean {
         val root = File(context.filesDir, runtime.assets)
-        val stamp = readVerifiedStamp(root) ?: return false
-        val sizes = stamp.optJSONObject("sizes") ?: return false
-        if (sizes.length() == 0 || !sizes.has(runtime.cryptoLibrary)) return false
         val manifest = runCatching {
             JSONObject(context.assets.open("${runtime.assets}/file-sha256.json").bufferedReader().use { it.readText() })
         }.getOrNull()
-        if (manifest != null && manifest.length() > 0) {
-            return manifest.keys().asSequence().all { relative ->
-                val expected = sizes.optLong(relative, -1L)
-                expected >= 0L && File(root, relative).let { it.isFile && it.length() == expected }
-            }
+        if (manifest == null || manifest.length() == 0) return false
+        val packagedCryptoDigest = if (runtime == DotnetRuntime.NET10) {
+            runCatching { context.assets.open("runtime/${runtime.cryptoLibrary}").use(::sha256) }.getOrNull()
+        } else {
+            null
         }
-        return filesMatchSizes(root, sizes, sizes)
+        return runtimeIsReady(root, manifest, runtime.cryptoLibrary, packagedCryptoDigest)
     }
 
     fun isRuntimeAvailable(context: Context, runtime: DotnetRuntime): Boolean =
@@ -200,15 +197,22 @@ object AssetBootstrap {
         val runtimeManifest = JSONObject(runtimeManifestText)
         val runtimeManifestDigest = sha256(runtimeManifestText.toByteArray(Charsets.UTF_8))
         val cryptoTarget = File(runtimeRoot, runtime.cryptoLibrary)
+        val packagedCryptoDigest = if (runtime == DotnetRuntime.NET10) {
+            runCatching { context.assets.open("runtime/${cryptoTarget.name}").use(::sha256) }.getOrNull()
+        } else {
+            null
+        }
 
-        if (runtimeMatchesStamp(runtimeRoot, runtimeManifest, apkStamp, runtimeManifestDigest, cryptoTarget)) {
+        if (runtimeMatchesStamp(
+                runtimeRoot,
+                runtimeManifest,
+                apkStamp,
+                runtimeManifestDigest,
+                cryptoTarget,
+                packagedCryptoDigest,
+            )) {
             android.util.Log.i(TAG, "Runtime verified via stamp (${runtimeManifest.length()} files)")
         } else {
-            val packagedCryptoDigest = if (runtime == DotnetRuntime.NET10) {
-                runCatching { context.assets.open("runtime/${cryptoTarget.name}").use(::sha256) }.getOrNull()
-            } else {
-                null
-            }
             if (!runtimeIsReady(runtimeRoot, runtimeManifest, runtime.cryptoLibrary, packagedCryptoDigest)) {
                 check(hasBundledArchive(context, runtime)) {
                     when (runtime) {
@@ -363,13 +367,13 @@ object AssetBootstrap {
         apkStamp: String,
         manifestDigest: String,
         cryptoTarget: File,
+        alternateCryptoDigest: String?,
     ): Boolean {
         if (!root.isDirectory || manifest.length() == 0 || !cryptoTarget.isFile) return false
         val stamp = readVerifiedStamp(root) ?: return false
         if (stamp.optString("apkStamp") != apkStamp || stamp.optString("manifestSha256") != manifestDigest) return false
-        val cryptoSize = stamp.optLong("cryptoSize", -1L)
-        if (cryptoSize <= 0L || cryptoTarget.length() != cryptoSize) return false
-        return filesMatchSizes(root, manifest, stamp.optJSONObject("sizes") ?: return false)
+        val cryptoRelativePath = cryptoTarget.relativeTo(root).path.replace(File.separatorChar, '/')
+        return runtimeIsReady(root, manifest, cryptoRelativePath, alternateCryptoDigest)
     }
 
     private fun launcherMatchesStamp(
@@ -382,7 +386,10 @@ object AssetBootstrap {
         if (manifest.optInt("formatVersion") != 3 || !root.isDirectory || files.length() == 0) return false
         val stamp = readVerifiedStamp(root) ?: return false
         if (stamp.optString("apkStamp") != apkStamp || stamp.optString("manifestSha256") != manifestDigest) return false
-        return filesMatchSizes(root, files, stamp.optJSONObject("sizes") ?: return false)
+        return files.keys().asSequence().all { relative ->
+            val file = File(root, relative)
+            file.isFile && sha256(file).equals(files.getString(relative), ignoreCase = true)
+        }
     }
 
     private fun filesMatchSizes(root: File, manifest: JSONObject, sizes: JSONObject): Boolean {
