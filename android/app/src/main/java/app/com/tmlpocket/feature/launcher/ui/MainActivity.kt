@@ -416,7 +416,7 @@ class MainActivity : ComponentActivity() {
     override fun onResume() {
         super.onResume()
         enterImmersiveMode()
-        rustView?.setRenderPaused(!rustOwnsScreen)
+        rustView?.renderState?.resumed = true
         if (noticeAccepted) {
             resumeLauncher()
             if (::rustCfg.isInitialized) {
@@ -442,8 +442,8 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun onPause() {
+        rustView?.renderState?.resumed = false
         if (::rustStore.isInitialized) rustStore.stopStatusPolling()
-        rustView?.setRenderPaused(true)
         super.onPause()
     }
 
@@ -544,7 +544,7 @@ class MainActivity : ComponentActivity() {
                     rustView?.updateState(bytes, ui.preferences.optString("launcherFont", "system"),
                         ui.launcherFontVersion, ui.launcherIconVersion)
                 }
-                rustView?.setRenderPaused(!owns)
+                rustView?.renderState?.ownsScreen = owns
             }
         }
     }
