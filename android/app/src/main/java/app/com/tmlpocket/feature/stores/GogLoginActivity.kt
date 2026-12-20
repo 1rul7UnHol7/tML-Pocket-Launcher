@@ -100,11 +100,23 @@ class GogLoginActivity : ComponentActivity() {
             header.visibility = View.VISIBLE
             retry.visibility = View.VISIBLE
         }
+        fun newCallback(url: Uri) = GogLoginCallback(url.encodedQuery, ::failed) { code ->
+            setResult(RESULT_OK, Intent().putExtra("code", code))
+            finish()
+        }
+        var callback = newCallback(address)
         retry.setOnClickListener {
+            // A late redirect from the previous page must not complete the retry.
+            val next = address.buildUpon().clearQuery()
+            for (name in address.queryParameterNames) {
+                if (name != "state") next.appendQueryParameter(name, address.getQueryParameter(name))
+            }
+            val url = next.appendQueryParameter("state", java.util.UUID.randomUUID().toString()).build()
+            callback = newCallback(url)
             retry.visibility = View.GONE
             browser.visibility = View.VISIBLE
             loading.visibility = View.VISIBLE
-            browser.loadUrl(address.toString())
+            browser.loadUrl(url.toString())
         }
         browser.settings.apply {
             javaScriptEnabled = true
@@ -139,13 +151,8 @@ class GogLoginActivity : ComponentActivity() {
                     return true
                 }
                 if (uri.scheme != "https") return true
-                if (uri.encodedAuthority != "embed.gog.com" || uri.encodedPath != "/on_login_success") return false
-                val code = gogCallbackCode(uri, address)
-                if (code == null) failed() else {
-                    setResult(RESULT_OK, Intent().putExtra("code", code))
-                    finish()
-                }
-                return true
+                if (isFinishing || browser.visibility != View.VISIBLE) return true
+                return callback.handle(uri)
             }
             override fun onReceivedError(view: WebView, request: WebResourceRequest, error: WebResourceError) {
                 if (request.isForMainFrame) failed()
@@ -210,31 +217,20 @@ internal fun createGogWebView(
             (view as WebView).syncGogPanelSize()
         }
     }
+    val callback = GogLoginCallback(address.encodedQuery, fail, complete)
     webViewClient = object : WebViewClient() {
-        private var delivered = false
-
-        private fun handleCallback(uri: Uri): Boolean {
-            if (uri.scheme != "https" || uri.encodedAuthority != "embed.gog.com" || uri.encodedPath != "/on_login_success") return false
-            if (!delivered) {
-                delivered = true
-                val code = gogCallbackCode(uri, address)
-                if (code == null) fail() else complete(code)
-            }
-            return true
-        }
-
         override fun onPageCommitVisible(view: WebView, url: String) {
-            if (handleCallback(Uri.parse(url))) return
+            if (callback.handle(Uri.parse(url))) return
             if (view.url == url) applyPageStyle(view, url)
         }
 
         override fun onPageStarted(view: WebView, url: String, favicon: android.graphics.Bitmap?) {
             val uri = Uri.parse(url)
-            if (handleCallback(uri)) return
+            if (callback.handle(uri)) return
             started(uri.host.orEmpty())
         }
         override fun onPageFinished(view: WebView, url: String) {
-            if (handleCallback(Uri.parse(url)) || view.url != url) return
+            if (callback.handle(Uri.parse(url)) || view.url != url) return
             applyPageStyle(view, url)
         }
         private fun applyPageStyle(view: WebView, url: String) {
@@ -250,7 +246,7 @@ internal fun createGogWebView(
             val uri = request.url
             if (uri.toString() == LOGIN_CANCEL_URI) { cancel(); return true }
             if (uri.scheme != "https") return true
-            return handleCallback(uri)
+            return callback.handle(uri)
         }
         override fun onReceivedError(view: WebView, request: WebResourceRequest, error: WebResourceError) {
             if (request.isForMainFrame) fail()
@@ -463,9 +459,8 @@ private fun loginLayout(colors: ColorScheme, inline: Boolean = false, english: B
 })();
 """
 
-internal fun gogCallbackCode(uri: Uri, initial: Uri): String? {
-    if (uri.scheme != "https" || uri.encodedAuthority != "embed.gog.com" || uri.encodedPath != "/on_login_success") return null
-    val state = uri.getQueryParameter("state")
-    if (state != null && state != initial.getQueryParameter("state")) return null
-    return uri.getQueryParameter("code")?.takeIf { it.isNotBlank() && it.length <= 8192 }
+private fun GogLoginCallback.handle(uri: Uri): Boolean {
+    if (uri.scheme != "https" || uri.encodedAuthority != "embed.gog.com" || uri.encodedPath != "/on_login_success") return false
+    receive(uri.encodedQuery)
+    return true
 }
