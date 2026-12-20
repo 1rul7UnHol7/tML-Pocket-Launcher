@@ -60,6 +60,8 @@ internal class RustStoreState(
     var wsThumbIds by mutableStateOf<Map<String, Long>>(emptyMap())
     private var wsLoadedSig = ""
     private var wsQueryJob: Job? = null
+    private var installedRefreshJob: Job? = null
+    private var installedRefreshGeneration = 0L
 
     // ---- Store Status (Steam & GOG) ----
     var storeStatus by mutableStateOf<JSONObject?>(null)
@@ -310,9 +312,17 @@ internal class RustStoreState(
         val instance = ui.state.optString("activeInstance")
         val dir = ui.state.optJSONArray("instances").objects().firstOrNull { it.optString("id") == instance }?.optString("directory").orEmpty()
         val worlds = wsResourceType == "worlds"
-        scope.launch {
-            wsInstalledResourceIds = if (dir.isBlank()) emptySet() else withContext(Dispatchers.IO) {
+        installedRefreshJob?.cancel()
+        val generation = ++installedRefreshGeneration
+        installedRefreshJob = scope.launch {
+            val installed = if (dir.isBlank()) emptySet() else withContext(Dispatchers.IO) {
                 runCatching { WorkshopContentInstaller.installedResourceIds(File(dir), worlds) }.getOrDefault(emptySet())
+            }
+            if (generation == installedRefreshGeneration &&
+                ui.state.optString("activeInstance") == instance &&
+                (wsResourceType == "worlds") == worlds
+            ) {
+                wsInstalledResourceIds = installed
             }
         }
     }

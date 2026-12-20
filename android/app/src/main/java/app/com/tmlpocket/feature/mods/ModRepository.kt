@@ -183,7 +183,7 @@ class ModRepository @JvmOverloads constructor(
                             .put("title", file.name)
                             .put("size", file.length())
                             .put("changed", file.lastModified())
-                            .put("error", failure.message)
+                            .put("error", failure.message ?: failure.javaClass.simpleName)
                             .put("enabled", false)
                             .put("deps", JSONArray())
                     )

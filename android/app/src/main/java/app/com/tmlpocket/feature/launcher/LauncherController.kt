@@ -586,28 +586,37 @@ internal class LauncherController(private val context: Context) {
                 return
             }
             "settings.save" -> {
-                reply(runCatching {
-                    val patch = params.getJSONObject("preferences")
-                    check(!busy || LauncherSettings.INSTANCE_FIELDS.none { patch.has(it) }) {
-                        "已有任务正在执行，请等待或取消"
-                    }
-                    if (patch.has("rendererPlugin")) {
-                        val identity = patch.getString("rendererPlugin")
-                        require(RendererSelection.isAvailable(identity, rendererOptions.map { it.identity }.toSet())) {
-                            "所选渲染器不可用，请刷新渲染器列表"
+                if (!closed) worker.execute {
+                    val result = runCatching {
+                        val patch = params.getJSONObject("preferences")
+                        check(!busy || LauncherSettings.INSTANCE_FIELDS.none { patch.has(it) }) {
+                            "已有任务正在执行，请等待或取消"
                         }
-                    }
-                    preferencesVersion.incrementAndGet()
-                    try {
-                        settings.save(patch).also {
-                            cachedPreferences = it
-                            if (patch.has("vulkanDriver")) TurnipDriver.clearCrashFallback(context, patch.getString("vulkanDriver"))
+                        if (patch.has("rendererPlugin")) {
+                            val identity = patch.getString("rendererPlugin")
+                            require(RendererSelection.isAvailable(identity, rendererOptions.map { it.identity }.toSet())) {
+                                "所选渲染器不可用，请刷新渲染器列表"
+                            }
                         }
-                    } finally {
                         preferencesVersion.incrementAndGet()
+                        try {
+                            settings.save(patch).also {
+                                if (patch.has("vulkanDriver")) {
+                                    TurnipDriver.clearCrashFallback(context, patch.getString("vulkanDriver"))
+                                }
+                            }
+                        } finally {
+                            preferencesVersion.incrementAndGet()
+                        }
                     }
-                })
-                emit()
+                    main.post {
+                        if (!closed) {
+                            result.getOrNull()?.let { cachedPreferences = it }
+                            reply(result)
+                            emit()
+                        }
+                    }
+                }
                 return
             }
             "engineEffects.save" -> {

@@ -21,27 +21,30 @@ class DownloadedRendererPluginPackageSource(
 ) : RendererPluginPackageSource {
 
     override fun queryInstalled(): List<InstalledRendererPackage> {
-        val files = packagesDirectory.listFiles { file ->
-            file.isFile && file.name.endsWith(".apk", ignoreCase = true) && !file.name.startsWith(".")
-        }?.sortedBy { it.name } ?: return emptyList()
-
-        return files.mapNotNull { apk ->
-            runCatching { inspectApk(apk) }.getOrNull()
-        }.distinctBy { it.packageName }
+        return downloadedApkEntries()
+            .groupBy { it.first.packageName }
+            .values
+            .mapNotNull { entries ->
+                entries.maxWithOrNull(compareBy<Pair<InstalledRendererPackage, File>> { it.first.versionCode }
+                    .thenBy { it.second.name })?.first
+            }
     }
 
     fun downloadedPackageFiles(): Map<String, File> {
-        val files = packagesDirectory.listFiles { file ->
-            file.isFile && file.name.endsWith(".apk", ignoreCase = true) && !file.name.startsWith(".")
-        } ?: return emptyMap()
-
-        val result = linkedMapOf<String, File>()
-        for (apk in files) {
-            val pkg = runCatching { inspectApk(apk)?.packageName }.getOrNull() ?: continue
-            result[pkg] = apk
-        }
-        return result
+        return downloadedApkEntries()
+            .groupBy { it.first.packageName }
+            .mapValues { (_, entries) ->
+                entries.maxWithOrNull(compareBy<Pair<InstalledRendererPackage, File>> { it.first.versionCode }
+                    .thenBy { it.second.name })!!.second
+            }
     }
+
+    private fun downloadedApkEntries(): List<Pair<InstalledRendererPackage, File>> =
+        packagesDirectory.listFiles { file ->
+            file.isFile && file.name.endsWith(".apk", ignoreCase = true) && !file.name.startsWith(".")
+        }.orEmpty().mapNotNull { apk ->
+            runCatching { inspectApk(apk)?.let { it to apk } }.getOrNull()
+        }
 
     fun deletePackage(packageName: String): Boolean {
         var deleted = false

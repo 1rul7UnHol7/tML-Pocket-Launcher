@@ -122,6 +122,7 @@ class LauncherSettings(private val context: Context) {
         return context.createConfigurationContext(configuration)
     }
 
+    @Synchronized
     fun save(patch: JSONObject): JSONObject {
         val result = read()
         for (key in patch.keys()) {

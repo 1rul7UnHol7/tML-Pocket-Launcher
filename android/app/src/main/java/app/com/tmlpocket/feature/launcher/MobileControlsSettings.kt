@@ -114,7 +114,7 @@ internal class MobileControlsSettings(val userData: File) {
             }
             // The gameplay loader repairs a retired-only preset in its original slot.
             // Keep the original entries until then so an intentionally empty preset stays distinct.
-            if (supported.length() > 0 || legacyDeviceShortcuts == controls.length())
+            if (supported.length() > 0 || controls.length() == 0)
                 preset.put("Controls", supported)
         }
         return profile

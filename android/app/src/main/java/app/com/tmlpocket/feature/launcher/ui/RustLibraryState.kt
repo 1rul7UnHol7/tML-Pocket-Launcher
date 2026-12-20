@@ -13,6 +13,7 @@ import app.com.tmlpocket.feature.releases.ReleaseOrder
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
@@ -59,6 +60,8 @@ internal class RustLibraryState(
     var catalogLoading by mutableStateOf(false)
     var catalogError by mutableStateOf("")
     private var catalogLoadedOnce = false
+    private var catalogGeneration = 0L
+    private var catalogJob: Job? = null
 
     // ---- Local Mods Manager ----
     var modsQuery by mutableStateOf("")
@@ -84,6 +87,7 @@ internal class RustLibraryState(
     var texturesLoading by mutableStateOf(false)
     var texturesError by mutableStateOf("")
     private var texturesLoadedInstance = ""
+    private var texturesGeneration = 0L
 
     // ---- Save Backups ----
     var backupsEntries by mutableStateOf<List<JSONObject>>(emptyList())
@@ -129,6 +133,7 @@ internal class RustLibraryState(
         uploadedThumbs.clear()
         modsIconsLoadedKey = ""
         texturesLoadedInstance = ""
+        texturesGeneration++
     }
 
     fun onPageVisible(page: String, ui: LauncherUi) {
@@ -183,30 +188,41 @@ internal class RustLibraryState(
     }
 
     fun loadCatalog(ui: LauncherUi, reset: Boolean) {
-        if (catalogLoading) return
         if (reset) {
+            catalogJob?.cancel()
+            catalogGeneration++
+            catalogLoading = false
             catalogPage = 1
             catalogEntries = emptyList()
+            catalogLoadedOnce = false
+        } else if (catalogLoading) {
+            return
         }
         catalogLoading = true
         catalogError = ""
-        catalogLoadedOnce = true
+        val generation = catalogGeneration
         val reqPage = catalogPage
         val reqSource = if (reqPage == 1) catalogSource else catalogResolved
-        scope.launch {
+        catalogJob = scope.launch {
             try {
                 val res = ui.request("releases", params("source" to reqSource, "page" to reqPage)) as JSONObject
+                if (generation != catalogGeneration) return@launch
                 catalogResolved = res.optString("source", catalogSource)
                 catalogPinned = res.optBoolean("pinnedOnly")
                 val batch = res.optJSONArray("releases").objects()
                 catalogEntries = (if (reqPage == 1) batch else catalogEntries + batch).distinctBy { it.optString("id") }
                 catalogHasMore = res.optBoolean("hasMore")
+                catalogPage = reqPage + 1
+                catalogLoadedOnce = true
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                catalogError = e.localizedMessage.orEmpty()
+                if (generation == catalogGeneration) {
+                    catalogError = e.localizedMessage.orEmpty()
+                    catalogLoadedOnce = false
+                }
             } finally {
-                catalogLoading = false
+                if (generation == catalogGeneration) catalogLoading = false
             }
         }
     }
@@ -367,14 +383,14 @@ internal class RustLibraryState(
     fun loadTextures(ui: LauncherUi) {
         val instance = ui.state.libraryString("activeInstance")
         if (instance.isBlank() || texturesLoading) return
-        texturesLoadedInstance = instance
+        val generation = ++texturesGeneration
         texturesLoading = true
         texturesError = ""
         scope.launch {
             try {
                 val list = (ui.request("textures.list", params("instance" to instance)) as JSONArray).objects()
+                if (generation != texturesGeneration) return@launch
                 texturesEntries = list
-                texturesLoading = false
                 val thumbMap = mutableMapOf<String, Long>()
                 for (item in list) {
                     val icon = item.libraryString("icon")
@@ -386,13 +402,19 @@ internal class RustLibraryState(
                         }
                     }
                 }
+                if (generation != texturesGeneration) return@launch
                 texturesThumbIds = thumbMap
+                texturesLoadedInstance = instance
+                texturesLoading = false
                 thumbRevision++
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                texturesError = e.localizedMessage.orEmpty()
-                texturesLoading = false
+                if (generation == texturesGeneration) {
+                    texturesError = e.localizedMessage.orEmpty()
+                    texturesLoadedInstance = ""
+                    texturesLoading = false
+                }
             }
         }
     }

@@ -113,13 +113,6 @@ internal fun EngineEffectsSettings(ui: LauncherUi) {
     LaunchedEffect(savedDust) {
         if (pendingDust == savedDust) pendingDust = null
     }
-    LaunchedEffect(pendingDust) {
-        if (pendingDust != null) {
-            kotlinx.coroutines.delay(1500L)
-            pendingDust = null
-        }
-    }
-
     val effectiveDust = (dragDust ?: pendingDust ?: savedDust)
         .coerceIn(EngineEffectsConfig.MIN_DUST_BUDGET, EngineEffectsConfig.MAX_DUST_BUDGET)
     val lightingBudget = savedEffects.optInt("LightingUpdateBudget", 1)

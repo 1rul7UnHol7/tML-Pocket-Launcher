@@ -119,7 +119,9 @@ internal object RalControlLayout {
 
     private fun restoreLegacyOpacity(data: JSONObject) {
         // Older RAL layouts encoded all three opacities in the ARGB colors.
-        if (listOf("opacity", "borderOpacity", "textOpacity").any { data.optDouble(it, 1.0) >= 0.02 }) return
+        if (listOf("opacity", "borderOpacity", "textOpacity").any {
+                data.has(it) && data.optDouble(it, 0.0) >= 0.02
+            }) return
         fun restore(field: String, color: String, fallback: Double) {
             val alpha = (data.optLong(color).toInt() ushr 24) / 255.0
             data.put(field, if (alpha > 0.02) alpha else fallback)

@@ -62,18 +62,19 @@ internal object ModConfigRepository {
     }
 
     fun save(userData: File, fileName: String, content: String): JSONObject {
-        require(content.toByteArray(Charsets.UTF_8).size <= MAX_CONFIG_BYTES) { "配置文件超过 2 MB 限制" }
         val formatted = try {
             JSONObject(content).toString(2)
         } catch (err: Exception) {
             throw IllegalArgumentException("JSON 格式无效：${err.message ?: "语法错误"}")
         }
+        val output = formatted + "\n"
+        require(output.toByteArray(Charsets.UTF_8).size <= MAX_CONFIG_BYTES) { "配置文件超过 2 MB 限制" }
         val dir = configDir(userData)
         check(dir.isDirectory || dir.mkdirs()) { "无法创建 ModConfigs 目录" }
         val target = safeConfigFile(userData, fileName)
         val tmp = File(dir, ".${target.name}.${System.nanoTime()}.tmp")
         try {
-            tmp.writeText(formatted + "\n", Charsets.UTF_8)
+            tmp.writeText(output, Charsets.UTF_8)
             if (!tmp.renameTo(target)) {
                 Files.move(tmp.toPath(), target.toPath(), StandardCopyOption.REPLACE_EXISTING)
             }
