@@ -33,21 +33,19 @@ internal class WorkshopContentInstaller(
                 extract(payload, packageStage)
                 selectMod(packageStage, loaderVersion, expectedVersion, minimumVersion)
             } else payload
-            val metadata = TmodReader.read(modFile, verifyHash = true)
-            if (expectedMod != null) {
-                require(metadata.name == expectedMod && (expectedVersion == null || metadata.version == expectedVersion)) { "下载的模组与请求不一致" }
-                require(minimumVersion == null || ModRepository.versionAtLeast(metadata.version, minimumVersion)) { "工坊模组版本低于依赖要求" }
-            }
-            require(
-                if (expectedVersion != null) sameLoaderBranch(metadata.loaderVersion, loaderVersion)
-                else loaderVersion == null || versionKey(metadata.loaderVersion) <= versionKey(loaderVersion)
-            ) { "模组与当前 tModLoader 版本不兼容" }
-            require(metadata.name != LegacyTouchMod.ID) { "MobileJoystick 已作为启动器游戏补丁提供" }
-            val staged = File(userData, ".${metadata.name}-${UUID.randomUUID()}.tmod")
+            val staged = File(userData, ".workshop-import-${UUID.randomUUID()}.tmp")
             try {
                 Files.copy(modFile.toPath(), staged.toPath())
-                mods().installWorkshopFile(staged, id, update = expectedVersion != null)
-                return metadata.name
+                return mods().installWorkshopFile(staged, id, update = expectedVersion != null) { metadata ->
+                    if (expectedMod != null) {
+                        require(metadata.name == expectedMod && (expectedVersion == null || metadata.version == expectedVersion)) { "下载的模组与请求不一致" }
+                        require(minimumVersion == null || ModRepository.versionAtLeast(metadata.version, minimumVersion)) { "工坊模组版本低于依赖要求" }
+                    }
+                    require(
+                        if (expectedVersion != null) sameLoaderBranch(metadata.loaderVersion, loaderVersion)
+                        else loaderVersion == null || versionKey(metadata.loaderVersion) <= versionKey(loaderVersion)
+                    ) { "模组与当前 tModLoader 版本不兼容" }
+                }
             } finally {
                 staged.delete()
             }

@@ -2,6 +2,7 @@ package app.com.tmlpocket.feature.mods
 
 import java.io.File
 import java.nio.file.Files
+import java.nio.file.LinkOption
 import java.nio.file.attribute.BasicFileAttributes
 import java.nio.file.attribute.FileTime
 import java.nio.file.StandardCopyOption
@@ -31,8 +32,10 @@ class ModRepository @JvmOverloads constructor(
     private var indexDirty = false
     private var byName: Map<String, List<File>> = emptyMap()
     private var indexedDirectoryTime: FileTime? = null
-    private val icons = object : android.util.LruCache<File, String>(4 * 1024 * 1024) {
-        override fun sizeOf(key: File, value: String) = 64 + value.length * 2
+    private val iconCache = lazy {
+        object : android.util.LruCache<File, String>(4 * 1024 * 1024) {
+            override fun sizeOf(key: File, value: String) = 64 + value.length * 2
+        }
     }
 
     private fun restoreIndex(): JSONObject? {
@@ -71,30 +74,33 @@ class ModRepository @JvmOverloads constructor(
     private fun CachedMod.matches(attrs: BasicFileAttributes) =
         size == attrs.size() && modified == attrs.lastModifiedTime() && key == attrs.fileKey()
 
+    private fun invalidate(file: File) {
+        if (cache.remove(file) != null) indexDirty = true
+        if (iconCache.isInitialized()) iconCache.value.remove(file)
+        indexedDirectoryTime = null
+    }
+
+    private fun readMetadata(file: File, attrs: BasicFileAttributes, saved: JSONObject? = null): TmodMetadata {
+        invalidate(file)
+        val restored = restoredMetadata(saved?.optJSONObject(file.name), attrs)
+        return (restored ?: TmodReader.read(file)).also {
+            if (restored == null) indexDirty = true
+            cache[file] = CachedMod(attrs.size(), attrs.lastModifiedTime(), attrs.fileKey(), it, lazy { digest(file) })
+        }
+    }
+
     private fun directoryTime() = runCatching { Files.getLastModifiedTime(root.toPath()) }.getOrNull()
 
     @Synchronized private fun scan(): List<Pair<File, Result<TmodMetadata>>> {
         val directoryTime = directoryTime()
         val files = root.listFiles().orEmpty().filter { it.extension == "tmod" && it.isFile }.sortedBy { it.name }
         val saved = restoreIndex()
-        for (removed in cache.keys - files.toSet()) {
-            cache.remove(removed)
-            icons.remove(removed)
-            indexDirty = true
-        }
+        for (removed in cache.keys - files.toSet()) invalidate(removed)
         val scanned = files.map { file ->
             file to runCatching {
                 val attrs = Files.readAttributes(file.toPath(), BasicFileAttributes::class.java)
                 val prior = cache[file]
-                if (prior != null && prior.matches(attrs)) prior.metadata else {
-                    if (cache.remove(file) != null) indexDirty = true
-                    icons.remove(file)
-                    val restored = restoredMetadata(saved?.optJSONObject(file.name), attrs)
-                    (restored ?: TmodReader.read(file)).also {
-                        if (restored == null) indexDirty = true
-                        cache[file] = CachedMod(attrs.size(), attrs.lastModifiedTime(), attrs.fileKey(), it, lazy { digest(file) })
-                    }
-                }
+                if (prior != null && prior.matches(attrs)) prior.metadata else readMetadata(file, attrs, saved)
             }
         }
         if (saved != null && saved.length() != cache.size) indexDirty = true
@@ -115,6 +121,7 @@ class ModRepository @JvmOverloads constructor(
 
     @Synchronized fun icons(ids: List<String>): JSONObject {
         require(ids.size in 1..30) { "一次最多读取 30 个模组图标" }
+        val icons = iconCache.value
         val result = JSONObject()
         val pending = ids.toMutableSet()
         require(pending.all(modInternalName::matches)) { "无效模组名称" }
@@ -244,20 +251,38 @@ class ModRepository @JvmOverloads constructor(
         return sha256.digest().joinToString("") { "%02x".format(it) }
     }
 
-    @Synchronized fun importFile(file: File) = installFile(file, null, false)
+    @Synchronized fun importFile(file: File) {
+        installFile(file, null, false)
+    }
 
-    @Synchronized internal fun installWorkshopFile(file: File, sourceId: String, update: Boolean) =
-        installFile(file, sourceId, update)
+    @Synchronized internal fun installWorkshopFile(
+        file: File, sourceId: String, update: Boolean, validate: (TmodMetadata) -> Unit,
+    ): String = installFile(file, sourceId, update, validate)
 
-    private fun installFile(file: File, sourceId: String?, update: Boolean) {
+    private fun attributes(file: File) =
+        Files.readAttributes(file.toPath(), BasicFileAttributes::class.java, LinkOption.NOFOLLOW_LINKS)
+
+    private fun installFile(file: File, sourceId: String?, update: Boolean, validate: (TmodMetadata) -> Unit = {}): String {
+        val staged = attributes(file)
+        require(staged.isRegularFile) { "模组暂存文件无效" }
         val meta = TmodReader.read(file, verifyHash = true)
+        validate(meta)
         require(meta.name != LegacyTouchMod.ID) { "MobileJoystick 已作为启动器游戏补丁提供" }
         check(root.isDirectory || root.mkdirs()) { "无法创建模组目录" }
         val canonical = File(root, "${meta.name}.tmod")
+        val ignoreCase = sourceId != null
         val existing = root.listFiles().orEmpty().filter { candidate ->
-            candidate.isFile && candidate.extension == "tmod" && !Files.isSymbolicLink(candidate.toPath()) &&
-                runCatching { TmodReader.read(candidate).name }.getOrNull()
-                    ?.equals(meta.name, ignoreCase = sourceId != null) == true
+            if (candidate.extension != "tmod") return@filter false
+            val attrs = attributes(candidate)
+            if (!attrs.isRegularFile) return@filter false
+            // A directory timestamp misses in-place edits. Check each file and always
+            // re-read a possible replacement before choosing an overwrite target.
+            val prior = cache[candidate]
+            if (prior != null && prior.matches(attrs) && !prior.metadata.name.equals(meta.name, ignoreCase) &&
+                runCatching { TmodReader.readName(candidate) }.getOrNull() == prior.metadata.name) {
+                return@filter false
+            }
+            runCatching { readMetadata(candidate, attrs).name }.getOrNull()?.equals(meta.name, ignoreCase) == true
         }
         require(existing.size <= 1) { "发现多份同名模组 ${meta.name}，请保留一份后重新导入" }
         val destination = existing.singleOrNull() ?: canonical
@@ -275,11 +300,17 @@ class ModRepository @JvmOverloads constructor(
         }
 
         val source = sourceId?.let { JSONObject().put("id", it).put("sha256", digest(file)) }
+        val current = attributes(file)
+        require(current.isRegularFile && staged.size() == current.size() &&
+            staged.lastModifiedTime() == current.lastModifiedTime() && staged.fileKey() == current.fileKey()) {
+            "模组暂存文件已更改，请重试"
+        }
         // Clear the old binding first so an interruption cannot authorize the wrong source.
         if (record != null) Files.deleteIfExists(record.toPath())
         Files.move(file.toPath(), destination.toPath(), StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
-        cache.remove(destination)
+        invalidate(destination)
         if (source != null) write(checkNotNull(record), source.toString())
+        return meta.name
     }
 
     fun createImportTemp(): File {
