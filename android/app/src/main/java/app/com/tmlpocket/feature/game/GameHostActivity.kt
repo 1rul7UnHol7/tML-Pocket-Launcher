@@ -1192,15 +1192,9 @@ abstract class GameHostActivity : Activity(), InputManager.InputDeviceListener {
             Log.w(TAG, "Could not select inventory image", error)
             return -1
         }
-        return contentResolver.openInputStream(uri)?.use { stream ->
-            var size = 0
-            while (size < buffer.size) {
-                val count = stream.read(buffer, size, buffer.size - size)
-                if (count < 0) return@use size
-                size += count
-            }
-            if (stream.read() == -1) size else -2
-        } ?: -1
+        return readInventoryPng(buffer, { Log.w(TAG, "Could not read inventory image: ${it.javaClass.simpleName}") }) {
+            contentResolver.openInputStream(uri)
+        }
     }
 
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {

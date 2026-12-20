@@ -216,6 +216,24 @@ object TurnipDriver {
         }.getOrDefault(false)
     }
 
+    internal fun prepareWithMarker(pending: File, token: String, prepareDriver: () -> Boolean): Boolean {
+        pending.parentFile?.mkdirs()
+        runCatching { pending.writeText(token) }
+        var ready = false
+        try {
+            ready = prepareDriver()
+            return ready
+        } finally {
+            // A native process crash leaves the marker. A caught failure must allow another try.
+            activeMarker = if (ready) pending else null
+            if (!ready) runCatching { pending.delete() }
+            synchronized(turboLock) {
+                libraryLoaded = ready
+                syncTurboLocked()
+            }
+        }
+    }
+
     fun enable(context: Context, id: String): Boolean {
         lastFallbackReason = null
         if (!compatible || id == "system") return false
@@ -263,17 +281,10 @@ object TurnipDriver {
             Os.setenv("MESA_DISK_CACHE_SINGLE_FILE", "1", false)
             Os.setenv("MESA_SHADER_CACHE_DIR", cacheDir.absolutePath, false)
             System.loadLibrary("tml_turnip")
-            pending.parentFile?.mkdirs()
-            runCatching { pending.writeText(token) }
-            val ok = prepare(context.applicationInfo.nativeLibraryDir + "/", dir.absolutePath + "/", driver.name)
-            synchronized(turboLock) {
-                libraryLoaded = ok
-                syncTurboLocked()
+            val ok = prepareWithMarker(pending, token) {
+                prepare(context.applicationInfo.nativeLibraryDir + "/", dir.absolutePath + "/", driver.name)
             }
-            if (ok) activeMarker = pending else {
-                runCatching { pending.delete() }
-                lastFallbackReason = "Custom Vulkan driver failed to initialize; using system Vulkan."
-            }
+            if (!ok) lastFallbackReason = "Custom Vulkan driver failed to initialize; using system Vulkan."
             ok
         } catch (failure: LinkageError) {
             Log.w(TAG, "Turnip loader unavailable", failure)

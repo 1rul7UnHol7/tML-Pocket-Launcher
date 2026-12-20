@@ -60,6 +60,9 @@ internal object GameCrashReports {
         AtomicFile(file).openRead().bufferedReader().use { it.readText() }
     }.getOrDefault("")
 
+    internal fun readSession(folder: File): JSONObject =
+        CrashDiagnostics.metadata(read(File(folder, "session.json")))
+
     // Owned by the launcher process. The game reads its immutable session metadata instead.
     private fun diagnosticsState(context: Context) =
         context.getSharedPreferences("render-diagnostics", Context.MODE_PRIVATE)
@@ -246,7 +249,7 @@ internal object GameCrashReports {
 
     fun startGameLog(context: Context, session: String): Boolean {
         val folder = directory(context, session)
-        val diagnose = runCatching { JSONObject(read(File(folder, "session.json"))).optBoolean("renderDiagnostics") }.getOrDefault(false)
+        val diagnose = readSession(folder).optBoolean("renderDiagnostics")
         val file = File(folder, "game-process.log")
         if (!app.com.tmlpocket.core.platform.NativeCoreClr.nativeStartGameLog(file.absolutePath, diagnose))
             Log.w(TAG, "Could not open game process log")
@@ -294,29 +297,33 @@ internal object GameCrashReports {
     fun hasPendingSession(context: Context): Boolean {
         val session = read(File(root(context), "current")).trim()
         if (session.isBlank() || !session.matches(SESSION_REGEX)) return false
-        return !File(directory(context, session), "handled").exists()
+        val folder = directory(context, session)
+        return folder.isDirectory && !File(folder, "handled").exists()
     }
 
     /** Called on a launcher worker, including after the launcher itself was recreated. */
     fun collect(context: Context): Report? = (collectResult(context) as? CollectResult.Found)?.report
 
     fun collectResult(context: Context): CollectResult {
-        val session = read(File(root(context), "current")).trim()
+        val current = File(root(context), "current")
+        val session = read(current).trim()
         if (session.isBlank() || !session.matches(SESSION_REGEX)) return CollectResult.NoPendingSession
         val folder = directory(context, session)
-        if (File(folder, "handled").exists()) return CollectResult.NoPendingSession
-        val metadata = JSONObject(read(File(folder, "session.json")))
+        if (!folder.isDirectory || File(folder, "handled").exists()) return CollectResult.NoPendingSession
         val manager = context.getSystemService(Context.ACTIVITY_SERVICE) as ActivityManager
         if (manager.runningAppProcesses?.any { it.processName == "${context.packageName}:game" } == true)
             return CollectResult.PendingExitInfo
-        // Give ActivityManager time to publish exit info and avoid racing a new Activity launch.
-        if (System.currentTimeMillis() - metadata.getLong("started") < 3000) return CollectResult.PendingExitInfo
-        val process = read(File(folder, "process.json")).takeIf { it.isNotBlank() }?.let(::JSONObject)
-        val pid = process?.optInt("pid") ?: 0
-        val exit = if (Build.VERSION.SDK_INT >= 30) runCatching {
+        val metadata = readSession(folder)
+        val process = CrashDiagnostics.metadata(read(File(folder, "process.json")))
+        val now = System.currentTimeMillis()
+        val started = CrashDiagnostics.startTime(metadata, process, now)
+        // A journal timestamp can give the game time to start, but cannot identify an Android exit.
+        if (now - (started ?: current.lastModified()) in 0L until 3000L) return CollectResult.PendingExitInfo
+        val pid = process.optLong("pid").takeIf { it in 1L..Int.MAX_VALUE.toLong() }?.toInt() ?: 0
+        val exit = if (Build.VERSION.SDK_INT >= 30 && started != null) runCatching {
             manager.getHistoricalProcessExitReasons(context.packageName, pid, 16).firstOrNull {
                 it.processName == "${context.packageName}:game" &&
-                    it.timestamp >= metadata.getLong("started") && (pid == 0 || it.pid == pid)
+                    it.timestamp >= started && (pid == 0 || it.pid == pid)
             }
         }.onFailure { Log.w(TAG, "System exit history unavailable", it) }.getOrNull() else null
         val exception = read(File(folder, "exception.log"))
@@ -339,9 +346,9 @@ internal object GameCrashReports {
         val gamePid = if (Build.VERSION.SDK_INT >= 30 && exit != null) exit.pid else pid
         val summary = buildString {
             appendLine(if (File(folder, "first-frame").exists()) "游戏进程异常退出" else "游戏启动失败：进程在首帧前退出")
-            appendLine("tML: ${metadata.optString("version")}；渲染器: ${metadata.optString("renderer")}")
-            if (metadata.has("device")) appendLine("设备: ${metadata.getString("device")}；启动器: ${metadata.optString("launcher")}")
-            appendLine("PID: $gamePid；启动时间: ${java.util.Date(metadata.getLong("started"))}")
+            appendLine("tML: ${metadata.optString("version", "未知")}；渲染器: ${metadata.optString("renderer", "未知")}")
+            if (metadata.has("device")) appendLine("设备: ${metadata.optString("device")}；启动器: ${metadata.optString("launcher")}")
+            appendLine("PID: $gamePid；启动时间: ${started?.let { java.util.Date(it) } ?: "未知"}")
             appendLine("最后阶段: ${read(File(folder, "stage")).ifBlank { "正在创建游戏进程" }}")
             if (Build.VERSION.SDK_INT >= 30 && exit != null) {
                 appendLine("退出时间: ${java.util.Date(exit.timestamp)}")
