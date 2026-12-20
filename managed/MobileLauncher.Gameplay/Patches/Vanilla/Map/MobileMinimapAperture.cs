@@ -65,16 +65,24 @@ public partial class MobileMinimapSystem
 		// bounding box alone also contains transparent pixels outside those rims.
 		var window = new bool[pixels.Length];
 		for (int n = 0; n < count; n++) window[queue[n]] = true;
+		// The flood fill is complete. Reuse its queue to track the latest band at
+		// each left edge so multiple spans on a row can all continue downward.
+		int[] bandAt = queue;
+		Array.Fill(bandAt, -1, left, right - left + 1);
 		var runs = new System.Collections.Generic.List<Rectangle>();
 		for (int y = top; y <= bottom; y++) {
 			for (int x = left; x <= right;) {
 				if (!window[y * width + x]) { x++; continue; }
 				int start = x++;
 				while (x <= right && window[y * width + x]) x++;
-				if (runs.Count > 0 && runs[^1] is var last && last.Bottom == y && last.Left == start && last.Right == x) {
-					last.Height++;
-					runs[^1] = last;
-				} else runs.Add(new Rectangle(start, y, x - start, 1));
+				int index = bandAt[start];
+				if (index >= 0 && runs[index] is var band && band.Bottom == y && band.Right == x) {
+					band.Height++;
+					runs[index] = band;
+				} else {
+					bandAt[start] = runs.Count;
+					runs.Add(new Rectangle(start, y, x - start, 1));
+				}
 			}
 		}
 		bands = runs.ToArray();
