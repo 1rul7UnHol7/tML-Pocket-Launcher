@@ -201,6 +201,7 @@ public sealed partial class MobileExternalUiSystem
 		FindLegacyViews();
 		FindImproveGameLayout();
 		FindSilkyPanels();
+		FindInnoVaultPanels();
 	}
 
 	private static void LoadForeignInterfaces()
@@ -229,6 +230,7 @@ public sealed partial class MobileExternalUiSystem
 		cheatSheetClipHook = null;
 		UnloadImproveGame();
 		UnloadSilkyPanels();
+		UnloadInnoVaultPanels();
 		legacyViews.Clear();
 		ClearStarsDialogue();
 		starsAboveAssembly = null;
@@ -270,6 +272,7 @@ public sealed partial class MobileExternalUiSystem
 	public override void ModifyInterfaceLayers(List<GameInterfaceLayer> layers)
 	{
 		MobileInventorySystem.UpdateStatsPreview();
+		NextInnoVaultFrame();
 		MobileSpriteLayerLayout.NextFrame();
 		observedFrame++;
 		ApplyLegacyLayouts();
@@ -293,6 +296,7 @@ public sealed partial class MobileExternalUiSystem
 	private static void ClearForeignInterfaces()
 	{
 		ClearLegacyLayouts();
+		ClearInnoVaultLayouts();
 		heroClickedField = null;
 		InterfacesCleared?.Invoke();
 		MobileModPopupTouch.Reset();
@@ -339,7 +343,7 @@ public sealed partial class MobileExternalUiSystem
 			using var pointer = new MobileModPopupTouch.PointerScope(drawInput,
 				layer.ScaleType == InterfaceScaleType.UI ? MobileUiScale.GameplayLayerScale : 1f, null, customPanel: true, receiver: new(layer.Name, null, null));
 			using var spriteScope = MobileSpriteLayerLayout.Begin(layer);
-			if (drawingUiLayer != null && (HasSavedLegacyLayer(drawingUiLayer) || HasSavedSilkyLayout(layer)))
+			if (drawingUiLayer != null && (HasSavedLegacyLayer(drawingUiLayer) || HasSavedSilkyLayout(layer) || IsInnoVaultLayer(layer)))
 				MobileSpriteLayerLayout.PreferElementAdapter();
 			bool result = !passive && layer.Active && MobileNpcDialogSystem.RoutesLayer(layer.Name)
 				? MobileNpcDialogSystem.DrawModLayer(orig, layer)
@@ -483,7 +487,7 @@ public sealed partial class MobileExternalUiSystem
 		Check(visibleRoots, true);
 		Check(drawingRoots, false);
 		if (best.HasValue && (HitsLegacyView(screenPoint, highest) || HitsSilkyPanel(drawingSilkyPanels, screenPoint, highest)
-			|| HitsSilkyPanel(visibleSilkyPanels, screenPoint, highest))) best = null;
+			|| HitsSilkyPanel(visibleSilkyPanels, screenPoint, highest) || HitsInnoVaultHandle(screenPoint, highest))) best = null;
 		element = best.HasValue ? hit : null; point = local;
 		return best;
 	}
@@ -496,7 +500,7 @@ public sealed partial class MobileExternalUiSystem
 		if (CellAt(point) is { } cell) return cell.Mod;
 		if (FrontmostPanel(point, out _, out _) is { } panel) return PanelOwner(panel.Root, panel.LayerName);
 		// These frameworks own their callbacks and cannot accept Terraria slot or query drops.
-		return HitsLegacyView(point) || HitsSilkyPanel(drawingSilkyPanels, point) || HitsSilkyPanel(visibleSilkyPanels, point) ? string.Empty : PlacedSpriteAt(point)?.Mod;
+		return HitsLegacyView(point) || HitsSilkyPanel(drawingSilkyPanels, point) || HitsSilkyPanel(visibleSilkyPanels, point) ? string.Empty : PlacedInnoVaultAt(point)?.Mod ?? PlacedSpriteAt(point)?.Mod;
 	}
 
 	internal static UIElement FrontmostModRoot(Vector2 point) => FrontmostPanel(point, out _, out _)?.Root;
@@ -517,11 +521,12 @@ public sealed partial class MobileExternalUiSystem
 			route = new(panel.LayerName, PanelOwner(panel.Root, panel.LayerName), panel.Root);
 		} else if (FrontmostLegacyView(point) is { } legacy) {
 			route = new(legacy.Name, legacy.ModName, null);
-		} else if (PlacedSpriteAt(point) is { } sprite) route = sprite;
+		} else if (PlacedInnoVaultAt(point) is { } vault) route = vault;
+		else if (PlacedSpriteAt(point) is { } sprite) route = sprite;
 		return null;
 	}
 	internal static bool HitsModPopup(Vector2 point) => !Main.hideUI && !Main.mapFullscreen && !Main.gameMenu
-		&& (CreateWandUiAt(point) != null || (HitsForeignInterface(point) || CellAt(point).HasValue || PlacedSpriteAt(point).HasValue)
+		&& (CreateWandUiAt(point) != null || (HitsForeignInterface(point) || CellAt(point).HasValue || PlacedInnoVaultAt(point).HasValue || PlacedSpriteAt(point).HasValue)
 			&& !HotbarAbovePanels(point));
 
 	// The hotbar replaces the vanilla layer and can be below a real popup even
@@ -545,7 +550,7 @@ public sealed partial class MobileExternalUiSystem
 		return HitsLegacyView(point, hud + 1) || HitsSilkyPanel(drawingSilkyPanels, point, hud + 1)
 			|| HitsSilkyPanel(visibleSilkyPanels, point, hud + 1)
 			|| Above(FrontmostPanel(point, out _, out _)?.LayerName)
-			|| Above(CellAt(point)?.Layer) || Above(PlacedSpriteAt(point)?.Layer);
+			|| Above(CellAt(point)?.Layer) || Above(PlacedInnoVaultAt(point)?.Layer) || Above(PlacedSpriteAt(point)?.Layer);
 	}
 
 	private static int starsTouchTraceCount;

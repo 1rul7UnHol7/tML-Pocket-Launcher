@@ -45,7 +45,8 @@ public sealed class MobileControlsSession : IDisposable
         !string.IsNullOrEmpty(Environment.GetEnvironmentVariable("ANDROID_ROOT"));
     private bool inventoryWorldActive;
     private bool publishedInventoryOpen;
-    internal static readonly ILog Logger = LogManager.GetLogger("MobileControls");
+    private static ILog logger;
+    internal static ILog Logger => logger ??= LogManager.GetLogger("MobileControls");
 
     internal static T Get<T>() where T : MobileSystem => (T)current.instances[typeof(T)];
     private static bool TryGet<T>(out T system) where T : MobileSystem

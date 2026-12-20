@@ -60,7 +60,7 @@ internal readonly struct MobileItemDrawing : IDisposable
 	private static void BeginItemPass(Begin next, SpriteBatch batch, SpriteSortMode sort, BlendState blend,
 		SamplerState sampler, DepthStencilState depth, RasterizerState rasterizer, Effect effect, Matrix transform)
 	{
-		if (!itemPassActive && !LegacyUiTransform.HasSlidingClip && !MobileSpriteLayerLayout.HasActiveLayer) {
+		if (!itemPassActive && !LegacyUiTransform.HasSlidingClip && !MobileSpriteLayerLayout.HasActiveLayer && !MobileExternalUiSystem.HasActiveInnoVaultTransform) {
 			next(batch, sort, blend, sampler, depth, rasterizer, effect, transform);
 			return;
 		}
@@ -85,6 +85,7 @@ internal readonly struct MobileItemDrawing : IDisposable
 		}
 		if (LegacyUiTransform.HasSlidingClip) LegacyUiTransform.KeepSlidingClip(batch, ref rasterizer);
 		if (MobileSpriteLayerLayout.HasActiveLayer) MobileSpriteLayerLayout.BatchBeginning(batch, sort, rasterizer, effect);
+		if (MobileExternalUiSystem.HasActiveInnoVaultTransform) MobileExternalUiSystem.TransformInnoVaultBatch(batch, ref transform);
 		next(batch, sort, blend, sampler, depth, rasterizer, effect, transform);
 	}
 
@@ -195,7 +196,7 @@ internal readonly struct MobileItemDrawing : IDisposable
 	[UnsafeAccessor(UnsafeAccessorKind.StaticField, Name = "_uiScaleMatrix")]
 	internal static extern ref Matrix UiMatrix(Main unused);
 	[UnsafeAccessor(UnsafeAccessorKind.Field, Name = "beginCalled")]
-	private static extern ref bool Begun(SpriteBatch batch);
+	internal static extern ref bool Begun(SpriteBatch batch);
 	[UnsafeAccessor(UnsafeAccessorKind.Field, Name = "sortMode")]
 	internal static extern ref SpriteSortMode Sort(SpriteBatch batch);
 	[UnsafeAccessor(UnsafeAccessorKind.Field, Name = "blendState")]

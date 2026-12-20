@@ -11,7 +11,7 @@ namespace MobileJoystick;
 internal static class MobileModPopupTouch
 {
     internal enum Phase { Hover, Down, Hold, Up }
-    internal readonly record struct Route(string Layer, string Mod, Terraria.UI.UIElement Root);
+    internal readonly record struct Route(string Layer, string Mod, Terraria.UI.UIElement Root, string HandleId = null);
     internal readonly record struct Sample(Vector2 Point, Phase Phase, Terraria.UI.UIState Target, int BagIndex = -1, Vector2 BagPoint = default, object SilkyUi = null, bool Untargeted = false, Route Custom = default, SlotDrop Drop = null);
 
     // Never write a mod's backing array. Keep a short-lived destination identity,

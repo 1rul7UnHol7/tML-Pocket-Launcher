@@ -63,7 +63,7 @@ public sealed partial class MobileExternalUiSystem
 		Check(cells, false);
 		Check(previousCells, true);
 		if (best is not { } found || HitsLegacyView(screen, highest) || HitsSilkyPanel(drawingSilkyPanels, screen, highest)
-			|| HitsSilkyPanel(visibleSilkyPanels, screen, highest)) return null;
+			|| HitsSilkyPanel(visibleSilkyPanels, screen, highest) || HitsInnoVaultHandle(screen, highest)) return null;
 		if (FrontmostPanel(screen, out _, out _) is { } top && layerOrder[top.LayerName] >= highest
 			&& (top.LayerName != found.Layer || !ReferenceEquals(top.Interface?.CurrentState, found.State))) return null;
 		return found;

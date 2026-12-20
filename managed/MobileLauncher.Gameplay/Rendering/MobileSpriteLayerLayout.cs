@@ -30,7 +30,24 @@ internal static class MobileSpriteLayerLayout
 	private static bool unavailable, discover, hasLayouts;
 	private static int frame;
 	[ThreadStatic] private static LayerState active;
+	[ThreadStatic] private static QuadObserver externalObserver;
 	internal static bool HasActiveLayer;
+
+	internal delegate void QuadObserver(ReadOnlySpan<VertexPositionColorTexture> vertices, Matrix transform, Rectangle viewport);
+
+	internal static bool EnsureQuadCapture(bool includeImmediate)
+	{
+		if (!EnableCapture()) return false;
+		if (includeImmediate) EnableImmediateCapture();
+		return true;
+	}
+
+	internal static QuadObserver SetQuadObserver(QuadObserver observer)
+	{
+		var previous = externalObserver;
+		externalObserver = observer;
+		return previous;
+	}
 
 	internal static bool IsLayerAdapter(string id) => id?.Contains(LayerKey, StringComparison.Ordinal) == true;
 
@@ -47,7 +64,7 @@ internal static class MobileSpriteLayerLayout
 				break;
 			}
 		}
-		if (!discover && !hasLayouts && uploadHook != null) {
+		if (!discover && !hasLayouts && !MobileExternalUiSystem.NeedsInnoVaultCapture && uploadHook != null) {
 			immediateHook?.Dispose();
 			immediateHook = null;
 			uploadHook.Dispose();
@@ -250,15 +267,21 @@ internal static class MobileSpriteLayerLayout
 
 	private static void CaptureBatch(SpriteBatch batch, int start, int count)
 	{
-		if (active != null && !active.Skipped && batch == Main.spriteBatch && count > 0) {
+		var observer = externalObserver;
+		if ((observer != null || active != null && !active.Skipped) && batch == Main.spriteBatch && count > 0) {
 			GraphicsDevice device = batch.GraphicsDevice;
 			Rectangle view = device.Viewport.Bounds;
 			if (device.GetRenderTargetsNoAllocEXT(null) != 0 || view.X != 0 || view.Y != 0 || view.Width != PlayerInput.RealScreenWidth
-				|| view.Height != PlayerInput.RealScreenHeight) active.Skip();
+				|| view.Height != PlayerInput.RealScreenHeight) {
+				if (observer == null) active.Skip();
+			}
 			else if (vertices.GetValue(batch) is Array data && start >= 0 && start <= data.Length - count) {
 				ref byte first = ref MemoryMarshal.GetArrayDataReference(data);
 				var all = MemoryMarshal.CreateSpan(ref Unsafe.As<byte, VertexPositionColorTexture>(ref first), checked(data.Length * 4));
-				active.Submit(all.Slice(start * 4, count * 4), MobileItemDrawing.Transform(batch), view);
+				var slice = all.Slice(start * 4, count * 4);
+				var transform = MobileItemDrawing.Transform(batch);
+				if (observer != null) observer(slice, transform, view);
+				else active.Submit(slice, transform, view);
 			}
 		}
 	}
@@ -272,6 +295,7 @@ internal static class MobileSpriteLayerLayout
 		uploadHook = null;
 		unavailable = discover = hasLayouts = false;
 		active = null;
+		externalObserver = null;
 		HasActiveLayer = false;
 		stateBindings.Clear();
 		layers.Clear();

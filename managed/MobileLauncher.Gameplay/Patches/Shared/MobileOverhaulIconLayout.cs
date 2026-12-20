@@ -20,7 +20,11 @@ internal sealed class MobileOverhaulIconLayout : MobileSystem
 	private const BindingFlags Flags = BindingFlags.Instance | BindingFlags.Static | BindingFlags.NonPublic | BindingFlags.Public;
 	private static readonly string[] Ids = { Owner + ".BrutalTab", Owner + ".AsuraTab", Owner + ".GodSmithTab", Owner + ".QuestBook" };
 	private readonly List<ILHook> hooks = new();
+	private static bool bound;
 	private float bookScale = 1f;
+
+	internal static bool Handles(string fullName) => bound
+		&& fullName is Owner + ".Content.GameModes.UI.GameModeTabUI" or Owner + ".Content.QuestLogs.QuestLog";
 
 	public override void PostAddRecipes()
 	{
@@ -92,6 +96,7 @@ internal sealed class MobileOverhaulIconLayout : MobileSystem
 					batch.Draw(texture, bounds, new Rectangle(0, 0, texture.Width, texture.Height / 3), Color.White);
 				}
 			});
+			bound = true;
 		} catch (Exception error) {
 			Unload();
 			MobileControlsSession.Logger.Warn("Could not bind Calamity Overhaul inventory icons", error);
@@ -122,6 +127,7 @@ internal sealed class MobileOverhaulIconLayout : MobileSystem
 
 	public override void Unload()
 	{
+		bound = false;
 		foreach (var id in Ids) ExternalUiLayoutRegistry.Remove(id);
 		for (int i = hooks.Count - 1; i >= 0; i--) hooks[i].Dispose();
 		hooks.Clear();

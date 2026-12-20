@@ -183,6 +183,222 @@ void TestDialogueLayers()
 }
 
 TestFargoSkillDragAndHitbox();
+TestInnoVaultUniversalLayout();
+
+void TestInnoVaultUniversalLayout()
+{
+    typeof(PlayerInput).GetField("_originalScreenWidth", BindingFlags.NonPublic | BindingFlags.Static)!.SetValue(null, 1280);
+    typeof(PlayerInput).GetField("_originalScreenHeight", BindingFlags.NonPublic | BindingFlags.Static)!.SetValue(null, 720);
+    Game.screenWidth = 1280;
+    Game.screenHeight = 720;
+    Game.gameMenu = Game.hideUI = Game.mapFullscreen = false;
+    MobileItemDrawing.UiScaleUsed(null) = 1f;
+    var configProp = typeof(MobileJoystickConfig).GetProperty(nameof(MobileJoystickConfig.Instance))!;
+    var config = new MobileJoystickConfig { EnableMobileControls = true, InterfaceLayout = new MobileInterfaceLayoutProfile() };
+    configProp.SetValue(null, config);
+    var sessionType = typeof(MobileControlsSession);
+    var sessionCurrentField = sessionType.GetField("current", BindingFlags.NonPublic | BindingFlags.Static)!;
+    var testSession = (MobileControlsSession)System.Runtime.CompilerServices.RuntimeHelpers.GetUninitializedObject(sessionType);
+    var menuSystem = new MobileMenuSystem();
+    var instances = new Dictionary<Type, MobileSystem> { [typeof(MobileMenuSystem)] = menuSystem };
+    sessionType.GetField("instances", BindingFlags.NonPublic | BindingFlags.Instance)!.SetValue(testSession, instances);
+    sessionCurrentField.SetValue(null, testSession);
+    var editor = (MobileInterfaceLayoutEditor)typeof(MobileMenuSystem).GetField("interfaceEditor", BindingFlags.NonPublic | BindingFlags.Instance)!.GetValue(menuSystem)!;
+    Game.myPlayer = 0;
+    var player = Game.player[0] = (Terraria.Player)System.Runtime.CompilerServices.RuntimeHelpers.GetUninitializedObject(typeof(Terraria.Player));
+    PlayerInput.Triggers = new TriggersPack();
+    PlayerInput.Triggers.Initialize();
+    PlayerInput.RawMouseScale = Vector2.One;
+
+    var extType = typeof(MobileExternalUiSystem);
+    var flags = BindingFlags.NonPublic | BindingFlags.Static;
+    var drawingLayerField = extType.GetField("drawingUiLayer", flags)!;
+    var layerSampleField = extType.GetField("layerSample", flags)!;
+    var observedFrameField = extType.GetField("observedFrame", flags)!;
+    var nextFrame = extType.GetMethod("NextInnoVaultFrame", flags)!;
+    var unload = extType.GetMethod("UnloadInnoVaultPanels", flags)!;
+    var placedAt = extType.GetMethod("PlacedInnoVaultAt", flags)!;
+    var handlesDict = (System.Collections.IDictionary)extType.GetField("innoVaultHandles", flags)!.GetValue(null)!;
+    var ownersDict = (System.Collections.IDictionary)extType.GetField("innoVaultOwners", flags)!.GetValue(null)!;
+
+    // 1. Bind synthetic InnoVault UIHandleLoader (2-arg Core method) and verify layer ownership detection.
+    Check(MobileExternalUiSystem.BindInnoVault(fixture), "Bind synthetic InnoVault UIHandleLoader");
+    var vaultLayer = new LegacyGameInterfaceLayer("UIHander: Vanilla: Mouse Text", () => { InnoVault.UIHandles.UIHandleLoader.RunDummy(); return true; }, InterfaceScaleType.UI);
+    var otherLayer = new LegacyGameInterfaceLayer("OtherMod: HUD", () => true, InterfaceScaleType.UI);
+    Check(MobileExternalUiSystem.IsInnoVaultLayer(vaultLayer), "Detect InnoVault shared UIHander layer");
+    Check(!MobileExternalUiSystem.IsInnoVaultLayer(otherLayer), "Do not misclassify unrelated mod layers");
+    MobileExternalUiSystem.CaptureLayerOrder([otherLayer, vaultLayer]);
+
+    // 2. Seed synthetic owners (no ModLoader.Mods loaded in headless fixture) and exercise quad measurement, placement, scale & touch sync.
+    ownersDict[typeof(TestOverhaulHud)] = "CalamityOverhaul";
+    ownersDict[typeof(TestSecondHud)] = "CalamityOverhaul";
+    ownersDict[typeof(TestFullScreenHud)] = "CalamityOverhaul";
+    var hud = new TestOverhaulHud { Active = true };
+    var hud2 = new TestSecondHud { Active = true };
+    var modal = new TestFullScreenHud { Active = true, IsOpen = true };
+
+    string hudId = "CalamityOverhaul.InnoVault/" + typeof(TestOverhaulHud).FullName;
+    string hud2Id = "CalamityOverhaul.InnoVault/" + typeof(TestSecondHud).FullName;
+    var stateType = extType.GetNestedType("InnoVaultHandleState", BindingFlags.NonPublic)!;
+    var beginDraw = stateType.GetMethod("BeginDraw", BindingFlags.Instance | BindingFlags.NonPublic)!;
+    var observeQuads = stateType.GetMethod("ObserveQuads", BindingFlags.Instance | BindingFlags.NonPublic)!;
+    var finishDraw = stateType.GetMethod("Finish", BindingFlags.Instance | BindingFlags.NonPublic)!;
+    var tryTransform = stateType.GetMethod("TryTransform", BindingFlags.Instance | BindingFlags.NonPublic)!;
+    var boundsMethod = stateType.GetMethod("Bounds", BindingFlags.Instance | BindingFlags.NonPublic)!;
+    var hitPlaced = stateType.GetMethod("HitPlaced", BindingFlags.Instance | BindingFlags.NonPublic)!;
+
+    static Microsoft.Xna.Framework.Graphics.VertexPositionColorTexture[] MakeQuad(float x, float y, float w, float h, Color color) => [
+        new(new Vector3(x, y, 0), color, Vector2.Zero),
+        new(new Vector3(x + w, y, 0), color, Vector2.UnitX),
+        new(new Vector3(x + w, y + h, 0), color, Vector2.One),
+        new(new Vector3(x, y + h, 0), color, Vector2.UnitY),
+    ];
+
+    void FeedQuad(object state, float x, float y, float w, float h, Color color, Matrix transform)
+    {
+        var verts = MakeQuad(x, y, w, h, color);
+        var spanType = typeof(ReadOnlySpan<Microsoft.Xna.Framework.Graphics.VertexPositionColorTexture>);
+        var delegateType = typeof(MobileSpriteLayerLayout.QuadObserver);
+        var observer = (MobileSpriteLayerLayout.QuadObserver)Delegate.CreateDelegate(delegateType, state, observeQuads);
+        observer(verts, transform, new Rectangle(0, 0, 1280, 720));
+    }
+
+    // 3. Measure native bounds, ignore Color.Transparent quads, register profile adapter.
+    observedFrameField.SetValue(null, 10);
+    drawingLayerField.SetValue(null, vaultLayer.Name);
+    var state = Activator.CreateInstance(stateType, BindingFlags.Instance | BindingFlags.NonPublic, null, [hudId, "CalamityOverhaul", nameof(TestOverhaulHud)], null)!;
+    handlesDict[hudId] = state;
+    beginDraw.Invoke(state, [false, 1f, Vector2.Zero]);
+    FeedQuad(state, 0, 0, 1280, 720, Color.Transparent, Matrix.Identity);
+    FeedQuad(state, 40, 580, 140, 100, Color.White, Matrix.Identity);
+    finishDraw.Invoke(state, [vaultLayer.Name, false]);
+    var adapter = ExternalUiLayoutRegistry.Find(hudId);
+    Check(adapter != null && adapter.ModName == "CalamityOverhaul" && adapter.CanScale && adapter.Visible, "Register scalable InnoVault adapter under owning mod");
+    Check(adapter.Bounds == new Rectangle(40, 580, 140, 100), $"Native bounds measured accurately: {adapter.Bounds}");
+
+    // 4. Fullscreen-covering quads must never register as movable HUD widgets.
+    var fsState = Activator.CreateInstance(stateType, BindingFlags.Instance | BindingFlags.NonPublic, null, ["CalamityOverhaul.InnoVault/Fullscreen", "CalamityOverhaul", "Fullscreen"], null)!;
+    beginDraw.Invoke(fsState, [false, 1f, Vector2.Zero]);
+    FeedQuad(fsState, 0, 0, 1280, 720, Color.Black, Matrix.Identity);
+    finishDraw.Invoke(fsState, [vaultLayer.Name, false]);
+    Check(ExternalUiLayoutRegistry.Find("CalamityOverhaul.InnoVault/Fullscreen") == null, "Exclude fullscreen overlays from layout registration");
+
+    // 5. Saved placement transforms bounds, recovers exact native anchor, and supports quad hit-testing.
+    config.InterfaceLayout.ExternalElements = new(StringComparer.Ordinal) {
+        [hudId] = new MobileInterfaceRegionLayout { CenterX = 960f / 1280f, CenterY = 180f / 720f, Scale = 1.5f }
+    };
+    nextFrame.Invoke(null, null);
+    Check(MobileExternalUiSystem.NeedsInnoVaultCapture, "Enable quad capture when an InnoVault layout is saved");
+    object[] tArgs = [0f, Vector2.Zero];
+    Check((bool)tryTransform.Invoke(state, tArgs)!, "Compute transform for saved InnoVault layout");
+    float scale = (float)tArgs[0];
+    Vector2 offset = (Vector2)tArgs[1];
+    Check(MathF.Abs(scale - 1.5f) < .001f, $"Expected 1.5x scale, got {scale}");
+    var placedBounds = (Rectangle)boundsMethod.Invoke(state, null)!;
+    Check(placedBounds == new Rectangle(855, 105, 210, 150), $"Placed bounds mismatch: {placedBounds}");
+
+    observedFrameField.SetValue(null, 11);
+    var screenMatrix = Matrix.CreateScale(scale, scale, 1f) * Matrix.CreateTranslation(offset.X, offset.Y, 0f);
+    beginDraw.Invoke(state, [true, scale, offset]);
+    FeedQuad(state, 40, 580, 140, 100, Color.White, screenMatrix);
+    finishDraw.Invoke(state, [vaultLayer.Name, false]);
+    Check((bool)hitPlaced.Invoke(state, [new Vector2(960, 180)])!, "Hit-test inside placed quad");
+    Check(!(bool)hitPlaced.Invoke(state, [new Vector2(110, 630)])!, "Do not hit-test old native position after moving");
+    var routeObj = placedAt.Invoke(null, [new Vector2(960, 180), -1]);
+    Check(routeObj is MobileModPopupTouch.Route r && r.Layer == vaultLayer.Name && r.Mod == "CalamityOverhaul" && r.HandleId == hudId,
+        "Route placed InnoVault hits with exact HandleId");
+
+    // 6. Tooltip expansion while hovered/captured must NOT shift the cached Native anchor.
+    observedFrameField.SetValue(null, 12);
+    beginDraw.Invoke(state, [true, scale, offset]);
+    FeedQuad(state, 40, 580, 140, 100, Color.White, screenMatrix);
+    FeedQuad(state, 40, 420, 260, 150, Color.White, screenMatrix); // simulated hover tooltip
+    finishDraw.Invoke(state, [vaultLayer.Name, true]);
+    Check((Rectangle)boundsMethod.Invoke(state, null)! == new Rectangle(855, 105, 210, 150), "Freeze native anchor while interacting so hover tooltips do not shift buttons");
+
+    // 7. Pointer remapping + keyLeftPressState sync + handle isolation through the live UIHandleLoader hook!
+    Game.mouseX = 960; Game.mouseY = 180;
+    Game.lastMouseX = 960; Game.lastMouseY = 180;
+    PlayerInput.MouseX = 960; PlayerInput.MouseY = 180;
+    PlayerInput.Triggers.Current.MouseLeft = true;
+    PlayerInput.Triggers.JustPressed.MouseLeft = true;
+    PlayerInput.Triggers.JustReleased.MouseLeft = false;
+    InnoVault.UIHandles.UIHandleLoader.keyLeftPressState = InnoVault.UIHandles.KeyPressState.None;
+    var tapSample = new MobileModPopupTouch.Sample(new Vector2(960, 180), Down, null, Custom: new(vaultLayer.Name, "CalamityOverhaul", null, hudId));
+    layerSampleField.SetValue(null, tapSample);
+    MobileModPopupTouch.OverrideForDraw(tapSample);
+    hud.ObservedMouse = default;
+    hud.ObservedKey = InnoVault.UIHandles.KeyPressState.None;
+    InnoVault.UIHandles.UIHandleLoader.InvokeCore(hud, 1f);
+    Check(hud.ObservedMouse == new Vector2(110, 630), $"Expected inverse-mapped local mouse (110,630), got {hud.ObservedMouse}");
+    Check(hud.ObservedInputMouse == new Vector2(110, 630), $"Expected inverse-mapped PlayerInput mouse (110,630), got {hud.ObservedInputMouse}");
+    Check(hud.ObservedKey == InnoVault.UIHandles.KeyPressState.Pressed, $"Expected synced Pressed key state, got {hud.ObservedKey}");
+    Check(Game.mouseX == 960 && Game.mouseY == 180 && PlayerInput.MouseX == 960 && InnoVault.UIHandles.UIHandleLoader.keyLeftPressState == InnoVault.UIHandles.KeyPressState.None,
+        "Restore pointer and InnoVault key state after handle execution");
+
+    // 8. A second UIHandle in the same layer must be masked when HandleId belongs to the first handle.
+    hud2.ObservedMouse = default;
+    hud2.ObservedKey = InnoVault.UIHandles.KeyPressState.Pressed;
+    InnoVault.UIHandles.UIHandleLoader.InvokeCore(hud2, 1f);
+    Check(hud2.ObservedMouse == new Vector2(-10000, -10000) && hud2.ObservedKey == InnoVault.UIHandles.KeyPressState.None,
+        "Mask pointer and key state for non-targeted UIHandles in the same layer");
+
+    // 9. When no touch is active (physical mouse / trackpad), leave keyLeftPressState untouched while still remapping coordinates.
+    layerSampleField.SetValue(null, null);
+    MobileModPopupTouch.OverrideForDraw(null);
+    InnoVault.UIHandles.UIHandleLoader.keyLeftPressState = InnoVault.UIHandles.KeyPressState.Held;
+    InnoVault.UIHandles.UIHandleLoader.InvokeCore(hud, 1f);
+    Check(hud.ObservedMouse == new Vector2(110, 630) && hud.ObservedKey == InnoVault.UIHandles.KeyPressState.Held,
+        "Preserve desktop/trackpad keyLeftPressState while remapping placed coordinates");
+
+    // 10. IFullScreenUIHandle is excluded while open without breaking its Update/Draw.
+    modal.Updated = false;
+    InnoVault.UIHandles.UIHandleLoader.InvokeCore(modal, 1f);
+    Check(modal.Updated && ExternalUiLayoutRegistry.Find("CalamityOverhaul.InnoVault/" + typeof(TestFullScreenHud).FullName) == null,
+        "Allow open IFullScreenUIHandle to run normally without registering a layout box");
+
+    // 11. Frontmost DrawOrder wins when two placed handles overlap in the same layer.
+    var state2 = Activator.CreateInstance(stateType, BindingFlags.Instance | BindingFlags.NonPublic, null, [hud2Id, "CalamityOverhaul", nameof(TestSecondHud)], null)!;
+    handlesDict[hud2Id] = state2;
+    config.InterfaceLayout.ExternalElements[hud2Id] = new MobileInterfaceRegionLayout { CenterX = 960f / 1280f, CenterY = 180f / 720f, Scale = 1f };
+    beginDraw.Invoke(state2, [false, 1f, Vector2.Zero]);
+    FeedQuad(state2, 910, 130, 100, 100, Color.White, Matrix.Identity);
+    finishDraw.Invoke(state2, [vaultLayer.Name, false]);
+    beginDraw.Invoke(state2, [true, 1f, Vector2.Zero]);
+    FeedQuad(state2, 910, 130, 100, 100, Color.White, Matrix.Identity);
+    finishDraw.Invoke(state2, [vaultLayer.Name, false]);
+    var frontRoute = placedAt.Invoke(null, [new Vector2(960, 180), -1]);
+    Check(frontRoute is MobileModPopupTouch.Route fr && fr.HandleId == hud2Id, "Frontmost drawn InnoVault handle wins overlap hit-testing");
+
+    // 12. Mod Layout Editor keeps InnoVault container layer visible, filters per-handle by SelectedModName, and masks pointer/keys!
+    ownersDict[typeof(TestOtherModHud)] = "SomeOtherVaultMod";
+    var otherHud = new TestOtherModHud { Active = true };
+    editor.Open(config.InterfaceLayout);
+    editor.SelectMod("CalamityOverhaul", "Calamity Overhaul");
+    Check(!MobileMenuSystem.ShouldHideModLayer(vaultLayer), "Keep shared InnoVault layer visible while editing a consumer mod");
+    otherHud.Updated = false;
+    InnoVault.UIHandles.UIHandleLoader.InvokeCore(otherHud, 1f);
+    Check(!otherHud.Updated, "Skip other mods' UIHandles in Mod Layout Editor");
+    typeof(MobileMenuSystem).GetField("session", BindingFlags.NonPublic | BindingFlags.Instance)!.SetValue(menuSystem, true);
+    Game.ingameOptionsWindow = true;
+    InnoVault.UIHandles.UIHandleLoader.keyLeftPressState = InnoVault.UIHandles.KeyPressState.Pressed;
+    Game.mouseX = 960; Game.mouseY = 180;
+    hud.ObservedMouse = default; hud.ObservedKey = InnoVault.UIHandles.KeyPressState.Pressed;
+    InnoVault.UIHandles.UIHandleLoader.InvokeCore(hud, 1f);
+    Check(hud.ObservedMouse == new Vector2(-10000, -10000) && hud.ObservedKey == InnoVault.UIHandles.KeyPressState.None,
+        "Mask mouse and InnoVault key state during Interface Layout Editor preview");
+    Game.ingameOptionsWindow = false;
+    editor.Close();
+
+    // Clean up global test state.
+    drawingLayerField.SetValue(null, null);
+    layerSampleField.SetValue(null, null);
+    MobileModPopupTouch.OverrideForDraw(null);
+    unload.Invoke(null, null);
+    ExternalUiLayoutRegistry.Clear();
+    sessionCurrentField.SetValue(null, null);
+    configProp.SetValue(null, null);
+}
 
 void TestFargoSkillDragAndHitbox()
 {
@@ -268,4 +484,73 @@ namespace FargowiltasSouls.Content.UI.ActiveSkills
         public UIElement DragArea;
         public Fargowiltas.Content.UI.UIDragablePanel BackPanel;
     }
+}
+
+namespace InnoVault.UIHandles
+{
+    public enum KeyPressState { None = 0, Pressed = 1, Released = 2, Held = 3 }
+
+    public struct AnimatedFloat { public float Current; }
+
+    public abstract class UIHandle
+    {
+        public virtual bool Active { get; set; }
+        public virtual bool IsOpen { get; set; }
+        public AnimatedFloat OpenProgress;
+        public virtual void Update() { }
+        public virtual void Draw(Microsoft.Xna.Framework.Graphics.SpriteBatch spriteBatch) { }
+    }
+
+    public static class UIHandleLoader
+    {
+        public static KeyPressState keyLeftPressState;
+        public static KeyPressState keyRightPressState;
+        public static KeyPressState keyMiddlePressState;
+        public static void RunDummy() { }
+        public static void InvokeCore(UIHandle handle, float frames) => UIHanderElementUpdateCore(handle, frames);
+
+        private static void UIHanderElementUpdateCore(UIHandle hander, float frames)
+        {
+            if (!hander.Active) return;
+            hander.Update();
+            hander.Draw(null!);
+        }
+    }
+}
+
+interface IFullScreenUIHandle { }
+
+sealed class TestOverhaulHud : InnoVault.UIHandles.UIHandle
+{
+    public Vector2 ObservedMouse, ObservedInputMouse;
+    public InnoVault.UIHandles.KeyPressState ObservedKey;
+    public override void Update()
+    {
+        ObservedMouse = new Vector2(Terraria.Main.mouseX, Terraria.Main.mouseY);
+        ObservedInputMouse = new Vector2(PlayerInput.MouseX, PlayerInput.MouseY);
+        ObservedKey = InnoVault.UIHandles.UIHandleLoader.keyLeftPressState;
+    }
+}
+
+sealed class TestSecondHud : InnoVault.UIHandles.UIHandle
+{
+    public Vector2 ObservedMouse;
+    public InnoVault.UIHandles.KeyPressState ObservedKey;
+    public override void Update()
+    {
+        ObservedMouse = new Vector2(Terraria.Main.mouseX, Terraria.Main.mouseY);
+        ObservedKey = InnoVault.UIHandles.UIHandleLoader.keyLeftPressState;
+    }
+}
+
+sealed class TestFullScreenHud : InnoVault.UIHandles.UIHandle, IFullScreenUIHandle
+{
+    public bool Updated;
+    public override void Update() => Updated = true;
+}
+
+sealed class TestOtherModHud : InnoVault.UIHandles.UIHandle
+{
+    public bool Updated;
+    public override void Update() => Updated = true;
 }
