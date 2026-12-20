@@ -25,7 +25,14 @@ import org.json.JSONObject
 /** The launcher reads this journal after :game dies; no fatal-signal handler is replaced. */
 internal object GameCrashReports {
     private const val TAG = "tMLPocketLauncher"
+    internal const val STAGE_RUNNING = "游戏运行中"
     private const val LIMIT = 512 * 1024
+
+    internal fun rendererSupportsAstc(renderer: String, fna3dVersion: String): Boolean {
+        val isAngle = renderer == "angle" || renderer.endsWith(":angle")
+        return renderer == "native" || isAngle ||
+            (renderer == "vulkan" && (Fna3dVersion.find(fna3dVersion) ?: Fna3dVersion.CURRENT).supportsVulkanAstc)
+    }
     private const val LOGCAT_FLUSH_BYTES = 4096
     private const val LOGCAT_FLUSH_INTERVAL_MS = 1000L
     private val SESSION_REGEX = Regex("[a-f0-9-]{36}")
@@ -139,8 +146,7 @@ internal object GameCrashReports {
                         "astc",
                         GameRuntime.resolveTextureMemorySaving(
                             preferences = prefs,
-                            supportsAstc = renderer == "native" || renderer == "angle" ||
-                                (renderer == "vulkan" && (Fna3dVersion.find(fna3dVersion) ?: Fna3dVersion.CURRENT).supportsVulkanAstc),
+                            supportsAstc = rendererSupportsAstc(renderer, fna3dVersion),
                             recommendedTier = recommendedTier,
                             totalRamMiB = totalRamMiB,
                             is64Bit = is64Bit,

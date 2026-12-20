@@ -732,6 +732,9 @@ abstract class GameHostActivity : Activity(), InputManager.InputDeviceListener {
 
     fun hideStartupStatus() {
         markRendererFirstFrame()
+        if (!lastModLoadError && !failed) {
+            recordStartupStatus(GameCrashReports.STAGE_RUNNING)
+        }
         flushStartupStatus()
         startupVisible = false
         bootModLoadActive = false

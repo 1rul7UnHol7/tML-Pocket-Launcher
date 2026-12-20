@@ -132,6 +132,12 @@ pub const fn is_valid_refresh_period_ns(period_ns: u64) -> bool {
     period_ns >= SWAPPY_MIN_VALID_REFRESH_NS && period_ns <= SWAPPY_MAX_VALID_REFRESH_NS
 }
 
+/// High-FPS OpenGL caps (>= 90 FPS) hit 22-27 ms present stalls under SwappyGL's auto pipeline
+/// switching on Adreno; keep auto-pipeline enabled for <= 60 FPS pacing only.
+pub const fn should_enable_gl_auto_pipeline_mode(target_fps: i32) -> bool {
+    clamp_target_fps(target_fps) < 90
+}
+
 pub fn is_disabled_env_value(value: Option<&str>) -> bool {
     match value {
         None | Some("") => false,
@@ -227,6 +233,7 @@ struct SwappyState {
     gl_refresh_ns: u64,
     gl_supported_refresh_ns: Vec<u64>,
     gl_applied_swap_ns: u64,
+    gl_auto_pipeline_mode: Option<bool>,
 }
 
 unsafe impl Send for SwappyState {}
@@ -247,6 +254,7 @@ impl SwappyState {
             gl_refresh_ns: 0,
             gl_supported_refresh_ns: Vec::new(),
             gl_applied_swap_ns: 0,
+            gl_auto_pipeline_mode: None,
         }
     }
 
@@ -281,11 +289,34 @@ impl SwappyState {
         }
     }
 
+    fn refresh_gl_display_periods(&mut self) {
+        let refresh = unsafe { SwappyGL_getRefreshPeriodNanos() };
+        if is_valid_refresh_period_ns(refresh) {
+            self.gl_refresh_ns = refresh;
+        }
+        let count = unsafe { SwappyGL_getSupportedRefreshPeriodsNS(ptr::null_mut(), 0) };
+        if count > 0 && count <= 64 {
+            let mut periods = vec![0u64; count as usize];
+            let filled =
+                unsafe { SwappyGL_getSupportedRefreshPeriodsNS(periods.as_mut_ptr(), count) };
+            if filled >= 0 && filled <= count {
+                periods.truncate(filled as usize);
+                self.gl_supported_refresh_ns = periods;
+            }
+        }
+    }
+
     fn apply_gl_swap_interval(&mut self) {
         if !self.gl_active {
             return;
         }
+        self.refresh_gl_display_periods();
         let fps = TARGET_FPS.load(Ordering::Acquire);
+        let want_auto_pipeline = should_enable_gl_auto_pipeline_mode(fps);
+        if self.gl_auto_pipeline_mode != Some(want_auto_pipeline) {
+            unsafe { SwappyGL_setAutoPipelineMode(want_auto_pipeline) };
+            self.gl_auto_pipeline_mode = Some(want_auto_pipeline);
+        }
         let swap_ns = compute_clean_swap_interval_ns(
             fps,
             self.gl_refresh_ns,
@@ -295,7 +326,7 @@ impl SwappyState {
             unsafe { SwappyGL_setSwapIntervalNS(swap_ns) };
             self.gl_applied_swap_ns = swap_ns;
             log::info(&format!(
-                "SwappyGL swap interval set: target={fps} fps, swap={swap_ns} ns (refresh={} ns)",
+                "SwappyGL swap interval set: target={fps} fps, swap={swap_ns} ns (refresh={} ns, autoPipeline={want_auto_pipeline})",
                 self.gl_refresh_ns
             ));
         }
@@ -308,6 +339,7 @@ impl SwappyState {
                 self.gl_window = native_window;
                 self.gl_swap_failed = false;
                 GL_CONSECUTIVE_FAILURES.store(0, Ordering::Release);
+                self.apply_gl_swap_interval();
                 self.update_any_active();
             }
             return !self.gl_swap_failed;
@@ -340,28 +372,21 @@ impl SwappyState {
             return false;
         }
 
+        let initial_auto_pipeline =
+            should_enable_gl_auto_pipeline_mode(TARGET_FPS.load(Ordering::Acquire));
         unsafe {
             SwappyGL_setAutoSwapInterval(false);
-            SwappyGL_setAutoPipelineMode(true);
+            SwappyGL_setAutoPipelineMode(initial_auto_pipeline);
             SwappyGL_setMaxAutoSwapIntervalNS(SWAPPY_MAX_AUTO_SWAP_INTERVAL_NS);
             if !native_window.is_null() {
                 SwappyGL_setWindow(native_window);
                 self.gl_window = native_window;
             }
         }
-
-        self.gl_refresh_ns = unsafe { SwappyGL_getRefreshPeriodNanos() };
+        self.gl_auto_pipeline_mode = Some(initial_auto_pipeline);
         self.gl_supported_refresh_ns.clear();
-        let count = unsafe { SwappyGL_getSupportedRefreshPeriodsNS(ptr::null_mut(), 0) };
-        if count > 0 && count <= 64 {
-            let mut periods = vec![0u64; count as usize];
-            let filled =
-                unsafe { SwappyGL_getSupportedRefreshPeriodsNS(periods.as_mut_ptr(), count) };
-            if filled >= 0 && filled <= count {
-                periods.truncate(filled as usize);
-                self.gl_supported_refresh_ns = periods;
-            }
-        }
+        self.gl_refresh_ns = 0;
+        self.refresh_gl_display_periods();
 
         self.gl_active = true;
         self.gl_swap_failed = false;
@@ -736,6 +761,7 @@ pub extern "C" fn tml_swappy_gl_swap(
         }
         if GL_RESET_REQUESTED.swap(false, Ordering::AcqRel) {
             unsafe { SwappyGL_resetFramePacing() };
+            state.apply_gl_swap_interval();
         }
     }
 
@@ -780,6 +806,7 @@ pub extern "C" fn tml_swappy_gl_destroy() {
     state.gl_swap_failed = false;
     state.gl_window = ptr::null_mut();
     state.gl_applied_swap_ns = 0;
+    state.gl_auto_pipeline_mode = None;
     state.update_any_active();
     unsafe { SwappyGL_destroy() };
 }
@@ -818,5 +845,15 @@ mod tests {
         assert_eq!(compute_clean_swap_interval_ns(60, hz59_94, &[]), hz59_94);
         // No valid refresh period falls back to desired_ns.
         assert_eq!(compute_clean_swap_interval_ns(60, 0, &[]), 16_666_667);
+    }
+
+    #[test]
+    fn disables_gl_auto_pipeline_for_high_fps_caps() {
+        assert!(should_enable_gl_auto_pipeline_mode(30));
+        assert!(should_enable_gl_auto_pipeline_mode(60));
+        assert!(should_enable_gl_auto_pipeline_mode(0)); // clamps to 60
+        assert!(!should_enable_gl_auto_pipeline_mode(90));
+        assert!(!should_enable_gl_auto_pipeline_mode(120));
+        assert!(!should_enable_gl_auto_pipeline_mode(240));
     }
 }

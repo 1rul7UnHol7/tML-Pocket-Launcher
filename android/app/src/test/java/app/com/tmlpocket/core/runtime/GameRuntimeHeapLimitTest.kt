@@ -137,4 +137,39 @@ class GameRuntimeHeapLimitTest {
         assertTrue(GameRuntime.shouldForceVulkanMailboxVsync(60, swappyEnabled = true, hyperOs = true, customVulkanDriver = false))
         assertTrue(GameRuntime.shouldForceVulkanMailboxVsync(60, swappyEnabled = true, hyperOs = false, customVulkanDriver = true))
     }
+
+    @Test
+    fun turnipUbwcPolicyProtectsAdreno8xxWhileKeepingAdreno740Hint() {
+        // DXVK always disables UBWC regardless of SoC.
+        assertEquals(
+            GameRuntime.TurnipUbwcPolicy(disableUbwc = true, enableTpUbwcFlagHint = false),
+            GameRuntime.resolveTurnipUbwcPolicy(dxvk = true, sdkInt = 36, socModel = "SM8550", gpuRenderer = "Adreno (TM) 740"),
+        )
+        // Android 15+ SM8550 (Adreno 740) keeps full UBWC with the flag hint on Vulkan/ANGLE.
+        assertEquals(
+            GameRuntime.TurnipUbwcPolicy(disableUbwc = false, enableTpUbwcFlagHint = true),
+            GameRuntime.resolveTurnipUbwcPolicy(dxvk = false, sdkInt = 35, socModel = "SM8550", gpuRenderer = "Adreno (TM) 740"),
+        )
+        // Adreno 830 (SM8750) / Adreno 810 (SM6650) disable UBWC on Turnip to prevent tiled black striping.
+        assertEquals(
+            GameRuntime.TurnipUbwcPolicy(disableUbwc = true, enableTpUbwcFlagHint = false),
+            GameRuntime.resolveTurnipUbwcPolicy(dxvk = false, sdkInt = 36, socModel = "SM8750", gpuRenderer = "Adreno (TM) 830"),
+        )
+        assertEquals(
+            GameRuntime.TurnipUbwcPolicy(disableUbwc = true, enableTpUbwcFlagHint = false),
+            GameRuntime.resolveTurnipUbwcPolicy(dxvk = false, sdkInt = 37, socModel = "UNKNOWN", gpuRenderer = "Adreno (TM) 810"),
+        )
+        // Older Adreno 6xx/7xx keep UBWC enabled.
+        assertEquals(
+            GameRuntime.TurnipUbwcPolicy(disableUbwc = false, enableTpUbwcFlagHint = false),
+            GameRuntime.resolveTurnipUbwcPolicy(dxvk = false, sdkInt = 34, socModel = "SM8475", gpuRenderer = "Adreno (TM) 730"),
+        )
+    }
+
+    @Test
+    fun systemDxvkRequiresVulkan13WhileTurnipSuppliesItsOwnVulkan14() {
+        assertTrue(GameRuntime.shouldBlockSystemDxvk("system", hasSystemVulkan13 = false))
+        assertFalse(GameRuntime.shouldBlockSystemDxvk("system", hasSystemVulkan13 = true))
+        assertFalse(GameRuntime.shouldBlockSystemDxvk("turnip", hasSystemVulkan13 = false))
+    }
 }

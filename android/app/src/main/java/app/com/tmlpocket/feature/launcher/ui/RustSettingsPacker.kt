@@ -397,7 +397,13 @@ internal object RustSettingsPacker {
 
         val plugins = ui.state.optJSONArray("rendererPlugins").objects()
         val rendererChips = renderers.map { (id, lbl) -> ChipOut(ui.t(lbl), "pref.set:rendererPlugin=$id", renderer == id) }
-        dispPanel.blocks.add(BlockOut.ChipsRow(title = ui.t("渲染模式"), chips = rendererChips))
+        val selectedVulkanDriver = p.optString("vulkanDriver", "system")
+        val dxvkWarning = if (dxvk && selectedVulkanDriver == "system" && !GameRuntime.supportsSystemVulkan13(context)) {
+            ui.t("当前设备系统 Vulkan 低于 1.3，DXVK 无法启动并将回退到 OpenGL ES 3（Adreno 设备可切换 Turnip）")
+        } else {
+            ""
+        }
+        dispPanel.blocks.add(BlockOut.ChipsRow(title = ui.t("渲染模式"), warning = dxvkWarning, chips = rendererChips))
         if (plugins.isNotEmpty()) {
             dispPanel.blocks.add(
                 BlockOut.ActionRow(

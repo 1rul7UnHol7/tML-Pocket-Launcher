@@ -38,6 +38,75 @@ internal static class ImportedWorkshopCompatibility
         }));
     }
 
+    /// <summary>
+    /// Prevents Steamworks.NET client/server probe P/Invokes from hitting missing libsteam_api.so
+    /// when desktop Steam is disabled on Android; mods see uninitialized Steamworks as on desktop SocialMode.None.
+    /// </summary>
+    internal static void InstallSteamworksGuards(List<IDisposable> hooks)
+    {
+        Assembly? steamworks = null;
+        try
+        {
+            steamworks = AppDomain.CurrentDomain.GetAssemblies()
+                .FirstOrDefault(a => string.Equals(a.GetName().Name, "Steamworks.NET", StringComparison.OrdinalIgnoreCase))
+                ?? Assembly.Load("Steamworks.NET");
+        }
+        catch
+        {
+            return;
+        }
+
+        if (steamworks == null) return;
+
+        var targets = new (string TypeName, string MethodName)[]
+        {
+            ("Steamworks.SteamAPI", "IsSteamRunning"),
+            ("Steamworks.SteamAPI", "Init"),
+            ("Steamworks.SteamAPI", "InitSafe"),
+            ("Steamworks.SteamAPI", "GetHSteamUser"),
+            ("Steamworks.SteamAPI", "GetHSteamPipe"),
+            ("Steamworks.SteamGameServer", "GetHSteamUser"),
+            ("Steamworks.SteamGameServer", "GetHSteamPipe"),
+        };
+
+        int guarded = 0;
+        foreach (var (typeName, methodName) in targets)
+        {
+            var method = steamworks.GetType(typeName)?.GetMethod(methodName, Flags, null, Type.EmptyTypes, null);
+            if (method == null || method.ReturnType == typeof(void)) continue;
+            try
+            {
+                hooks.Add(new ILHook(method, il =>
+                {
+                    var cursor = new ILCursor(il);
+                    if (method.ReturnType == typeof(bool))
+                    {
+                        cursor.Emit(OpCodes.Ldc_I4_0);
+                        cursor.Emit(OpCodes.Ret);
+                        return;
+                    }
+                    if (method.ReturnType.IsValueType)
+                    {
+                        var local = new VariableDefinition(il.Import(method.ReturnType));
+                        il.Body.Variables.Add(local);
+                        il.Body.InitLocals = true;
+                        cursor.Emit(OpCodes.Ldloca, local);
+                        cursor.Emit(OpCodes.Initobj, il.Import(method.ReturnType));
+                        cursor.Emit(OpCodes.Ldloc, local);
+                        cursor.Emit(OpCodes.Ret);
+                    }
+                }));
+                guarded++;
+            }
+            catch (Exception ex)
+            {
+                Console.WriteLine($"[ImportedGame] Optional Steamworks guard skipped for {typeName}.{methodName}: {ex.Message}");
+            }
+        }
+        if (guarded > 0)
+            Console.WriteLine($"[ImportedGame] Guarded {guarded} Steamworks.NET native probe(s) (no desktop Steam).");
+    }
+
     internal static void Initialize(Type workshop)
     {
         foreach (var name in new[] { "SteamClient", "SteamAvailable" })

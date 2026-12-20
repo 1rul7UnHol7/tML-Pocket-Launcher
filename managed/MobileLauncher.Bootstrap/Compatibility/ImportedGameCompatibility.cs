@@ -101,6 +101,7 @@ public sealed class ImportedGameCompatibility : IDisposable
             });
             Patch("Terraria.Social.Steam.SteamedWraps", "TryInitViaGameServer", (_, _) => false);
             ImportedWorkshopCompatibility.InstallModSync(game, _hooks);
+            ImportedWorkshopCompatibility.InstallSteamworksGuards(_hooks);
             Patch("Terraria.Social.SocialAPI", "Initialize", (args, next) =>
             {
                 var method = Find(game, "Terraria.Social.SocialAPI", "Initialize")!;

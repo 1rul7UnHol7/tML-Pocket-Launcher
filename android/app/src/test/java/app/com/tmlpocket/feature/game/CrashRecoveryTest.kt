@@ -83,4 +83,13 @@ class CrashRecoveryTest {
         assertArrayEquals(byteArrayOf(1, 2, 3), buffer)
         assertEquals(-2, read(ByteArray(4)))
     }
+
+    @Test fun astcSupportRecognizesPluginAngleIdentity() {
+        assertTrue(GameCrashReports.rendererSupportsAstc("native", "current"))
+        assertTrue(GameCrashReports.rendererSupportsAstc("angle", "current"))
+        assertTrue(GameCrashReports.rendererSupportsAstc("dev.tml.renderer.angle:angle", "current"))
+        assertTrue(GameCrashReports.rendererSupportsAstc("vulkan", "current"))
+        assertFalse(GameCrashReports.rendererSupportsAstc("vulkan", "0.1.16"))
+        assertFalse(GameCrashReports.rendererSupportsAstc("dev.tml.renderer.dxvk:dxvk", "current"))
+    }
 }

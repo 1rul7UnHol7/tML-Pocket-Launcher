@@ -2,6 +2,7 @@ package app.com.tmlpocket.core.runtime
 
 import android.app.ActivityManager
 import android.content.Context
+import android.content.pm.PackageManager
 import android.hardware.display.DisplayManager
 import android.os.Build
 import android.system.Os
@@ -654,10 +655,38 @@ object GameRuntime {
         }
     }
 
-    private fun needsAdreno740UbwcFlagHint(): Boolean {
-        if (Build.VERSION.SDK_INT < 35) return false
-        val soc = Build.SOC_MODEL.orEmpty().trim().uppercase()
-        return soc.startsWith("SM8550") || soc.startsWith("QCS8550") || soc == "KALAMA"
+    private const val VULKAN_API_1_3 = 0x00403000
+    private val ADRENO_8XX_REGEX = Regex("adreno[^0-9]*8[0-9]{2}", RegexOption.IGNORE_CASE)
+
+    internal data class TurnipUbwcPolicy(
+        val disableUbwc: Boolean,
+        val enableTpUbwcFlagHint: Boolean,
+    )
+
+    internal fun supportsSystemVulkan13(context: Context): Boolean = runCatching {
+        context.packageManager.hasSystemFeature(PackageManager.FEATURE_VULKAN_HARDWARE_VERSION, VULKAN_API_1_3)
+    }.getOrDefault(false)
+
+    internal fun shouldBlockSystemDxvk(effectiveDriver: String, hasSystemVulkan13: Boolean): Boolean =
+        effectiveDriver == "system" && !hasSystemVulkan13
+
+    internal fun resolveTurnipUbwcPolicy(
+        dxvk: Boolean,
+        sdkInt: Int,
+        socModel: String,
+        gpuRenderer: String,
+    ): TurnipUbwcPolicy {
+        if (dxvk) return TurnipUbwcPolicy(disableUbwc = true, enableTpUbwcFlagHint = false)
+        val soc = socModel.trim().uppercase()
+        val isAdreno740 = soc.startsWith("SM8550") || soc.startsWith("QCS8550") || soc == "KALAMA"
+        if (isAdreno740 && sdkInt >= 35) {
+            return TurnipUbwcPolicy(disableUbwc = false, enableTpUbwcFlagHint = true)
+        }
+        // Adreno 8xx (Gen8 / UBWC 5.0) hits horizontal tiled striping with Turnip + SurfaceFlinger/overlays.
+        val isAdreno8xx = soc.startsWith("SM8750") || soc.startsWith("SM8850") ||
+            soc.startsWith("QCS8750") || soc.startsWith("SM6650") ||
+            soc == "SUN" || soc == "PAKALA" || ADRENO_8XX_REGEX.containsMatchIn(gpuRenderer)
+        return TurnipUbwcPolicy(disableUbwc = isAdreno8xx, enableTpUbwcFlagHint = false)
     }
 
     private fun enableTurnip(
@@ -667,12 +696,17 @@ object GameRuntime {
         dxvk: Boolean,
     ): Boolean {
         configureTurnipEnvironment(context, selectedDriver)
+        val ubwcPolicy = resolveTurnipUbwcPolicy(
+            dxvk = dxvk,
+            sdkInt = Build.VERSION.SDK_INT,
+            socModel = Build.SOC_MODEL.orEmpty(),
+            gpuRenderer = EngineEffectsConfig.readCachedGpuRenderer(context),
+        )
         val options = System.getenv("TU_DEBUG").orEmpty().split(',').filterTo(linkedSetOf()) { it.isNotBlank() }
-        // Keep noubwc for DXVK's tiled-frame workaround; Vulkan/ANGLE keep full UBWC speed.
-        if (dxvk) options.add("noubwc")
+        if (ubwcPolicy.disableUbwc) options.add("noubwc")
         if (preferences.optBoolean("turnipSysmem")) options.add("sysmem")
         if (options.isNotEmpty()) setEnvironment("TU_DEBUG", options.joinToString(","))
-        if (!dxvk && needsAdreno740UbwcFlagHint()) {
+        if (ubwcPolicy.enableTpUbwcFlagHint) {
             // Android 15+ SM8550/Adreno 740 firmware sets TP_UBWC_FLAG_HINT=1 in SurfaceFlinger; match it without disabling UBWC.
             val devFeatures = System.getenv("FD_DEV_FEATURES").orEmpty().split(':').filterTo(linkedSetOf()) { it.isNotBlank() }
             if (devFeatures.none { it.startsWith("enable_tp_ubwc_flag_hint=") }) {
@@ -773,6 +807,9 @@ object GameRuntime {
                     } else Log.w(TAG, "DXVK Vulkan driver '$selectedDriver' unavailable; requesting system Vulkan")
                 }
                 setEnvironment("TML_VULKAN_DRIVER_ID", effectiveDriver)
+                check(!shouldBlockSystemDxvk(effectiveDriver, supportsSystemVulkan13(context))) {
+                    "DXVK requires Vulkan 1.3+ (system driver is older); use OpenGL/ANGLE or Turnip on Adreno"
+                }
                 val dxvkCacheDir = File(File(context.cacheDir, "dxvk-state-cache"), effectiveDriver)
                 if (dxvkCacheDir.isDirectory || dxvkCacheDir.mkdirs()) {
                     setEnvironment("DXVK_STATE_CACHE_PATH", dxvkCacheDir.absolutePath)

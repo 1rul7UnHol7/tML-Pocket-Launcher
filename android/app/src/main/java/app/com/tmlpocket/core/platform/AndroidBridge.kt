@@ -509,7 +509,11 @@ object AndroidBridge {
             if (snapshot.active) {
                 (activity as? GameHostActivity)?.recordStartupStatus(snapshot.readableDetail())
             } else {
-                (activity as? GameHostActivity)?.flushStartupStatus()
+                val gameActivity = activity as? GameHostActivity
+                if (!snapshot.error) {
+                    gameActivity?.recordStartupStatus(app.com.tmlpocket.feature.game.GameCrashReports.STAGE_RUNNING)
+                }
+                gameActivity?.flushStartupStatus()
             }
             activity.runOnUiThread {
                 if (activity.isFinishing || activity.isDestroyed) return@runOnUiThread

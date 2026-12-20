@@ -94,9 +94,9 @@ internal sealed class PeMenuArtwork : MobileSystem
         var cursor = new ILCursor(il);
         // Keep native difficulty/evil/size decisions and fit each layer to its native extent.
         while (cursor.TryGotoNext(MoveType.Before, i => i.Operand is MethodReference m &&
-            m.DeclaringType.FullName == typeof(SpriteBatch).FullName && m.Name == "Draw" && m.Parameters.Count == 3 &&
-            m.Parameters[1].ParameterType.FullName == typeof(Vector2).FullName &&
-            m.Parameters[2].ParameterType.FullName == typeof(Color).FullName)) {
+            m.DeclaringType?.FullName == typeof(SpriteBatch).FullName && m.Name == "Draw" && m.Parameters.Count == 3 &&
+            m.Parameters[1].ParameterType?.FullName == typeof(Vector2).FullName &&
+            m.Parameters[2].ParameterType?.FullName == typeof(Color).FullName)) {
             var load = cursor.Prev;
             while (load != null && load.Operand is not FieldReference { DeclaringType.Name: nameof(UIWorldCreationPreview) })
                 load = load.Previous;

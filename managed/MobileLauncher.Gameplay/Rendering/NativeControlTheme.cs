@@ -127,7 +127,7 @@ internal static class NativeControlTheme
 
 	internal static void Glyph(SpriteBatch batch, string name, Vector2 center, float size, Color color)
 	{
-		if (DefaultControlTextures.TryDrawDefault(batch, PackGlyphName(name), center, size, color)) return;
+		if (DefaultControlTextures.TryDraw(batch, PackGlyphName(name), center, size, color)) return;
 		float opacity = color.A / 255f;
 		DrawMask(batch, name, center + Vector2.One * Math.Max(1f, size / 35f), size, Color.Black * (.5f * opacity));
 		DrawMask(batch, name, center, size, color.MultiplyRGB(Foreground));
