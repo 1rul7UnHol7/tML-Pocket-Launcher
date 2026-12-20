@@ -123,6 +123,7 @@ pub unsafe extern "C" fn tml_ui_set_state(engine: *mut RustUiEngine, data: *cons
             e.atlas.reset_text_cache();
         }
         let screen_changed = state.screen_mode != e.controller.state.screen_mode;
+        e.atlas.recheck_map = true;
         e.controller.apply_state(state);
         if screen_changed {
             e.atlas.maybe_reset_before_frame(50);
