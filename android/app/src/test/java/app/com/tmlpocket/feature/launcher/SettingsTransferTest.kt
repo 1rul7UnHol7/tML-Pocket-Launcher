@@ -51,6 +51,33 @@ class SettingsTransferTest {
         .put("glesDiscardTargets", true)
 
     @Test
+    fun recreatedExportUsesOriginalPresetOnce() {
+        val effects = EngineEffectsConfig.preset("high").put("tier", "high")
+        val preset = SettingsTransfer.exportPreset(samplePreferences(), effects, mobilePerfEnabled = true)
+        val original = SettingsTransfer.PendingExport().apply { json = preset.json }
+        val restored = SettingsTransfer.PendingExport().apply { json = original.forSavedState() }
+
+        assertEquals(preset.json, restored.consume { error("Should keep the original snapshot") })
+        assertNull(restored.forSavedState())
+        assertEquals("new preset", restored.consume { "new preset" })
+    }
+
+    @Test
+    fun largePresetStaysIntactInMemoryAndRegeneratesAfterRecreation() {
+        val large = "x".repeat(16_384)
+        val original = SettingsTransfer.PendingExport().apply { json = large }
+        val restored = SettingsTransfer.PendingExport().apply { json = original.forSavedState() }
+        assertNull(restored.json)
+        assertEquals(large, original.consume { error("Should keep the in-memory snapshot") })
+        assertEquals(large, restored.consume { large })
+    }
+
+    @Test(expected = IllegalStateException::class)
+    fun missingSnapshotPropagatesRegenerationFailureToTheWriter() {
+        SettingsTransfer.PendingExport().consume { error("Settings unavailable") }
+    }
+
+    @Test
     fun builtInTiersSavePerformanceProfileAndDeferMissingAngleAndDotnetWithoutTouchingCpuCores() {
         for (tier in listOf("low", "mid", "high", "flagship")) {
             val effects = EngineEffectsConfig.preset(tier).put("tier", tier)

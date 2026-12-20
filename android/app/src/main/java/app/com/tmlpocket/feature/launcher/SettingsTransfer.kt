@@ -74,6 +74,20 @@ internal object SettingsTransfer {
         val tier: String,
     )
 
+    class PendingExport {
+        var json: String? = null
+
+        // Keep large presets out of the Activity's saved state. A restored picker
+        // can regenerate the preset from preferences if the snapshot is missing.
+        fun forSavedState(): String? = json?.takeIf { it.length <= 8192 }
+
+        inline fun consume(regenerate: () -> String): String {
+            val snapshot = json
+            json = null
+            return snapshot ?: regenerate()
+        }
+    }
+
     data class ImportPlan(
         val preferencesPatch: JSONObject,
         val engineEffectsPatch: JSONObject?,

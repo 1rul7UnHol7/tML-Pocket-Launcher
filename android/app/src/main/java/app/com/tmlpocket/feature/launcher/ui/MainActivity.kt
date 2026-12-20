@@ -44,6 +44,7 @@ import app.com.tmlpocket.feature.launcher.LauncherSettings
 import app.com.tmlpocket.feature.launcher.LoadingArtwork
 import app.com.tmlpocket.feature.launcher.LoadingAudio
 import app.com.tmlpocket.feature.launcher.LoadingMusicPlayer
+import app.com.tmlpocket.feature.launcher.SettingsTransfer
 import app.com.tmlpocket.feature.mods.ModRepository.Companion.strings
 import app.com.tmlpocket.feature.stores.GogLoginActivity
 import app.com.tmlpocket.feature.releases.LauncherRelease
@@ -174,12 +175,11 @@ class MainActivity : ComponentActivity() {
     private val wallpaperImagePicker = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) importWallpaperImageFromRust(uri)
     }
-    private var pendingSettingsExportJson: String? = null
+    private val pendingSettingsExport = SettingsTransfer.PendingExport()
     private var settingsTransferBusy = false
     private val settingsExportCreator = registerForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri ->
-        val payload = pendingSettingsExportJson
-        pendingSettingsExportJson = null
-        if (uri != null && payload != null) writeSettingsExportFromRust(uri, payload)
+        if (uri == null) pendingSettingsExport.json = null
+        else writeSettingsExportFromRust(uri)
     }
     private val settingsImportPicker = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) importSettingsPresetFromRust(uri)
@@ -264,6 +264,7 @@ class MainActivity : ComponentActivity() {
         rustStore = RustStoreState(this, lifecycleScope) { tid, w, h, rgba ->
             rustView?.uploadThumb(tid, w, h, rgba)
         }
+        pendingSettingsExport.json = savedInstanceState?.getString(SETTINGS_EXPORT_JSON)
         savedInstanceState?.getStringArrayList("pages")?.filter { it in destinations }?.forEach(ui::navigate)
         if (intent.action == WORKSHOP_ACTION) enterWorkshop(intent, savedInstanceState == null)
         onBackPressedDispatcher.addCallback(this, rustBackCallback)
@@ -409,6 +410,7 @@ class MainActivity : ComponentActivity() {
     override fun onSaveInstanceState(outState: Bundle) {
         super.onSaveInstanceState(outState)
         outState.putStringArrayList("pages", ArrayList(ui.pages))
+        pendingSettingsExport.forSavedState()?.let { outState.putString(SETTINGS_EXPORT_JSON, it) }
     }
 
     private fun startLaunchMusicIfNeeded() {
@@ -802,18 +804,18 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun exportSettingsPresetFromRust() {
-        if (settingsTransferBusy) return
+        if (settingsTransferBusy || pendingSettingsExport.json != null) return
         settingsTransferBusy = true
         ui.run {
             try {
                 val res = ui.request("settings.exportPreset") as JSONObject
-                pendingSettingsExportJson = res.getString("json")
+                pendingSettingsExport.json = res.getString("json")
                 val fileName = res.optString("fileName").ifBlank { "tml-settings.json" }
                 settingsExportCreator.launch(fileName)
             } catch (cancelled: kotlinx.coroutines.CancellationException) {
                 throw cancelled
             } catch (error: Exception) {
-                pendingSettingsExportJson = null
+                pendingSettingsExport.json = null
                 ui.notify(error.localizedMessage ?: "导出配置失败")
             } finally {
                 settingsTransferBusy = false
@@ -822,7 +824,7 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun launchSettingsImportPickerFromRust() {
-        if (settingsTransferBusy || ui.state.optBoolean("busy")) return
+        if (settingsTransferBusy || pendingSettingsExport.json != null || ui.state.optBoolean("busy")) return
         try {
             settingsImportPicker.launch(arrayOf("application/json", "text/plain", "*/*"))
         } catch (error: Exception) {
@@ -830,11 +832,18 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    private fun writeSettingsExportFromRust(uri: Uri, payload: String) {
-        if (settingsTransferBusy) return
+    private fun writeSettingsExportFromRust(uri: Uri) {
+        if (settingsTransferBusy) {
+            pendingSettingsExport.json = null
+            ui.notify("导出配置失败")
+            return
+        }
         settingsTransferBusy = true
         ui.run {
             try {
+                val payload = pendingSettingsExport.consume {
+                    (ui.request("settings.exportPreset") as JSONObject).getString("json")
+                }
                 withContext(Dispatchers.IO) {
                     contentResolver.openOutputStream(uri, "wt")?.use { out ->
                         out.write(payload.toByteArray(Charsets.UTF_8))
@@ -866,7 +875,7 @@ class MainActivity : ComponentActivity() {
                             val n = input.read(chunk)
                             if (n <= 0) break
                             total += n
-                            require(total <= app.com.tmlpocket.feature.launcher.SettingsTransfer.MAX_IMPORT_BYTES) { "配置文件过大" }
+                            require(total <= SettingsTransfer.MAX_IMPORT_BYTES) { "配置文件过大" }
                             buf.write(chunk, 0, n)
                         }
                         buf.toString("UTF-8")
@@ -2853,6 +2862,7 @@ class MainActivity : ComponentActivity() {
     }
 
     companion object {
+        private const val SETTINGS_EXPORT_JSON = "pendingSettingsExportJson"
         private const val GOG_LOGIN = 103
         private const val FILE_ACCESS = 104
         private const val VIDEO_CHOOSER = 108
