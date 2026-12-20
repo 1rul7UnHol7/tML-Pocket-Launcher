@@ -55,7 +55,7 @@ internal static class VirtualMouseDiag
 	internal static string CursorState()
 	{
 		bool gamepadCursor = false;
-		try { gamepadCursor = Main.SettingsForUI.ShowGamepadCursor; } catch (Exception) { }
+		try { gamepadCursor = PlayerInput.SettingsForUI.ShowGamepadCursor; } catch (Exception) { }
 		bool switchOn = AppContext.TryGetSwitch("MobileLauncher.ShowMouseCursor", out bool on) && on;
 		Vector2 screen = MobileTrackpad.ScreenPosition;
 		MouseState mouse = PlayerInput.MouseInfo;
