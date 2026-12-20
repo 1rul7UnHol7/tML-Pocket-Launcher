@@ -854,17 +854,27 @@ impl GlRenderer {
         if window.is_null() {
             return true;
         }
+        if !self.attach_window(window, atlas) {
+            self.destroy_surface_only();
+            ANativeWindow_release(window);
+            return false;
+        }
         self.window = window;
+        true
+    }
 
+    #[cfg(target_os = "android")]
+    unsafe fn attach_window(&mut self, window: *mut c_void, atlas: &mut TextureAtlas) -> bool {
         if self.display == EGL_NO_DISPLAY {
-            self.display = eglGetDisplay(EGL_DEFAULT_DISPLAY);
-            if self.display == EGL_NO_DISPLAY {
+            // Commit the EGL handles together. A failed attach must be retryable.
+            let display = eglGetDisplay(EGL_DEFAULT_DISPLAY);
+            if display == EGL_NO_DISPLAY {
                 log_msg(ANDROID_LOG_ERROR, "eglGetDisplay failed");
                 return false;
             }
             let mut maj = 0;
             let mut min = 0;
-            if eglInitialize(self.display, &mut maj, &mut min) == EGL_FALSE {
+            if eglInitialize(display, &mut maj, &mut min) == EGL_FALSE {
                 log_msg(ANDROID_LOG_ERROR, "eglInitialize failed");
                 return false;
             }
@@ -886,18 +896,24 @@ impl GlRenderer {
                 EGL_NONE,
             ];
             let mut num = 0;
-            if eglChooseConfig(self.display, attribs.as_ptr(), &mut self.config, 1, &mut num) == EGL_FALSE
-                || num < 1
+            let mut config = core::ptr::null_mut();
+            if eglChooseConfig(display, attribs.as_ptr(), &mut config, 1, &mut num) == EGL_FALSE
+                || num < 1 || config.is_null()
             {
+                eglTerminate(display);
                 log_msg(ANDROID_LOG_ERROR, "eglChooseConfig ES3 failed");
                 return false;
             }
             let ctx_attribs: [EGLint; 3] = [EGL_CONTEXT_CLIENT_VERSION, 3, EGL_NONE];
-            self.context = eglCreateContext(self.display, self.config, EGL_NO_CONTEXT, ctx_attribs.as_ptr());
-            if self.context == EGL_NO_CONTEXT {
+            let context = eglCreateContext(display, config, EGL_NO_CONTEXT, ctx_attribs.as_ptr());
+            if context == EGL_NO_CONTEXT {
+                eglTerminate(display);
                 log_msg(ANDROID_LOG_ERROR, "eglCreateContext ES3 failed");
                 return false;
             }
+            self.display = display;
+            self.config = config;
+            self.context = context;
         }
 
         self.surface = eglCreateWindowSurface(self.display, self.config, window, core::ptr::null());
@@ -913,17 +929,21 @@ impl GlRenderer {
 
         let mut w = 0;
         let mut h = 0;
-        eglQuerySurface(self.display, self.surface, EGL_WIDTH, &mut w);
-        eglQuerySurface(self.display, self.surface, EGL_HEIGHT, &mut h);
+        if eglQuerySurface(self.display, self.surface, EGL_WIDTH, &mut w) == EGL_FALSE
+            || eglQuerySurface(self.display, self.surface, EGL_HEIGHT, &mut h) == EGL_FALSE
+        {
+            log_msg(ANDROID_LOG_ERROR, "eglQuerySurface failed");
+            return false;
+        }
+
+        if self.backdrop_prog.is_none() && !self.init_gl_objects() {
+            // Roll back while the new surface's context is still current.
+            self.destroy_gl_objects();
+            log_msg(ANDROID_LOG_ERROR, "init_gl_objects failed");
+            return false;
+        }
         self.width = w;
         self.height = h;
-
-        if self.backdrop_prog.is_none() {
-            if !self.init_gl_objects() {
-                log_msg(ANDROID_LOG_ERROR, "init_gl_objects failed");
-                return false;
-            }
-        }
         atlas.init_gl();
         self.ensure_backdrop_fbo(w, h);
         log_msg(ANDROID_LOG_INFO, "Rust OpenGL ES 3.0 Liquid Glass UI surface ready");
@@ -938,9 +958,6 @@ impl GlRenderer {
     #[cfg(target_os = "android")]
     unsafe fn init_gl_objects(&mut self) -> bool {
         let Some(bp) = compile_program(shaders::FULLSCREEN_VS, shaders::BACKDROP_FS) else { return false };
-        let Some(blp) = compile_program(shaders::FULLSCREEN_VS, shaders::BLIT_FS) else { return false };
-        let Some(gp) = compile_program(shaders::GLASS_VS, shaders::GLASS_FS) else { return false };
-        let Some(up) = compile_program(shaders::UI_VS, shaders::UI_FS) else { return false };
 
         self.backdrop_prog = Some(BackdropProgram {
             prog: bp,
@@ -950,10 +967,14 @@ impl GlRenderer {
             u_orb_centers: loc(bp, b"uOrbCenters\0"),
             u_orb_colors: loc(bp, b"uOrbColors\0"),
         });
+
+        let Some(blp) = compile_program(shaders::FULLSCREEN_VS, shaders::BLIT_FS) else { return false };
         self.blit_prog = Some(BlitProgram {
             prog: blp,
             u_tex: loc(blp, b"uTex\0"),
         });
+
+        let Some(gp) = compile_program(shaders::GLASS_VS, shaders::GLASS_FS) else { return false };
         self.glass_prog = Some(GlassProgram {
             prog: gp,
             u_backdrop: loc(gp, b"uBackdrop\0"),
@@ -978,6 +999,8 @@ impl GlRenderer {
             u_flat_border: loc(gp, b"uFlatBorder\0"),
             u_flat_border_w: loc(gp, b"uFlatBorderWidth\0"),
         });
+
+        let Some(up) = compile_program(shaders::UI_VS, shaders::UI_FS) else { return false };
         self.ui_prog = Some(UiProgram {
             prog: up,
             u_viewport: loc(up, b"uViewport\0"),
@@ -991,6 +1014,9 @@ impl GlRenderer {
         glGenVertexArrays(1, &mut self.empty_vao);
         glGenVertexArrays(1, &mut self.ui_vao);
         glGenBuffers(1, &mut self.ui_vbo);
+        if self.empty_vao == 0 || self.ui_vao == 0 || self.ui_vbo == 0 {
+            return false;
+        }
         glBindVertexArray(self.ui_vao);
         glBindBuffer(GL_ARRAY_BUFFER, self.ui_vbo);
         let stride = core::mem::size_of::<UiVertex>() as GLsizei;
@@ -1078,7 +1104,38 @@ impl GlRenderer {
     }
 
     #[cfg(target_os = "android")]
+    unsafe fn destroy_gl_objects(&mut self) {
+        if self.empty_vao != 0 {
+            glDeleteVertexArrays(1, &self.empty_vao);
+        }
+        if self.ui_vao != 0 {
+            glDeleteVertexArrays(1, &self.ui_vao);
+        }
+        if self.ui_vbo != 0 {
+            glDeleteBuffers(1, &self.ui_vbo);
+        }
+        if let Some(p) = self.backdrop_prog.take() {
+            glDeleteProgram(p.prog);
+        }
+        if let Some(p) = self.blit_prog.take() {
+            glDeleteProgram(p.prog);
+        }
+        if let Some(p) = self.glass_prog.take() {
+            glDeleteProgram(p.prog);
+        }
+        if let Some(p) = self.ui_prog.take() {
+            glDeleteProgram(p.prog);
+        }
+        self.empty_vao = 0;
+        self.ui_vao = 0;
+        self.ui_vbo = 0;
+        self.ui_vbo_cap_verts = 0;
+    }
+
+    #[cfg(target_os = "android")]
     unsafe fn destroy_surface_only(&mut self) {
+        self.width = 0;
+        self.height = 0;
         if self.display != EGL_NO_DISPLAY {
             eglMakeCurrent(self.display, EGL_NO_SURFACE, EGL_NO_SURFACE, EGL_NO_CONTEXT);
             if self.surface != EGL_NO_SURFACE {
@@ -1100,27 +1157,7 @@ impl GlRenderer {
                 if self.backdrop_tex != 0 {
                     glDeleteTextures(1, &self.backdrop_tex);
                 }
-                if self.empty_vao != 0 {
-                    glDeleteVertexArrays(1, &self.empty_vao);
-                }
-                if self.ui_vao != 0 {
-                    glDeleteVertexArrays(1, &self.ui_vao);
-                }
-                if self.ui_vbo != 0 {
-                    glDeleteBuffers(1, &self.ui_vbo);
-                }
-                if let Some(p) = self.backdrop_prog.take() {
-                    glDeleteProgram(p.prog);
-                }
-                if let Some(p) = self.blit_prog.take() {
-                    glDeleteProgram(p.prog);
-                }
-                if let Some(p) = self.glass_prog.take() {
-                    glDeleteProgram(p.prog);
-                }
-                if let Some(p) = self.ui_prog.take() {
-                    glDeleteProgram(p.prog);
-                }
+                self.destroy_gl_objects();
             }
             self.destroy_surface_only();
             eglDestroyContext(self.display, self.context);
@@ -1427,6 +1464,9 @@ unsafe fn loc(prog: GLuint, name: &[u8]) -> GLint {
 #[cfg(target_os = "android")]
 unsafe fn compile_shader(ty: GLenum, src: &str) -> Option<GLuint> {
     let sh = glCreateShader(ty);
+    if sh == 0 {
+        return None;
+    }
     let ptr = src.as_ptr() as *const GLchar;
     let len = src.len() as GLint;
     glShaderSource(sh, 1, &ptr, &len);
@@ -1448,8 +1488,16 @@ unsafe fn compile_shader(ty: GLenum, src: &str) -> Option<GLuint> {
 #[cfg(target_os = "android")]
 unsafe fn compile_program(vs_src: &str, fs_src: &str) -> Option<GLuint> {
     let vs = compile_shader(GL_VERTEX_SHADER, vs_src)?;
-    let fs = compile_shader(GL_FRAGMENT_SHADER, fs_src)?;
+    let Some(fs) = compile_shader(GL_FRAGMENT_SHADER, fs_src) else {
+        glDeleteShader(vs);
+        return None;
+    };
     let prog = glCreateProgram();
+    if prog == 0 {
+        glDeleteShader(vs);
+        glDeleteShader(fs);
+        return None;
+    }
     glAttachShader(prog, vs);
     glAttachShader(prog, fs);
     glLinkProgram(prog);

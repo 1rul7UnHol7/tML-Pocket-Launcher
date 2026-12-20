@@ -1,0 +1,564 @@
+diff --git a/src/gpu/vulkan/SDL_gpu_vulkan.c b/src/gpu/vulkan/SDL_gpu_vulkan.c
+--- a/src/gpu/vulkan/SDL_gpu_vulkan.c
++++ b/src/gpu/vulkan/SDL_gpu_vulkan.c
+@@ -1341,6 +1341,8 @@
+     SDL_ThreadID createDeviceThreadId;
+     VulkanCommandBuffer *pendingSubmitCommandBuffers[16];
+     Uint32 pendingSubmitCount;
++    VulkanFenceHandle *lostSubmitFence;
++    VulkanCommandBuffer *lostSubmitCommandBuffer;
+     VulkanCommandBuffer *pendingInitBarrierCmdBuf;
+     Uint32 pendingInitBarrierCount;
+     bool batchInitBarriersEnabled;
+@@ -1452,6 +1454,7 @@
+ static bool VULKAN_INTERNAL_BeginCommandBuffer(VulkanRenderer *renderer, VulkanCommandBuffer *commandBuffer);
+ static void VULKAN_ReleaseWindow(SDL_GPURenderer *driverData, SDL_Window *window);
+ static bool VULKAN_Wait(SDL_GPURenderer *driverData);
++static void VULKAN_INTERNAL_DiscardPending(VulkanRenderer *renderer);
+ static bool VULKAN_WaitForFences(SDL_GPURenderer *driverData, bool waitAll, SDL_GPUFence *const *fences, Uint32 numFences);
+ static bool VULKAN_Submit(SDL_GPUCommandBuffer *commandBuffer);
+ static SDL_GPUCommandBuffer *VULKAN_AcquireCommandBuffer(SDL_GPURenderer *driverData);
+@@ -5589,12 +5592,14 @@
+
+     if (result == VK_INCOMPLETE) {
+         size_t retrySize = 0;
+-        result = renderer->vkGetPipelineCacheData(
++        // A size query cannot complete a partial snapshot. Only a successful
++        // data read may replace the old cache and clear its dirty count.
++        VkResult query = renderer->vkGetPipelineCacheData(
+             renderer->logicalDevice,
+             renderer->pipelineCache,
+             &retrySize,
+             NULL);
+-        if (result == VK_SUCCESS && retrySize >= 32 && retrySize <= VULKAN_PIPELINE_CACHE_MAX_BYTES) {
++        if (query == VK_SUCCESS && retrySize >= 32 && retrySize <= VULKAN_PIPELINE_CACHE_MAX_BYTES) {
+             Uint8 *resized = (Uint8 *)SDL_realloc(buffer, sizeof(header) + retrySize);
+             if (resized != NULL) {
+                 buffer = resized;
+@@ -5999,6 +6004,7 @@
+
+     VULKAN_Wait(device->driverData);
+
++    VULKAN_INTERNAL_DiscardPending(renderer);
+     SDL_free(renderer->submittedCommandBuffers);
+
+     for (Uint32 i = 0; i < renderer->uniformBufferPoolCount; i += 1) {
+@@ -12105,37 +12111,39 @@
+
+ static void VULKAN_INTERNAL_ReleaseCommandBuffer(VulkanCommandBuffer *vulkanCommandBuffer);
+
+-static bool VULKAN_INTERNAL_FlushPendingSubmitsLocked(VulkanRenderer *renderer)
+-{
+-    VulkanCommandBuffer *batchObjs[17];
+-    VkCommandBuffer batchVk[17];
+-    Uint32 batchCount = 0;
+-    VulkanCommandBuffer *extraInitCmd = NULL;
+-
+-    if (renderer->pendingInitBarrierCmdBuf != NULL &&
+-        SDL_GetCurrentThreadID() == renderer->createDeviceThreadId) {
+-        VulkanCommandBuffer *initCmd = renderer->pendingInitBarrierCmdBuf;
+-        renderer->pendingInitBarrierCmdBuf = NULL;
+-        renderer->pendingInitBarrierCount = 0;
+-        if (!VULKAN_INTERNAL_EndCommandBuffer(renderer, initCmd)) {
+-            return false;
+-        }
+-        if (renderer->pendingSubmitCount < 16) {
+-            renderer->pendingSubmitCommandBuffers[renderer->pendingSubmitCount++] = initCmd;
+-        } else {
+-            extraInitCmd = initCmd;
+-        }
+-    }
+-
+-    for (Uint32 i = 0; i < renderer->pendingSubmitCount; i += 1) {
+-        batchObjs[batchCount] = renderer->pendingSubmitCommandBuffers[i];
+-        batchVk[batchCount] = batchObjs[batchCount]->commandBuffer;
+-        batchCount += 1;
+-    }
+-    if (extraInitCmd != NULL) {
+-        batchObjs[batchCount] = extraInitCmd;
+-        batchVk[batchCount] = extraInitCmd->commandBuffer;
+-        batchCount += 1;
++static void VULKAN_INTERNAL_DiscardUnsubmitted(VulkanRenderer *renderer, VulkanCommandBuffer *cmd)
++{
++    // No fence was transferred to this command. vkBeginCommandBuffer resets
++    // the slot on reuse (VK_COMMAND_POOL_CREATE_RESET_COMMAND_BUFFER_BIT).
++    cmd->autoReleaseFence = false;
++    cmd->inFlightFence = NULL;
++    VULKAN_INTERNAL_CleanCommandBuffer(renderer, cmd, true);
++}
++
++// Called only during teardown, after the final wait attempt.
++static void VULKAN_INTERNAL_DiscardPending(VulkanRenderer *renderer)
++{
++    for (Uint32 i = 0; i < renderer->pendingSubmitCount; ++i) {
++        VULKAN_INTERNAL_DiscardUnsubmitted(renderer, renderer->pendingSubmitCommandBuffers[i]);
++    }
++    if (renderer->pendingInitBarrierCmdBuf) {
++        VULKAN_INTERNAL_DiscardUnsubmitted(renderer, renderer->pendingInitBarrierCmdBuf);
++    }
++    if (renderer->lostSubmitCommandBuffer) {
++        VULKAN_INTERNAL_DiscardUnsubmitted(renderer, renderer->lostSubmitCommandBuffer);
++    }
++    if (renderer->lostSubmitFence) {
++        renderer->vkDestroyFence(renderer->logicalDevice, renderer->lostSubmitFence->fence, NULL);
++        SDL_free(renderer->lostSubmitFence);
++    }
++}
++
++static bool VULKAN_INTERNAL_SubmitPendingLocked(VulkanRenderer *renderer)
++{
++    VkCommandBuffer batchVk[SDL_arraysize(renderer->pendingSubmitCommandBuffers)];
++    const Uint32 batchCount = renderer->pendingSubmitCount;
++    for (Uint32 i = 0; i < batchCount; ++i) {
++        batchVk[i] = renderer->pendingSubmitCommandBuffers[i]->commandBuffer;
+     }
+
+     if (batchCount == 0) {
+@@ -12155,16 +12163,53 @@
+
+     VkResult res = renderer->vkQueueSubmit(renderer->unifiedQueue, 1, &submitInfo, fence->fence);
+     if (res != VK_SUCCESS) {
++        if (res == VK_ERROR_DEVICE_LOST) {
++            renderer->lostSubmitFence = fence;
++        } else {
++            VULKAN_INTERNAL_ReturnFenceToPool(renderer, fence);
++        }
+         CHECK_VULKAN_ERROR_AND_RETURN(res, vkQueueSubmit, false);
+     }
+
++    for (Uint32 i = 0; i < batchCount; ++i) {
++        VulkanCommandBuffer *cmd = renderer->pendingSubmitCommandBuffers[i];
++        cmd->inFlightFence = fence;
++        (void)SDL_AtomicIncRef(&fence->referenceCount);
++        VULKAN_INTERNAL_ReleaseCommandBuffer(cmd);
++    }
+     renderer->pendingSubmitCount = 0;
+-    for (Uint32 i = 0; i < batchCount; i += 1) {
+-        batchObjs[i]->inFlightFence = fence;
+-        (void)SDL_AtomicIncRef(&fence->referenceCount);
+-        VULKAN_INTERNAL_ReleaseCommandBuffer(batchObjs[i]);
+-    }
+     return true;
++}
++
++static bool VULKAN_INTERNAL_StageInitLocked(VulkanRenderer *renderer)
++{
++    if (renderer->lostSubmitFence) {
++        return SDL_SetError("Cannot submit to a lost Vulkan device");
++    }
++    VulkanCommandBuffer *initCmd = renderer->pendingInitBarrierCmdBuf;
++    if (!initCmd || SDL_GetCurrentThreadID() != renderer->createDeviceThreadId) {
++        return true;
++    }
++
++    // A failed submit can leave every slot occupied. Keep the recording
++    // owned by the renderer until there is a durable slot for the ended cmd.
++    if (renderer->pendingSubmitCount == SDL_arraysize(renderer->pendingSubmitCommandBuffers) &&
++        !VULKAN_INTERNAL_SubmitPendingLocked(renderer)) {
++        return false;
++    }
++    renderer->pendingInitBarrierCmdBuf = NULL;
++    renderer->pendingInitBarrierCount = 0;
++    if (!VULKAN_INTERNAL_EndCommandBuffer(renderer, initCmd)) {
++        VULKAN_INTERNAL_DiscardUnsubmitted(renderer, initCmd);
++        return false;
++    }
++    renderer->pendingSubmitCommandBuffers[renderer->pendingSubmitCount++] = initCmd;
++    return true;
++}
++
++static bool VULKAN_INTERNAL_FlushPendingSubmitsLocked(VulkanRenderer *renderer)
++{
++    return VULKAN_INTERNAL_StageInitLocked(renderer) && VULKAN_INTERNAL_SubmitPendingLocked(renderer);
+ }
+
+ static bool VULKAN_Wait(
+@@ -12288,19 +12333,12 @@
+         return false;
+     }
+
+-    VulkanCommandBuffer *initCmd = NULL;
+-    if (renderer->pendingInitBarrierCmdBuf != NULL &&
+-        SDL_GetCurrentThreadID() == renderer->createDeviceThreadId) {
+-        initCmd = renderer->pendingInitBarrierCmdBuf;
+-        renderer->pendingInitBarrierCmdBuf = NULL;
+-        renderer->pendingInitBarrierCount = 0;
+-        if (!VULKAN_INTERNAL_EndCommandBuffer(renderer, initCmd)) {
+-            SDL_UnlockMutex(renderer->submitLock);
+-            return false;
+-        }
+-    }
+-
+-    const Uint32 neededSlots = (initCmd != NULL ? 2u : 1u);
++    if (!VULKAN_INTERNAL_StageInitLocked(renderer)) {
++        VULKAN_INTERNAL_DiscardUnsubmitted(renderer, vulkanCommandBuffer);
++        SDL_UnlockMutex(renderer->submitLock);
++        return false;
++    }
++
+     if (renderer->singleSubmitEnabled &&
+         vulkanCommandBuffer->autoReleaseFence &&
+         vulkanCommandBuffer->presentDataCount == 0 &&
+@@ -12308,40 +12346,22 @@
+         vulkanCommandBuffer->waitSemaphoreCount == 0 &&
+         vulkanCommandBuffer->signalSemaphoreCount == 0 &&
+         !vulkanCommandBuffer->isDefrag &&
+-        renderer->pendingSubmitCount + neededSlots <= 15) {
+-        if (initCmd != NULL) {
+-            renderer->pendingSubmitCommandBuffers[renderer->pendingSubmitCount++] = initCmd;
+-        }
++        renderer->pendingSubmitCount + 1 < SDL_arraysize(renderer->pendingSubmitCommandBuffers)) {
+         renderer->pendingSubmitCommandBuffers[renderer->pendingSubmitCount++] = vulkanCommandBuffer;
+         SDL_UnlockMutex(renderer->submitLock);
+         return true;
+     }
+
+-    if (initCmd != NULL && renderer->pendingSubmitCount < 16) {
+-        renderer->pendingSubmitCommandBuffers[renderer->pendingSubmitCount++] = initCmd;
+-        initCmd = NULL;
+-    }
+-
+-    VulkanCommandBuffer *batchedPrefix[17];
+-    VkCommandBuffer submitCmdBufs[18];
+-    Uint32 prefixCount = 0;
+-
+-    for (Uint32 i = 0; i < renderer->pendingSubmitCount; i += 1) {
+-        batchedPrefix[prefixCount] = renderer->pendingSubmitCommandBuffers[i];
+-        submitCmdBufs[prefixCount] = batchedPrefix[prefixCount]->commandBuffer;
+-        prefixCount += 1;
+-    }
+-
+-    if (initCmd != NULL) {
+-        batchedPrefix[prefixCount] = initCmd;
+-        submitCmdBufs[prefixCount] = initCmd->commandBuffer;
+-        prefixCount += 1;
+-    }
+-
++    VkCommandBuffer submitCmdBufs[SDL_arraysize(renderer->pendingSubmitCommandBuffers) + 1];
++    const Uint32 prefixCount = renderer->pendingSubmitCount;
++    for (Uint32 i = 0; i < prefixCount; ++i) {
++        submitCmdBufs[i] = renderer->pendingSubmitCommandBuffers[i]->commandBuffer;
++    }
+     submitCmdBufs[prefixCount] = vulkanCommandBuffer->commandBuffer;
+
+     vulkanCommandBuffer->inFlightFence = VULKAN_INTERNAL_AcquireFenceFromPool(renderer);
+     if (vulkanCommandBuffer->inFlightFence == NULL) {
++        VULKAN_INTERNAL_DiscardUnsubmitted(renderer, vulkanCommandBuffer);
+         SDL_UnlockMutex(renderer->submitLock);
+         return false;
+     }
+@@ -12367,15 +12387,22 @@
+         vulkanCommandBuffer->inFlightFence->fence);
+
+     if (vulkanResult != VK_SUCCESS) {
++        if (vulkanResult == VK_ERROR_DEVICE_LOST) {
++            renderer->lostSubmitFence = vulkanCommandBuffer->inFlightFence;
++            renderer->lostSubmitCommandBuffer = vulkanCommandBuffer;
++        } else {
++            VULKAN_ReleaseFence((SDL_GPURenderer *)renderer, (SDL_GPUFence *)vulkanCommandBuffer->inFlightFence);
++            VULKAN_INTERNAL_DiscardUnsubmitted(renderer, vulkanCommandBuffer);
++        }
+         SDL_UnlockMutex(renderer->submitLock);
+         CHECK_VULKAN_ERROR_AND_RETURN(vulkanResult, vkQueueSubmit, false);
+     }
+
+     renderer->pendingSubmitCount = 0;
+     for (Uint32 i = 0; i < prefixCount; i += 1) {
+-        batchedPrefix[i]->inFlightFence = vulkanCommandBuffer->inFlightFence;
++        renderer->pendingSubmitCommandBuffers[i]->inFlightFence = vulkanCommandBuffer->inFlightFence;
+         (void)SDL_AtomicIncRef(&vulkanCommandBuffer->inFlightFence->referenceCount);
+-        VULKAN_INTERNAL_ReleaseCommandBuffer(batchedPrefix[i]);
++        VULKAN_INTERNAL_ReleaseCommandBuffer(renderer->pendingSubmitCommandBuffers[i]);
+     }
+
+     // Present, if applicable
+diff --git a/src/video/SDL_egl.c b/src/video/SDL_egl.c
+--- a/src/video/SDL_egl.c
++++ b/src/video/SDL_egl.c
+@@ -537,6 +537,8 @@
+ #include <errno.h>
+ #include <stdio.h>
+ #include <unistd.h>
++#include <time.h>
++#include <utime.h>
+
+ #ifndef EGL_ANDROID_blob_cache
+ typedef intptr_t EGLsizeiANDROID;
+@@ -551,6 +553,143 @@
+ static SDL_Mutex *tml_egl_blob_mutex = NULL;
+ static int tml_egl_blob_file_count = 0;
+ static unsigned int tml_egl_blob_tmp_seq = 0;
++
++// Keep only metadata. Scan the directory once on attach, never in a driver
++// callback. Access order distinguishes hits even within one filesystem tick.
++#define TML_EGL_BLOB_MAX_BYTES (128u * 1024u * 1024u)
++typedef struct {
++    char name[42]; // 16 hex, dash, 16 hex, ".eglblob", NUL
++    Uint64 size;
++    Uint64 access;
++    time_t modified;
++} TmlEglBlob;
++
++static TmlEglBlob tml_egl_blobs[TML_EGL_BLOB_MAX_FILES];
++static Uint64 tml_egl_blob_bytes;
++static Uint64 tml_egl_blob_order;
++
++static int tml_egl_find_blob(const char *name)
++{
++    // Keep the index sorted so hits and misses take at most 12 comparisons.
++    int lo = 0, hi = tml_egl_blob_file_count;
++    while (lo < hi) {
++        int mid = lo + (hi - lo) / 2;
++        int cmp = SDL_strcmp(name, tml_egl_blobs[mid].name);
++        if (!cmp) {
++            return mid;
++        }
++        if (cmp < 0) {
++            hi = mid;
++        } else {
++            lo = mid + 1;
++        }
++    }
++    return ~lo; // insertion point
++}
++
++static void tml_egl_forget_blob(int index)
++{
++    tml_egl_blob_bytes -= tml_egl_blobs[index].size;
++    --tml_egl_blob_file_count;
++    SDL_memmove(&tml_egl_blobs[index], &tml_egl_blobs[index + 1],
++                (tml_egl_blob_file_count - index) * sizeof(TmlEglBlob));
++}
++
++static bool tml_egl_make_room(const char *name, Uint64 size)
++{
++    int existing = tml_egl_find_blob(name);
++    const Uint64 replaced = existing >= 0 ? tml_egl_blobs[existing].size : 0;
++    while ((existing < 0 && tml_egl_blob_file_count >= TML_EGL_BLOB_MAX_FILES) ||
++           tml_egl_blob_bytes - replaced + size > TML_EGL_BLOB_MAX_BYTES) {
++        int oldest = -1;
++        char path[640];
++        for (int i = 0; i < tml_egl_blob_file_count; ++i) {
++            if (i != existing && (oldest < 0 || tml_egl_blobs[i].access < tml_egl_blobs[oldest].access)) {
++                oldest = i;
++            }
++        }
++        if (oldest < 0) {
++            return false;
++        }
++        SDL_snprintf(path, sizeof(path), "%s/%s", tml_egl_blob_dir, tml_egl_blobs[oldest].name);
++        if (unlink(path) != 0 && errno != ENOENT) {
++            return false;
++        }
++        tml_egl_forget_blob(oldest);
++        if (existing > oldest) {
++            --existing;
++        }
++    }
++    return true;
++}
++
++static void tml_egl_record_blob(const char *name, Uint64 size, time_t modified, Uint64 access)
++{
++    int i = tml_egl_find_blob(name);
++    if (i < 0) {
++        i = ~i;
++        SDL_memmove(&tml_egl_blobs[i + 1], &tml_egl_blobs[i],
++                    (tml_egl_blob_file_count - i) * sizeof(TmlEglBlob));
++        ++tml_egl_blob_file_count;
++        SDL_memcpy(tml_egl_blobs[i].name, name, 42);
++    } else {
++        tml_egl_blob_bytes -= tml_egl_blobs[i].size;
++    }
++    tml_egl_blobs[i].size = size;
++    tml_egl_blobs[i].modified = modified;
++    tml_egl_blobs[i].access = access;
++    tml_egl_blob_bytes += size;
++}
++
++static bool tml_egl_temp_suffix(const char *s)
++{
++    // Only our .<pid>.<sequence>.tmp files are eligible for cleanup.
++    for (int i = 0; i < 2; ++i) {
++        if (*s++ != '.' || *s < '0' || *s > '9') {
++            return false;
++        }
++        while (*s >= '0' && *s <= '9') {
++            ++s;
++        }
++    }
++    return SDL_strcmp(s, ".tmp") == 0;
++}
++
++static void tml_egl_index_blob(const char *name, time_t now)
++{
++    char path[640];
++    struct stat st;
++    for (int i = 0; i < 33; ++i) {
++        char c = name[i];
++        if (i == 16 ? c != '-' : !((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f'))) {
++            return;
++        }
++    }
++    if (SDL_strncmp(name + 33, ".eglblob", 8) != 0 || SDL_strlen(name) > 72) {
++        return;
++    }
++    SDL_snprintf(path, sizeof(path), "%s/%s", tml_egl_blob_dir, name);
++    if (lstat(path, &st) != 0 || !S_ISREG(st.st_mode)) {
++        return;
++    }
++    if (name[41]) {
++        if (tml_egl_temp_suffix(name + 41) && now - st.st_mtime > 86400) {
++            unlink(path);
++        }
++        return;
++    }
++    if (st.st_size < 14 || st.st_size > 12 + 256 * 1024 + 4 * 1024 * 1024) {
++        unlink(path);
++        return;
++    }
++    const Uint64 access = st.st_mtime > 0 ? (Uint64)st.st_mtime : 0;
++    if (access > tml_egl_blob_order) {
++        tml_egl_blob_order = access;
++    }
++    if (tml_egl_make_room(name, st.st_size)) {
++        tml_egl_record_blob(name, st.st_size, st.st_mtime, access);
++    }
++}
+
+ static Uint64 tml_egl_fnv64(Uint64 h, const void *data, size_t len)
+ {
+@@ -583,19 +722,15 @@
+     if (!value || valueSize <= 0 || valueSize > (4 * 1024 * 1024)) {
+         return;
+     }
++    SDL_LockMutex(tml_egl_blob_mutex);
+     if (!tml_egl_blob_path(key, keySize, path, sizeof(path))) {
++        SDL_UnlockMutex(tml_egl_blob_mutex);
+         return;
+     }
+-    if (tml_egl_blob_mutex) SDL_LockMutex(tml_egl_blob_mutex);
+-    struct stat st;
+-    bool existed = (stat(path, &st) == 0);
+-    if (!existed && tml_egl_blob_file_count >= TML_EGL_BLOB_MAX_FILES) {
+-        if (tml_egl_blob_mutex) SDL_UnlockMutex(tml_egl_blob_mutex);
+-        return;
+-    }
++    const char *name = path + SDL_strlen(tml_egl_blob_dir) + 1;
+     unsigned int seq = ++tml_egl_blob_tmp_seq;
+     if (SDL_snprintf(tmpPath, sizeof(tmpPath), "%s.%d.%u.tmp", path, (int)getpid(), seq) <= 0) {
+-        if (tml_egl_blob_mutex) SDL_UnlockMutex(tml_egl_blob_mutex);
++        SDL_UnlockMutex(tml_egl_blob_mutex);
+         return;
+     }
+     FILE *fp = fopen(tmpPath, "wb");
+@@ -609,10 +744,9 @@
+                   fwrite(key, 1, (size_t)ks, fp) == (size_t)ks &&
+                   fwrite(value, 1, (size_t)vs, fp) == (size_t)vs;
+         if (fclose(fp) == 0 && ok) {
+-            if (rename(tmpPath, path) == 0) {
+-                if (!existed) {
+-                    tml_egl_blob_file_count++;
+-                }
++            const Uint64 size = 12 + ks + vs;
++            if (tml_egl_make_room(name, size) && rename(tmpPath, path) == 0) {
++                tml_egl_record_blob(name, size, time(NULL), ++tml_egl_blob_order);
+             } else {
+                 remove(tmpPath);
+             }
+@@ -620,17 +754,18 @@
+             remove(tmpPath);
+         }
+     }
+-    if (tml_egl_blob_mutex) SDL_UnlockMutex(tml_egl_blob_mutex);
++    SDL_UnlockMutex(tml_egl_blob_mutex);
+ }
+
+ static EGLsizeiANDROID tml_egl_get_blob(const void *key, EGLsizeiANDROID keySize, void *value, EGLsizeiANDROID valueSize)
+ {
+     char path[640];
++    SDL_LockMutex(tml_egl_blob_mutex);
+     if (!tml_egl_blob_path(key, keySize, path, sizeof(path))) {
++        SDL_UnlockMutex(tml_egl_blob_mutex);
+         return 0;
+     }
+     EGLsizeiANDROID result = 0;
+-    if (tml_egl_blob_mutex) SDL_LockMutex(tml_egl_blob_mutex);
+     FILE *fp = fopen(path, "rb");
+     if (fp) {
+         Uint32 magic = 0, ks = 0, vs = 0;
+@@ -654,8 +789,25 @@
+             }
+         }
+         fclose(fp);
+-    }
+-    if (tml_egl_blob_mutex) SDL_UnlockMutex(tml_egl_blob_mutex);
++        if (result && value && valueSize >= result) {
++            int i = tml_egl_find_blob(path + SDL_strlen(tml_egl_blob_dir) + 1);
++            if (i >= 0) {
++                TmlEglBlob *entry = &tml_egl_blobs[i];
++                entry->access = ++tml_egl_blob_order;
++                // Persist recency across launches without writing on every hit.
++                time_t now = time(NULL);
++                if (now - entry->modified >= 60 && utime(path, NULL) == 0) {
++                    entry->modified = now;
++                }
++            }
++        }
++    } else if (errno == ENOENT) {
++        int i = tml_egl_find_blob(path + SDL_strlen(tml_egl_blob_dir) + 1);
++        if (i >= 0) {
++            tml_egl_forget_blob(i);
++        }
++    }
++    SDL_UnlockMutex(tml_egl_blob_mutex);
+     return result;
+ }
+
+@@ -670,24 +822,31 @@
+     if (!setBlobFuncs) {
+         return;
+     }
+-    mkdir(dir, 0700);
+-    SDL_strlcpy(tml_egl_blob_dir, dir, sizeof(tml_egl_blob_dir));
++    if (SDL_strlen(dir) >= sizeof(tml_egl_blob_dir)) {
++        return;
++    }
+     if (!tml_egl_blob_mutex) {
+         tml_egl_blob_mutex = SDL_CreateMutex();
+-    }
+-    int count = 0;
++        if (!tml_egl_blob_mutex) {
++            return;
++        }
++    }
++    mkdir(dir, 0700);
+     DIR *dp = opendir(dir);
+-    if (dp) {
+-        struct dirent *ent;
+-        while ((ent = readdir(dp)) != NULL) {
+-            if (ent->d_name[0] != '.') {
+-                count++;
+-                if (count >= TML_EGL_BLOB_MAX_FILES) break;
+-            }
+-        }
+-        closedir(dp);
+-    }
+-    tml_egl_blob_file_count = count;
++    if (!dp) {
++        return;
++    }
++    SDL_LockMutex(tml_egl_blob_mutex);
++    SDL_strlcpy(tml_egl_blob_dir, dir, sizeof(tml_egl_blob_dir));
++    tml_egl_blob_file_count = 0;
++    tml_egl_blob_bytes = tml_egl_blob_order = 0;
++    time_t now = time(NULL);
++    struct dirent *ent;
++    while ((ent = readdir(dp)) != NULL) {
++        tml_egl_index_blob(ent->d_name, now);
++    }
++    closedir(dp);
++    SDL_UnlockMutex(tml_egl_blob_mutex);
+     setBlobFuncs(_this->egl_data->egl_display, tml_egl_set_blob, tml_egl_get_blob);
+ }
+ #endif
