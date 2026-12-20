@@ -147,6 +147,7 @@ public sealed class MobileControlsSession : IDisposable
                 }
                 foreach (var system in loaded) system.PostSetupContent();
                 foreach (var system in loaded) system.PostAddRecipes();
+                if (MobileJoystickConfig.Instance?.EnableMobileControls == true) MobileInteractionHighlight.PrepareEffect();
                 ready = true;
                 Console.WriteLine($"[MobileControls] Embedded patch active ({loaded.Count} systems).");
             }
@@ -276,7 +277,7 @@ public sealed class MobileControlsSession : IDisposable
         loaded.Clear();
         instances.Clear();
         ExternalUiLayoutRegistry.Clear();
-        MobileInteractionHighlight.Clear();
+        MobileInteractionHighlight.Unload();
     }
 
     private void Stop()

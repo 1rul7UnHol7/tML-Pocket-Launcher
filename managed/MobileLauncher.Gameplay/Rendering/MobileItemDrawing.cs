@@ -197,17 +197,17 @@ internal readonly struct MobileItemDrawing : IDisposable
 	[UnsafeAccessor(UnsafeAccessorKind.Field, Name = "beginCalled")]
 	private static extern ref bool Begun(SpriteBatch batch);
 	[UnsafeAccessor(UnsafeAccessorKind.Field, Name = "sortMode")]
-	private static extern ref SpriteSortMode Sort(SpriteBatch batch);
+	internal static extern ref SpriteSortMode Sort(SpriteBatch batch);
 	[UnsafeAccessor(UnsafeAccessorKind.Field, Name = "blendState")]
-	private static extern ref BlendState Blend(SpriteBatch batch);
+	internal static extern ref BlendState Blend(SpriteBatch batch);
 	[UnsafeAccessor(UnsafeAccessorKind.Field, Name = "samplerState")]
-	private static extern ref SamplerState Sampler(SpriteBatch batch);
+	internal static extern ref SamplerState Sampler(SpriteBatch batch);
 	[UnsafeAccessor(UnsafeAccessorKind.Field, Name = "depthStencilState")]
-	private static extern ref DepthStencilState Depth(SpriteBatch batch);
+	internal static extern ref DepthStencilState Depth(SpriteBatch batch);
 	[UnsafeAccessor(UnsafeAccessorKind.Field, Name = "rasterizerState")]
 	internal static extern ref RasterizerState Rasterizer(SpriteBatch batch);
 	[UnsafeAccessor(UnsafeAccessorKind.Field, Name = "customEffect")]
-	private static extern ref Effect BatchEffect(SpriteBatch batch);
+	internal static extern ref Effect BatchEffect(SpriteBatch batch);
 	[UnsafeAccessor(UnsafeAccessorKind.Field, Name = "transformMatrix")]
 	internal static extern ref Matrix Transform(SpriteBatch batch);
 }
