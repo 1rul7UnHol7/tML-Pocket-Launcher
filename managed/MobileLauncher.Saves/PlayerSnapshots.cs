@@ -88,7 +88,8 @@ public static partial class Library
     }
 
     // Only consume existing captures. Loading a preview never starts a game or writes a save.
-    private static void MergeSnapshot(string path, JsonObject card, JsonArray? groups, Lazy<string> modStamp)
+    private static void MergeSnapshot(string path, JsonObject card, JsonArray? groups, Lazy<string> modStamp,
+        PlayerRevision? current = null)
     {
         try
         {
@@ -102,8 +103,9 @@ public static partial class Library
             if (new FileInfo(file).Length is <= 0 or > 2097152) return;
             var snap = JsonNode.Parse(File.ReadAllBytes(file))!.AsObject();
             string companion = Path.ChangeExtension(path, ".tplr");
-            if (snap["plrHash"]?.ToString() != Hash(path, 16L << 20) ||
-                snap["tplrHash"]?.ToString() != (File.Exists(companion) ? Hash(companion, 64L << 20) : "") ||
+            // List requests already hashed both files for this row during this request.
+            if (snap["plrHash"]?.ToString() != (current?.Primary ?? Hash(path, 16L << 20)) ||
+                snap["tplrHash"]?.ToString() != (current?.Sidecar ?? (File.Exists(companion) ? Hash(companion, 64L << 20) : "")) ||
                 snap["modsHash"]?.ToString() != modStamp.Value || snap["items"] is not JsonArray { Count: <= 320 } items) return;
             string? Image(JsonNode? value)
             {

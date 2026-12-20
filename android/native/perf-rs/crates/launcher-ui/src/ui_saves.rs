@@ -386,7 +386,7 @@ pub fn cards(
     let start = body.y - ctrl.scroll_y + 6. * dp;
     let mut y = start;
     let l = &s.labels;
-    if s.loading && s.expanded.is_empty() {
+    if s.loading && s.expanded.is_empty() && s.items.is_empty() {
         spinner(
             list,
             ctrl.ui_time,
@@ -496,7 +496,7 @@ pub fn cards(
         if item.selected {
             list.rect_rounded(r, 11.0 * dp, 2.0, p.primary.with_alpha(0.07));
         }
-        ctrl.push_hit(id, r, format!("saves.select:{}", item.file), true);
+        ctrl.push_hit(id, r, format!("saves.select:{}", item.file), !s.loading);
         let identity = Rect::new(inner.x, inner.y, name_w, identity_h);
         divider(list, p, identity.right(), cy, dp);
         let x = identity.right() + 5.0 * dp;
@@ -768,7 +768,7 @@ pub fn cards(
                     id + 1,
                     seed,
                     format!("saves.copy:{}", item.file),
-                    !item.mp_or_seed.is_empty(),
+                    !s.loading && !item.mp_or_seed.is_empty(),
                 );
                 centered(
                     list,
@@ -898,7 +898,7 @@ pub fn cards(
                 (8, 5, format!("saves.delete:{}", item.file), true)
             };
             let enabled =
-                enabled && (s.editable || (index == 8 && item.favorite) || (j < n && !s.loading));
+                enabled && !s.loading && (s.editable || (index == 8 && item.favorite) || j < n);
             let button = Rect::new(col, ay - 35.0 * dp, width, 70.0 * dp);
             let press = ctrl.push_hit(id + 2 + j as u32, button, action, enabled);
             let box_r = Rect::new(
@@ -2376,6 +2376,24 @@ mod tests {
             .any(|h| h.action == "saves.delete:sample" && h.rect.right() <= 311.));
         assert!(ctrl.actions.is_empty());
         assert_eq!(ctrl.scroll_y, 0.);
+    }
+
+    #[test]
+    fn loaded_cards_remain_visible_but_inactive_during_artwork_loading() {
+        for player in [true, false] {
+            let mut ctrl = UiController::new();
+            let mut s = fixture(player);
+            s.loading = true;
+            s.editable = false;
+            s.status = "Loading".into();
+            s.items[0].favorite = true;
+            frame(&mut ctrl, &s, 820., 400.);
+            assert!(ctrl.hits.iter().any(|h| h.action == "saves.select:sample"));
+            assert!(ctrl.hits.iter().all(|h| !h.enabled));
+            s.items.clear();
+            frame(&mut ctrl, &s, 820., 400.);
+            assert!(ctrl.hits.is_empty());
+        }
     }
 
     #[test]

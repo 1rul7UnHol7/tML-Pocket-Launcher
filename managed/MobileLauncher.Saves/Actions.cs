@@ -164,6 +164,7 @@ public static partial class Library
         else if (action != "list") throw new ArgumentException("未知存档操作。");
 
         var entries = new JsonArray();
+        var summaries = new Dictionary<string, PlayerSummary>();
         if (Directory.Exists(dir))
         foreach (var path in Directory.EnumerateFiles(dir).Where(p => p.EndsWith(ext, StringComparison.OrdinalIgnoreCase))
                      .OrderByDescending(p => Starred(Path.GetFileName(p))).ThenByDescending(File.GetLastWriteTimeUtc))
@@ -173,7 +174,10 @@ public static partial class Library
             NoLink(path);
             NoLink(Path.ChangeExtension(path, companion));
             JsonObject entry;
-            try { entry = Inspect(path, player, false, modStamp, artwork); }
+            try
+            {
+                entry = player ? PlayerListEntry(path, modStamp!, artwork, summaries) : Inspect(path, false, false);
+            }
             catch (Exception ex)
             {
                 var cause = ex.GetBaseException();
@@ -187,6 +191,7 @@ public static partial class Library
             entry["modified"] = new DateTimeOffset(File.GetLastWriteTimeUtc(path)).ToUnixTimeMilliseconds();
             entries.Add(entry);
         }
+        if (player) previousSummaries = summaries;
         var result = new JsonObject { ["entries"] = entries };
         if (migrated.Count > 0) result["migratedStars"] = migrated;
         if (player)

@@ -88,6 +88,33 @@ try
             if (Single()["snapshot"] != null) throw new Exception("Reused a mod fingerprint across requests.");
             File.Delete(enabled);
             if (Single()["snapshot"]?.GetValue<bool>() != true) throw new Exception("Snapshot did not recover after restoring mods.");
+            // Mutate only the imported scratch copy. Preserve length and time to exercise
+            // content-based invalidation on both the action response and the next list.
+            var imported = Path.Combine(root.FullName, "Players", Path.GetFileName(source));
+            var original = File.ReadAllBytes(imported);
+            var modified = File.GetLastWriteTimeUtc(imported);
+            File.WriteAllBytes(imported, new byte[original.Length]);
+            File.SetLastWriteTimeUtc(imported, modified);
+            var damaged = Call("favorite")["entries"]!.AsArray().Single()!;
+            if (damaged["unreadable"]?.GetValue<bool>() != true || damaged["snapshot"] != null)
+                throw new Exception("Reused a player summary after in-place damage.");
+            File.WriteAllBytes(imported, original);
+            File.SetLastWriteTimeUtc(imported, modified);
+            var repaired = Call("favorite")["entries"]!.AsArray().Single()!;
+            if (repaired["favorite"]!.GetValue<bool>() || repaired["snapshot"]?.GetValue<bool>() != true)
+                throw new Exception("Failed to refresh a repaired player or favorite.");
+            repaired["name"] = "changed by caller";
+            if (Single()["name"]!.ToString() != entry["name"]!.ToString())
+                throw new Exception("Response mutation changed the next summary.");
+            var companion = Path.ChangeExtension(imported, ".tplr");
+            var prior = File.Exists(companion) ? File.ReadAllBytes(companion) : null;
+            File.WriteAllBytes(companion, [1, 2, 3]);
+            var incomplete = Single();
+            if (incomplete["partial"]?.GetValue<bool>() != true || incomplete["snapshot"] != null)
+                throw new Exception("Stale player companion data.");
+            if (prior == null) File.Delete(companion);
+            else File.WriteAllBytes(companion, prior);
+            if (Single()["snapshot"]?.GetValue<bool>() != true) throw new Exception("Companion repair was ignored.");
             snapshot["modsHash"] = "stale";
             File.WriteAllText(capture, snapshot.ToJsonString());
             if (Single()["snapshot"] != null) throw new Exception("Accepted stale snapshot.");

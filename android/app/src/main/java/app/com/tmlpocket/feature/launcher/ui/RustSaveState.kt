@@ -179,28 +179,35 @@ internal class RustSaveState(
             LauncherSpriteSource.Textures(root, LauncherSpriteSource.textureCache(root, context.noBackupFilesDir))
         }
         val ids = mutableMapOf<String, Long>()
-        fun uploadBitmap(id: Long, bitmap: Bitmap): Long {
-            try {
-                upload(id, bitmap.width, bitmap.height, RustUiBridge.bitmapToStraightRgba(bitmap, false))
-            } finally { bitmap.recycle() }
+        suspend fun uploadBitmap(id: Long, decode: () -> Bitmap?): Long {
+            if (current != revision) return 0L
+            // Keep bitmap ownership on the worker, including cancellation during conversion.
+            val pixels = withContext(Dispatchers.IO) {
+                val bitmap = decode() ?: return@withContext null
+                try {
+                    Triple(bitmap.width, bitmap.height, RustUiBridge.bitmapToStraightRgba(bitmap, false))
+                } finally { bitmap.recycle() }
+            } ?: return 0L
+            if (current != revision) return 0L
+            upload(id, pixels.first, pixels.second, pixels.third)
             return id
         }
         suspend fun image(path: String): Long {
             if (path.isBlank() || current != revision) return 0L
             ids[path]?.let { return it }
-            val bitmap = withContext(Dispatchers.IO) {
-                if (path.endsWith(".rawimg", true)) return@withContext textures.rawImage(File(path))
+            val id = 0x5350000000000000L or (RustLibraryState.thumbHash("save:cached:$path") and 0x0000ffffffffffffL)
+            return uploadBitmap(id) {
+                if (path.endsWith(".rawimg", true)) return@uploadBitmap textures.rawImage(File(path))
                 val options = BitmapFactory.Options().apply { inJustDecodeBounds = true }
                 BitmapFactory.decodeFile(path, options)
                 if (options.outWidth in 1..1024 && options.outHeight in 1..2048) BitmapFactory.decodeFile(path) else null
-            } ?: return 0L
-            val id = 0x5350000000000000L or (RustLibraryState.thumbHash("save:cached:$path") and 0x0000ffffffffffffL)
-            return uploadBitmap(id, bitmap).also { ids[path] = it }
+            }.also { if (it != 0L) ids[path] = it }
         }
         suspend fun sprite(path: String): Long {
             ids[path]?.let { return it }
             if (current != revision || ids.size >= 140) return 0L
-            val bitmap = withContext(Dispatchers.IO) {
+            val id = 0x5350000000000000L or (RustLibraryState.thumbHash("save:$root:$path") and 0x0000ffffffffffffL)
+            return uploadBitmap(id) {
                 // The bridge only decodes source textures. Rust selects standing frames and layers.
                 val layer = path.startsWith("Player_") || path.startsWith("Armor") || path.startsWith("Female_Body_")
                 val rows = when {
@@ -209,22 +216,30 @@ internal class RustSaveState(
                     else -> 192
                 }
                 textures.load("Images/$path", 512, rows, path.startsWith("UI/Icon"))
-            } ?: return 0L.also { ids[path] = it }
-            return uploadBitmap(0x5350000000000000L or (RustLibraryState.thumbHash("save:$root:$path") and 0x0000ffffffffffffL), bitmap).also { ids[path] = it }
+            }.also { ids[path] = it }
         }
         if (response.has("entries")) {
             val icons = listOf(R.drawable.player_island, R.drawable.player_bag, R.drawable.player_star_off,
                 R.drawable.player_star_on, R.drawable.player_rename, R.drawable.player_delete, R.drawable.world_map).map { res ->
-                val drawable = ContextCompat.getDrawable(context, res)!!.mutate()
-                val bitmap = Bitmap.createBitmap(if (res == R.drawable.player_island) 156 else 64,
-                    if (res == R.drawable.player_island) 34 else 64, Bitmap.Config.ARGB_8888)
-                drawable.setBounds(0, 0, bitmap.width, bitmap.height)
-                drawable.draw(Canvas(bitmap))
-                uploadBitmap(RustLibraryState.thumbHash("save:res:$res"), bitmap)
+                uploadBitmap(RustLibraryState.thumbHash("save:res:$res")) {
+                    val drawable = ContextCompat.getDrawable(context, res)!!.mutate()
+                    val bitmap = Bitmap.createBitmap(if (res == R.drawable.player_island) 156 else 64,
+                        if (res == R.drawable.player_island) 34 else 64, Bitmap.Config.ARGB_8888)
+                    drawable.setBounds(0, 0, bitmap.width, bitmap.height)
+                    drawable.draw(Canvas(bitmap))
+                    bitmap
+                }
             }
-            art = icons + listOf("Heart", "Mana", "Item_87", "Item_346", "Item_4131", "Item_3813").map { sprite(it) }
+            val shared = icons + listOf("Heart", "Mana", "Item_87", "Item_346", "Item_4131", "Item_3813").map { sprite(it) }
+            if (current != revision) return
+            art = shared
         }
-        for (entry in response.optJSONArray("entries").objects()) {
+        val rows = response.optJSONArray("entries").objects()
+        for ((index, entry) in rows.withIndex()) {
+            if (current != revision) return
+            // Show the first screen while the remaining artwork loads. Never publish a row
+            // that is still being mutated, or replace an existing list during a refresh.
+            if (index == 8 && entries.isEmpty()) entries = rows.take(index)
             if (entry.optBoolean("unreadable")) continue
             if (entry.has("icon")) entry.put("sprite", sprite(entry.getString("icon")))
             else {
@@ -265,6 +280,7 @@ internal class RustSaveState(
         val groups = response.optJSONArray("groups") ?: return
         for (i in if (group == 1) listOf(1, 2, 3, 4, 9, 10, 11) else listOf(group)) {
             for (item in groups.optJSONArray(i).objects()) {
+                if (current != revision) return
                 val cached = image(item.libraryString("image"))
                 item.put("sprite", if (cached != 0L || !item.has("id")) cached else sprite("Item_${item.getInt("id")}"))
             }
