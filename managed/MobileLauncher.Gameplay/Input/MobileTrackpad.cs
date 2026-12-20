@@ -69,7 +69,9 @@ internal static class MobileTrackpad
     internal static bool ReadPointer(ref Vector2 position)
     {
         position = ScreenPosition;
-        return pressed;
+        bool down = pressed;
+        VirtualMouseDiag.ReadPointer(down, position, Enabled);
+        return down;
     }
 
     internal static (Vector2 Position, bool Pressed)? Sample()
@@ -141,7 +143,12 @@ internal static class MobileTrackpad
                 switchingContacts.RemoveWhere(id => !ContainsActiveContact(current, id));
                 if (switchingContacts.Count > 0) return (cursor * (Bounds - Vector2.One), false);
             }
-            return Enabled && !PlayerInput.UsingGamepad ? (cursor * (Bounds - Vector2.One), false) : directMouse;
+            if (Enabled && !PlayerInput.UsingGamepad) {
+                Vector2 parked = cursor * (Bounds - Vector2.One);
+                VirtualMouseDiag.Sample(parked.X, parked.Y, false);
+                return (parked, false);
+            }
+            return directMouse;
         }
 
         TouchCollection touches = MobileTouchInput.GetState();
@@ -285,6 +292,7 @@ internal static class MobileTrackpad
             if (!ContainsContact(touches, id)) expiredContacts.Add(id);
         foreach (int id in expiredContacts) directControls.Remove(id);
         ControlContacts = controlSamples.Count == 0 ? EmptyContacts : new TouchCollection(controlSamples.ToArray());
+        VirtualMouseDiag.Sample(cursorPosition.X, cursorPosition.Y, pressed);
         return (cursorPosition, pressed);
     }
 

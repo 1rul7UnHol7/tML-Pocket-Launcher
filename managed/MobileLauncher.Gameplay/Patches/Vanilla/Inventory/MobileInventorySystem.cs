@@ -342,6 +342,8 @@ public partial class MobileInventorySystem : MobileSystem
 		if (MobileJoystickInput.InventoryInteractRepeat || MobileJoystickInput.WasActionPressed(MobileControlAction.Interact) && !MobileJoystickInput.InteractDragCommitted)
 			RightClickSelectedItem();
 		if (Active && HitArea(pointer)) Main.LocalPlayer.mouseInterface = true;
+		if (Main.playerInventory && (trackpadEnabled || pointerDown || pointerPressed || pointerReleased))
+			VirtualMouseDiag.InventoryRead($"down={pointerDown} pressed={pointerPressed} released={pointerReleased} ptr={pointer.X:0},{pointer.Y:0} needsRel={pointerNeedsRelease} touchInput={touchInput} cancel={pointerCancelled} suppress={suppressOpeningPointer} active={Active} used={used} invCanvasPointerDown={HitArea(pointer)} trkPad={trackpadEnabled} rawMouseDown={mouse.LeftButton == ButtonState.Pressed} version={inputVersion} applied={drawnVersion}");
 	}
 
 	private void DrawInventory(On_Main.orig_DrawInventory orig, Main self)
@@ -382,6 +384,8 @@ public partial class MobileInventorySystem : MobileSystem
 			// Native slot callbacks also consult the screen and mouse state set by PlayerInput.
 			PlayerInput.SetZoom_Unscaled();
 			Main.mouseX = (int)pointer.X; Main.mouseY = (int)pointer.Y;
+			if (MobileTrackpad.Enabled || pointerDown || pointerPressed)
+				VirtualMouseDiag.InventoryDraw($"down={pointerDown} pressed={pointerPressed} released={pointerReleased} ptr={pointer.X:0},{pointer.Y:0} used={used} needsRel={pointerNeedsRelease} touchInput={touchInput} active={Active} version={inputVersion} drawn={drawnVersion}", fresh);
 			Main.mouseLeft = fresh && pointerDown;
 			Main.mouseLeftRelease = fresh && pointerPressed;
 			// A captured HUD press stays visible to mods while item details are drawn.
@@ -572,6 +576,8 @@ public partial class MobileInventorySystem : MobileSystem
 		var slot = new InventoryGestureSlot(items, context, index, hitBounds ?? r, locked);
 		gestureSlots.Add(slot);
 		bool hovering = Hover(slot.Bounds);
+		if (hovering && MobileTrackpad.Enabled && pointerPressed)
+			VirtualMouseDiag.InventoryTap($"Slot index={index} bounds={slot.Bounds} ptr={pointer.X:0},{pointer.Y:0} used={used} pressed={pointerPressed} released={pointerReleased} touch={touchInput} native={UseNativeInventoryClick}");
 		if (hovering) {
 			Main.LocalPlayer.mouseInterface = true;
 			if (!used) {
@@ -647,6 +653,8 @@ public partial class MobileInventorySystem : MobileSystem
 	}
 	private bool Click(Rectangle r)
 	{
+		if (MobileTrackpad.Enabled && pointerPressed)
+			VirtualMouseDiag.InventoryTap($"Click bounds={r} ptr={pointer.X:0},{pointer.Y:0} used={used} hover={Hover(r)} pressed={pointerPressed}");
 		if (used || !pointerPressed || !Hover(r)) return false;
 		used = true; ConsumeNativeClick();
 		SoundEngine.PlaySound(SoundID.MenuTick);
