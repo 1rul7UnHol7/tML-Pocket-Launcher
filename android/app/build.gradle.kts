@@ -160,8 +160,8 @@ android {
         )
         minSdk = if (arm32) 25 else 28
         targetSdk = 37
-        versionCode = if (previewBuild) 1040482 else 1040431
-        versionName = if (previewBuild) "0.2.1.34" else "0.2.1.5"
+        versionCode = if (previewBuild) 1040483 else 1040431
+        versionName = if (previewBuild) "0.2.1.35" else "0.2.1.5"
 
         externalNativeBuild {
             cmake {
