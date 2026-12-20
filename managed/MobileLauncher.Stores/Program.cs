@@ -12,6 +12,7 @@ Directory.CreateDirectory(root);
 var steam = new SteamSession();
 var gog = new GogSession();
 var gate = new SemaphoreSlim(1);
+var saveGate = new SemaphoreSlim(1);
 var transfers = new Dictionary<string, (CancellationTokenSource Source, bool LocalImport)>();
 using var listener = new Socket(AddressFamily.Unix, SocketType.Stream, ProtocolType.Unspecified);
 File.Delete(endpoint); // A stopped Android process can leave its filesystem socket behind.
@@ -67,6 +68,22 @@ async Task HandleAsync(Socket socket)
                     throw new OperationCanceledException();
             }
 
+            if (method == "saves.manage")
+            {
+                JsonObject saved;
+                await saveGate.WaitAsync(ct);
+                try
+                {
+                    // A buffered request can reach synchronous save work on the socket accept loop.
+                    await Task.Yield();
+                    CheckRequest();
+                    saved = SaveService.Run(data);
+                }
+                finally { saveGate.Release(); }
+                await ReplyAsync(saved);
+                return;
+            }
+
             if (!isTransfer && method is not ("steam.probe" or "steam.verify" or "steam.cloud.list" or "steam.cloud.download" or "workshop.query" or "workshop.details" or "workshop.checkMods" or "workshop.changeHistory" or "workshop.comments.get" or "workshop.comments.post" or "workshop.vote" or "mods.configSchema" or "gog.installers"))
             {
                 await gate.WaitAsync(ct);
@@ -76,7 +93,6 @@ async Task HandleAsync(Socket socket)
             object? result;
             switch (method)
             {
-                case "saves.manage": result = SaveService.Run(data); break;
                 case "tml.resources": result = TmlResources.Read(data["assembly"]!.GetValue<string>()); break;
                 case "mods.configSchema":
                     result = TmodConfigInspector.InspectMod(
