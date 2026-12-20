@@ -82,6 +82,12 @@ try
                 wing["hidden"]?.GetValue<bool>() != true || wing["wing"]?.GetValue<bool>() != true ||
                 !captured[8]!.AsArray().Any(i => i!["name"]?.ToString() == "Void slot"))
                 throw new Exception("Incomplete equipment or wrong storage bank.");
+            // A later request on the same instance must see changes to the enabled mods.
+            var enabled = Path.Combine(root.CreateSubdirectory("Mods").FullName, "enabled.json");
+            File.WriteAllText(enabled, "[]");
+            if (Single()["snapshot"] != null) throw new Exception("Reused a mod fingerprint across requests.");
+            File.Delete(enabled);
+            if (Single()["snapshot"]?.GetValue<bool>() != true) throw new Exception("Snapshot did not recover after restoring mods.");
             snapshot["modsHash"] = "stale";
             File.WriteAllText(capture, snapshot.ToJsonString());
             if (Single()["snapshot"] != null) throw new Exception("Accepted stale snapshot.");

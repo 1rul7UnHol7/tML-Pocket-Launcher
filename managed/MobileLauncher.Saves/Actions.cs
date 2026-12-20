@@ -64,10 +64,12 @@ public static partial class Library
             }
         }
         var artwork = player && request["artStage"] != null ? new ModArtwork(root, request["artStage"]!.ToString()) : null;
+        // Captures share one mod set for this request. A later request must see mod changes.
+        var modStamp = player ? new Lazy<string>(() => ModStamp(root)) : null;
         if (action == "details")
         {
             var path = Checked(request["entry"]);
-            var detail = Inspect(path, player, true, artwork, request["bank"]?.GetValue<int>() ?? -1);
+            var detail = Inspect(path, player, true, modStamp, artwork, request["bank"]?.GetValue<int>() ?? -1);
             if (!player) MapPreview(path, detail, request["stage"]!.GetValue<string>());
             return detail;
         }
@@ -171,7 +173,7 @@ public static partial class Library
             NoLink(path);
             NoLink(Path.ChangeExtension(path, companion));
             JsonObject entry;
-            try { entry = Inspect(path, player, false, artwork); }
+            try { entry = Inspect(path, player, false, modStamp, artwork); }
             catch (Exception ex)
             {
                 var cause = ex.GetBaseException();

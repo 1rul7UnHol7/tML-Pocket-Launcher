@@ -47,7 +47,8 @@ public static partial class Library
         return aes.EncryptCbc(output.ToArray(), key);
     }
 
-    private static JsonObject Inspect(string path, bool player, bool details, ModArtwork? artwork = null, int selectedBank = -1)
+    private static JsonObject Inspect(string path, bool player, bool details, Lazy<string>? modStamp = null,
+        ModArtwork? artwork = null, int selectedBank = -1)
     {
         if (!player)
         {
@@ -130,9 +131,11 @@ public static partial class Library
             }
             catch (Exception) { result["partial"] = true; }
         }
+        // Import and rename validation need the save itself, without optional preview data.
+        if (modStamp == null) return result;
         if (!details && (artwork == null || tags == null))
         {
-            MergeSnapshot(path, result, null);
+            MergeSnapshot(path, result, null, modStamp);
             return result;
         }
         JsonObject? Tagged(TagCompound tag, int slot)
@@ -244,11 +247,11 @@ public static partial class Library
         artwork?.Resolve(result, groups, selectedBank);
         if (!details)
         {
-            MergeSnapshot(path, result, null);
+            MergeSnapshot(path, result, null, modStamp);
             return result;
         }
-        ReadCatalog(path, result, groups);
-        MergeSnapshot(path, result, groups);
+        ReadCatalog(path, result, groups, modStamp);
+        MergeSnapshot(path, result, groups, modStamp);
         foreach (int bank in new[] { 1, 2, 3, 4, 9, 10, 11 })
         foreach (var item in groups[bank]!.AsArray().OfType<JsonObject>())
         {

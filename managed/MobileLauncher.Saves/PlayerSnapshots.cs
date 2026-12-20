@@ -16,9 +16,9 @@ public static partial class Library
 
     private static long Modified(string path) => new DateTimeOffset(File.GetLastWriteTimeUtc(path)).ToUnixTimeMilliseconds();
 
-    private static string ModStamp(string playerPath)
+    private static string ModStamp(string instanceRoot)
     {
-        var root = Path.Combine(Path.GetDirectoryName(Path.GetDirectoryName(playerPath))!, "Mods");
+        var root = Path.Combine(instanceRoot, "Mods");
         var enabled = Path.Combine(root, "enabled.json");
         var rows = new List<string>();
         if (Directory.Exists(root)) {
@@ -40,14 +40,13 @@ public static partial class Library
     }
 
     // Old game-generated equipment and tooltip indexes are usable without loading mod assemblies.
-    private static void ReadCatalog(string path, JsonObject card, JsonArray groups)
+    private static void ReadCatalog(string path, JsonObject card, JsonArray groups, Lazy<string> modStamp)
     {
         string dir = Path.Combine(Path.GetDirectoryName(Path.GetDirectoryName(path))!, ".player-previews");
         if (!Directory.Exists(dir)) return;
         try
         {
             NoLink(dir);
-            string stamp = ModStamp(path);
             var items = groups.OfType<JsonArray>().SelectMany(g => g.OfType<JsonObject>())
                 .ToLookup(v => v["mod"] == null ? $"Terraria/{v["id"]}" : $"{v["mod"]}/{v["name"]}",
                     StringComparer.OrdinalIgnoreCase);
@@ -59,7 +58,7 @@ public static partial class Library
                 if (new FileInfo(file).Length > (equipment ? 4 : 32) * 1024 * 1024) continue;
                 using var reader = File.OpenText(file);
                 var header = reader.ReadLine()?.Split('\t');
-                if (header == null || header.Length < 2 || header[0] != "v1" || header[1] != stamp) continue;
+                if (header == null || header.Length < 2 || header[0] != "v1" || header[1] != modStamp.Value) continue;
                 if (equipment) card["catalog"] = true;
                 for (int i = 0; i < 60000 && reader.ReadLine() is { } line; i++)
                 {
@@ -89,7 +88,7 @@ public static partial class Library
     }
 
     // Only consume existing captures. Loading a preview never starts a game or writes a save.
-    private static void MergeSnapshot(string path, JsonObject card, JsonArray? groups)
+    private static void MergeSnapshot(string path, JsonObject card, JsonArray? groups, Lazy<string> modStamp)
     {
         try
         {
@@ -105,7 +104,7 @@ public static partial class Library
             string companion = Path.ChangeExtension(path, ".tplr");
             if (snap["plrHash"]?.ToString() != Hash(path, 16L << 20) ||
                 snap["tplrHash"]?.ToString() != (File.Exists(companion) ? Hash(companion, 64L << 20) : "") ||
-                snap["modsHash"]?.ToString() != ModStamp(path) || snap["items"] is not JsonArray { Count: <= 320 } items) return;
+                snap["modsHash"]?.ToString() != modStamp.Value || snap["items"] is not JsonArray { Count: <= 320 } items) return;
             string? Image(JsonNode? value)
             {
                 string name = value?.ToString() ?? "";
