@@ -41,6 +41,7 @@ internal object GameCrashReports {
     }
 
     private val writeLock = Any()
+    @Volatile private var stages: StartupStageJournal? = null
 
     private fun write(file: File, text: String) = synchronized(writeLock) {
         file.parentFile?.mkdirs()
@@ -234,7 +235,11 @@ internal object GameCrashReports {
     }
 
     fun started(context: Context, session: String) {
-        write(File(directory(context, session), "process.json"), JSONObject()
+        val folder = directory(context, session)
+        stages?.close()
+        val file = File(folder, "stage")
+        stages = StartupStageJournal(session) { write(file, it) }
+        write(File(folder, "process.json"), JSONObject()
             .put("pid", Process.myPid()).put("started", System.currentTimeMillis()).toString())
         stage(context, session, "正在加载 SDL、FNA3D 和原生运行库")
     }
@@ -252,21 +257,27 @@ internal object GameCrashReports {
         runCatching { write(File(directory(context, session), "stage"), detail.take(2000)) }
     }
 
+    fun progress(session: String) = stages?.takeIf { it.session == session }
+
     fun firstFrame(context: Context, session: String) {
+        progress(session)?.flush()
         runCatching { write(File(directory(context, session), "first-frame"), "presented") }
     }
 
     fun failed(context: Context, session: String, failure: Throwable) {
+        progress(session)?.close()
         runCatching {
             write(File(directory(context, session), "exception.log"), failure.stackTraceToString().take(64000))
         }.onFailure { Log.e(TAG, "Could not save game exception", it) }
     }
 
     fun normalExit(context: Context, session: String) {
+        progress(session)?.close()
         runCatching { write(File(directory(context, session), "normal-exit"), "returned") }
     }
 
     fun userExit(context: Context, session: String) {
+        progress(session)?.close()
         runCatching { write(File(directory(context, session), "user-exit"), "exited") }
     }
 

@@ -213,6 +213,7 @@ abstract class GameHostActivity : Activity(), InputManager.InputDeviceListener {
     private val hideNoticeBanner = Runnable { noticeBanner?.visibility = View.GONE }
     private val startupHistory = ArrayDeque<String>()
     private var failureDismissed: CountDownLatch? = null
+    private val startupStatusLock = Any()
     @Volatile private var latestDetail = ""
     @Volatile private var startupVisible = true
     @Volatile private var rendererFirstFrame = false
@@ -406,7 +407,10 @@ abstract class GameHostActivity : Activity(), InputManager.InputDeviceListener {
                 bootMusicPlayer = LoadingMusicPlayer(this, bootMusicVol, intent.getIntExtra("musicStartMs", 0))
             }
         }
-        updateStartupStatus(strings.getString(R.string.launch_prepare), 26)
+        val preparing = strings.getString(R.string.launch_prepare)
+        latestDetail = preparing
+        crashSession?.let { GameCrashReports.stage(this, it, preparing) }
+        updateStartupStatus(preparing, 26)
         AndroidBridge.attach(this)
         bridgeAttached = true
         AndroidBridge.setAdpfEnabled(preferences.optBoolean("adpfEnabled", true))
@@ -553,12 +557,9 @@ abstract class GameHostActivity : Activity(), InputManager.InputDeviceListener {
     }
 
     fun updateStartupStatus(detail: String, progressPercent: Int) {
-        val displayDetail = displayStartupDetail(detail)
-        if (latestDetail != displayDetail) {
-            latestDetail = displayDetail
-            crashSession?.let { GameCrashReports.stage(this, it, displayDetail) }
-        }
+        // The bridge records before posting. An older UI callback must not rewind the journal.
         if (isFinishing || isDestroyed || !startupVisible) return
+        val displayDetail = displayStartupDetail(detail)
         recordStartupDetail(displayDetail)
         overlay?.recordDetail(displayDetail)
         val effectivePercent = if (progressPercent in 0..100) {
@@ -589,8 +590,14 @@ abstract class GameHostActivity : Activity(), InputManager.InputDeviceListener {
 
     fun recordStartupStatus(detail: String) {
         val displayDetail = displayStartupDetail(detail)
-        latestDetail = displayDetail
-        crashSession?.let { GameCrashReports.stage(this, it, displayDetail) }
+        synchronized(startupStatusLock) {
+            latestDetail = displayDetail
+            crashSession?.let { GameCrashReports.progress(it)?.record(displayDetail) }
+        }
+    }
+
+    fun flushStartupStatus() {
+        crashSession?.let { GameCrashReports.progress(it)?.flush() }
     }
 
     private fun displayStartupDetail(detail: String): String {
@@ -725,6 +732,7 @@ abstract class GameHostActivity : Activity(), InputManager.InputDeviceListener {
 
     fun hideStartupStatus() {
         markRendererFirstFrame()
+        flushStartupStatus()
         startupVisible = false
         bootModLoadActive = false
         modLoadSessionActive = false

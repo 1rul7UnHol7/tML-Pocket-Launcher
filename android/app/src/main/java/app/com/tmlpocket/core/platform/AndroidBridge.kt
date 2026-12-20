@@ -508,6 +508,8 @@ object AndroidBridge {
             if (snapshot == null) return 0
             if (snapshot.active) {
                 (activity as? GameHostActivity)?.recordStartupStatus(snapshot.readableDetail())
+            } else {
+                (activity as? GameHostActivity)?.flushStartupStatus()
             }
             activity.runOnUiThread {
                 if (activity.isFinishing || activity.isDestroyed) return@runOnUiThread
