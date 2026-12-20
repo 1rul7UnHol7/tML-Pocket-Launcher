@@ -92,4 +92,12 @@ class CrashRecoveryTest {
         assertFalse(GameCrashReports.rendererSupportsAstc("vulkan", "0.1.16"))
         assertFalse(GameCrashReports.rendererSupportsAstc("dev.tml.renderer.dxvk:dxvk", "current"))
     }
+
+    @Test fun postMortemLogcatTriggersWhenLiveCaptureDiedOrWentStale() {
+        assertTrue(GameCrashReports.shouldCapturePostMortemLogcat(liveCaptureAlive = false, logcatLastModifiedMs = 10_000L, exitTimestampMs = 11_000L))
+        assertTrue(GameCrashReports.shouldCapturePostMortemLogcat(liveCaptureAlive = true, logcatLastModifiedMs = 10_000L, exitTimestampMs = 20_000L))
+        assertTrue(GameCrashReports.shouldCapturePostMortemLogcat(liveCaptureAlive = true, logcatLastModifiedMs = 0L, exitTimestampMs = 20_000L))
+        assertFalse(GameCrashReports.shouldCapturePostMortemLogcat(liveCaptureAlive = true, logcatLastModifiedMs = 18_000L, exitTimestampMs = 20_000L))
+        assertFalse(GameCrashReports.shouldCapturePostMortemLogcat(liveCaptureAlive = true, logcatLastModifiedMs = 18_000L, exitTimestampMs = null))
+    }
 }

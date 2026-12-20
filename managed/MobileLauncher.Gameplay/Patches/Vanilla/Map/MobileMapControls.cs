@@ -125,6 +125,9 @@ internal static partial class MobileJoystickInput
 	}
 	private static void UpdateHeldZoom()
 	{
+		// Recover from broken zoom-mod configs (e.g. BetterZoom [0 - 0]) that clamp zoom to 0%.
+		if (!float.IsFinite(Main.GameZoomTarget) || Main.GameZoomTarget < 0.1f)
+			Main.GameZoomTarget = 1f;
 		if (Main.mapFullscreen) return;
 		int direction = (IsActionDown(MobileControlAction.ZoomIn) ? 1 : 0) - (IsActionDown(MobileControlAction.ZoomOut) ? 1 : 0);
 		// Let Terraria and zoom mods apply their own speed and bounds.

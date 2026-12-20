@@ -35,6 +35,8 @@ internal object GameCrashReports {
     }
     private const val LOGCAT_FLUSH_BYTES = 4096
     private const val LOGCAT_FLUSH_INTERVAL_MS = 1000L
+    private const val LOGCAT_POSTMORTEM_STALE_MS = 5_000L
+    private const val LOGCAT_POSTMORTEM_LINES = 4000
     private val SESSION_REGEX = Regex("[a-f0-9-]{36}")
     private var capture: java.lang.Process? = null
     private var capturedSession: String? = null
@@ -237,6 +239,56 @@ internal object GameCrashReports {
         }.onFailure { Log.w(TAG, "Game log capture unavailable", it) }
     }
 
+    internal fun shouldCapturePostMortemLogcat(
+        liveCaptureAlive: Boolean,
+        logcatLastModifiedMs: Long,
+        exitTimestampMs: Long?,
+    ): Boolean {
+        if (!liveCaptureAlive) return true
+        if (exitTimestampMs == null) return false
+        return logcatLastModifiedMs <= 0L || (exitTimestampMs - logcatLastModifiedMs) > LOGCAT_POSTMORTEM_STALE_MS
+    }
+
+    private fun capturePostMortemLogcat(context: Context, folder: File) {
+        val output = File(folder, "logcat-postmortem.log")
+        if (output.isFile && output.length() > 0L) return
+        runCatching {
+            val command = buildList {
+                addAll(listOf("logcat", "-d", "-b", "main", "-b", "crash", "-v", "threadtime"))
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) add("--uid=${context.applicationInfo.uid}")
+                addAll(listOf("-t", LOGCAT_POSTMORTEM_LINES.toString()))
+            }
+            val process = ProcessBuilder(command).redirectErrorStream(true).start()
+            val staging = File(folder, "logcat-postmortem.tmp")
+            var written = 0
+            val reader = Thread({
+                runCatching {
+                    process.inputStream.use { input ->
+                        staging.outputStream().buffered(8192).use { out ->
+                            val buffer = ByteArray(8192)
+                            while (written < LIMIT) {
+                                val count = input.read(buffer, 0, minOf(buffer.size, LIMIT - written))
+                                if (count <= 0) break
+                                out.write(buffer, 0, count)
+                                written += count
+                            }
+                        }
+                    }
+                }
+            }, "GameLogPostMortem").apply { isDaemon = true; start() }
+            if (!process.waitFor(3, java.util.concurrent.TimeUnit.SECONDS)) {
+                process.destroyForcibly()
+            }
+            reader.join(500)
+            if (written > 0 && staging.isFile) {
+                output.delete()
+                if (!staging.renameTo(output)) staging.delete()
+            } else {
+                staging.delete()
+            }
+        }.onFailure { Log.w(TAG, "Post-mortem logcat capture unavailable", it) }
+    }
+
     private fun stopCapture() {
         capture?.destroy()
         capture = null
@@ -350,6 +402,16 @@ internal object GameCrashReports {
             return CollectResult.NoPendingSession
         }
         val gamePid = if (Build.VERSION.SDK_INT >= 30 && exit != null) exit.pid else pid
+        val liveLogcat = File(folder, "logcat.log")
+        val liveCaptureAlive = capturedSession == session && capture?.isAlive == true
+        if (shouldCapturePostMortemLogcat(
+                liveCaptureAlive = liveCaptureAlive,
+                logcatLastModifiedMs = if (liveLogcat.isFile) liveLogcat.lastModified() else 0L,
+                exitTimestampMs = if (Build.VERSION.SDK_INT >= 30) exit?.timestamp else null,
+            )
+        ) {
+            capturePostMortemLogcat(context, folder)
+        }
         val summary = buildString {
             appendLine(if (File(folder, "first-frame").exists()) "游戏进程异常退出" else "游戏启动失败：进程在首帧前退出")
             appendLine("tML: ${metadata.optString("version", "未知")}；渲染器: ${metadata.optString("renderer", "未知")}")
@@ -424,7 +486,7 @@ internal object GameCrashReports {
                 appendLine(CrashDiagnostics.processLog(directLogs))
             }
             appendLine("\n--- 游戏进程异常与近期日志 ---")
-            appendLine(CrashDiagnostics.gameLog(listOf(File(folder, "logcat-previous.log"), File(folder, "logcat.log")), gamePid))
+            appendLine(CrashDiagnostics.gameLog(listOf(File(folder, "logcat-previous.log"), File(folder, "logcat.log"), File(folder, "logcat-postmortem.log")), gamePid))
             appendLine("\n报告目录: ${folder.absolutePath}")
         }
         write(File(folder, "report.log"), summary)
@@ -536,7 +598,7 @@ internal object GameCrashReports {
 
     private fun writeSessionLogs(zip: ZipOutputStream, folder: File) {
         for (name in listOf("report.log", "session.json", "process.json", "stage", "first-frame", "normal-exit", "user-exit",
-            "render-device.log", "exception.log", "game-process.log.1", "game-process.log", "logcat-previous.log", "logcat.log", "system-exit-trace.bin")) {
+            "render-device.log", "exception.log", "game-process.log.1", "game-process.log", "logcat-previous.log", "logcat.log", "logcat-postmortem.log", "system-exit-trace.bin")) {
             // An active session can append or rotate its logs during export.
             val input = try { File(folder, name).inputStream() } catch (_: java.io.FileNotFoundException) { continue }
             input.use {

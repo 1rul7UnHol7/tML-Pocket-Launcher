@@ -134,6 +134,16 @@ pub const fn is_valid_refresh_period_ns(period_ns: u64) -> bool {
 
 /// High-FPS OpenGL caps (>= 90 FPS) hit 22-27 ms present stalls under SwappyGL's auto pipeline
 /// switching on Adreno; keep auto-pipeline enabled for <= 60 FPS pacing only.
+/// Return a 1 ns distinct swap interval so SwappyCommon::onSettingsChanged() observes a change
+/// after resetFramePacing() clears mSwapDuration without updating mNextTimingSettings.
+pub const fn nudge_swap_interval_ns(swap_ns: u64) -> u64 {
+    if swap_ns <= 1 {
+        2
+    } else {
+        swap_ns ^ 1
+    }
+}
+
 pub const fn should_enable_gl_auto_pipeline_mode(target_fps: i32) -> bool {
     clamp_target_fps(target_fps) < 90
 }
@@ -269,7 +279,7 @@ impl SwappyState {
         );
     }
 
-    fn apply_vk_swap_interval(&mut self) {
+    fn apply_vk_swap_interval(&mut self, force_nudge: bool) {
         if !self.vk_active || self.vk_device.is_null() || self.vk_swapchain == 0 {
             return;
         }
@@ -279,11 +289,22 @@ impl SwappyState {
             self.vk_refresh_ns,
             &self.vk_supported_refresh_ns,
         );
+        if force_nudge {
+            self.vk_applied_swap_ns = 0;
+        }
         if swap_ns != self.vk_applied_swap_ns {
-            unsafe { SwappyVk_setSwapIntervalNS(self.vk_device, self.vk_swapchain, swap_ns) };
+            unsafe {
+                // SwappyCommon::resetFramePacing() wipes mAutoSwapInterval=1 and mSwapDuration=0
+                // onPostSwap without changing mNextTimingSettings, so re-passing the same swap_ns
+                // is ignored by onSettingsChanged() unless we nudge by 1 ns first.
+                if force_nudge {
+                    SwappyVk_setSwapIntervalNS(self.vk_device, self.vk_swapchain, nudge_swap_interval_ns(swap_ns));
+                }
+                SwappyVk_setSwapIntervalNS(self.vk_device, self.vk_swapchain, swap_ns);
+            }
             self.vk_applied_swap_ns = swap_ns;
             log::info(&format!(
-                "SwappyVk swap interval set: target={fps} fps, swap={swap_ns} ns (refresh={} ns)",
+                "SwappyVk swap interval set: target={fps} fps, swap={swap_ns} ns (refresh={} ns, force={force_nudge})",
                 self.vk_refresh_ns
             ));
         }
@@ -306,7 +327,7 @@ impl SwappyState {
         }
     }
 
-    fn apply_gl_swap_interval(&mut self) {
+    fn apply_gl_swap_interval(&mut self, force_nudge: bool) {
         if !self.gl_active {
             return;
         }
@@ -322,11 +343,19 @@ impl SwappyState {
             self.gl_refresh_ns,
             &self.gl_supported_refresh_ns,
         );
+        if force_nudge {
+            self.gl_applied_swap_ns = 0;
+        }
         if swap_ns != self.gl_applied_swap_ns {
-            unsafe { SwappyGL_setSwapIntervalNS(swap_ns) };
+            unsafe {
+                if force_nudge {
+                    SwappyGL_setSwapIntervalNS(nudge_swap_interval_ns(swap_ns));
+                }
+                SwappyGL_setSwapIntervalNS(swap_ns);
+            }
             self.gl_applied_swap_ns = swap_ns;
             log::info(&format!(
-                "SwappyGL swap interval set: target={fps} fps, swap={swap_ns} ns (refresh={} ns, autoPipeline={want_auto_pipeline})",
+                "SwappyGL swap interval set: target={fps} fps, swap={swap_ns} ns (refresh={} ns, autoPipeline={want_auto_pipeline}, force={force_nudge})",
                 self.gl_refresh_ns
             ));
         }
@@ -339,7 +368,7 @@ impl SwappyState {
                 self.gl_window = native_window;
                 self.gl_swap_failed = false;
                 GL_CONSECUTIVE_FAILURES.store(0, Ordering::Release);
-                self.apply_gl_swap_interval();
+                self.apply_gl_swap_interval(false);
                 self.update_any_active();
             }
             return !self.gl_swap_failed;
@@ -394,7 +423,7 @@ impl SwappyState {
         self.gl_applied_swap_ns = 0;
         GL_INTERVAL_DIRTY.store(false, Ordering::Release);
         GL_RESET_REQUESTED.store(false, Ordering::Release);
-        self.apply_gl_swap_interval();
+        self.apply_gl_swap_interval(false);
         self.update_any_active();
         log::info(&format!(
             "SwappyGL initialized (version={}, refresh={} ns, modes={})",
@@ -619,7 +648,7 @@ pub extern "C" fn tml_swappy_vk_init_swapchain(
     state.vk_applied_swap_ns = 0;
     VK_INTERVAL_DIRTY.store(false, Ordering::Release);
     VK_RESET_REQUESTED.store(false, Ordering::Release);
-    state.apply_vk_swap_interval();
+    state.apply_vk_swap_interval(false);
     state.update_any_active();
     log::info(&format!(
         "SwappyVk initialized (version={}, refresh={refresh_ns} ns, modes={})",
@@ -638,15 +667,7 @@ pub extern "C" fn tml_swappy_vk_queue_present(
         return VK_ERROR_INITIALIZATION_FAILED;
     }
 
-    if VK_INTERVAL_DIRTY.swap(false, Ordering::AcqRel) {
-        let mut state = match SWAPPY_STATE.lock() {
-            Ok(g) => g,
-            Err(e) => e.into_inner(),
-        };
-        state.apply_vk_swap_interval();
-    }
-
-    if VK_RESET_REQUESTED.swap(false, Ordering::AcqRel) {
+    let did_reset = if VK_RESET_REQUESTED.swap(false, Ordering::AcqRel) {
         let swapchain = {
             let state = match SWAPPY_STATE.lock() {
                 Ok(g) => g,
@@ -656,10 +677,32 @@ pub extern "C" fn tml_swappy_vk_queue_present(
         };
         if swapchain != 0 {
             unsafe { SwappyVk_resetFramePacing(swapchain) };
+            true
+        } else {
+            false
         }
+    } else {
+        false
+    };
+
+    if !did_reset && VK_INTERVAL_DIRTY.swap(false, Ordering::AcqRel) {
+        let mut state = match SWAPPY_STATE.lock() {
+            Ok(g) => g,
+            Err(e) => e.into_inner(),
+        };
+        state.apply_vk_swap_interval(false);
     }
 
-    unsafe { SwappyVk_queuePresent(queue, present_info) }
+    let rc = unsafe { SwappyVk_queuePresent(queue, present_info) };
+    if did_reset {
+        VK_INTERVAL_DIRTY.store(false, Ordering::Release);
+        let mut state = match SWAPPY_STATE.lock() {
+            Ok(g) => g,
+            Err(e) => e.into_inner(),
+        };
+        state.apply_vk_swap_interval(true);
+    }
+    rc
 }
 
 #[no_mangle]
@@ -748,6 +791,7 @@ pub extern "C" fn tml_swappy_gl_swap(
         && !GL_INTERVAL_DIRTY.load(Ordering::Acquire)
         && !GL_RESET_REQUESTED.load(Ordering::Acquire);
 
+    let mut did_reset = false;
     if !fast_ready {
         let mut state = match SWAPPY_STATE.lock() {
             Ok(g) => g,
@@ -756,17 +800,19 @@ pub extern "C" fn tml_swappy_gl_swap(
         if !state.ensure_gl_initialized(native_window) {
             return 0;
         }
-        if GL_INTERVAL_DIRTY.swap(false, Ordering::AcqRel) {
-            state.apply_gl_swap_interval();
-        }
         if GL_RESET_REQUESTED.swap(false, Ordering::AcqRel) {
             unsafe { SwappyGL_resetFramePacing() };
-            state.apply_gl_swap_interval();
+            did_reset = true;
+        } else if GL_INTERVAL_DIRTY.swap(false, Ordering::AcqRel) {
+            state.apply_gl_swap_interval(false);
         }
     }
 
     let ok = unsafe { SwappyGL_swap(egl_display, egl_surface) };
     if !ok {
+        if did_reset {
+            GL_INTERVAL_DIRTY.store(true, Ordering::Release);
+        }
         if PAUSED.load(Ordering::Acquire) || SHUTTING_DOWN.load(Ordering::Acquire) {
             return 0;
         }
@@ -783,6 +829,14 @@ pub extern "C" fn tml_swappy_gl_swap(
             );
         }
         return 0;
+    }
+    if did_reset {
+        GL_INTERVAL_DIRTY.store(false, Ordering::Release);
+        let mut state = match SWAPPY_STATE.lock() {
+            Ok(g) => g,
+            Err(e) => e.into_inner(),
+        };
+        state.apply_gl_swap_interval(true);
     }
     if GL_CONSECUTIVE_FAILURES.load(Ordering::Relaxed) != 0 {
         GL_CONSECUTIVE_FAILURES.store(0, Ordering::Relaxed);
@@ -855,5 +909,14 @@ mod tests {
         assert!(!should_enable_gl_auto_pipeline_mode(90));
         assert!(!should_enable_gl_auto_pipeline_mode(120));
         assert!(!should_enable_gl_auto_pipeline_mode(240));
+    }
+
+    #[test]
+    fn nudge_swap_interval_always_differs_by_one_ns() {
+        assert_eq!(nudge_swap_interval_ns(16_666_666), 16_666_667);
+        assert_eq!(nudge_swap_interval_ns(16_666_667), 16_666_666);
+        assert_eq!(nudge_swap_interval_ns(8_333_333), 8_333_332);
+        assert_eq!(nudge_swap_interval_ns(0), 2);
+        assert_eq!(nudge_swap_interval_ns(1), 2);
     }
 }
