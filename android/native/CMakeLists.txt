@@ -44,6 +44,17 @@ set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_POSITION_INDEPENDENT_CODE ON)
 
+if(ANDROID_ABI STREQUAL "armeabi-v7a")
+    # Must load independently of libc++_shared, which itself imports the missing symbol.
+    add_library(tml_arm_unwind SHARED src/arm_unwind.c)
+    target_link_libraries(tml_arm_unwind PRIVATE dl)
+    target_link_options(tml_arm_unwind PRIVATE
+        "-Wl,-z,global"
+        "-Wl,--version-script=${CMAKE_CURRENT_SOURCE_DIR}/libtml_arm_unwind.map"
+    )
+    set_property(TARGET tml_arm_unwind APPEND PROPERTY LINK_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/libtml_arm_unwind.map")
+endif()
+
 set(LIBS_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../../external")
 set(DOTNETHOST_DIR "${CMAKE_CURRENT_SOURCE_DIR}/dotnethost")
 

@@ -2,6 +2,7 @@ package app.com.tmlpocket.feature.launcher.ui
 
 import android.graphics.BitmapFactory
 import android.util.Base64
+import app.com.tmlpocket.feature.launcher.activeInterfaceLayout
 import androidx.compose.foundation.*
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
@@ -17,6 +18,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.*
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.*
+import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.res.painterResource
@@ -102,7 +104,7 @@ internal fun ControlCanvas(
                     hudRegions.mapIndexed { index, (id, bounds) ->
                         val region =
                             profile
-                                .optJSONObject("InterfaceLayout")
+                                .activeInterfaceLayout()
                                 ?.optJSONObject("Regions")
                                 ?.optJSONObject(id)
                         val scale = region?.num("Scale", 1f) ?: 1f
@@ -291,7 +293,16 @@ internal data class ControlArtwork(
     val wheelGlyph: String?,
     val glyph: String,
     val modButton: Boolean,
+    val pixelArt: Boolean,
+    val shaped: Boolean,
+    val inset: Float,
 )
+
+// The 20px glyph fits the 30px button with a five-pixel inset on every side.
+internal fun JSONObject?.pixelControls() = when (this?.optString("theme")) {
+    "drawn", "calamity" -> true
+    else -> false
+}
 
 // Keep the editor and the Rust layout picker on the same texture lookup rules.
 internal fun controlArtwork(c: JSONObject, textures: JSONObject?): ControlArtwork {
@@ -309,31 +320,78 @@ internal fun controlArtwork(c: JSONObject, textures: JSONObject?): ControlArtwor
         "NextHotbarSlot", "ACTION_NextHotbarSlot", "MOUSE_WHEEL_DOWN", "TRIGGER_HotbarPlus" -> "MouseWheelDownGlyph"
         else -> null
     }
-    val gameSurface = data == null || data.optBoolean("gameArtwork") && !data.optBoolean("customShape")
+    val gameArtwork = data == null || data.optBoolean("gameArtwork")
+    val gameSurface = gameArtwork && data?.optBoolean("customShape") != true
     val texture = when {
-        wheelGlyph == null || gameSurface -> c.optString("TextureName").ifBlank { data?.optString("nativeTexture").orEmpty() }
-        c.launcherData != null && data?.optBoolean("gameArtwork") != true -> data?.optString("nativeTexture").orEmpty()
+        wheelGlyph == null || gameArtwork -> c.optString("TextureName").ifBlank { data?.optString("nativeTexture").orEmpty() }
+        c.launcherData != null -> data.optString("nativeTexture")
         else -> ""
     }
     val selectedImage = textures?.optString(texture)?.takeIf(String::isNotBlank)
         ?.takeUnless { action == 48 && texture == "PhoneTealCircle" && gameSurface }
-    val wheelSurface = wheelGlyph != null && (texture.startsWith("mobile.surface.") || texture in wheelSurfaceNames)
-    val source = custom ?: selectedImage?.takeUnless { wheelSurface }
+    val surface = texture.startsWith("mobile.surface.") || texture in wheelSurfaceNames
+    val wheelSurface = wheelGlyph != null && surface
     val role = c.index("JoystickRole", stickRoles)
+    val pixelArt = textures.pixelControls() && gameArtwork && custom == null
+    val shaped = pixelArt && !gameSurface && c.kind == 1
+    val squareStick = stick && role >= 2 && textures?.optString("theme") == "calamity"
+    val insetGlyph = if (!shaped) null else when (texture) {
+        "Jump" -> "PhoneJumpGlyph"
+        "GrappleHook", "GrappleHookIdle" -> "PhoneEmptyGrappleGlyph"
+        "Mount" -> "PhoneMountGlyph"
+        "BackpackIcon" -> "PhoneInventoryGlyph"
+        "Settings" -> "PhoneMenuGlyph"
+        "Chat", "ChatBubble" -> "HudChat"
+        "Map" -> "HudMap"
+        "MapStyle" -> "HudMinimap"
+        "TargetLockOn" -> if (action == 9) "PhoneTargetGlyph" else "PhoneTargetLockedGlyph"
+        "TargetLockOff" -> "PhoneTargetGlyph"
+        "SmartCursor" -> "PhoneSmartCursorOnGlyph"
+        "SmartCursorOff" -> "PhoneSmartCursorGlyph"
+        "AimOnlyMode" -> "PhoneAimCross"
+        "AimUseMode" -> "PhoneAimModeGlyph"
+        "ZoomIn", "ZoomOut" -> "Phone" + texture + "Glyph"
+        "ZoomPair", "QuickPotions" -> "ControlInsets/$texture"
+        else -> texture.takeIf { !surface && selectedImage != null }
+    }
+    val layered = pixelArt &&
+        (shaped || surface || stick && texture in listOf("JoystickKnob", "AttackAimUse", "AttackAimOnly") ||
+            toolbar && texture in listOf("Chat", "ChatBubble", "Map", "MapStyle", "PhoneTealCircle"))
+    val radialHub = if (pixelArt && gameSurface && c.kind == 2 &&
+        (texture.isBlank() || texture == "DirectionalArrowsOriginal" || texture == "mobile.joystick.directional-arrows-original"))
+        textures?.optString("Radial/Hub")?.takeIf(String::isNotBlank) else null
+    val source = custom ?: radialHub ?: selectedImage?.takeUnless { wheelSurface || layered }
     val base =
         when {
-            wheelSurface && selectedImage != null -> texture
-            wheelGlyph != null && gameSurface -> "PhoneTealCircle"
-            source != null || data != null -> ""
+            (wheelSurface || pixelArt && surface && !toolbar) && selectedImage != null -> texture
+            wheelGlyph != null && gameArtwork -> "PhoneTealCircle"
+            source != null || data != null && !pixelArt -> ""
+            squareStick -> "PhoneGreenCircle"
             stick -> "JoystickPad"
-            toolbar -> "HudToolbar"
+            toolbar && !shaped -> "HudToolbar"
+            toolbar -> "PhoneTealCircle"
+            pixelArt && action in listOf(12, 15, 17, 18) -> "PhoneTealCircle"
             action in listOf(0, 7, 8, 9, 19, 36, 38, 39, 40, 41, 42, 46, 47) -> "PhoneTealCircle"
             action in listOf(1, 5, 25) -> "PhoneGreenCircle"
             else -> "PhonePurpleCircle"
         }
     val glyph =
         when {
+            insetGlyph != null -> insetGlyph
+            squareStick -> if (role == 2) "PhoneEmptyGrappleGlyph" else "PhoneUnboundGlyph"
             stick -> if (role == 0) "JoystickKnob" else "AttackAimOnly"
+            pixelArt && c.kind == 2 -> "PhoneRadialGlyph"
+            pixelArt && action == 12 -> "PhoneInventoryGlyph"
+            pixelArt && action == 15 -> "PhoneMenuGlyph"
+            pixelArt && action == 17 -> "PhoneZoomInGlyph"
+            pixelArt && action == 18 -> "PhoneZoomOutGlyph"
+            pixelArt && action == 19 -> "ControlInsets/QuickPotions"
+            pixelArt && action == 20 -> "ControlInsets/ZoomPair"
+            pixelArt && action == 25 -> "PhoneMountGlyph"
+            pixelArt && action == 26 -> "PhoneAutoSelectGlyph"
+            pixelArt && action in 27..30 -> "PhoneLoadoutGlyph"
+            pixelArt && action == 34 -> "PhoneMenuGlyph"
+            pixelArt && action == 45 -> "DashGlyph"
             action == 36 -> "DirectTouchGlyph"
             action == 37 -> "PerformanceGlyph"
             action == 48 -> "EditCurrentPageGlyph"
@@ -342,7 +400,14 @@ internal fun controlArtwork(c: JSONObject, textures: JSONObject?): ControlArtwor
             action == 42 -> "MouseLeftAndRightGlyph"
             else -> glyphs.getOrNull(action).orEmpty()
         }
-    return ControlArtwork(source, base, wheelGlyph, glyph, modButton)
+    val inset = when {
+        shaped && data.optString("shape") == "POLYGON" -> .47f
+        wheelGlyph != null -> .675f
+        stick && !squareStick -> data?.num("stickKnobSize", .5f)?.coerceIn(.05f, 1f) ?: .5f
+        pixelArt -> 2f / 3f
+        else -> .72f
+    }
+    return ControlArtwork(source, base, wheelGlyph, glyph, modButton, pixelArt, shaped, inset)
 }
 
 @Composable
@@ -352,6 +417,8 @@ private fun ControlFace(c: JSONObject, label: String, textures: JSONObject?, opa
     val action = c.index("Action", gameActions)
     val toolbar = c.kind == 1 && action in listOf(13, 14, 16, 37, 48)
     val defaultShape = if (c.kind == 4 || toolbar) "RECTANGLE" else "CIRCLE"
+    val art = controlArtwork(c, textures)
+    val themed = art.pixelArt
     val style = data?.optString("shape", defaultShape) ?: defaultShape
     val shape =
         when (style) {
@@ -368,7 +435,7 @@ private fun ControlFace(c: JSONObject, label: String, textures: JSONObject?, opa
             "POLYGON" -> GenericControlPolygon(data?.optJSONArray("polygonPoints").objects())
             else -> CircleShape
         }
-    val (source, base, wheelGlyph, glyph, modButton) = controlArtwork(c, textures)
+    val (source, base, wheelGlyph, glyph, modButton) = art
     val fill =
         Color(data?.optLong("bgColor", 0xff263d4c) ?: 0xff263d4c)
             .copy(alpha = (data?.num("opacity", .8f) ?: .8f).coerceIn(0f, 1f))
@@ -376,19 +443,20 @@ private fun ControlFace(c: JSONObject, label: String, textures: JSONObject?, opa
         Modifier.fillMaxSize()
             .alpha(opacity.coerceIn(0f, 1f))
             .rotate(data?.num("rotation", 0f) ?: 0f)
-            .clip(shape)
-            .background(fill),
+            .clip(if (themed || source != null) RectangleShape else shape)
+            .background(if (themed || source != null) Color.Transparent else fill),
         contentAlignment = Alignment.Center,
     ) {
         if (source != null) ControlImage(source, Modifier.fillMaxSize())
         else {
-            ControlImage(textures?.optString(base), Modifier.fillMaxSize())
+            ControlImage(textures?.optString(base), Modifier.fillMaxSize(), if (art.shaped) data else null,
+                textures?.optString("theme") == "calamity")
             if (wheelGlyph != null && !textures?.optString(wheelGlyph).isNullOrBlank())
-                ControlImage(textures?.optString(wheelGlyph), Modifier.fillMaxSize(.675f))
-            else if (data == null && !textures?.optString(glyph).isNullOrBlank())
+                ControlImage(textures.optString(wheelGlyph), Modifier.fillMaxSize(art.inset))
+            else if ((data == null || themed) && !textures?.optString(glyph).isNullOrBlank())
                 ControlImage(
-                    textures?.optString(glyph),
-                    Modifier.fillMaxSize(if (stick) .5f else .72f),
+                    textures.optString(glyph),
+                    Modifier.fillMaxSize(art.inset),
                 )
             else if (stick)
                 Box(
@@ -418,7 +486,7 @@ private fun ControlFace(c: JSONObject, label: String, textures: JSONObject?, opa
         }
         if (modButton && !c.optBoolean("HideModKeybindLabel"))
             Text(label, color = Color.White, fontSize = (maxHeight.value / 3).coerceIn(5f, 16f).sp, maxLines = 2)
-        if (data != null)
+        if (data != null && !themed && source == null)
             Box(
                 Modifier.fillMaxSize()
                     .border(
@@ -453,7 +521,7 @@ private class GenericControlPolygon(private val points: List<JSONObject>) : Shap
 }
 
 @Composable
-private fun ControlImage(data: String?, modifier: Modifier) {
+private fun ControlImage(data: String?, modifier: Modifier, plate: JSONObject? = null, gilt: Boolean = false) {
     if (data.isNullOrBlank()) return
     val image by
         produceState<ImageBitmap?>(null, data) {
@@ -466,5 +534,10 @@ private fun ControlImage(data: String?, modifier: Modifier) {
                         .getOrNull()
                 }
         }
-    image?.let { Image(it, null, modifier, contentScale = ContentScale.Fit) }
+    image?.let { bitmap ->
+        if (plate == null) Image(bitmap, null, modifier, contentScale = ContentScale.Fit)
+        else androidx.compose.foundation.Canvas(modifier) {
+            drawIntoCanvas { drawPreviewPlate(it.nativeCanvas, size.width, size.height, bitmap.asAndroidBitmap(), plate, gilt) }
+        }
+    }
 }

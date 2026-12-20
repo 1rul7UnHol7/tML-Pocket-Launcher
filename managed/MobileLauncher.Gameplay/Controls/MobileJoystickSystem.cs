@@ -48,8 +48,9 @@ public partial class MobileJoystickSystem : MobileSystem
 	public override void Unload()
 	{
 		MobileTouchInput.Unload();
-		peRadials.Clear();
-		PeRadialMotion.Clear();
+		drawnRadials.Clear();
+		expandedMenus.Clear();
+		RadialMotion.Clear();
 		if (!Main.dedServ) {
 			On_PlayerInput.SetZoom_UI -= MobileUiScale.SetZoomUI;
 			IL_IngameOptions.Draw -= MobileUiScale.LimitNativeSlider;
@@ -85,7 +86,7 @@ public partial class MobileJoystickSystem : MobileSystem
 		if (!Main.dedServ) DefaultControlTextures.Load();
 	}
 
-	public override void OnWorldUnload() { peRadials.Clear(); PeRadialMotion.Clear(); MobileJoystickInput.Reset(); MobileTouchInput.Reset(); MobileInteractionHighlight.Clear(); }
+	public override void OnWorldUnload() { drawnRadials.Clear(); expandedMenus.Clear(); RadialMotion.Clear(); MobileJoystickInput.Reset(); MobileTouchInput.Reset(); MobileInteractionHighlight.Clear(); }
 
 	public override void PostUpdateInput()
 	{
@@ -95,6 +96,8 @@ public partial class MobileJoystickSystem : MobileSystem
 			MobileControlsSession.Get<MobileInventorySystem>().ReadPointer();
 		MobileModPopupTouch.Update();
 		MobileWorldInteraction.UpdateInput();
+		MobileJoystickInput.PublishWeaponPointer();
+		MobileWorldInteraction.SyncDirectionalCross();
 		MobileTargetLock.SampleCursor();
 		MobileJoystickInput.ApplyGameplayTriggers();
 		// Apply the chord after ordinary right-click handling, which can suppress left-click.
@@ -130,12 +133,13 @@ public partial class MobileJoystickSystem : MobileSystem
 			Main.blockMouse = false;
 		}
 		MobileWorldInteraction.BeforeItemCheck(player);
+		MobileJoystickPlayer.FaceStickAttack(player);
 		orig(player);
 	}
 
 	private static bool HideNativeCursor => !PlayerInput.UsingGamepad && !MobileTouchInput.UsingKeyboardMouse
 		&& (MobileJoystickInput.EnabledThisFrame && !Main.mapFullscreen && !Main.hideUI && !MobileMenuSystem.DrawingEditorHud
-			&& (MobileJoystickInput.ShowTouchCrosshair || MobileJoystickInput.GrappleOwnsCursor || MobileJoystickInput.KeepPrecisionAim)
+			&& (MobileJoystickInput.ShowTouchCrosshair || MobileJoystickInput.GrappleOwnsCursor || MobileJoystickInput.AimOnlyWorld || MobileJoystickInput.KeepPrecisionAim)
 			|| !InputDeviceHud.MouseVisible && (MobileJoystickConfig.Instance?.ShowMouseCursor != true || MobileJoystickInput.AimOnlyWorld || MobileJoystickInput.HasButtonAimContact));
 	private static bool drawTitleCursor;
 	private static bool CanDrawNativeCursor => !HideNativeCursor && (!Main.gameMenu || drawTitleCursor);
@@ -167,21 +171,23 @@ public partial class MobileJoystickSystem : MobileSystem
 
 	private static void DrawTitleCursor(On_Main.orig_Draw orig, Main main, GameTime time)
 	{
-		controlsDrawnInLayer = false;
+		ControlsDrawnInLayer = false;
 		MobileJoystickInput.DrawnCursor = null;
 		MobilePrecisionMagnifier.BeginCursorFrame();
 		MobileHotbarDrawn = false;
-		if (MobileWorldInteraction.CombatRight) {
-			// NPC chat and interactive projectiles also consume mouse clicks during drawing.
-			bool right = Main.mouseRight;
+		if (MobileWorldInteraction.MaskWorldClickInUi) {
+			// Keep simulation input intact, but never replay a world press in the HUD.
+			bool right = Main.mouseRight, release = Main.mouseRightRelease;
 			try {
-				Main.mouseRight = false;
+				Main.mouseRight = Main.mouseRightRelease = false;
 				orig(main, time);
-			} finally { Main.mouseRight = right; }
+			} finally { Main.mouseRight = right; Main.mouseRightRelease = release; }
 		} else orig(main, time);
 		bool inventoryControls = ShowInventoryControls;
-		bool drawFinalControls = !controlsDrawnInLayer && (inventoryControls || DrawWorldControlsLast);
-		if (drawFinalControls || MobileInventorySystem.Active && !Main.hideUI && !Main.mapFullscreen) {
+		bool drawFinalControls = !ControlsDrawnInLayer && (inventoryControls || DrawWorldControlsLast);
+		var padPointer = Main.hasFocus && !Main.gameMenu && !Main.hideUI && !Main.mapFullscreen
+			&& !Main.ingameOptionsWindow && !Main.inFancyUI ? MobileJoystickInput.TouchpadPointer : null;
+		if (drawFinalControls || padPointer.HasValue || MobileInventorySystem.Active && !Main.hideUI && !Main.mapFullscreen) {
 			(AppContext.GetData("MobileLauncher.InvalidateSpriteBatchCache") as Action)?.Invoke();
 			Main.spriteBatch.Begin(SpriteSortMode.Deferred, BlendState.AlphaBlend, SamplerState.LinearClamp,
 				DepthStencilState.None, RasterizerState.CullCounterClockwise);
@@ -190,12 +196,20 @@ public partial class MobileJoystickSystem : MobileSystem
 					MobileControlsSession.Get<MobileJoystickSystem>().DrawControls(inventoryOverlay: inventoryControls, finalPass: true);
 				if (MobileInventorySystem.Active)
 					MobileControlsSession.Get<MobileInventorySystem>().DrawInventoryForeground();
+				// The pointer may be operating a window drawn above the pad itself.
+				if (padPointer is { } point) {
+					MobileJoystickInput.DrawnCursor = point;
+					MobilePrecisionMagnifier.DrawWorldCross(Main.spriteBatch, point, MobilePrecisionMagnifier.MarkerScale);
+				}
 			}
 			finally { Main.spriteBatch.End(); }
 		}
 		MobileKeyboardButton.Draw(Main.spriteBatch);
 		InputDeviceHud.Draw(Main.spriteBatch);
-		if (!Main.gameMenu || HideNativeCursor || PlayerInput.UsingGamepad || TextureAssets.Cursors[0]?.IsLoaded != true) return;
+		if (!Main.gameMenu) return;
+		bool trim = UiTextureAssets.UseCalamityTextures && Main.menuMode == 0;
+		bool cursorVisible = !HideNativeCursor && !PlayerInput.UsingGamepad && TextureAssets.Cursors[0]?.IsLoaded == true;
+		if (!trim && !cursorVisible) return;
 		Vector2 cursor = MobileTouchInput.UsingKeyboardMouse && !MobileTrackpad.Enabled
 			? new Vector2(Main.mouseX, Main.mouseY)
 			: MobileTrackpad.ScreenPosition;
@@ -203,6 +217,8 @@ public partial class MobileJoystickSystem : MobileSystem
 		Main.spriteBatch.Begin(SpriteSortMode.Deferred, BlendState.AlphaBlend, SamplerState.PointClamp,
 			DepthStencilState.None, RasterizerState.CullCounterClockwise);
 		try {
+			if (trim) MobileHudArtwork.DrawTitleCorners(Main.spriteBatch, PlayerInput.RealScreenWidth, PlayerInput.RealScreenHeight);
+			if (!cursorVisible) return;
 			drawTitleCursor = true;
 			Main.mouseX = (int)cursor.X;
 			Main.mouseY = (int)cursor.Y;
@@ -220,7 +236,10 @@ public partial class MobileJoystickSystem : MobileSystem
 	private static readonly Dictionary<int, string> largeStackStrings = new();
 	private LegacyGameInterfaceLayer mobileHotbarLayer;
 	private LegacyGameInterfaceLayer mobileControlsLayer;
-	private static bool controlsDrawnInLayer, drawControlsBeforePanel;
+	internal const string ControlsLayerName = "MobileJoystick: Mobile Touch Controls";
+	internal const string HotbarLayerName = "MobileJoystick: Mobile Hotbar";
+	internal static bool ControlsDrawnInLayer { get; private set; }
+	private static bool drawControlsBeforePanel;
 	internal static bool MobileHotbarDrawn { get; private set; }
 
 	internal static string FormatStack(int stack)
@@ -245,7 +264,7 @@ public partial class MobileJoystickSystem : MobileSystem
 			int hotbarIndex = layers.FindIndex(layer => layer.Name.Equals("Vanilla: Hotbar"));
 			if (hotbarIndex != -1 && layers[hotbarIndex].Active) {
 				mobileHotbarLayer ??= new LegacyGameInterfaceLayer(
-					"MobileJoystick: Mobile Hotbar",
+					HotbarLayerName,
 					() => {
 						DrawMobileHotbar();
 						return true;
@@ -266,11 +285,11 @@ public partial class MobileJoystickSystem : MobileSystem
 		drawControlsBeforePanel = drawBelowPanel;
 		if (drawBelowPanel) mouseTextIndex = Math.Min(mouseTextIndex, panelIndex);
 		mobileControlsLayer ??= new LegacyGameInterfaceLayer(
-			"MobileJoystick: Mobile Touch Controls",
+			ControlsLayerName,
 			() => {
-				if (!ShowInventoryControls && (drawControlsBeforePanel || !DrawWorldControlsLast) && !controlsDrawnInLayer) {
+				if (!ShowInventoryControls && (drawControlsBeforePanel || !DrawWorldControlsLast) && !ControlsDrawnInLayer) {
 					DrawControls();
-					controlsDrawnInLayer = true;
+					ControlsDrawnInLayer = true;
 				}
 				MobilePerformanceHud.Draw(Main.spriteBatch);
 				return true;
@@ -317,6 +336,7 @@ public partial class MobileJoystickSystem : MobileSystem
         }
 
 		if (telescope) return;
+		expandedMenus.Clear();
 		foreach (MobileControlButton layoutButton in layout.Buttons) {
 			var button = layoutButton;
 			if (inventoryOverlay ? !MobileJoystickInput.ShowOnInventoryOverlay(button) : !MobileJoystickInput.IsButtonAvailable(button)) continue;
@@ -324,11 +344,40 @@ public partial class MobileJoystickSystem : MobileSystem
 			bool aimingHook = button.Action == MobileControlAction.Grapple && grapple.Active
 				&& grapple.Button.Id == button.Id && grapple.Button.Center == button.Center;
 			if (aimingHook) {
-				DrawTexture(spriteBatch, "PhoneGrapplePad", button.Center, button.Radius * 2.6f, new Color(26, 40, 48) * (color.A / 255f));
+				DrawTexture(spriteBatch, "PhoneGrapplePad", button.Center, button.Radius * 2.6f,
+					UiTextureAssets.UseCalamityTextures ? color * .42f : new Color(26, 40, 48) * (color.A / 255f));
 				button = button with { Center = button.Center + grapple.KnobOffset * button.Radius };
 			}
+			// Resolve the moving knob before the launcher, texture and theme shortcuts.
+			// Only the draw copy changes. The original hit area stays put.
+			bool aimingInteract = MobileJoystickInput.IsInteractStick(button);
+			if (aimingInteract) {
+				Vector2 offset = MobileJoystickInput.InteractKnobOffset;
+				var style = button.Launcher ?? button.Appearance;
+				if (style == null && string.IsNullOrEmpty(button.CustomTexture) && !UiTextureAssets.UseCalamityTextures) {
+					NativeControlTheme.Stick(spriteBatch, MobileJoystickRole.Aim, button.Center, button.Radius * 1.4f,
+						offset, Color.White, true, itemOverride: MobileJoystickInput.GetPriorityRightClickOrHeldItem());
+					continue;
+				}
+				if (style is { GameArtwork: false })
+					LauncherControlArtwork.DrawSurface(spriteBatch, style, button.Center, button.Radius * 1.4f, color, true);
+				else DrawTexture(spriteBatch, "PhoneGrapplePad", button.Center, button.Radius * 2.8f, color * .42f);
+				button = button with {
+					Center = button.Center + offset * button.Radius * .64f,
+					Radius = button.Radius * .7f, Dimensions = button.Dimensions * .7f
+				};
+			}
 			if (LauncherControlArtwork.DrawModButton(spriteBatch, button, color, MobileModKeybinds.IsHeld(button.ModKeybind))) continue;
-			if (button.Launcher != null) { LauncherControlArtwork.Draw(spriteBatch, button, color); continue; }
+			if (button.Launcher != null) {
+				LauncherControlArtwork.Draw(spriteBatch, button, color, selected: aimingInteract);
+				if (button.Launcher.Type == "radialmenu") {
+					var gesture = MobileJoystickInput.LauncherState(button.Id);
+					var pose = RadialMotion.Sample(button, gesture != null, gesture?.Sector ?? -1,
+						button.Launcher.Number("expandDuration", 150), gesture?.Started);
+					if (pose.Phase > 0) expandedMenus.Add((button, pose));
+				}
+				continue;
+			}
 			if (!inventoryOverlay && button.Id == null && button.Action is MobileControlAction.Inventory or MobileControlAction.Settings) {
 				bool pressed = MobileJoystickInput.IsActionDown(button.Action);
 				DrawTexture(spriteBatch, button.TextureName, button.Center, button.Radius * 2f * (pressed ? .88f : .8f), pressed ? Color.White : color);
@@ -339,14 +388,16 @@ public partial class MobileJoystickSystem : MobileSystem
 				MobileControlAction.ModKeybind => MobileModKeybinds.IsHeld(button.ModKeybind),
 				MobileControlAction.KeyboardKey => MobileKeyboardBindings.IsHeld(button.KeyboardKey),
 				MobileControlAction.Grapple => aimingHook,
+				MobileControlAction.Interact => aimingInteract || MobileJoystickInput.IsActionDown(button.Action),
 				MobileControlAction.PerformanceDisplay => MobilePerformanceHud.Visible,
+				MobileControlAction.SwapUseInteract => MobileJoystickInput.UseInteractSwapped,
 				_ => MobileJoystickInput.IsActionDown(button.Action)
 			};
 			if (LauncherControlArtwork.DrawGameButton(spriteBatch, button, color, active)) continue;
 			if (!MobileControlArtwork.ShowLockedTarget(button.Action) && CustomControlTextures.Draw(spriteBatch,
 				button.CustomTexture, button.Center, new Vector2(button.Radius * 2), LauncherControlArtwork.TextureTint(button.Appearance, active ? Color.White : color))) continue;
 			if (button.Appearance != null) {
-				LauncherControlArtwork.DrawStyledButton(spriteBatch, button, color, active, live: true);
+				LauncherControlArtwork.DrawStyledButton(spriteBatch, button, color, active);
 				continue;
 			}
 			if (MobileHudArtwork.DrawToolbar(button, MobileJoystickInput.IsActionDown(button.Action))) continue;
@@ -354,17 +405,6 @@ public partial class MobileJoystickSystem : MobileSystem
 				DrawTexture(spriteBatch, button.TextureName, button.Center, button.Radius * 2f, active ? Color.White : color);
 				LauncherControlArtwork.DrawFittedButtonLabel(spriteBatch, MobileKeyboardBindings.Label(button.KeyboardKey), button.Center,
 					new Vector2(button.Radius * 2), active ? Color.White : color);
-				continue;
-			}
-			if (button.Action == MobileControlAction.Interact && MobileJoystickInput.InteractHeld
-				&& MobileJoystickInput.InteractButton.Equals(button)) {
-				if (MobileInteractionArtwork.HasTarget) {
-					MobileControlArtwork.DrawButton(spriteBatch, button.Action, button.Center, button.Radius, Color.White, true, textureName: button.TextureName);
-					continue;
-				}
-				NativeControlTheme.Stick(spriteBatch, MobileJoystickRole.Aim, button.Center, button.Radius * 1.4f,
-					MobileJoystickInput.InteractKnobOffset, Color.White, true,
-					itemOverride: MobileJoystickInput.GetPriorityRightClickOrHeldItem());
 				continue;
 			}
 			if (button.Action != MobileControlAction.Heal && MobileControlArtwork.DrawButton(spriteBatch, button.Action, button.Center, button.Radius, color,
@@ -393,37 +433,36 @@ public partial class MobileJoystickSystem : MobileSystem
 			DrawTexture(spriteBatch, GetButtonTexture(button), button.Center, button.Radius * 2f, active ? Color.White : color);
 		}
 
-		bool showAimOnlyCross = inventoryOverlay ? MobileJoystickInput.AimOnlyWorld && MobileJoystickInput.AimOnlyStickHeld : MobileJoystickInput.AimOnlyMode;
-		if (MobileJoystickInput.GrappleOwnsCursor && !editingHud && !Main.mapFullscreen) {
-			Vector2 cursor = MobileJoystickInput.GrappleCursor;
+		// One world marker per frame. Small direction previews cannot draw the
+		// building grid, acquire a target, or replace the resting stick position.
+		if (!editingHud && !Main.mapFullscreen && !MobileWorldInteraction.ShowMagnifier && !MobileJoystickInput.TouchpadPointer.HasValue
+			&& (!inventoryOverlay || MobileJoystickInput.ShowTouchCrosshair)
+			&& MobileJoystickInput.WorldMarker is { } cursor) {
 			MobileJoystickInput.DrawnCursor = cursor;
-			MobilePrecisionMagnifier.DrawRing(spriteBatch, cursor, MobilePrecisionMagnifier.MarkerScale);
-		} else if (showAimOnlyCross && !MobileJoystickInput.InteractDragging && !editingHud && !Main.mapFullscreen) {
-			Vector2 cursor = MobileJoystickInput.AimOnlyCursor;
-			MobileJoystickInput.DrawnCursor = cursor;
-			if (MobileJoystickInput.CategoryPlacement) MobilePrecisionMagnifier.DrawAimMarker(spriteBatch, cursor, MobilePrecisionMagnifier.MarkerScale);
-			else MobilePrecisionMagnifier.DrawPrecisionCross(spriteBatch, cursor, cursor, MobilePrecisionMagnifier.MarkerScale, Vector2.One);
-		} else if (MobileJoystickInput.ShowTouchCrosshair || !inventoryOverlay && !editingHud && !Main.mapFullscreen && MobileJoystickInput.KeepPrecisionAim) {
-			Vector2 crosshairPosition = MobileJoystickInput.TouchCrosshairPosition;
-			MobileJoystickInput.DrawnCursor = crosshairPosition;
-			MobilePrecisionMagnifier.DrawAimMarker(spriteBatch, crosshairPosition, MobilePrecisionMagnifier.MarkerScale);
+			float scale = MobilePrecisionMagnifier.MarkerScale;
+			if (!MobileJoystickInput.DirectionalCursor) MobilePrecisionMagnifier.DrawAimMarker(spriteBatch, cursor, scale);
+			else if (MobileJoystickInput.DirectionUsesRing) MobilePrecisionMagnifier.DrawRing(spriteBatch, cursor, scale);
+			else MobilePrecisionMagnifier.DrawWorldCross(spriteBatch, cursor, scale);
 		}
 
+		foreach (var (menu, pose) in expandedMenus)
+			LauncherControlArtwork.DrawExpandedMenu(spriteBatch, menu, color, pose);
 		foreach (var radial in MobileJoystickInput.ActiveRadials) {
 			if (inventoryOverlay && !MobileJoystickInput.ShowOnInventoryOverlay(radial.Button)) continue;
-			if (UiTextureAssets.UseMobileTextures && radial.Button.Appearance?.GameSurface != false)
-				peRadials[PeRadialMotion.Identity(radial.Button)] = radial;
-			else DrawRadialControl(spriteBatch, color, radial);
+			drawnRadials[RadialMotion.Identity(radial.Button)] = radial;
 		}
-		foreach (var (key, wheel) in peRadials) {
+		foreach (var (key, wheel) in drawnRadials) {
 			bool held = MobileJoystickInput.ActiveRadials.Contains(wheel);
-			float progress = UiTextureAssets.UseMobileTextures ? PeRadialMotion.Sample(wheel.Button, held) : 0f;
-			if ((!held && progress <= 0f) || !UiTextureAssets.UseMobileTextures) {
-				peRadials.Remove(key);
-				continue;
-			}
-			if ((held || progress > 0) && (!inventoryOverlay || MobileJoystickInput.ShowOnInventoryOverlay(wheel.Button)))
-				DrawRadialControl(spriteBatch, color, wheel, progress);
+			int slot = wheel.Selection switch {
+				MobileControlAction.ZoomIn when wheel.Button.Action == MobileControlAction.Zoom => 1,
+				MobileControlAction.ZoomOut when wheel.Button.Action == MobileControlAction.Zoom => 3,
+				null => -1,
+				_ => wheel.SelectedSlot
+			};
+			var pose = RadialMotion.Sample(wheel.Button, held, slot, wheel.Button.Appearance?.Number("expandDuration", 160) ?? 160);
+			if (!held && pose.Phase <= 0) drawnRadials.Remove(key);
+			if (pose.Phase > 0 && (!inventoryOverlay || MobileJoystickInput.ShowOnInventoryOverlay(wheel.Button)))
+				DrawRadialControl(spriteBatch, color, wheel, pose);
 		}
 		DrawStatusText(spriteBatch, layout);
 	}
@@ -541,9 +580,11 @@ public partial class MobileJoystickSystem : MobileSystem
 	internal static void DrawButtonItemIcon(SpriteBatch spriteBatch, Item item, Vector2 center, float maxSize, Color color)
 	{
 		if (item is { IsAir: false } && maxSize > 0f) {
-			// ItemSlot limits the native frame before multiplying by scale. Normalize its
-			// longest edge to one unit so small and animated items fill the button glyph.
-			MobileItemDrawing.DrawIcon(item, ItemSlot.Context.InventoryItem, spriteBatch, center, maxSize, 1f, color);
+			// A procedural ModItem (e.g. CWR's rune or pilot chart) may use a 1px
+			// placeholder but draw a full 32px icon in PreDrawInInventory. Give those
+			// hooks a slot scale, never a pixel count. Keep vanilla glyphs fitted.
+			float units = item.ModItem?.Texture is "InnoVault/Assets/placeholder2" or "InnoVault/Assets/placeholder" ? 32f : 1f;
+			MobileItemDrawing.DrawIcon(item, ItemSlot.Context.InventoryItem, spriteBatch, center, maxSize / units, units, color);
 		}
 	}
 

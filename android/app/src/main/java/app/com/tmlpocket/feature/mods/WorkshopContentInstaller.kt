@@ -13,11 +13,14 @@ internal class WorkshopContentInstaller(
     private val saves: () -> SaveBackupRepository,
 ) {
     fun install(appId: Int, id: String, title: String, payload: File, loaderVersion: String? = null,
-                expectedMod: String? = null, expectedVersion: String? = null, minimumVersion: String? = null): String? {
+                expectedMod: String? = null, expectedVersion: String? = null, minimumVersion: String? = null,
+                localRevision: JSONObject? = null): String? {
         require(id.matches(Regex("[0-9]{1,20}"))) { "无效的工坊项目编号" }
         require(payload.isFile && payload.length() in 1..MAX_ARCHIVE_SIZE) { "工坊下载文件为空或超过大小限制" }
+        require(localRevision == null || (appId == TML_APP_ID && !expectedMod.isNullOrBlank() &&
+            !expectedVersion.isNullOrBlank() && minimumVersion == null)) { "无效的本地模组更新请求" }
         return when (appId) {
-            TML_APP_ID -> installMod(id, payload, loaderVersion, expectedMod, expectedVersion, minimumVersion)
+            TML_APP_ID -> installMod(id, payload, loaderVersion, expectedMod, expectedVersion, minimumVersion, localRevision)
             TERRARIA_APP_ID -> {
                 installTerraria(id, title, payload)
                 null
@@ -26,7 +29,7 @@ internal class WorkshopContentInstaller(
         }
     }
 
-    private fun installMod(id: String, payload: File, loaderVersion: String?, expectedMod: String?, expectedVersion: String?, minimumVersion: String?): String {
+    private fun installMod(id: String, payload: File, loaderVersion: String?, expectedMod: String?, expectedVersion: String?, minimumVersion: String?, localRevision: JSONObject?): String {
         val packageStage = File(userData, ".workshop-mod-${UUID.randomUUID()}")
         try {
             val modFile = if (isZip(payload)) {
@@ -36,7 +39,12 @@ internal class WorkshopContentInstaller(
             val staged = File(userData, ".workshop-import-${UUID.randomUUID()}.tmp")
             try {
                 Files.copy(modFile.toPath(), staged.toPath())
-                return mods().installWorkshopFile(staged, id, update = expectedVersion != null) { metadata ->
+                return mods().installWorkshopFile(
+                    staged,
+                    id,
+                    update = expectedVersion != null,
+                    localRevision = localRevision,
+                ) { metadata ->
                     if (expectedMod != null) {
                         require(metadata.name == expectedMod && (expectedVersion == null || metadata.version == expectedVersion)) { "下载的模组与请求不一致" }
                         require(minimumVersion == null || ModRepository.versionAtLeast(metadata.version, minimumVersion)) { "工坊模组版本低于依赖要求" }

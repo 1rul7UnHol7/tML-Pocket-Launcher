@@ -64,11 +64,11 @@ internal object RustSettingsPacker {
         SearchHit("外观", "自定义背景", "纯色、自定义色调、图片或本地视频背景", "wallpaper background tint video image"),
         SearchHit("外观", "游戏加载动画", "自定义启动动画（GIF / WebP / MP4）", "loading animation gif webp mp4"),
         SearchHit("外观", "游戏加载背景", "PNG / JPEG / GIF / WebP / MP4", "loading background wallpaper"),
-        SearchHit("控制", "单指点按映射为鼠标左键", "直接触控单指轻点映射为左键点击", "tap click touch mouse"),
         SearchHit("控制", "键鼠自动隐藏触控", "使用实体键盘鼠标时自动隐藏触控并切换桌面快捷栏", "kbm keyboard mouse auto hide hotbar"),
         SearchHit("控制", "模组快捷键轮盘", "4 向模组快捷轮盘（怒气、肾上腺素、冲刺等）", "hotkey wheel calamity rage adrenaline dash"),
         SearchHit("控制", "游戏补丁", "内置适配随启动器更新。", "patch perfconfig optimization suite", flag = "patches"),
         SearchHit("存储", "存储与下载", "存档备份、仅 Wi-Fi 下载与缓存清理", "storage folder backup wifi cache downloads"),
+        SearchHit("存储", "清理游戏配置", "菜单按钮高亮却点不动时，可先重置输入配置。", "重置游戏设置 输入配置 按键 鼠标 点击失效 reset controls keybinds input profiles.json config.json"),
         SearchHit("存储", "游戏与用户数据", "查看游戏资源、存档和模组的位置。", "paths directory root userdata mods", flag = "paths"),
         SearchHit("关于", "关于启动器", "版本检查更新、诊断日志、社区链接与开源许可", "about version update logs license qq discord github"),
     )
@@ -1010,12 +1010,10 @@ internal object RustSettingsPacker {
             ),
         )
         for ((field, title, desc) in listOf(
-            Triple("SingleTapLeftClick", "单指点按映射为鼠标左键", "直接触控时，单指轻点会在触点位置单击左键。下次启动游戏时生效。"),
             Triple("AutoHideControlsForKeyboardMouse", "键鼠自动隐藏触控", "使用实体键盘或鼠标时自动隐藏触控按键并切换为桌面快捷栏，轻触屏幕恢复触控。"),
             Triple("ShowModHotkeyWheel", "模组快捷键轮盘", "在游戏内提供 4 向模组快捷轮盘，自动填充怒气、肾上腺素、冲刺与和谐法杖等常用模组键位。"),
         )) {
-            val def = field != "SingleTapLeftClick"
-            val cur = prof?.optBoolean(field, def) ?: def
+            val cur = prof?.optBoolean(field, true) ?: true
             panel.blocks.add(BlockOut.ToggleRow(ui.t(title), ui.t(desc), cur, enabled = ready, action = "input.toggle:$field=${if (cur) 0 else 1}"))
         }
         out.add(panel)
@@ -1212,6 +1210,24 @@ internal object RustSettingsPacker {
         val wifi = p.optBoolean("wifiOnly", false)
         panel.blocks.add(BlockOut.ToggleRow(ui.t("仅在 Wi-Fi 下下载"), ui.t("启用后阻止使用计费网络下载。"), wifi, action = "pref.bool:wifiOnly=${if (wifi) 0 else 1}"))
         panel.blocks.add(BlockOut.ActionRow(ui.t("存档备份"), ui.t("备份或恢复当前实例中的角色和世界。"), buttons = listOf(BtnOut(ui.t("管理备份"), "nav:backups"))))
+        val instance = ui.state.optString("activeInstance")
+        val running = ui.state.optBoolean("gameRunning")
+        val canReset = instance.isNotBlank() && !running && !ui.state.optBoolean("busy")
+        fun resetButton(label: String, action: String, message: String, style: Int): BtnOut {
+            val title = ui.t(label)
+            val body = ui.t(message) + "\n" + ui.t("原文件将移至 userdata/ConfigBackups。存档、模组和触控布局不变。")
+            return BtnOut(title, "confirm:$action:$instance\u001f$title\u001f$body\u001f${ui.t("重置")}\u001f1", style, canReset)
+        }
+        panel.blocks.add(
+            BlockOut.ActionRow(
+                ui.t("清理游戏配置"),
+                ui.t(if (running) "请先关闭游戏和服务器，再重置游戏配置。" else "菜单按钮高亮却点不动时，可先重置输入配置。"),
+                buttons = listOf(
+                    resetButton("仅重置输入", "storage.resetInput", "仅重置当前实例的按键绑定（input profiles.json）。", 2),
+                    resetButton("重置游戏与输入", "storage.resetGame", "重置当前实例的游戏设置和按键绑定（config.json 和 input profiles.json）。", 3),
+                ),
+            ),
+        )
         panel.blocks.add(
             BlockOut.ActionRow(
                 ui.t("缓存管理"),
@@ -1392,7 +1408,11 @@ internal object RustSettingsPacker {
         w.str(cfg.controlError)
         w.bool(cfg.controlShowBg)
         w.u64(cfg.controlBgThumbId)
-        w.bool(canPe && texSource == "pe")
+        w.u8(when {
+            texSource == "calamity" -> 2
+            canPe && texSource == "pe" -> 1
+            else -> 0
+        })
         w.bool(canPe)
         w.str(selId)
         w.str(activeId)
@@ -1410,6 +1430,7 @@ internal object RustSettingsPacker {
         w.str(ui.t("删除"))
         w.str(ui.t("界面与控件纹理"))
         w.str(ui.t("PC 纹理"))
+        w.str(if (ui.language == "zh") "灾厄纹理" else "Calamity")
         w.str(ui.t(if (canPe) "PE 纹理" else "PE 纹理（需先导入手机版资源）"))
         w.str(ui.t("显示游戏背景"))
         w.str(ui.t("布局说明"))

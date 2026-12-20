@@ -16,6 +16,8 @@ const controlPacks: Record<string, string> = {
   控制: 'Controls',
   控件纹理: 'Control textures',
   默认纹理: 'Default artwork',
+  'PC 纹理': 'PC textures',
+  灾厄纹理: 'Calamity textures',
   'PE 纹理': 'PE textures',
   'PE 纹理（需先转换）': 'PE textures (conversion required)',
   显示游戏背景: 'Show game background',

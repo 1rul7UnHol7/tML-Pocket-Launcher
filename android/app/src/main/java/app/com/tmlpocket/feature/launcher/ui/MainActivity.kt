@@ -68,7 +68,6 @@ import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputMethodManager
 import android.widget.EditText
 import android.widget.FrameLayout
-import android.widget.LinearLayout
 import androidx.core.content.FileProvider
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
@@ -135,7 +134,9 @@ class MainActivity : ComponentActivity() {
     private lateinit var rustLib: RustLibraryState
     private lateinit var rustCfg: RustSettingsState
     private lateinit var rustStore: RustStoreState
-    private var openingGog = false
+    private var gogBrowser: android.webkit.WebView? = null
+    private var gogTimeout: kotlinx.coroutines.Job? = null
+    private var gogKeyboardTop by androidx.compose.runtime.mutableIntStateOf(0)
     private var activeSearchKey by mutableStateOf("")
     private var inlineSearchEdit: EditText? = null
     private var inlineSearchSyncing = false
@@ -143,6 +144,21 @@ class MainActivity : ComponentActivity() {
     private var inlineSearchOnChange: ((String) -> Unit)? = null
     private var inlineSearchOnSubmit: (() -> Unit)? = null
     private var workshopSearchDebounceJob: Job? = null
+    private var saveImportTarget: Pair<String, String>? = null
+    private val savePicker = registerForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
+        val target = saveImportTarget
+        saveImportTarget = null
+        if (target != null && uris.isNotEmpty() && ::rustLib.isInitialized && target == rustLib.saves.target) {
+            rustLib.saves.run(ui, "import", uris = uris)
+        }
+    }
+    private val saveTreePicker = registerForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
+        val target = saveImportTarget
+        saveImportTarget = null
+        if (target != null && uri != null && ::rustLib.isInitialized && target == rustLib.saves.target) {
+            rustLib.saves.run(ui, "import", tree = uri)
+        }
+    }
     private val modProjectTreePicker = registerForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
         if (uri != null && ::rustStore.isInitialized) rustStore.importModProjectTree(ui, uri)
     }
@@ -303,6 +319,8 @@ class MainActivity : ComponentActivity() {
         }
         val searchEdit = EditText(this).apply {
             alpha = 0f
+            isSaveEnabled = false
+            importantForAutofill = View.IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS
             background = null
             isSingleLine = true
             inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
@@ -321,9 +339,11 @@ class MainActivity : ComponentActivity() {
             })
             setOnEditorActionListener { _, actionId, event ->
                 val isEnter = event?.keyCode == KeyEvent.KEYCODE_ENTER && event.action == KeyEvent.ACTION_DOWN
-                if (actionId == EditorInfo.IME_ACTION_SEARCH || actionId == EditorInfo.IME_ACTION_DONE || isEnter) {
+                if (actionId == EditorInfo.IME_ACTION_SEARCH || actionId == EditorInfo.IME_ACTION_DONE ||
+                    actionId == EditorInfo.IME_ACTION_NEXT || isEnter) {
+                    val key = activeSearchKey
                     inlineSearchOnSubmit?.invoke()
-                    closeInlineSearch()
+                    if (key == activeSearchKey) closeInlineSearch()
                     true
                 } else {
                     false
@@ -334,6 +354,14 @@ class MainActivity : ComponentActivity() {
         root.addView(searchEdit, FrameLayout.LayoutParams(1, 1))
         ViewCompat.setOnApplyWindowInsetsListener(root) { v, insets ->
             val imeVisible = insets.isVisible(WindowInsetsCompat.Type.ime())
+            if (::rustStore.isInitialized) {
+                gogKeyboardTop = if (imeVisible && ui.page == "gog")
+                    (v.rootView.height - insets.getInsets(WindowInsetsCompat.Type.ime()).bottom).coerceAtLeast(0)
+                else 0
+                rustStore.steamImeBottom = if (imeVisible && activeSearchKey.startsWith("steam.")) {
+                    (v.rootView.height - insets.getInsets(WindowInsetsCompat.Type.ime()).bottom).coerceAtLeast(0)
+                } else 0
+            }
             if (!imeVisible && activeSearchKey.isNotEmpty() &&
                 SystemClock.uptimeMillis() - inlineSearchOpenedAtMs > 550L
             ) {
@@ -343,6 +371,7 @@ class MainActivity : ComponentActivity() {
         }
         setContentView(root)
         startRustUiSync()
+        bindGogBrowser(root)
         enterImmersiveMode()
     }
 
@@ -443,12 +472,28 @@ class MainActivity : ComponentActivity() {
 
     override fun onPause() {
         rustView?.renderState?.resumed = false
-        if (::rustStore.isInitialized) rustStore.stopStatusPolling()
+        if (::rustStore.isInitialized) {
+            if (activeSearchKey.startsWith("steam.")) closeInlineSearch()
+            rustStore.steamPassword = ""
+            rustStore.steamCode = ""
+            rustStore.stopStatusPolling()
+        }
         super.onPause()
     }
 
     private fun startRustUiSync() {
         if (!RustUiBridge.isLoaded) return
+        lifecycleScope.launch {
+            snapshotFlow { ui.page to rustStore.storeStatus?.optJSONObject("steam")?.optString("phase") }
+                .distinctUntilChanged().collect { (page, phase) ->
+                    if (activeSearchKey.startsWith("steam.")) closeInlineSearch()
+                    if (page != "steam" || phase == "ready") rustStore.clearSteamInput()
+                    else {
+                        rustStore.steamCode = ""
+                        if (phase in setOf("email", "device", "confirmation")) rustStore.steamPassword = ""
+                    }
+                }
+        }
         lifecycleScope.launch {
             snapshotFlow {
                 val st = ui.state
@@ -459,11 +504,13 @@ class MainActivity : ComponentActivity() {
                     ui.settingSection,
                     st.optString("activeInstance"),
                     st.optLong("packageRevision"),
+                    ui.language,
+                    st.optBoolean("gameRunning"),
                     ui.preferences.optString("controlTextureSource", "drawn"),
                     st.optJSONArray("installedTerraria").objects().any { it.optBoolean("hasPeTextures") },
                     st.optBoolean("storageGranted"),
                     rustLib.gamesCatalogExpanded,
-                    st.optJSONArray("mods")?.length() ?: 0,
+                    if (ui.page == "manage") modCheckKey(st) else st.optJSONArray("mods")?.length() ?: 0,
                     ui.guidedSetupStage,
                     st.optString("appVersion"),
                 )
@@ -549,17 +596,88 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    private fun openGogStoreFromRust() {
-        if (openingGog) return
-        openingGog = true
-        ui.run {
-            try {
-                val account = (ui.request("store.status") as JSONObject).getJSONObject("gog")
-                if (account.optString("phase") == "ready" || ui.request("store.gog.authorize") != false) {
-                    ui.navigate("gog")
+    private fun releaseGogBrowser() {
+        gogTimeout?.cancel()
+        gogBrowser?.let {
+            gogBrowser = null
+            (it.parent as? FrameLayout)?.removeView(it)
+            it.webViewClient = android.webkit.WebViewClient()
+            it.stopLoading()
+            it.destroy()
+        }
+    }
+
+    private fun bindGogBrowser(root: FrameLayout) {
+        lifecycleScope.launch {
+            var active: android.net.Uri? = null
+            snapshotFlow {
+                val address = rustStore.gogAddress.takeIf { ui.page == "gog" }
+                val visible = rustOwnsScreen && ui.rustLocalModal.isNullOrEmpty()
+                Triple(address, rustStore.gogPanel.takeIf { visible }, gogKeyboardTop)
+            }.collect { (address, panel, keyboardTop) ->
+                if (active != address) {
+                    releaseGogBrowser()
+                    active = address
                 }
-            } finally {
-                openingGog = false
+                if (address == null || panel == null) {
+                    gogBrowser?.visibility = View.GONE
+                    return@collect
+                }
+                val top = panel.top
+                val bottom = if (keyboardTop > top) minOf(keyboardTop, panel.bottom) else panel.bottom
+                val bounds = FrameLayout.LayoutParams(panel.width(), (bottom - top).coerceAtLeast(1)).apply {
+                    leftMargin = panel.left
+                    topMargin = top
+                }
+                if (gogBrowser == null) {
+                    fun current() = ui.page == "gog" && rustStore.gogAddress == address && !isDestroyed
+                    fun failed() { if (current()) rustStore.failGogLogin() }
+                    fun started(host: String) {
+                        if (!current()) return
+                        rustStore.gogWebLoading = true
+                        rustStore.gogDomain = host.takeUnless { it == "login.gog.com" || it == "auth.gog.com" }.orEmpty()
+                        gogTimeout?.cancel()
+                        gogTimeout = lifecycleScope.launch { kotlinx.coroutines.delay(60_000); failed() }
+                    }
+                    started("auth.gog.com")
+                    val browser = try {
+                        app.com.tmlpocket.feature.stores.createGogWebView(
+                            this@MainActivity, address, gogColors, ui.language,
+                            cancel = { if (current()) ui.back() }, fail = ::failed,
+                            complete = { if (current()) rustStore.exchangeGogCode(ui, it) },
+                            started = ::started,
+                            loaded = {
+                                if (current()) {
+                                    gogTimeout?.cancel()
+                                    rustStore.gogWebLoading = false
+                                }
+                            },
+                        )
+                    } catch (_: Exception) {
+                        failed()
+                        return@collect
+                    }
+                    // Match the Rust frame's 16 dp outer corners. Extend the outline
+                    // across the shared edge so the seam against the artwork stays square.
+                    browser.outlineProvider = object : android.view.ViewOutlineProvider() {
+                        override fun getOutline(view: View, outline: android.graphics.Outline) {
+                            val radius = 16f * view.resources.displayMetrics.density
+                            val extend = kotlin.math.ceil(radius).toInt()
+                            val stacked = view.resources.configuration.screenWidthDp <= 560
+                            outline.setRoundRect(
+                                if (stacked) 0 else -extend, if (stacked) -extend else 0,
+                                view.width, view.height, radius,
+                            )
+                        }
+                    }
+                    browser.clipToOutline = true
+                    gogBrowser = browser
+                    root.addView(browser, root.indexOfChild(composeView), bounds)
+                } else {
+                    gogBrowser?.layoutParams = bounds
+                    gogBrowser?.invalidateOutline()
+                    gogBrowser?.visibility = View.VISIBLE
+                }
             }
         }
     }
@@ -617,36 +735,19 @@ class MainActivity : ComponentActivity() {
             .show()
     }
 
-    private fun showNativeSteamLoginDialog(onSubmit: (String, String) -> Unit) {
-        val d = resources.displayMetrics.density
-        val padH = (22 * d).toInt()
-        val padV = (10 * d).toInt()
-        val box = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(padH, padV, padH, 0)
-        }
-        val userField = EditText(this).apply {
-            setSingleLine(true)
-            hint = ui.t("Steam 账户名")
-        }
-        val passField = EditText(this).apply {
-            setSingleLine(true)
-            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
-            hint = ui.t("密码")
-        }
-        val lp = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
-        box.addView(userField, lp)
-        box.addView(passField, LinearLayout.LayoutParams(lp).apply { topMargin = (8 * d).toInt() })
-        android.app.AlertDialog.Builder(this)
-            .setTitle(ui.t("登录 Steam"))
-            .setView(box)
-            .setPositiveButton(ui.t("登录 Steam")) { _, _ ->
-                val u = userField.text?.toString()?.trim().orEmpty()
-                val p = passField.text?.toString().orEmpty()
-                if (u.isNotEmpty() && p.isNotEmpty()) onSubmit(u, p)
+    private fun focusSteamField(field: String) {
+        if (ui.page != "steam" || rustStore.steamPending) return
+        when (field) {
+            "steam.user" -> openInlineSearch(field, rustStore.steamUsername, { rustStore.steamUsername = it }) {
+                focusSteamField("steam.password")
             }
-            .setNegativeButton(ui.t("取消"), null)
-            .show()
+            "steam.password" -> openInlineSearch(field, rustStore.steamPassword, { rustStore.steamPassword = it }) {
+                rustStore.submitSteam(ui, guard = false)
+            }
+            "steam.guard" -> openInlineSearch(field, rustStore.steamCode, { rustStore.steamCode = it }) {
+                rustStore.submitSteam(ui, guard = true)
+            }
+        }
     }
 
     private fun importLoadingArtworkFromRust(uri: Uri, background: Boolean) {
@@ -921,10 +1022,27 @@ class MainActivity : ComponentActivity() {
         inlineSearchOnSubmit = onSubmit
         inlineSearchOpenedAtMs = SystemClock.uptimeMillis()
         inlineSearchSyncing = true
+        val steam = key.startsWith("steam.")
+        val limit = when (key) {
+            "steam.user" -> 128
+            "steam.password" -> 256
+            "steam.guard" -> 10
+            "saveName" -> if (ui.page == "players") 20 else 40
+            else -> null
+        }
+        edit.filters = if (limit != null) arrayOf(android.text.InputFilter.LengthFilter(limit)) else emptyArray()
+        edit.inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS or
+            if (key == "steam.password") InputType.TYPE_TEXT_VARIATION_PASSWORD else 0
+        edit.imeOptions = EditorInfo.IME_FLAG_NO_EXTRACT_UI or EditorInfo.IME_FLAG_NO_FULLSCREEN or when {
+            key == "steam.user" -> EditorInfo.IME_ACTION_NEXT
+            steam -> EditorInfo.IME_ACTION_DONE or EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING
+            else -> EditorInfo.IME_ACTION_SEARCH
+        }
         edit.setText(initial)
         edit.setSelection(edit.text?.length ?: 0)
         inlineSearchSyncing = false
         edit.requestFocus()
+        getSystemService(InputMethodManager::class.java)?.restartInput(edit)
         edit.post {
             val ctrl = WindowInsetsControllerCompat(window, edit)
             ctrl.show(WindowInsetsCompat.Type.ime())
@@ -935,7 +1053,12 @@ class MainActivity : ComponentActivity() {
 
     private fun closeInlineSearch(hideIme: Boolean = true) {
         if (activeSearchKey.isEmpty() && !hideIme) return
+        val steam = activeSearchKey.startsWith("steam.")
         activeSearchKey = ""
+        if (steam) {
+            rustStore.steamImeBottom = 0
+            inlineSearchEdit?.text?.clear()
+        }
         inlineSearchOnChange = null
         inlineSearchOnSubmit = null
         val edit = inlineSearchEdit
@@ -987,6 +1110,7 @@ class MainActivity : ComponentActivity() {
             }
             // ---- Navigation & Back ----
             action == "sys.back" -> when {
+                rustLib.saves.detail != null && ui.page in setOf("players", "worlds") -> rustLib.saves.closeDetails()
                 ui.returnToGame != null && ui.page == "manage" -> ui.returnToGame?.invoke()
                 ui.page == "games" && ui.gameTab == "tml" && rustLib.gamesCatalogExpanded -> {
                     rustLib.gamesCatalogExpanded = false
@@ -1009,7 +1133,7 @@ class MainActivity : ComponentActivity() {
             action == "nav:workshop-resources" -> ui.navigate("workshop-resources")
             action == "nav:mod-projects" -> ui.navigate("mod-projects")
             action == "nav:steam" -> ui.navigate("steam")
-            action == "nav:gog" -> openGogStoreFromRust()
+            action == "nav:gog" -> ui.navigate("gog")
             action == "nav:manage" -> ui.navigate("manage")
             action == "nav:controls" -> ui.navigate("controls")
             action == "nav:settings" -> ui.navigate("settings")
@@ -1019,6 +1143,57 @@ class MainActivity : ComponentActivity() {
             action == "nav:versions" -> ui.navigate("versions")
             action == "nav:installed-versions" -> ui.navigate("installed-versions")
             action == "nav:packs" -> ui.navigate("packs")
+            action == "nav:players" -> ui.navigate("players")
+            action == "nav:worlds" -> ui.navigate("worlds")
+            action == "prompt:saveName" -> {
+                val saves = rustLib.saves
+                if (saves.group == -1 && saves.detail != null) openInlineSearch("saveName", saves.draft, { saves.draft = it })
+            }
+            action.startsWith("saves.") -> {
+                val saves = rustLib.saves
+                if (saves.target != (ui.state.optString("activeInstance") to ui.page)) return
+                val entry = saves.entries.firstOrNull { it.optString("file") == action.substringAfter(':', "") }
+                when (action.substringBefore(':')) {
+                    "saves.import" -> saves.importMenu()
+                    "saves.source" -> saves.importMenu(chooseSource = true)
+                    "saves.files", "saves.folder" -> {
+                        saves.closeDetails()
+                        saveImportTarget = saves.target
+                        if (action == "saves.folder") saveTreePicker.launch(null) else savePicker.launch(arrayOf("*/*"))
+                    }
+                    "saves.otherImport" -> {
+                        val kind = action.substringAfter(':')
+                        if (kind in setOf("mod", "texture", "pack")) {
+                            saves.closeDetails()
+                            rustLib.overlayImportKind = kind
+                        }
+                    }
+                    "saves.refresh" -> saves.run(ui, "list")
+                    "saves.close" -> saves.closeDetails()
+                    "saves.confirm" -> {
+                        val row = saves.detail ?: return
+                        if (saves.group == -1) saves.run(ui, "rename", row, saves.draft.trim())
+                        else if (saves.group == -2 && !row.optBoolean("favorite")) saves.run(ui, "delete", row)
+                    }
+                    "saves.select" -> if (entry != null) saves.selected = entry.getString("file")
+                    "saves.delete" -> if (entry != null) {
+                        if (entry.optBoolean("favorite")) ui.notify(ui.t("请先取消收藏再删除存档。"))
+                        else saves.show(ui, entry, -2)
+                    }
+                    "saves.favorite" -> if (entry != null) saves.run(ui, "favorite", entry)
+                    "saves.open" -> {
+                        val index = action.substringAfter(':').substringBefore(':').toIntOrNull() ?: return
+                        val file = action.substringAfter(':').substringAfter(':')
+                        val row = saves.entries.firstOrNull { it.optString("file") == file } ?: return
+                        saves.show(ui, row, index)
+                    }
+                    "saves.copy" -> if (entry != null) {
+                        getSystemService(ClipboardManager::class.java)?.setPrimaryClip(ClipData.newPlainText(ui.t("种子"), entry.optString("seed")))
+                        ui.notify(ui.t("已复制种子"))
+                    }
+                    "saves.rename" -> if (entry != null) saves.show(ui, entry, -1)
+                }
+            }
             action == "nav:textures" -> ui.navigate("textures")
             action == "nav:backups" -> ui.navigate("backups")
             action == "nav:files" -> ui.navigate("files")
@@ -1032,6 +1207,7 @@ class MainActivity : ComponentActivity() {
                 val id = action.removePrefix("nav:quick:")
                 ui.navigate(quickRoutes[id] ?: id)
             }
+            action == "top.importMenu" && ui.page in setOf("players", "worlds") -> handleRustUiAction("saves.import")
             action == "top.importMenu" -> rustLib.overlayImportMenu = true
 
             // ---- Phase 1 Home & Runtime ----
@@ -1169,7 +1345,7 @@ class MainActivity : ComponentActivity() {
             }
             action.startsWith("edition.primary:") -> when (val src = action.removePrefix("edition.primary:")) {
                 "steam" -> ui.navigate("steam")
-                "gog" -> openGogStoreFromRust()
+                "gog" -> ui.navigate("gog")
                 "android" -> {
                     val inspection = rustLib.peInspection
                     val packages = inspection?.optJSONArray("packages").objects()
@@ -1787,6 +1963,8 @@ class MainActivity : ComponentActivity() {
 
             // ---- Phase 3: Storage & About ----
             action == "storage.clearCache" -> rustCfg.clearCache(ui)
+            action.startsWith("storage.resetInput:") -> rustCfg.resetGameConfig(ui, action.substringAfter(':'), includeSettings = false)
+            action.startsWith("storage.resetGame:") -> rustCfg.resetGameConfig(ui, action.substringAfter(':'), includeSettings = true)
             action.startsWith("storage.open:") -> ui.action("storage.openFolder", params("folder" to action.removePrefix("storage.open:")))
             action == "storage.enableShared" -> rustCfg.enableSharedStorage(ui)
             action == "about.checkUpdate" -> rustCfg.checkLauncherUpdate(ui)
@@ -1992,17 +2170,10 @@ class MainActivity : ComponentActivity() {
             }
 
             // ---- Phase 4: Steam & GOG Store ----
-            action == "prompt:steam.login" -> showNativeSteamLoginDialog { username, password ->
-                rustStore.runSteamCommand(ui, "store.steam.login", params("username" to username, "password" to password))
-            }
-            action == "prompt:steam.guard" -> showNativeTextPrompt(
-                title = "STEAM GUARD",
-                initial = "",
-                hint = ui.t("验证码"),
-                allowClear = false,
-            ) { code ->
-                if (code.isNotBlank()) rustStore.runSteamCommand(ui, "store.steam.guard", params("code" to code.trim()))
-            }
+            action in setOf("prompt:steam.user", "prompt:steam.password", "prompt:steam.guard") ->
+                focusSteamField(action.removePrefix("prompt:"))
+            action == "steam.login" -> rustStore.submitSteam(ui, guard = false)
+            action == "steam.guard" -> rustStore.submitSteam(ui, guard = true)
             action == "steam.reconnect" -> rustStore.runSteamCommand(ui, "store.steam.reconnect")
             action == "steam.logout" -> rustStore.runSteamCommand(ui, "store.steam.logout")
             action == "steam.probe" -> rustStore.runSteamCommand(ui, "store.steam.probe")
@@ -2013,6 +2184,12 @@ class MainActivity : ComponentActivity() {
                 val name = rustStore.steamDetails?.optString("name")?.ifBlank { "Terraria" } ?: "Terraria"
                 ui.storeDownloads?.enqueue("store.steam.download", JSONObject(), name, "Steam · Linux 游戏资源")
                 ui.navigate("downloads")
+            }
+            action.startsWith("gog.panel:") -> if (ui.page == "gog") {
+                val p = action.removePrefix("gog.panel:").split(':').mapNotNull(String::toIntOrNull)
+                if (p.size == 4 && p[2] > p[0] && p[3] > p[1]) {
+                    rustStore.gogPanel = android.graphics.Rect(p[0], p[1], p[2], p[3])
+                }
             }
             action == "gog.authorize" -> rustStore.initGogAccount(ui)
             action == "gog.logout" -> rustStore.logoutGog(ui)
@@ -2187,7 +2364,12 @@ class MainActivity : ComponentActivity() {
         super.onStop()
     }
     override fun onDestroy() {
-        if (::rustStore.isInitialized) rustStore.stopStatusPolling()
+        if (::rustLib.isInitialized) rustLib.saves.closeDetails()
+        if (::rustStore.isInitialized) {
+            rustStore.clearSteamInput()
+            rustStore.stopStatusPolling()
+        }
+        releaseGogBrowser()
         rustView?.release()
         rustView = null
         requests.values.toList().forEach { it.cancel() }

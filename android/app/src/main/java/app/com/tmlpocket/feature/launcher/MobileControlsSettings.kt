@@ -5,6 +5,16 @@ import java.io.File
 import org.json.JSONArray
 import org.json.JSONObject
 
+// Select before reducing a preview to one custom preset. The runtime accepts both enum names and numbers.
+internal fun JSONObject.activeInterfaceLayout(): JSONObject? {
+    val key = when (optString("ControlLayout").lowercase()) {
+        "0", "simple" -> "Simple"
+        "2", "custom" -> "Custom${optInt("ActiveCustomPresetIndex", 0).coerceIn(0, 3) + 1}"
+        else -> "Advanced"
+    }
+    return optJSONObject("InterfaceLayouts")?.optJSONObject(key) ?: optJSONObject("InterfaceLayout")
+}
+
 internal class MobileControlsSettings(val userData: File) {
     private val target = File(userData, "MobileControls.json")
     private val legacy = File(userData, "ModConfigs/MobileJoystick_MobileJoystickConfig.json")
@@ -14,7 +24,9 @@ internal class MobileControlsSettings(val userData: File) {
         val file = if (target.isFile) target else legacy
         if (!file.isFile) return JSONObject()
         require(file.length() <= MAX_BYTES) { "触控配置文件过大" }
-        return JSONObject(file.readText().removePrefix("\uFEFF"))
+        return JSONObject(file.readText().removePrefix("\uFEFF")).apply {
+            remove("SingleTapLeftClick")
+        }
     }
 
     fun save(value: JSONObject): JSONObject {
@@ -123,11 +135,11 @@ internal class MobileControlsSettings(val userData: File) {
         private val CONTROL_FIELDS = setOf(
             "ControlLayout", "ActiveCustomPresetIndex", "CustomPresets", "EditedSimple", "EditedAdvanced", "ControlScale",
             "LeftStickOffsetX", "LeftStickOffsetY", "RightStickOffsetX", "RightStickOffsetY",
-            "Opacity", "JoystickDeadzone", "JoystickUpJumps", "EnablePinchZoom", "ShowTopButtons",
-            "EnableTouchInput", "SingleTapLeftClick", "HideGameControls",
+            "Opacity", "JoystickDeadzone", "JoystickUpJumps", "MoveStickAim", "EnablePinchZoom", "ShowTopButtons",
+            "EnableTouchInput", "HideGameControls",
             "AutoHideControlsForKeyboardMouse", "ShowModHotkeyWheel",
         )
-        private val INTERFACE_FIELDS = setOf("UIFontScale", "HotbarOrientation", "InterfaceLayout", "EdgePadding")
+        private val INTERFACE_FIELDS = setOf("UIFontScale", "HotbarOrientation", "InterfaceLayout", "InterfaceLayouts", "EdgePadding")
         const val ACTIVE_PACK = "LauncherActiveLayoutPack"
         private val LAYOUT_FIELDS = INTERFACE_FIELDS + setOf(
             "ControlLayout", "ActiveCustomPresetIndex", "CustomPresets", "EditedSimple", "EditedAdvanced", "ControlScale", "Opacity",

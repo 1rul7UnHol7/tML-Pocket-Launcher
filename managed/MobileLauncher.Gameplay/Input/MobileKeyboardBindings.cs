@@ -25,9 +25,7 @@ internal static class MobileKeyboardBindings
 	private static bool capsLock;
 	private static readonly List<Keys> mergeBuffer = new(16);
 	private static readonly Keys[] singleEscape = { Keys.Escape };
-	private static readonly Dictionary<string, Keys> byName = Enum.GetValues<Keys>().Distinct()
-		.Where(key => key != Keys.None).ToDictionary(key => key.ToString(), StringComparer.Ordinal);
-	internal static readonly string[] Names = byName.Values.OrderBy(KeyGroup).ThenBy(key => key).Select(key => key.ToString()).ToArray();
+
 	private static KeyboardState physical, previousPhysical;
 	private static bool merged, previouslyMerged;
 	private static bool pollingGameInput;
@@ -74,13 +72,6 @@ internal static class MobileKeyboardBindings
 		return true;
 	}
 
-	private static int KeyGroup(Keys key) => key switch {
-		>= Keys.A and <= Keys.Z => 0,
-		>= Keys.D0 and <= Keys.D9 => 1,
-		Keys.Space or Keys.Enter or Keys.Tab or Keys.Escape or Keys.Back or Keys.Delete or Keys.Up or Keys.Down or Keys.Left or Keys.Right => 2,
-		>= Keys.F1 and <= Keys.F24 => 3,
-		_ => 4
-	};
 
 	internal static bool HasPhysicalKeyDown()
 	{
@@ -98,7 +89,7 @@ internal static class MobileKeyboardBindings
 		return false;
 	}
 
-	internal static string Validate(string name) => name != null && byName.ContainsKey(name) ? name : string.Empty;
+	internal static string Validate(string name) => KeyboardChord.Validate(name);
 	internal static void BeginFrame()
 	{
 		(previousHeld, held) = (held, previousHeld);
@@ -107,7 +98,12 @@ internal static class MobileKeyboardBindings
 	}
 	internal static void Hold(string name)
 	{
-		if (name == null || !byName.TryGetValue(name, out Keys key) || !held.Add(key)) return;
+		foreach (string member in KeyboardChord.Members(name)) HoldKey(member);
+	}
+	private static void HoldKey(string name)
+	{
+		if (!KeyboardChord.TryKey(name, out Keys key) || !held.Add(key)) return;
+		if (name == KeyboardChord.PadEnter) name = nameof(Keys.Enter);
 		if (!previousHeld.Contains(key)) textPresses.Add(key);
 		var profile = PlayerInput.CurrentProfile;
 		if (profile == null || MobileTextInputSystem.HasTextReader) return;
@@ -123,7 +119,13 @@ internal static class MobileKeyboardBindings
 			}
 		}
 	}
-	internal static bool IsHeld(string name) => name != null && byName.TryGetValue(name, out Keys key) && held.Contains(key);
+	internal static bool IsHeld(string name)
+	{
+		var members = KeyboardChord.Members(name);
+		foreach (string member in members)
+			if (!KeyboardChord.TryKey(member, out Keys key) || !held.Contains(key)) return false;
+		return members.Length > 0;
+	}
 	internal static KeyboardState Merge(KeyboardState keyboard, IEnumerable<Keys> keys)
 	{
 		mergeBuffer.Clear();
@@ -229,6 +231,11 @@ internal static class MobileKeyboardBindings
 
 	internal static string Label(string name)
 	{
+		if (name == KeyboardChord.PadEnter) return "Num Enter";
+		if (name?.Contains('+') == true) {
+			string[] members = KeyboardChord.Members(name);
+			return members.Length > 3 ? Label(members[0]) + " +" + (members.Length - 1) : string.Join(" + ", members.Select(Label));
+		}
 		if (name?.Length == 2 && name[0] == 'D' && char.IsAsciiDigit(name[1])) return name[1..];
 		if (name?.StartsWith("NumPad", StringComparison.Ordinal) == true) return "Num " + name[6..];
 		return name switch {

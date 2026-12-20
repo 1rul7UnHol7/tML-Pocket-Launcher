@@ -18,6 +18,7 @@ import android.util.Log
 import android.view.Surface
 import androidx.core.content.ContextCompat
 import app.com.tmlpocket.R
+import app.com.tmlpocket.core.platform.loadNativeLibrary
 import app.com.tmlpocket.feature.game.GameCrashReports
 import app.com.tmlpocket.feature.launcher.launcherThemeStyle
 import app.com.tmlpocket.feature.launcher.launcherThemeMode
@@ -33,14 +34,14 @@ import kotlin.math.ceil
 
 /**
  * Thin JNI bridge to `libtml_ui.so` (`tml-launcher-ui-rs` OpenGL ES 3.0 Liquid Glass UI engine).
- * Implements binary state protocol v5 covering 100% of Launcher screens (Home, Library, Settings,
+ * Implements binary state protocol v8 covering 100% of Launcher screens (Home, Library, Settings,
  * Controls, Logs, Activity, News, Store, Workshop, Downloads, Mod Projects, First-Run Notice, Crash Report).
  */
 internal object RustUiBridge {
     private const val TAG = "tMLRustUI"
 
     val isLoaded: Boolean = try {
-        System.loadLibrary("tml_ui")
+        loadNativeLibrary("tml_ui")
         true
     } catch (error: UnsatisfiedLinkError) {
         Log.w(TAG, "libtml_ui.so unavailable; falling back to Compose UI", error)
@@ -55,6 +56,8 @@ internal object RustUiBridge {
         "instances",
         "manage",
         "packs",
+        "players",
+        "worlds",
         "textures",
         "backups",
         "files",
@@ -143,6 +146,9 @@ internal object RustUiBridge {
             IconResource(33, R.drawable.launcher_layout, true, ico),
             IconResource(34, R.drawable.launcher_copy, true, ico),
             IconResource(35, R.drawable.launcher_pocket_launcher, false, logo),
+            IconResource(36, R.drawable.steam_icon, true, logo),
+            IconResource(37, R.drawable.steam_cloud_import, true, ico),
+            IconResource(38, R.drawable.steam_lock, true, ico),
         )
     }
 
@@ -363,7 +369,7 @@ internal object RustUiBridge {
     }
 
     /**
-     * Packs the complete launcher snapshot into binary protocol v5.
+     * Packs the complete launcher snapshot into binary protocol v8.
      */
     fun packState(
         context: Context,
@@ -403,11 +409,15 @@ internal object RustUiBridge {
                 "instances" -> 5
                 "manage" -> 6
                 "packs" -> 7
+                "players" -> 8
+                "worlds" -> 9
                 "textures" -> 10
                 "backups" -> 11
                 "files" -> 12
                 "patches" -> 13
-                "settings", "storage", "about", "steam", "gog" -> 14
+                "settings", "storage", "about" -> 14
+                "gog" -> 24
+                "steam" -> 23
                 "controls" -> 15
                 "logs" -> 16
                 "activity" -> 17
@@ -589,15 +599,17 @@ internal object RustUiBridge {
             )
             manageSection -> listOf(
                 Triple("nav:manage", ui.t("模组管理"), page == "manage" || page == "textures"),
+                Triple("nav:players", ui.t("角色管理"), page == "players"),
+                Triple("nav:worlds", ui.t("地图管理"), page == "worlds"),
                 Triple("nav:packs", ui.t("模组包"), page == "packs"),
             )
             else -> emptyList()
         }
-        val topImportLabel = if (page == "manage" || page == "textures") ui.t("导入") else ""
+        val topImportLabel = if (page in setOf("manage", "textures", "players", "worlds")) ui.t("导入") else ""
         val returnToGameLabel = if (ui.returnToGame != null) ui.t("返回游戏") else ""
 
-        // Protocol v5: font atlas identity and per-release download progress.
-        w.u8(5)
+        // Protocol v8 adds launcher save actions and read-only inspection.
+        w.u8(8)
         w.u64(RustLibraryState.thumbHash("font:${prefs.optString("launcherFont", "system")}:${ui.launcherFontVersion}"))
         w.u8(skinCode)
         w.bool(dark)
@@ -681,15 +693,13 @@ internal object RustUiBridge {
             5 -> packInstances(w, ui)
             6 -> packMods(w, ui, lib)
             7 -> packPacks(w, ui, lib)
+            8, 9 -> packSaves(w, ui, lib, context, isPlayer = screenMode == 8)
             10 -> packTextures(w, ui, lib)
             11 -> packBackups(w, ui, lib)
             12 -> packFiles(w, ui)
             13 -> packPatches(w, ui, lib)
-            14 -> when (page) {
-                "steam" -> RustStorePacker.packSteam(w, ui, store)
-                "gog" -> RustStorePacker.packGog(w, ui, store)
-                else -> RustSettingsPacker.packSettings(w, context, ui, lib, cfg)
-            }
+            14 -> RustSettingsPacker.packSettings(w, context, ui, lib, cfg)
+            24 -> RustStorePacker.packGog(w, ui, store, context.resources.configuration.screenWidthDp)
             15 -> RustSettingsPacker.packControls(w, ui, cfg)
             16 -> RustSettingsPacker.packLogs(w, ui, cfg)
             17 -> RustSettingsPacker.packActivity(w, ui, cfg)
@@ -698,6 +708,7 @@ internal object RustUiBridge {
             20 -> RustStorePacker.packDownloads(w, ui)
             21 -> RustStorePacker.packModProjects(w, context, ui, store)
             22 -> RustStorePacker.packNotice(w, ui, store)
+            23 -> RustStorePacker.packSteam(w, ui, store, context.resources.configuration.screenWidthDp)
         }
 
         return w.toByteArray()
@@ -1070,6 +1081,7 @@ internal object RustUiBridge {
         val manageable = mods.filter { !it.optBoolean("builtin") && it.libraryString("error").isEmpty() }
         val matches = lib.modsMatches
         val updateCount = mods.count { matches[it.optString("id")]?.optBoolean("update") == true }
+        val installCount = lib.pendingModUpdates(ui).size
         val terms = lib.modsQuery.trim().lowercase().split(Regex("\\s+")).filter(String::isNotBlank)
 
         val sorted = mods.filter { mod ->
@@ -1108,7 +1120,7 @@ internal object RustUiBridge {
         }
         val updLabel = when {
             lib.modsCheckingUpdates -> ui.t("正在检查")
-            updateCount > 0 -> "${ui.t("一键更新")} ($updateCount)"
+            installCount > 0 -> "${ui.t("一键更新")} ($installCount)"
             else -> ui.t("检查更新")
         }
 
@@ -1150,9 +1162,15 @@ internal object RustUiBridge {
             val ver = mod.libraryString("version").let { if (it.isNotBlank() && !it.startsWith("v", true)) "v$it" else it }
             val builtin = mod.optBoolean("builtin")
             val side = if (builtin) ui.t("内置") else modSideLabel(mod)
-            val meta = listOf(author, ver, side).filter(String::isNotBlank).joinToString(" · ")
+            val status = when (matches[id]?.optString("status")) {
+                "failed" -> ui.t("工坊查询失败")
+                "unmatched" -> ui.t("未匹配到唯一工坊项目")
+                "incompatible" -> ui.t("无兼容版本")
+                else -> ""
+            }
+            val meta = listOf(status, author, ver, side).filter(String::isNotBlank).joinToString(" · ")
             val match = matches[id]
-            val updBadge = if (match?.optBoolean("update") == true) "↑ ${match.optString("version")}" else ""
+            val updBadge = if (match?.optBoolean("update") == true && modUpdateTarget(mod, match, title) != null) "↑ ${match.optString("version")}" else ""
 
             w.str(id)
             w.str(title)
@@ -1213,6 +1231,111 @@ internal object RustUiBridge {
             w.str(ui.t("{count} 个模组 · 启用清单预设").replace("{count}", modIds.size.toString()))
             w.i32(modIds.size)
             w.str(modIds.joinToString("\n"))
+        }
+    }
+
+    private fun packSaves(w: BinWriter, ui: LauncherUi, lib: RustLibraryState, context: Context, isPlayer: Boolean) {
+        val state = ui.state
+        val saves = lib.saves
+        val ready = saves.target == (state.libraryString("activeInstance") to ui.page)
+        val entries = saves.entries.takeIf { ready }.orEmpty()
+        val detail = saves.detail.takeIf { ready }
+        w.bool(isPlayer)
+        w.bool(!saves.loading && !state.optBoolean("busy") && !state.optBoolean("gameRunning"))
+        w.str(when {
+            saves.error.isNotBlank() -> saves.error
+            !ready -> ui.t("无法读取当前实例。")
+            saves.loading -> ui.t(if (!isPlayer && detail != null) "正在读取地图…" else "正在读取存档…")
+            entries.isEmpty() -> ui.t(if (isPlayer) "当前实例没有角色存档。" else "当前实例没有世界存档。")
+            else -> ""
+        })
+        w.bool(saves.error.isNotEmpty() || !ready)
+        w.bool(saves.loading)
+        w.bool(ui.language == "zh" && context.resources.configuration.fontScale <= 1.2f)
+        w.str(saves.draft)
+        val labels = listOf("背包", "猪猪存钱罐", "保险箱", "虚空袋", "护卫熔炉", "收藏", "已收藏", "重命名", "删除",
+            "查看装备", "难度", "游戏时间", "创建日期", "种子", "大小", "地图", "离线预览",
+            "使用该角色进入游戏，保存并退出后同步角色数据", "刷新", "物品详情", "暂无物品", "钱币", "弹药",
+            "穿戴装备", "只读", "全图", "出生点", "单指拖动 · 双指缩放 · 双击放大", "确认删除",
+            if (isPlayer) "确认删除角色？" else "确认删除世界？",
+            if (isPlayer) "将永久删除角色及其关联存档，此操作无法撤销。" else "将永久删除世界及其关联存档，此操作无法撤销。",
+            "模组数据不完整", "未读取到穿戴装备", "物品说明", "查看地图", "试穿翅膀", "恢复原样", "仅预览，不改存档",
+            "试穿预览", "游戏快照", "未能生成翅膀预览", "试穿中，不改存档", "翅膀已显示", "翅膀已隐藏", "已装备，翅膀未显示",
+            "尚无模组索引", "未识别到翅膀", "游戏全图配色", "离线估色 · 进入世界并保存退出后同步游戏配色",
+            "无法读取地图，请检查存档。", "取消", "确定", if (isPlayer) "角色名称" else "世界名称",
+            "套装奖励", "部分效果待同步。用此角色进入世界并保存退出后可更新。", "该物品没有额外说明。",
+            "快捷栏", "槽位", "数量", "来源", "前缀", "防御力", "泰拉瑞亚原版", "翅膀", "已隐藏",
+            "导入", "选择要导入的文件类型。", "导入模组", "本地 .tmod 文件，可多选", "导入材质", "Terraria 材质包 ZIP",
+            "导入整合包", "启动器模组包清单 JSON", "导入存档", "角色、地图、ZIP 或文件夹",
+            "选择文件", if (isPlayer) ".plr · .tplr · ZIP" else ".wld · .twld · ZIP", "选择文件夹",
+            if (isPlayer) "角色管理" else "地图管理")
+        w.i32(labels.size)
+        labels.forEachIndexed { i, text ->
+            w.str(if (i in 1..4) saves.containerNames.getOrNull(i - 1).orEmpty().ifBlank { ui.t(text) } else ui.t(text))
+        }
+        saves.art.forEach(w::u64)
+        w.str(detail?.optString("file").orEmpty())
+        w.str(detail?.libraryString("mapPath").orEmpty())
+        w.i32(detail?.optInt("width") ?: 0)
+        w.i32(detail?.optInt("height") ?: 0)
+        w.bool(detail?.optBoolean("cached") == true)
+        w.bool(detail?.optBoolean("catalog") == true)
+        w.f32(detail?.optDouble("spawnX", 0.5)?.toFloat() ?: 0.5f)
+        w.f32(detail?.optDouble("spawnY", 0.5)?.toFloat() ?: 0.5f)
+        w.i32(saves.group)
+        w.bool(detail?.optBoolean("horizontal") == true)
+        w.bool(detail?.optBoolean("partial") == true)
+        val groups = detail?.optJSONArray("groups")
+        val banks = if (saves.group == 1) listOf(1, 2, 3, 4, 9, 10, 11) else listOf(saves.group)
+        val contents = banks.flatMap { bank ->
+            groups?.optJSONArray(bank).objects().sortedBy { it.optInt("slot") }
+        }
+        w.i32(contents.size)
+        for (item in contents) {
+            w.i32(item.optInt("slot"))
+            w.u64(item.optLong("sprite"))
+            w.i32(item.optInt("stack"))
+            w.bool(item.optBoolean("favorite"))
+            w.str(item.optString("name"))
+            w.str(ui.t(item.libraryString("section")))
+            w.str(ui.t(item.libraryString("location")))
+            w.str(item.libraryString("tip"))
+            w.str(item.libraryString("mod").takeUnless { it == "Terraria" }.orEmpty())
+            w.str(item.libraryString("prefixName").ifBlank { item.optInt("prefix").takeIf { it > 0 }?.let { "#$it" }.orEmpty() })
+            w.str(item.libraryString("bonus"))
+            w.i32(item.optInt("id"))
+            w.i32(item.optInt("defense"))
+            w.bool(item.optBoolean("wing"))
+            w.bool(item.optBoolean("hidden"))
+            w.bool(item.optBoolean("pending"))
+            w.i32(item.optInt("frames", 1))
+        }
+        w.i32(entries.size)
+        for (entry in entries) {
+            val mode = entry.optInt("mode", -1)
+            val seconds = entry.optLong("seconds")
+            val modes = if (isPlayer) listOf("经典", "中核", "硬核", "旅行") else listOf("经典", "专家", "大师", "旅行")
+            w.str(entry.getString("file"))
+            w.str(entry.optString("name"))
+            w.bool(saves.selected == entry.optString("file"))
+            w.bool(entry.optBoolean("favorite"))
+            w.bool(!entry.optBoolean("unreadable"))
+            for (key in listOf("canRename", "partial", "snapshot", "drawnWing", "female")) w.bool(entry.optBoolean(key))
+            w.bool(entry.libraryString("difficulty") in setOf("复仇", "死亡"))
+            for (key in listOf("wings", "trialWings")) {
+                w.i32(entry.optInt(key))
+                w.u64(entry.optLong(key + "Sprite"))
+            }
+            w.str(ui.t(entry.libraryString("difficulty").ifBlank { modes.getOrNull(mode) ?: "—" }))
+            w.str(if (entry.optBoolean("unreadable")) "—" else if (isPlayer) String.format(java.util.Locale.ROOT, "%02d:%02d:%02d", seconds / 3600, seconds / 60 % 60, seconds % 60)
+                else ui.t(when (entry.optInt("width")) { 4200 -> "小"; 6400 -> "中"; 8400 -> "大"; else -> "自定义" }))
+            w.str(entry.libraryString(if (isPlayer) "hp" else "created").ifBlank { "—" })
+            w.str(if (isPlayer) entry.libraryString("mp").ifBlank { "—" } else entry.libraryString("seed"))
+            w.str(if (entry.optBoolean("unreadable")) ui.t(if (isPlayer) "无法读取角色存档" else "世界存档已损坏或格式不受支持。")
+                else "${entry.optInt("width")} × ${entry.optInt("height")}")
+            w.u64(entry.optLong("sprite"))
+            for (layer in 0..25) w.u64(entry.optLong("layer$layer"))
+            for (color in listOf("skinColor", "eyeColor", "hairColor", "shirt", "under", "pants", "shoes")) w.i32(entry.optInt(color))
         }
     }
 

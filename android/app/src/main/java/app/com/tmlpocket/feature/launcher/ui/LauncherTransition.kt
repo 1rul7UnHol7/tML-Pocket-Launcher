@@ -83,8 +83,8 @@ internal fun GameLoadingScreen(ui: LauncherUi) {
         if (!ui.handoff) ui.action("cancel", params("operation" to "launch.check"))
     }
     val context = androidx.compose.ui.platform.LocalContext.current
-    val description = ui.t(ui.launchDetail)
-    val modLoad = ui.modLoad
+    val modLoad = ui.modLoad?.localized(ui::t)
+    val description = if (modLoad?.active == true) modLoad.readableDetail() else ui.t(ui.launchDetail)
     val isModLoading = modLoad?.active == true
     val motion = ui.preferences.optBoolean("motion", true)
     val skin = ui.preferences.launcherThemeStyle
@@ -153,7 +153,7 @@ internal fun GameLoadingScreen(ui: LauncherUi) {
         ModLoadIconLoader.buildOrbitWindow(iconIndex, modLoad?.modId.orEmpty(), seenModIds, config.orbitIcons)
     }
 
-    val titleText = if (isModLoading) modLoad.displayTitle() else "TML Pocket Loading..."
+    val titleText = if (isModLoading) modLoad.displayTitle() else ui.t("正在加载 tML Pocket…")
     val counterText = if (isModLoading && modLoad.index > 0 && modLoad.total > 0) {
         "${modLoad.index}/${modLoad.total}"
     } else ""
@@ -212,6 +212,7 @@ internal fun GameLoadingScreen(ui: LauncherUi) {
                 Spacer(Modifier.height(10.dp))
             }
             SegmentedModProgressBlock(
+                t = ui::t,
                 title = titleText,
                 counterText = counterText,
                 subDetail = subDetailText,

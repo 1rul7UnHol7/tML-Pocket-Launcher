@@ -950,14 +950,8 @@ internal fun ModDetailSheet(
                                                     )
                                                 }
                                             }
-                                            if (target.updateMatch?.optBoolean("update") == true && localId.isNotBlank()) {
-                                                val updTarget = params(
-                                                    "appId" to 1281930,
-                                                    "id" to target.updateMatch.getString("id"),
-                                                    "expectedMod" to localId,
-                                                    "expectedVersion" to target.updateMatch.getString("version"),
-                                                    "title" to title,
-                                                )
+                                            val updTarget = modUpdateTarget(localMod, target.updateMatch, title)
+                                            if (updTarget != null) {
                                                 StoreWorkshopDownload(ui, updTarget, title)
                                             } else if (!isInstalled && hasWorkshop) {
                                                 val dep = target.dependency

@@ -40,6 +40,7 @@ import androidx.savedstate.setViewTreeSavedStateRegistryOwner
 import app.com.tmlpocket.R
 import app.com.tmlpocket.core.platform.AndroidBridge
 import app.com.tmlpocket.core.platform.NativeCoreClr
+import app.com.tmlpocket.core.platform.loadNativeLibrary
 import app.com.tmlpocket.core.runtime.GameRuntime
 import app.com.tmlpocket.feature.launcher.ui.launcherColors
 import androidx.compose.ui.graphics.toArgb
@@ -455,7 +456,7 @@ abstract class GameHostActivity : Activity(), InputManager.InputDeviceListener {
             crashSession?.let { GameCrashReports.stage(this, it, "加载原生组件: $library") }
             try {
                 Log.i(TAG, "Loading game library $library")
-                SDL.loadLibrary(library, this)
+                loadNativeLibrary(library) { SDL.loadLibrary(it, this) }
             } catch (failure: Throwable) {
                 failed = true
                 crashSession?.let { GameCrashReports.failed(this, it, failure) }
@@ -681,8 +682,8 @@ abstract class GameHostActivity : Activity(), InputManager.InputDeviceListener {
 
         if (startupVisible) {
             bootModLoadActive = snapshot.active
-            val detail = snapshot.readableDetail()
             if (snapshot.active) {
+                val detail = ensureModReloadOverlay().localizedDetail(snapshot)
                 recordStartupDetail(detail)
                 overlay?.recordDetail(detail)
                 if (snapshot.percent in 0..100) {
@@ -1173,40 +1174,6 @@ abstract class GameHostActivity : Activity(), InputManager.InputDeviceListener {
         } catch (error: java.util.concurrent.ExecutionException) {
             throw (error.cause ?: error)
         }
-    }
-
-    // Transport only. The managed caller owns this empty staging directory and its lifetime.
-    internal fun pickDocuments(directory: String, limitMiB: Int): Int {
-        val target = java.io.File(directory)
-        require(target.isDirectory && target.list()?.isEmpty() == true && limitMiB in 1..2048)
-        val intent = openDocument("*/*").putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true)
-        val result = selectDocument(intent) ?: return 0
-        val clip = result.clipData
-        val count = clip?.itemCount ?: 1
-        require(count in 1..1024)
-        var remaining = limitMiB.toLong() shl 20
-        val buffer = ByteArray(65536)
-        repeat(count) { index ->
-            val uri = requireNotNull(clip?.getItemAt(index)?.uri ?: result.data)
-            require(uri.scheme == "content")
-            val name = requireNotNull(contentResolver.query(uri, arrayOf(android.provider.OpenableColumns.DISPLAY_NAME),
-                null, null, null)?.use { if (it.moveToFirst()) it.getString(0) else null })
-            require(name.isNotBlank() && name !in setOf(".", "..") && name == java.io.File(name).name && '\\' !in name)
-            val file = java.io.File(target, name)
-            require(file.createNewFile())
-            requireNotNull(contentResolver.openInputStream(uri)).use { input ->
-                file.outputStream().use { output ->
-                    while (true) {
-                        val n = input.read(buffer)
-                        if (n < 0) break
-                        remaining -= n
-                        require(remaining >= 0)
-                        output.write(buffer, 0, n)
-                    }
-                }
-            }
-        }
-        return count
     }
 
     internal fun pickInventoryPng(buffer: ByteArray): Int {

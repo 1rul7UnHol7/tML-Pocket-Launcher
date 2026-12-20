@@ -54,6 +54,11 @@ Configs: {
 			Tooltip: ""
 		}
 
+		MoveStickAim: {
+			Label: Aim with movement stick
+			Tooltip: ""
+		}
+
 		ShowTopButtons: {
 			Label: Show Top Buttons
 			Tooltip: ""
@@ -629,6 +634,7 @@ UI: {
 	LauncherLayerIndicator: Touch indicator
 	ControlTextureSource: Interface and control textures
 	DefaultTextures: PC textures
+	CalamityTextures: Calamity textures
 	MobileTextures: PE textures
 	MobileTexturesUnavailable: PE textures (import mobile assets first)
 	LauncherControlPacks: Launcher control packs
@@ -740,6 +746,7 @@ UI: {
 	CursorLightness: Cursor lightness
 	CursorOpacity: Cursor opacity
 	CursorSaturation: Cursor saturation
+	LimitCursorRange: Limit cursor range
 	CursorSensitivity: Cursor sensitivity
 	CrosshairSensitivity: Crosshair sensitivity
 	PinchZoom: Pinch to zoom
@@ -885,6 +892,9 @@ UI: {
 	PropertyPngError: "Choose a PNG up to 256 × 256 and 128 KiB."
 	MoreControlProperties: More properties
 	InterfaceLayoutEditor: Interface layout editor
+	InterfaceEditTitle: Edit UI
+	InterfaceHudScene: HUD
+	InterfacePauseScene: Pause
 	InventoryCameraShift: Shift camera when bag or NPC opens
 	InvasionProgress: Invasion progress
 	Inventory: Inventory
@@ -906,6 +916,7 @@ UI: {
 	LabelSeparator: ": "
 	Large: Large
 	LeftStickUpToJump: Left stick up to jump
+	MoveStickAim: Aim with movement stick
 	LightingMode: Lighting mode
 	Loadout1: Loadout 1
 	Loadout2: Loadout 2
@@ -945,7 +956,6 @@ UI: {
 	CalamityEnchant: Calamity · Calamitas Enchantments
 	ModdedEquipmentExtensionsAreUnavailable: Modded equipment extensions are unavailable
 	MouseTouchSimulation: Mouse touch simulation
-	SingleTapLeftClick: Single tap as left click
 	ShowMouseCursor: Show mouse cursor (trackpad mode)
 	TogglePointerMode: Switch between touch and mouse
 	DirectTouchMode: Touchscreen mode
@@ -1148,7 +1158,6 @@ UI: {
 	ResolutionClickToCycle: Resolution (click to cycle)
 	Restock: Restock
 	Resume: Resume
-	CursorThickness: Cursor thickness
 	ReticleSize: Reticle size
 	ReverseArmorSetKey: Reverse armor set key
 	Ruler: Ruler
@@ -1159,22 +1168,6 @@ UI: {
 	Search: Search
 	Seed: Seed
 	SelectAHeadThenClickARoom: Select a head, then click a room
-	ManageSaves: "Manage"
-	ManagePlayers: "Manage characters"
-	ManageWorlds: "Manage worlds"
-	SavesImport: "Import"
-	SavesRefresh: "Refresh"
-	SavesAll: "Select all"
-	SavesClear: "Clear"
-	SavesDelete: "Delete"
-	SavesConfirm: "Permanently delete these {0} saves and related files?"
-	SavesPicking: "Selecting files…"
-	SavesImported: "Imported {0} saves"
-	SavesImportFailed: "Check file format and duplicate names"
-	SavesDeleted: "Deleted {0} saves"
-	SavesDeleteFailed: "Only {0} deleted. Refresh to check."
-	SavesEmpty: "No saves. Tap Import to add files."
-	SaveDetails: Details
 	SelectPlayer: Select Player
 	SelectWorld: Select World
 	Sell: Sell
@@ -1243,7 +1236,6 @@ UI: {
 		'''
 	UIFontSize: UI font size
 	UIScale: UI scale
-	ModUIScale: Mod UI scale
 	UnableToSaveSettings: Unable to save settings
 	Unbind: Unbound
 	Unbound: Unbound

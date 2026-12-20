@@ -1,5 +1,8 @@
 package app.com.tmlpocket.feature.releases
 
+internal fun isMainlandChina(network: String?, region: String): Boolean =
+    (network?.takeIf { it.length == 2 } ?: region).equals("CN", ignoreCase = true)
+
 enum class TmlReleaseSource(val label: String, val catalog: String, private val repository: String, private val defaultId: Long) {
     GITHUB("GitHub", "https://api.github.com/repos/tModLoader/tModLoader/releases",
         "https://github.com/tModLoader/tModLoader", 432145902),
@@ -17,8 +20,7 @@ enum class TmlReleaseSource(val label: String, val catalog: String, private val 
         const val DEFAULT_DIGEST = "sha256:5aaed81b245044286c3ade200f8bac9162ef932ee8ff11a31e05da49a186c07b"
 
         fun forCountry(network: String?, region: String): TmlReleaseSource {
-            val country = network?.takeIf { it.length == 2 } ?: region
-            return if (country.equals("CN", ignoreCase = true)) GITEE else GITHUB
+            return if (isMainlandChina(network, region)) GITEE else GITHUB
         }
     }
 }

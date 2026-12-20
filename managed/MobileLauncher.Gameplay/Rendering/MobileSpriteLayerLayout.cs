@@ -156,6 +156,7 @@ internal static class MobileSpriteLayerLayout
 	internal static void ObserveState(UIState state)
 	{
 		if (!discover && !hasLayouts) return;
+		if (active != null) active.hasState = true;
 		var binding = stateBindings.GetOrCreateValue(state);
 		// One state has only one input coordinate space, even when the second
 		// draw is an unedited layer. Remember this conflict before the next draw.
@@ -177,7 +178,10 @@ internal static class MobileSpriteLayerLayout
 	private static LayerState PlacedLayer(UIElement root)
 	{
 		if (root is not UIState state || !stateBindings.TryGetValue(state, out var binding) || binding.Layer is not { } layer
-			|| binding.Frame < frame - 1 || binding.Frame != layer.LastVisible || !layer.DrewPlaced
+			|| binding.Frame < frame - 1 || !layer.DrewPlaced
+			// ObserveState advances the binding before Finish updates LastVisible.
+			// Use this layer's live transform throughout that draw, including ItemSlot.Draw.
+			|| binding.Frame != layer.LastVisible && !(binding.Frame == frame && ReferenceEquals(active, layer))
 			|| MobileJoystickConfig.Instance?.EnableMobileControls != true || ExternalUiLayoutRegistry.Layout(layer.Id) == null) return null;
 		return layer;
 	}
@@ -189,10 +193,41 @@ internal static class MobileSpriteLayerLayout
 
 	internal static Rectangle ScreenBounds(UIElement root, Rectangle native) => PlacedLayer(root)?.Forward(native) ?? native;
 
+	// Directly drawn layers have no UIState. Only use the last visible, edited
+	// layer and the actual quads, not the empty space between panel buttons.
+	internal static MobileModPopupTouch.Route? SpriteAt(Vector2 screen, Dictionary<string, int> order, HashSet<string> finished)
+	{
+		if (!hasLayouts || Main.gameMenu || Main.hideUI || Main.mapFullscreen || MobileMenuSystem.DrawingEditorScene) return null;
+		MobileModPopupTouch.Route? found = null;
+		int highest = -1;
+		foreach (var (key, layer) in layers) {
+			if (!layer.DrewPlaced || layer.LastVisible != frame && (layer.LastVisible != frame - 1 || finished.Contains(key.Layer))
+				|| !order.TryGetValue(key.Layer, out int z) || z <= highest || ExternalUiLayoutRegistry.Layout(layer.Id) == null
+				|| !layer.HitSprite(screen)) continue;
+			found = new(key.Layer, key.Mod, null);
+			highest = z;
+		}
+		return found;
+	}
+
+	internal static void RestoreActivePointer() => active?.RestorePointer();
+	internal static Rectangle ActiveBounds(Rectangle rect) => active is { DrewPlaced: true } layer ? layer.Forward(rect) : rect;
+
+	internal static bool MapCustom(MobileModPopupTouch.Route route, ref Vector2 current, ref Vector2 previous, out bool unscaled)
+	{
+		unscaled = false;
+		if (!hasLayouts || route.Mod == null || route.Layer == null || !layers.TryGetValue((route.Mod, route.Layer), out var layer)
+			|| !layer.DrewPlaced || layer.LastVisible < frame - 1 || ExternalUiLayoutRegistry.Layout(layer.Id) == null) return false;
+		unscaled = layer.Unscaled;
+		current = layer.Inverse(current); previous = layer.Inverse(previous);
+		return true;
+	}
+
 	internal static void UpdateInterface(On_UserInterface.orig_Update next, UserInterface ui, GameTime time)
 	{
 		var layer = PlacedLayer(ui.CurrentState);
-		if (layer == null || active != null) { next(ui, time); return; }
+		// Touch scopes already transformed both the current and previous samples.
+		if (layer == null || active != null || MobileModPopupTouch.Current.HasValue) { next(ui, time); return; }
 		layer.MapPointer();
 		try { next(ui, time); }
 		finally { layer.RestorePointer(); }
@@ -259,7 +294,18 @@ internal static class MobileSpriteLayerLayout
 		private Rectangle native, measured;
 		private bool registered, pointerMapped, placed;
 		private int mouseX, mouseY, lastMouseX, lastMouseY;
+		private MobileModPopupTouch.PointerScope.LayerCoordinates layerCoordinates;
 		private bool usesUiScale;
+		internal bool Unscaled => !usesUiScale;
+		private readonly List<Rectangle> quads = new();
+		internal bool HitSprite(Vector2 point) {
+			if (!DrewPlaced || hasState || quads.Count == 0) return false;
+			var p = Inverse(point);
+			var pixel = new Point((int)MathF.Floor(p.X), (int)MathF.Floor(p.Y));
+			for (int i = quads.Count - 1; i >= 0; i--) if (quads[i].Contains(pixel)) return true;
+			return false;
+		}
+		internal bool hasState;
 		private float scale;
 		private Vector2 offset;
 
@@ -275,15 +321,24 @@ internal static class MobileSpriteLayerLayout
 		{
 			Seen = frame;
 			PanelIds.Clear();
+			hasState = false; quads.Clear();
 			measured = Rectangle.Empty;
 			Skipped = pointerMapped = false;
 			usesUiScale = scaleType == InterfaceScaleType.UI;
-			placed = layout != null && !native.IsEmpty && LastVisible == frame - 1;
+			// Pin the input transform while dragging. A tooltip or a moving child can
+			// change the measured bounds every draw and move the panel under the finger.
+			bool continuous = layout != null && !native.IsEmpty && LastVisible == frame - 1;
+			if (continuous && placed && scale == layout.Scale && MobileModPopupTouch.Captured && !MobileMenuSystem.DrawingEditorScene) return;
+			placed = continuous;
 			scale = placed ? layout.Scale : 1f;
 			offset = placed ? Center(layout) - native.Center.ToVector2() * scale : Vector2.Zero;
 		}
 
-		private static Vector2 Center(MobileInterfaceRegionLayout layout) => new(layout.CenterX * PlayerInput.RealScreenWidth, layout.CenterY * PlayerInput.RealScreenHeight);
+		private Vector2 Center(MobileInterfaceRegionLayout layout) {
+			var screen = new Vector2(PlayerInput.RealScreenWidth, PlayerInput.RealScreenHeight);
+			var half = Vector2.Min(screen, native.Size() * layout.Scale) * .5f;
+			return Vector2.Clamp(new Vector2(layout.CenterX, layout.CenterY) * screen, half, screen - half);
+		}
 
 		internal void MapPointer()
 		{
@@ -298,11 +353,14 @@ internal static class MobileSpriteLayerLayout
 			Main.mouseY = (int)MathF.Round((mouseY - shift.Y) / scale);
 			Main.lastMouseX = (int)MathF.Round((lastMouseX - shift.X) / scale);
 			Main.lastMouseY = (int)MathF.Round((lastMouseY - shift.Y) / scale);
+			layerCoordinates = new(offset, scale, pixels);
 		}
 
 		internal void RestorePointer()
 		{
 			if (!pointerMapped) return;
+			layerCoordinates.Dispose();
+			layerCoordinates = default;
 			Main.mouseX = mouseX; Main.mouseY = mouseY;
 			Main.lastMouseX = lastMouseX; Main.lastMouseY = lastMouseY;
 			pointerMapped = false;
@@ -335,6 +393,7 @@ internal static class MobileSpriteLayerLayout
 				if (!(max.X > min.X && max.Y > min.Y)) continue;
 				int left = (int)MathF.Floor(min.X), top = (int)MathF.Floor(min.Y);
 				var bounds = new Rectangle(left, top, (int)MathF.Ceiling(max.X) - left, (int)MathF.Ceiling(max.Y) - top);
+				if (placed && !hasState && quads.Count < 2048) quads.Add(bounds);
 				measured = measured.IsEmpty ? bounds : Rectangle.Union(measured, bounds);
 			}
 		}

@@ -6,7 +6,7 @@ import java.io.File
 import java.util.Locale
 
 /**
- * Protocol v4 binary packers for all Phase 4 screens:
+ * Binary packers for all Phase 4 screens:
  * Steam Workshop (`mods`/`workshop`/`workshop-resources`), Steam Account, GOG Account,
  * Downloads Manager, Mod Source Projects (`mod-projects`), and First-Run Notice.
  */
@@ -152,226 +152,105 @@ internal object RustStorePacker {
     private data class Quad<A, B, C, D>(val a: A, val b: B, val c: C, val d: D)
 
     // -----------------------------------------------------------------------
-    // 2. Steam Account & Terraria Library (via ScreenMode::Settings standalone)
+    // 2. Steam has its own Rust layout. Keep only display data and button state in this payload.
     // -----------------------------------------------------------------------
 
-    fun packSteam(w: RustUiBridge.BinWriter, ui: LauncherUi, store: RustStoreState) {
+    fun packSteam(w: RustUiBridge.BinWriter, ui: LauncherUi, store: RustStoreState, widthDp: Int) {
         val account = store.storeStatus?.optJSONObject("steam")
         val phase = account?.optString("phase") ?: "loading"
-        val enabled = !store.steamPending && !ui.state.optBoolean("busy")
-
-        // SettingsState header (standalone = true, no categories, no embedded patches)
-        w.bool(true)
-        w.str("")
-        w.str("")
-        w.i32(0)
-        w.bool(false)
-
-        val panels = mutableListOf<PanelSpec>()
-
-        if (phase == "ready" && account != null) {
-            val acctPanel = PanelSpec(title = "Steam")
-            acctPanel.addAction(
-                title = account.optString("account").ifBlank { "Steam" },
-                detail = ui.t("已连接"),
-                icon = 21,
-                badge = ui.t(if (account.optBoolean("owned")) "拥有 Terraria" else "未拥有游戏"),
-                buttons = listOf(BtnSpec(ui.t("退出登录"), "steam.logout", style = 3, enabled = enabled)),
-            )
-            acctPanel.addAction(
-                title = ui.t("Steam 云存档与订阅导入"),
-                detail = ui.t("从 Steam Cloud 单向导入世界/角色（覆盖前自动备份），或批量下载已订阅工坊模组。"),
-                buttons = listOf(BtnSpec(ui.t("云导入"), "steam.cloudImport", style = 2, enabled = enabled)),
-            )
-            val errText = store.steamFailure.ifEmpty { store.storeConnectionError }
-            if (errText.isNotEmpty()) acctPanel.addBanner(ui.t(errText), tone = 2)
-            panels.add(acctPanel)
-
-            // Terraria Library Card
+        val error = store.steamFailure.ifEmpty { store.storeConnectionError }
+        w.str(phase)
+        w.i32(widthDp)
+        w.i32(store.steamImeBottom)
+        w.bool(store.steamPending)
+        w.str(ui.t(error))
+        w.str(account?.libraryString("account").orEmpty())
+        if (phase == "ready") {
             val details = store.steamDetails
-            val libPanel = PanelSpec(title = ui.t("你的游戏库"))
-            libPanel.addHero(
-                icon = 19,
-                thumbId = store.steamHeaderThumbId,
-                title = details?.optString("name")?.ifBlank { "Terraria" } ?: "Terraria",
-                subtitle = details?.optString("description")?.ifBlank { ui.t("从 Steam 下载已购 Terraria 的游戏资源。") }
-                    ?: ui.t("从 Steam 下载已购 Terraria 的游戏资源。"),
-                badge = ui.t(if (account.optBoolean("owned")) "拥有 Terraria" else "未拥有游戏"),
-            )
-            val kv = mutableListOf(
-                ui.t("分支") to "Linux · public",
-                ui.t("内容") to ui.t("游戏资源 Content"),
-                ui.t("安装") to ui.t("下载后自动校验"),
-            )
-            details?.optString("releaseDate")?.takeIf(String::isNotBlank)?.let { kv.add(ui.t("发行日期") to it) }
-            details?.optJSONArray("developers").storeStrings().takeIf { it.isNotEmpty() }?.let { kv.add(ui.t("开发商") to it.joinToString(", ")) }
-            details?.optJSONArray("genres").storeStrings().takeIf { it.isNotEmpty() }?.let { kv.add(ui.t("类型") to it.joinToString(" · ")) }
-            libPanel.addKv(kv)
-
-            val existing = ui.storeDownloads?.matching("store.steam.download", JSONObject())
-            val dlLabel = ui.t(if (existing != null) "查看下载进度" else "下载 Terraria 资源")
-            val dlNote = ui.t(
+            val queued = ui.storeDownloads?.matching("store.steam.download", JSONObject()) != null
+            val owned = account?.optBoolean("owned") == true
+            w.bool(owned)
+            w.bool(queued)
+            w.bool(store.steamDetailsLoading)
+            w.u64(store.steamHeaderThumbId)
+            w.str(details?.libraryString("name").orEmpty().ifBlank { "Terraria" })
+            w.str(details?.libraryString("description").orEmpty().ifBlank { ui.t("从 Steam 下载已购 Terraria 的游戏资源。") })
+            val facts = buildList {
+                details?.optJSONArray("genres").storeStrings().takeIf { it.isNotEmpty() }?.let { add(it.joinToString(" · ")) }
+                for ((key, label) in listOf("developers" to "开发商", "publishers" to "发行商")) {
+                    val names = details?.optJSONArray(key).storeStrings()
+                    if (names.isNotEmpty()) add(ui.t(label) + " · " + names.joinToString(", "))
+                }
+                details?.libraryString("releaseDate")?.takeIf(String::isNotBlank)?.let { add(ui.t("发行日期") + " · " + it) }
+            }
+            w.str(facts.joinToString("\n"))
+            w.str(ui.t(store.steamDetailsError))
+            w.str(if (details?.optBoolean("stale") == true) ui.t("Steam 暂时不可用，显示已缓存的详情。") else "")
+            listOf("已连接", "退出登录", "你的游戏库", if (owned) "拥有 Terraria" else "未拥有游戏", "Steam 游戏资源",
+                "分支", "内容", "安装", "游戏资源 Content", "下载后自动校验",
+                if (queued) "查看下载进度" else "下载 Terraria 资源",
                 if (!ui.state.isNull("terraria")) "本机已有资源，重新下载将更新资源文件。模组与存档保留。"
-                else "下载完成后会自动安装到启动器。模组与存档保留。",
-            )
-            libPanel.addAction(
-                title = ui.t("Steam 游戏资源"),
-                detail = dlNote,
-                buttons = listOf(
-                    BtnSpec(dlLabel, if (existing != null) "nav:downloads" else "steam.downloadTerraria", style = 1, enabled = account.optBoolean("owned") || existing != null),
-                    BtnSpec(ui.t("刷新详情"), "steam.refreshDetails", enabled = !store.steamDetailsLoading),
-                    BtnSpec(ui.t("查看下载"), "nav:downloads"),
-                ),
-            )
-            if (store.steamDetailsError.isNotEmpty()) libPanel.addBanner(ui.t(store.steamDetailsError), tone = 2)
-            if (details?.optBoolean("stale") == true) libPanel.addBanner(ui.t("Steam 暂时不可用，显示已缓存的详情。"))
-            panels.add(libPanel)
-        } else {
-            val auth = phase in setOf("connecting", "reconnecting", "authenticating", "confirmation", "email", "device")
-            val loginPanel = PanelSpec(
-                title = if (phase in setOf("confirmation", "email", "device")) "STEAM GUARD" else "Steam · ${ui.t("账户登录")}",
-                subtitle = ui.t("安全连接"),
-            )
-            val errText = store.steamFailure.ifEmpty { store.storeConnectionError }
-            if (errText.isNotEmpty()) loginPanel.addBanner(ui.t(errText), tone = 2)
-            val msg = account?.optString("message").orEmpty()
-            if (msg.isNotBlank() && phase !in setOf("idle", "signedOut", "loading")) {
-                loginPanel.addBanner(ui.t(msg), tone = if (phase == "error") 2 else 0)
-            }
-            when {
-                phase == "loading" -> {
-                    loginPanel.addBanner(ui.t("正在检查 Steam 连接状态…"))
-                }
-                phase == "email" || phase == "device" -> {
-                    loginPanel.addAction(
-                        title = ui.t(if (phase == "email") "查看你的电子邮箱" else "输入 Steam Guard 动态码"),
-                        buttons = listOf(
-                            BtnSpec(ui.t("输入验证码"), "prompt:steam.guard", style = 1, enabled = !store.steamPending),
-                            BtnSpec(ui.t("取消登录"), "steam.logout", style = 3, enabled = enabled),
-                        ),
-                    )
-                }
-                auth -> {
-                    loginPanel.addAction(
-                        title = ui.t(if (phase == "confirmation") "在 Steam 手机应用中确认" else "正在连接 Steam…"),
-                        buttons = listOf(BtnSpec(ui.t("取消登录"), "steam.logout", style = 3, enabled = enabled)),
-                    )
-                }
-                account?.optBoolean("canReconnect") == true -> {
-                    loginPanel.addAction(
-                        title = account.optString("account"),
-                        detail = ui.t("已保存加密会话令牌，可直接恢复连接。"),
-                        icon = 21,
-                        buttons = listOf(
-                            BtnSpec(ui.t("恢复 Steam 连接"), "steam.reconnect", style = 1, enabled = enabled),
-                            BtnSpec(ui.t("使用其他账户"), "steam.logout", enabled = enabled),
-                        ),
-                    )
-                }
-                else -> {
-                    loginPanel.addAction(
-                        title = ui.t("登录 Steam"),
-                        detail = ui.t("输入 Steam 账户名与密码以验证 Terraria 所有权并下载游戏资源。"),
-                        icon = 21,
-                        buttons = listOf(
-                            BtnSpec(ui.t("登录 Steam"), "prompt:steam.login", style = 1, enabled = enabled),
-                            BtnSpec(ui.t("测试 Steam 连接"), "steam.probe", enabled = enabled),
-                        ),
-                    )
-                }
-            }
-            loginPanel.addBanner(ui.t("密码不会保存，会话令牌在设备上加密保存。"))
-
-            val diagText = account?.optString("diagnostics").orEmpty()
-            if (store.steamProbe != null || diagText.isNotBlank()) {
-                loginPanel.addAction(
-                    title = ui.t("Steam 连接诊断"),
-                    buttons = listOf(BtnSpec(ui.t(if (store.steamDiagOpen) "收起" else "展开"), "steam.toggleDiag", style = 2)),
-                )
-                if (store.steamDiagOpen) {
-                    val probe = store.steamProbe
-                    if (probe != null) {
-                        val lines = buildList {
-                            probe.optString("message").takeIf(String::isNotBlank)?.let { add(ui.t(it)) }
-                            probe.optJSONArray("attempts").objects().forEach { a ->
-                                val ok = a.optBoolean("ok")
-                                add("${ui.t(a.optString("route"))} · ${ui.t(if (ok) "已连接" else a.optString("reason", "网络连接失败"))}")
-                            }
-                        }
-                        loginPanel.addBanner(lines.joinToString("\n"))
-                    } else if (diagText.isNotBlank()) {
-                        loginPanel.addBanner(diagText)
-                    }
-                }
-            }
-            panels.add(loginPanel)
+                else "下载完成后会自动安装到启动器。模组与存档保留。", "刷新详情", "查看下载").forEach { w.str(ui.t(it)) }
+            return
         }
-
-        w.i32(panels.size)
-        for (p in panels) p.writeTo(w)
+        val message = account?.libraryString("message").orEmpty()
+        w.str(if (phase in setOf("idle", "signedOut", "loading")) "" else ui.t(message))
+        w.bool(account?.optBoolean("canReconnect") == true)
+        w.str(store.steamUsername)
+        w.i32(store.steamPassword.length)
+        w.str(if (phase == "email" || phase == "device") store.steamCode else "")
+        val probe = store.steamProbe
+        val diagnostics = account?.libraryString("diagnostics").orEmpty()
+        w.bool(probe != null || diagnostics.isNotBlank())
+        w.str(when {
+            !store.steamDiagOpen -> ""
+            probe == null -> diagnostics
+            else -> buildList {
+                probe.libraryString("message").takeIf(String::isNotBlank)?.let { add(ui.t(it)) }
+                probe.optJSONArray("attempts").objects().forEach { attempt ->
+                    val result = if (attempt.optBoolean("ok")) "已连接" else attempt.optString("reason", "网络连接失败")
+                    add(ui.t(attempt.optString("route")) + " · " + ui.t(result))
+                }
+            }.joinToString("\n")
+        })
+        listOf("你的游戏，随时继续", "登录 Steam", "连接你的游戏库，", "把 Terraria 带到这里。", "已购游戏资源",
+            "账户登录", "安全连接", "Steam 账户名", "Steam 密码", "密码不会保存，会话令牌在设备上加密保存。",
+            "测试 Steam 连接", "取消登录", "使用其他账户", "恢复 Steam 连接", "在 Steam 手机应用中确认",
+            if (phase == "email") "查看你的电子邮箱" else "输入 Steam Guard 动态码", "Steam Guard 验证码", "提交验证码",
+            "Steam 连接诊断").forEach { w.str(ui.t(it)) }
     }
 
     // -----------------------------------------------------------------------
-    // 3. GOG Account & Installers (via ScreenMode::Settings standalone)
-    // -----------------------------------------------------------------------
-
-    fun packGog(w: RustUiBridge.BinWriter, ui: LauncherUi, store: RustStoreState) {
+    // 3. GOG. Only layout and public display state cross into the renderer.
+    fun packGog(w: RustUiBridge.BinWriter, ui: LauncherUi, store: RustStoreState, widthDp: Int) {
         val account = store.gogAccount
         val ready = account?.optString("phase") == "ready"
-        val owned = account?.optBoolean("owned") == true
-
-        w.bool(true)
-        w.str("")
-        w.str("")
-        w.i32(0)
-        w.bool(false)
-
-        val panel = PanelSpec(title = "GOG")
-        if (store.gogError.isNotEmpty()) {
-            panel.addBanner(ui.t(store.gogError), tone = 2, btnLabel = ui.t("打开 GOG 官方登录"), btnAction = "gog.authorize")
+        w.i32(widthDp)
+        w.bool(ready)
+        w.bool(store.gogPending)
+        w.bool(store.gogLoading || store.gogWebLoading)
+        w.str(ui.t(store.gogError))
+        if (!ready) {
+            w.str(store.gogDomain)
+            listOf("你的游戏，随时继续", "登录", "连接你的游戏库，", "把 Terraria 带到这里。", "已购游戏资源", "重试")
+                .forEach { w.str(ui.t(it)) }
+            return
         }
-        if (account == null && store.gogError.isEmpty()) {
-            panel.addBanner(ui.t("正在准备商店连接…"))
+        w.str(account.libraryString("account").orEmpty().ifBlank { "GOG" })
+        w.str(ui.t(account.libraryString("message").orEmpty()))
+        val owned = account.optBoolean("owned")
+        w.bool(owned)
+        listOf(if (owned) "拥有 Terraria" else "未拥有游戏", "下载 Terraria 资源", "读取可下载版本", "退出登录",
+            "在独立的 GOG 官方页面完成授权；仅提取安装包中的游戏数据。密码不会保存；登录令牌由 Android Keystore 加密保存。")
+            .forEach { w.str(ui.t(it)) }
+        w.i32(store.gogInstallers.size)
+        store.gogInstallers.forEach { ins ->
+            val id = ins.optString("id")
+            w.str(id)
+            w.str(listOf(ins.optString("version").ifBlank { ins.optString("name") }, ins.optString("language"),
+                "${(ins.optLong("size") + 1048575L) / 1048576L} MB").joinToString(" · "))
+            w.bool(id.isNotBlank() && id == store.gogSelectedInstallerId)
         }
-        if (account != null) {
-            panel.addAction(
-                title = account.optString("account").ifBlank { "GOG" },
-                detail = ui.t(account.optString("message").ifBlank { "已连接" }),
-                icon = 22,
-                badge = if (ready) ui.t(if (owned) "拥有 Terraria" else "未拥有游戏") else "",
-                buttons = if (ready || account.optString("phase") == "error") {
-                    listOf(BtnSpec(ui.t("退出登录"), "gog.logout", style = 3, enabled = !store.gogPending && !ui.state.optBoolean("busy")))
-                } else emptyList(),
-            )
-            if (ready && owned) {
-                if (store.gogInstallers.isNotEmpty()) {
-                    panel.addChips(
-                        title = ui.t("Terraria Linux 资源版本"),
-                        chips = store.gogInstallers.map { ins ->
-                            val id = ins.optString("id")
-                            val lbl = listOf(
-                                ins.optString("version").ifBlank { ins.optString("name") },
-                                ins.optString("language"),
-                                "${(ins.optLong("size") + 1048575L) / 1048576L} MB",
-                            ).filter(String::isNotBlank).joinToString(" · ")
-                            Triple(lbl, "gog.selectInstaller:$id", id == store.gogSelectedInstallerId)
-                        },
-                    )
-                }
-                panel.addAction(
-                    title = ui.t("下载游戏资源"),
-                    detail = if (store.gogLoading) ui.t("正在读取可下载版本…") else "",
-                    buttons = listOf(
-                        BtnSpec(ui.t("下载 Terraria 资源"), "gog.download", style = 1, enabled = store.gogSelectedInstallerId.isNotBlank() && !store.gogPending),
-                        BtnSpec(ui.t("读取可下载版本"), "gog.refreshInstallers", enabled = !store.gogLoading && !store.gogPending),
-                    ),
-                )
-            }
-        }
-        panel.addBanner(ui.t("在独立的 GOG 官方页面完成授权；仅提取安装包中的游戏数据。密码不会保存；登录令牌由 Android Keystore 加密保存。"))
-
-        w.i32(1)
-        panel.writeTo(w)
     }
 
     // -----------------------------------------------------------------------

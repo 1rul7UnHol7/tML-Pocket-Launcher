@@ -153,9 +153,15 @@ internal object ControlLayoutArchive {
                 "LeftStickOffsetX", "LeftStickOffsetY", "RightStickOffsetX", "RightStickOffsetY")) {
             if (profile.has(key)) require(profile.get(key) is Number) { "布局数值无效：$key" }
         }
-        if (!profile.isNull("InterfaceLayout")) {
-            val layout = profile.getJSONObject("InterfaceLayout")
-            if (!layout.isNull("Regions")) layout.getJSONObject("Regions")
+    }
+
+    private fun interfaceLayouts(profile: JSONObject): Sequence<JSONObject> = sequence {
+        if (!profile.isNull("InterfaceLayout")) yield(profile.getJSONObject("InterfaceLayout"))
+        if (profile.isNull("InterfaceLayouts")) return@sequence
+        val overrides = profile.getJSONObject("InterfaceLayouts")
+        for (key in overrides.keys()) {
+            require(key in setOf("Simple", "Advanced", "Custom1", "Custom2", "Custom3", "Custom4")) { "界面布局预设无效：$key" }
+            yield(overrides.getJSONObject(key))
         }
     }
 
@@ -247,7 +253,11 @@ internal object ControlLayoutArchive {
             val value = control.get("CustomTexture") as? String ?: error("自定义贴图无效")
             if (value.isNotEmpty()) yield(control to "CustomTexture")
         }
-        val layout = profile.optJSONObject("InterfaceLayout") ?: return@sequence
+        for (layout in interfaceLayouts(profile)) yieldAll(interfaceTextures(layout))
+    }
+
+    private fun interfaceTextures(layout: JSONObject): Sequence<Pair<JSONObject, String>> = sequence {
+        if (!layout.isNull("Regions")) layout.getJSONObject("Regions")
         if (!layout.isNull("InventoryElements")) {
             val elements = layout.getJSONObject("InventoryElements")
             require(elements.length() <= 1024) { "背包元素数量过多" }

@@ -45,6 +45,10 @@ internal static class MobileControlArtwork
 		string defaultTexture = MobileJoystickLayout.GetDefaultTexture(action);
 		bool custom = !UsesDefaultTexture(textureName, defaultTexture) && textureName != "HeldItem";
 		ControlTextureEntry entry = custom ? DefaultControlTextures.FindTexture(textureName) : null;
+		if (action == MobileControlAction.RadialMenu && entry == null && RadialArtwork.Available) {
+			RadialArtwork.Hub(batch, center, radius * 2f, highlighted ? Color.White : color);
+			return true;
+		}
 		bool gamePotionArtwork = action is MobileControlAction.Heal or MobileControlAction.Mana
 			or MobileControlAction.Buff or MobileControlAction.QuickPotions;
 		if (action == MobileControlAction.QuickPotions) {
@@ -56,6 +60,9 @@ internal static class MobileControlArtwork
 		if (!gamePotionArtwork && !ShowLockedTarget(action) && entry != null && entry.Category != "surface"
 			&& DefaultControlTextures.TryDraw(batch, textureName, center, radius * 2f, color)) return true;
 		string background = entry?.Category == "surface" ? textureName : GetButtonBackground(action);
+		if (background == null && UiTextureAssets.UseCalamityTextures && action is
+			MobileControlAction.AutoSelect or MobileControlAction.CycleUseProfile or MobileControlAction.MapAlphaCycle)
+			background = "PhoneTealCircle";
 		if (background == null && action == MobileControlAction.AutoSelect)
 			return DrawActionIcon(batch, action, center, radius * 2f, color);
 		if (background == null) {
@@ -72,7 +79,10 @@ internal static class MobileControlArtwork
 		if (action == MobileControlAction.Interact && MobileInteractionArtwork.DrawTarget(batch, center, radius * 1.35f, color)) return true;
 		if (item is { IsAir: false })
 			MobileJoystickSystem.DrawButtonItemIcon(batch, item, center, radius * 1.35f, color);
-		else DrawDefaultActionIcon(batch, action, center, radius * 1.35f, color);
+		else {
+			float insetScale = !UiTextureAssets.UseMobileTextures && entry == null ? 4f / 3f : 1.35f;
+			DrawDefaultActionIcon(batch, action, center, radius * insetScale, color);
+		}
 		return true;
 	}
 
@@ -110,6 +120,20 @@ internal static class MobileControlArtwork
 	internal static void DrawItemTypeIcon(SpriteBatch batch, int itemType, Vector2 center, float maxSize, Color color)
 	{
 		if (itemType <= 0) return;
+		if (!UiTextureAssets.UseMobileTextures) {
+			string path = itemType switch {
+				ItemID.LesserHealingPotion => "Items/Item_28",
+				ItemID.LesserManaPotion => "Items/Item_110",
+				ItemID.WrathPotion => "Items/Item_2349",
+				_ => null
+			};
+			if (path != null) {
+				var icon = UiTextureAssets.Request(path).Value;
+				batch.Draw(icon, center, null, color, 0f, icon.Size() * .5f,
+					maxSize / Math.Max(icon.Width, icon.Height), SpriteEffects.None, 0f);
+				return;
+			}
+		}
 		Main.instance.LoadItem(itemType);
 		Texture2D texture = TextureAssets.Item[itemType].Value;
 		Rectangle frame = Main.itemAnimations[itemType]?.GetFrame(texture) ?? texture.Frame();
@@ -180,6 +204,8 @@ internal static class MobileControlArtwork
 
 	internal static bool DrawActionIcon(SpriteBatch batch, MobileControlAction action, Vector2 center, float size, Color color)
 	{
+		if (action == MobileControlAction.Zoom && !UiTextureAssets.UseMobileTextures)
+			return DrawZoomPair(batch, center, size, color);
 		if (action is MobileControlAction.MapAlphaDown or MobileControlAction.MapAlphaUp) {
 			var pixel = Terraria.GameContent.TextureAssets.MagicPixel.Value;
 			int span = Math.Max(3, (int)MathF.Round(size * .68f));
@@ -197,6 +223,35 @@ internal static class MobileControlArtwork
 		return DrawDefaultActionIcon(batch, action, center, size, color);
 	}
 
+	private static bool DrawZoomPair(SpriteBatch batch, Vector2 center, float size, Color color)
+	{
+		const string path = "ControlInsets/ZoomPair";
+		if (!UiTextureAssets.HasAsset(path)) return DefaultControlTextures.TryDraw(batch, "PhoneZoomInGlyph", center, size, color);
+		var icon = UiTextureAssets.Request(path).Value;
+		batch.Draw(icon, center, null, color, 0, icon.Size() * .5f, size / icon.Width, SpriteEffects.None, 0);
+		return true;
+	}
+
+	// A saved choice may refer to an entire button. Reuse its bare symbol
+	// inside the new shape so the old frame is not drawn a second time.
+	internal static bool DrawSelectedIcon(SpriteBatch batch, ControlTextureEntry entry, Vector2 center, float size, Color color)
+	{
+		string name = System.IO.Path.GetFileNameWithoutExtension(entry.File);
+		if (name == "ZoomPair" && !UiTextureAssets.UseMobileTextures) return DrawZoomPair(batch, center, size, color);
+		string glyph = name switch {
+			"Jump" => "PhoneJumpGlyph",
+			"GrappleHook" or "GrappleHookIdle" => "PhoneEmptyGrappleGlyph",
+			"Mount" => "PhoneMountGlyph",
+			"SmartCursor" => "PhoneSmartCursorOnGlyph", "SmartCursorOff" => "PhoneSmartCursorGlyph",
+			"TargetLockOn" => "PhoneTargetLockedGlyph", "TargetLockOff" => "PhoneTargetGlyph",
+			"AimOnlyMode" => "PhoneAimCross", "AimUseMode" => "PhoneAimModeGlyph",
+			"Chat" => "HudChat", "Map" => "HudMap", "BackpackIcon" => "PhoneInventoryGlyph",
+			"Settings" => "PhoneMenuGlyph", "ZoomIn" => "PhoneZoomInGlyph", "ZoomOut" => "PhoneZoomOutGlyph",
+			_ => entry.Id
+		};
+		return DefaultControlTextures.TryDraw(batch, glyph, center, size, color);
+	}
+
 	private static bool DrawDefaultActionIcon(SpriteBatch batch, MobileControlAction action, Vector2 center, float size, Color color)
 	{
 		if (action == MobileControlAction.ShowKeyboard)
@@ -207,7 +262,9 @@ internal static class MobileControlArtwork
 			DrawPointerModeIcon(batch, center, size, color);
 			return true;
 		}
-		if (UiTextureAssets.UseMobileTextures && DefaultControlTextures.TryDraw(batch, GetActionGlyph(action), center, size, color)) return true;
+		if ((UiTextureAssets.Source != UiTextureSource.Pc ||
+			action is MobileControlAction.Grapple or MobileControlAction.Mount or MobileControlAction.QuickMount)
+			&& DefaultControlTextures.TryDraw(batch, GetActionGlyph(action), center, size, color)) return true;
 		int item = action switch {
 			MobileControlAction.Grapple => ItemID.GrapplingHook,
 			MobileControlAction.Mount or MobileControlAction.QuickMount => ItemID.SlimySaddle,
@@ -227,5 +284,8 @@ internal static class MobileControlArtwork
 			center, size, color);
 
 	internal static void DrawRadialFrame(SpriteBatch batch, Vector2 center, float radius, Color color)
-		=> NativeControlTheme.Radial(batch,center,radius,color);
+	{
+		if (RadialArtwork.Available) RadialArtwork.Draw(batch, center, radius * 5.6f, color, RadialPose.Expanded);
+		else NativeControlTheme.Radial(batch, center, radius, color);
+	}
 }

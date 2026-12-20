@@ -76,6 +76,7 @@ async Task HandleAsync(Socket socket)
             object? result;
             switch (method)
             {
+                case "saves.manage": result = SaveService.Run(data); break;
                 case "tml.resources": result = TmlResources.Read(data["assembly"]!.GetValue<string>()); break;
                 case "mods.configSchema":
                     result = TmodConfigInspector.InspectMod(
@@ -174,6 +175,8 @@ async Task HandleAsync(Socket socket)
                             data["filename"]!.GetValue<string>(),
                             data["destination"]!.GetValue<string>(),
                             data["url"]?.GetValue<string>(),
+                            data["sha"]?.GetValue<string>(),
+                            data["preferCloudProxy"]?.GetValue<bool>() == true,
                             token), ct);
                     break;
                 case "gog.auth": result = new { url = gog.AuthorizationUrl(data["state"]!.GetValue<string>()) }; break;
@@ -252,7 +255,15 @@ async Task<JsonObject> DownloadWorkshopAsync(JsonObject data, Action<string, int
     {
         var appId = data["appId"]!.GetValue<uint>();
         ulong id;
-        if (appId == 1281930 && data["id"] == null && data["expectedMod"] is JsonValue dependency)
+        if (data["localRevision"] is JsonObject)
+        {
+            if (appId != 1281930 || data["expectedVersion"] == null || data["expectedMod"] is not JsonValue expected ||
+                !ulong.TryParse(data["id"]?.GetValue<string>(), out id) || id == 0)
+                throw new ArgumentException("无效的本地模组更新请求");
+            var match = await WorkshopService.FindModAsync(connection.Client, expected.GetValue<string>(), token);
+            if (match?.publishedfileid != id) throw new IOException("工坊匹配已更改，请重新检查更新");
+        }
+        else if (appId == 1281930 && data["id"] == null && data["expectedMod"] is JsonValue dependency)
         {
             var name = dependency.GetValue<string>();
             var item = await WorkshopService.FindModAsync(connection.Client, name, token)

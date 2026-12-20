@@ -17,6 +17,7 @@ import android.os.ResultReceiver
 import android.system.Os
 import android.util.Log
 import app.com.tmlpocket.core.platform.NativeCoreClr
+import app.com.tmlpocket.core.platform.loadNativeLibrary
 import app.com.tmlpocket.feature.launcher.LauncherAppIcon
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
@@ -48,12 +49,12 @@ class DedicatedServerService : Service() {
         val thread = Thread(null, {
             val result = runCatching {
                 environment.keySet().forEach { key -> Os.setenv(key, environment.getString(key)!!, true) }
-                System.loadLibrary("SDL3")
-                System.loadLibrary("SDL2_compat")
-                System.loadLibrary("FAudio_sdl3")
-                System.loadLibrary("FNA3D_sdl3")
-                System.loadLibrary("theorafile")
-                System.loadLibrary("main")
+                loadNativeLibrary("SDL3")
+                loadNativeLibrary("SDL2_compat")
+                loadNativeLibrary("FAudio_sdl3")
+                loadNativeLibrary("FNA3D_sdl3")
+                loadNativeLibrary("theorafile")
+                loadNativeLibrary("main")
                 System.load(requireNotNull(Os.getenv("TML_SERVER_CRYPTO")))
                 check(NativeCoreClr.nativeChdir(requireNotNull(Os.getenv("TML_ANDROID_GAME_ROOT"))) == 0)
                 // Before a client joins there is no socket disconnect to trigger tML's autoshutdown.

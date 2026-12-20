@@ -112,7 +112,7 @@ internal static class MobileTitleEditor
 	private static void Save()
 	{
 		var config = MobileJoystickConfig.Instance;
-		var previous = config.InterfaceLayout;
+		var previous = config.InterfaceOverride;
 		try { config.InterfaceLayout = draft; config.SaveFromMobileMenu(); Close(); }
 		catch (Exception error) {
 			config.InterfaceLayout = previous;

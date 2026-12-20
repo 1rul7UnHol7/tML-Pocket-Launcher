@@ -1353,7 +1353,7 @@ pub fn build_controls(
         )
     } else {
         let canvas_h = (body_rect.w * 9.0 / 16.0).clamp(160.0 * dp, 300.0 * dp) + 56.0 * dp;
-        let meta_h = 264.0 * dp;
+        let meta_h = 330.0 * dp;
         (
             Rect::new(body_rect.x, y + canvas_h + gap, body_rect.w, meta_h),
             Rect::new(body_rect.x, y, body_rect.w, canvas_h),
@@ -1427,11 +1427,14 @@ pub fn build_controls(
     my += 20.0 * dp;
     let mut tflow = FlowLayout::new(mx, mx + mw, my, 30.0 * dp, 6.0 * dp, 6.0 * dp);
     let r_td = tflow.place(measure_pill_w(atlas, &co.s_tex_drawn, 11.5 * dp, false, dp));
-    let r_tp = tflow.place(measure_pill_w(atlas, &co.s_tex_pe, 11.5 * dp, false, dp));
+    let r_tc = tflow.place(measure_pill_w(atlas, &co.s_tex_calamity, 11.5 * dp, false, dp));
+    let r_tp = tflow.place(measure_pill_w(atlas, &co.s_tex_pe, 11.5 * dp, false, dp).min(mw));
     let p = ctrl.push_hit(5220, r_td, "controls.texture:drawn", !co.busy);
-    draw_pill_button(state, palette, r_td, &co.s_tex_drawn, None, if !co.texture_is_pe { PillStyle::Selected } else { PillStyle::Normal }, !co.busy, p, dp, atlas, list);
+    draw_pill_button(state, palette, r_td, &co.s_tex_drawn, None, if co.texture_source == 0 { PillStyle::Selected } else { PillStyle::Normal }, !co.busy, p, dp, atlas, list);
+    let p = ctrl.push_hit(5224, r_tc, "controls.texture:calamity", !co.busy);
+    draw_pill_button(state, palette, r_tc, &co.s_tex_calamity, None, if co.texture_source == 2 { PillStyle::Selected } else { PillStyle::Normal }, !co.busy, p, dp, atlas, list);
     let p = ctrl.push_hit(5221, r_tp, "controls.texture:pe", !co.busy && co.can_pe);
-    draw_pill_button(state, palette, r_tp, &co.s_tex_pe, None, if co.texture_is_pe && co.can_pe { PillStyle::Selected } else { PillStyle::Normal }, !co.busy && co.can_pe, p, dp, atlas, list);
+    draw_pill_button(state, palette, r_tp, &co.s_tex_pe, None, if co.texture_source == 1 && co.can_pe { PillStyle::Selected } else { PillStyle::Normal }, !co.busy && co.can_pe, p, dp, atlas, list);
     my = tflow.bottom() + 12.0 * dp;
 
     // Show game background switch

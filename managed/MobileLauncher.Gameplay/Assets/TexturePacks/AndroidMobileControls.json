@@ -216,7 +216,7 @@
     },
     "mobile.action.phone-inventory-glyph": {
       "displayName": "Phone Inventory Glyph",
-      "file": "MobileControls/BackpackIcon.png",
+      "file": "MobileControls/PhoneInventoryGlyph.png",
       "category": "action",
       "offset": [
         0,
@@ -393,7 +393,7 @@
     },
     "mobile.action.settings": {
       "displayName": "Settings",
-      "file": "MobileControls/PhoneMenuGlyph.png",
+      "file": "MobileControls/Settings.png",
       "category": "action",
       "offset": [
         0,

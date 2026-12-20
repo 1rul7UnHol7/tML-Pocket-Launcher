@@ -431,7 +431,7 @@ internal fun rememberModIconIndex(modsDirPath: String, activeModId: String): Mod
     return index
 }
 
-internal val STAGE_LABELS = listOf("Find", "Load", "Setup", "Content", "Recipes", "Shaders")
+internal val STAGE_LABELS = listOf("查找", "加载", "配置", "内容", "配方", "着色器")
 
 private fun modAccentColor(id: String): Color {
     val palette = listOf(
@@ -918,6 +918,7 @@ private fun OphanimOrbitStage(
 
 @Composable
 internal fun SegmentedModProgressBlock(
+    t: (String) -> String,
     title: String,
     counterText: String,
     subDetail: String,
@@ -1001,7 +1002,7 @@ internal fun SegmentedModProgressBlock(
         Spacer(Modifier.height(7.dp))
 
         // Unified 5- or 6-segment milestone bar during mod load (+ cold shader warmup), or sleek single bar during pre-mod boot
-        if (isModActive && showStages && modLoad != null) {
+        if (isModActive && showStages) {
             val visibleStages = modLoad.stageCount.coerceIn(maxOf(5, modLoad.stage + 1), STAGE_LABELS.size)
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -1046,7 +1047,7 @@ internal fun SegmentedModProgressBlock(
                 horizontalArrangement = Arrangement.spacedBy(5.dp),
             ) {
                 for (i in 0 until visibleStages) {
-                    val label = STAGE_LABELS[i]
+                    val label = t(STAGE_LABELS[i])
                     val labelColor = when {
                         i == modLoad.stage -> inkColor
                         i < modLoad.stage -> doneLabelColor
@@ -1086,7 +1087,7 @@ internal fun SegmentedModProgressBlock(
         Spacer(Modifier.height(6.dp))
 
         Text(
-            text = subDetail.ifBlank { "Preparing game..." },
+            text = subDetail.ifBlank { t("正在准备游戏…") },
             color = mutedColor,
             fontSize = 12.sp,
             textAlign = TextAlign.Center,

@@ -14,7 +14,27 @@ internal static class MobileModKeybinds
 {
     private static readonly HashSet<string> current = new(StringComparer.Ordinal);
     private static readonly HashSet<string> previous = new(StringComparer.Ordinal);
-    internal static readonly HashSet<string> HoldableRadialKeys = new(StringComparer.Ordinal);
+    internal static readonly HashSet<string> HoldableRadialKeys = new(StringComparer.Ordinal) {
+        "CalamityOverhaul/Onikiri_SakuraFlight", "CalamityOverhaul/Kikasa_DomainMutate",
+        "CalamityOverhaul/Kikasa_TideControl", "CalamityOverhaul/RadialWheel_Key"
+    };
+
+    // These are world actions even when selected from a touch wheel. Keep the
+    // release frame for skills that distinguish a tap from a long press.
+    internal static bool OverhaulWorldInput => HasSkill(current) || HasSkill(previous);
+    private static bool HasSkill(HashSet<string> keys)
+    {
+        foreach (var key in keys) {
+            if (key is "CalamityOverhaul/Legend_Domain" or "CalamityOverhaul/Legend_Teleport"
+                or "CalamityOverhaul/Legend_Restart" or "CalamityOverhaul/HackTime_Toggle"
+                or "CalamityOverhaul/CyberBanish_Key" or "CalamityOverhaul/CyberFreeze_Key"
+                or "CalamityOverhaul/CyberwareSkill_Key" or "CalamityOverhaul/Accessory_Skills"
+                || key.StartsWith("CalamityOverhaul/Onikiri_", StringComparison.Ordinal)
+                || key.StartsWith("CalamityOverhaul/Kikasa_", StringComparison.Ordinal)
+                || key.StartsWith("CalamityOverhaul/Halibut_", StringComparison.Ordinal)) return true;
+        }
+        return false;
+    }
 
     internal struct RadialHold
     {

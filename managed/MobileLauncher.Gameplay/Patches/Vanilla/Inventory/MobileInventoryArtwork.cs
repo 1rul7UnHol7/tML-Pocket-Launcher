@@ -3,7 +3,6 @@ using Microsoft.Xna.Framework;
 using Microsoft.Xna.Framework.Graphics;
 using Terraria;
 using Terraria.GameContent;
-using Terraria.ID;
 using Terraria.ModLoader;
 using Terraria.UI;
 
@@ -31,12 +30,9 @@ public partial class MobileInventorySystem
 			if (hidden) DrawVisibilitySlash(batch, bounds, tint, fit);
 			return;
 		}
-		if (hidden) key = "VisibilityOn";
-		if (!UiTextureAssets.UseMobileTextures && key is ("Category1" or "Category3")) {
-			int type = key == "Category1" ? ItemID.WoodenChair : ItemID.RegenerationPotion;
-			MobileJoystickSystem.DrawItemIcon(batch, ContentSamples.ItemsByType[type], bounds.Center.ToVector2(), Math.Min(bounds.Width, bounds.Height) * fit, tint);
-			return;
-		}
+		// The built-in hidden-eye glyph includes its own diagonal stroke.
+		bool needsSlash = hidden && UiTextureAssets.UseMobileTextures;
+		if (needsSlash) key = "VisibilityOn";
 		Texture2D icon = key == "Defense" ? NativeDefenseShield : OriginalTexture(key);
 		if (icon == null) return;
 		if (key == "Defense" && UiTextureAssets.UseMobileTextures && icon.Width == 38 && icon.Height == 48) {
@@ -52,7 +48,7 @@ public partial class MobileInventorySystem
 		}
 		float scale = Math.Min(bounds.Width, bounds.Height) * fit / Math.Max(icon.Width, icon.Height);
 		batch.Draw(icon, bounds.Center.ToVector2(), null, tint, 0f, icon.Size() * .5f, scale, SpriteEffects.None, 0f);
-		if (hidden) DrawVisibilitySlash(batch, bounds, tint, fit);
+		if (needsSlash) DrawVisibilitySlash(batch, bounds, tint, fit);
 	}
 
 	private static void DrawVisibilitySlash(SpriteBatch batch, Rectangle bounds, Color tint, float fit)
@@ -69,16 +65,16 @@ public partial class MobileInventorySystem
 			origin, new Vector2(size * .9f, thickness), SpriteEffects.None, 0f);
 	}
 
-	private void InventorySurface(Rectangle bounds, string material, Color color)
+	private void InventorySurface(Rectangle bounds, string material, Color color, Texture2D slotBackground = null)
 	{
 		RecordHitArea(bounds);
-		DrawSurface(Main.spriteBatch, bounds, material, color);
+		DrawSurface(Main.spriteBatch, bounds, material, color, slotBackground);
 	}
 
-	private void DrawSurface(SpriteBatch batch, Rectangle bounds, string material, Color tint)
+	private void DrawSurface(SpriteBatch batch, Rectangle bounds, string material, Color tint, Texture2D slotBackground)
 	{
 		if (DrawMaterialOverride(batch, material, bounds, tint)) return;
-		Texture2D texture = OriginalTexture(material);
+		Texture2D texture = slotBackground ?? OriginalTexture(material);
 		if (texture != null) batch.Draw(texture, bounds, tint);
 		else if (material == "ToolOutline") Border(bounds, tint);
 		else batch.Draw(material is "SlotSelected" or "SlotFavoriteSelected" or "ToolSelected" or "TabSelected"
@@ -89,7 +85,8 @@ public partial class MobileInventorySystem
 	{
 		RecordHitArea(bounds);
 		if (DrawMaterialOverride(Main.spriteBatch, material, bounds, color)) return;
-		MobileMenuFrame.Draw(Main.spriteBatch, OriginalTexture(material) ?? TextureAssets.InventoryBack.Value, bounds, color, layout.Scale, 6);
+		MobileMenuFrame.Draw(Main.spriteBatch, OriginalTexture(material) ?? TextureAssets.InventoryBack.Value,
+			bounds, color, layout.Scale, UiTextureAssets.UseMobileTextures ? 6 : 12);
 	}
 
 	private void InventoryButtonSurface(Rectangle bounds, string material, Color color, bool enabled = true)
@@ -101,7 +98,8 @@ public partial class MobileInventorySystem
 	internal static void DrawMobileHotbarBackground(SpriteBatch batch, Rectangle bounds, bool selected, Item item)
 	{
 		string material = selected ? "SlotSelected" : item.IsAir ? "Slot" : "SlotOccupied";
-		Instance.DrawSurface(batch, bounds, material, selected ? Color.White : Color.White * .86f);
+		var background = ResourcePackUi.FromPack(selected ? TextureAssets.InventoryBack14 : TextureAssets.InventoryBack);
+		Instance.DrawSurface(batch, bounds, material, selected ? Color.White : Color.White * .86f, background);
 	}
 
 	private bool DrawElement(InventoryElement element, Color tint, string material)
@@ -120,7 +118,8 @@ public partial class MobileInventorySystem
 			|| context == ItemSlot.Context.ShopItem && index == selectedShopSlot;
 		string material = SlotMaterial(item, context, selected);
 		Color tint = locked ? Color.White * .22f : selected ? Color.White : Color.White * .86f;
-		if (!DrawElement(element, tint, material)) InventorySurface(bounds, material, tint);
+		if (!DrawElement(element, tint, material))
+			InventorySurface(bounds, material, tint, PackSlotBackground(context, index, material));
 		if (!item.IsAir) {
 			SetSlotScale(bounds);
 			Main.inventoryScale *= .9f;
@@ -133,12 +132,39 @@ public partial class MobileInventorySystem
 		if (placeholder != null) InventoryGlyph(placeholder, bounds, Color.White * (locked ? .12f : .3f), .68f);
 	}
 
+	// The same mobile material can represent several different ItemSlot backgrounds.
+	private static Texture2D PackSlotBackground(int context, int index, string material)
+	{
+		if (material == "SlotFavoriteSelected")
+			return ResourcePackUi.FromPack(TextureAssets.InventoryBack17) ?? ResourcePackUi.FromPack(TextureAssets.InventoryBack14);
+		if (material == "SlotSelected") return ResourcePackUi.FromPack(TextureAssets.InventoryBack14);
+		if (context == ItemSlot.Context.InventoryItem) {
+			if (material == "SlotFavorite") return ResourcePackUi.FromPack(TextureAssets.InventoryBack10);
+			if (material == "SlotNew") return ResourcePackUi.FromPack(TextureAssets.InventoryBack15);
+			if (index < 10 && ResourcePackUi.FromPack(TextureAssets.InventoryBack9) is { } hotbar) return hotbar;
+		}
+		return ResourcePackUi.FromPack(context switch {
+			ItemSlot.Context.InventoryItem or ItemSlot.Context.InventoryCoin or ItemSlot.Context.InventoryAmmo => TextureAssets.InventoryBack,
+			ItemSlot.Context.ChestItem => TextureAssets.InventoryBack5,
+			ItemSlot.Context.BankItem or ItemSlot.Context.VoidItem => TextureAssets.InventoryBack2,
+			ItemSlot.Context.TrashItem => TextureAssets.InventoryBack7,
+			ItemSlot.Context.ShopItem => TextureAssets.InventoryBack6,
+			ItemSlot.Context.EquipArmor or ItemSlot.Context.EquipAccessory or ItemSlot.Context.EquipArmorVanity
+				or ItemSlot.Context.EquipAccessoryVanity or ItemSlot.Context.EquipDye => TextureAssets.InventoryBack13,
+			ItemSlot.Context.EquipGrapple or ItemSlot.Context.EquipMount or ItemSlot.Context.EquipMinecart
+				or ItemSlot.Context.EquipPet or ItemSlot.Context.EquipLight => TextureAssets.InventoryBack3,
+			ItemSlot.Context.DisplayDollArmor or ItemSlot.Context.DisplayDollAccessory or ItemSlot.Context.HatRackHat => TextureAssets.InventoryBack8,
+			ItemSlot.Context.DisplayDollDye or ItemSlot.Context.HatRackDye or ItemSlot.Context.EquipMiscDye => TextureAssets.InventoryBack12,
+			_ => null
+		});
+	}
+
 	private static string SlotMaterial(Item item, int context, bool selected)
 		=> selected ? context == ItemSlot.Context.ShopItem ? "SlotShop" : item.favorited ? "SlotFavoriteSelected" : "SlotSelected" : context switch {
 			ItemSlot.Context.InventoryItem when item.favorited => "SlotFavorite",
 			ItemSlot.Context.InventoryItem when item.newAndShiny && ItemSlot.Options.HighlightNewItems => "SlotNew",
 			ItemSlot.Context.InventoryItem when !item.IsAir => "SlotOccupied",
-			8 or 10 => Main.LocalPlayer.CurrentLoadoutIndex switch { 1 => "SlotNew", 2 => "SlotPink", _ => "SlotGreen" },
+			8 or 10 => LoadoutMaterial(Main.LocalPlayer.CurrentLoadoutIndex),
 			16 or 17 or 18 or 19 or 20 => "SlotGreen",
 			9 or 11 or 12 or 33 => "SlotTeal",
 			3 or 4 or 32 => "SlotPurple",
@@ -161,7 +187,7 @@ public partial class MobileInventorySystem
 			6 => "Trash", _ => null
 		};
 
-	private bool NavigationButton(InventoryElement bounds, string glyph, string hint, bool active, Item itemIcon = null)
+	private bool NavigationButton(InventoryElement bounds, string glyph, string hint, bool active, Item itemIcon = null, bool allowDuringItemUse = false)
 	{
 		InventoryButtonSurface(bounds, active ? "TabSelected" : "Slot", Color.White * .9f);
 		if (!DrawElement(bounds, Color.White, glyph)) {
@@ -170,15 +196,15 @@ public partial class MobileInventorySystem
 				Math.Min(bounds.Bounds.Width, bounds.Bounds.Height) * .72f, Color.White);
 		}
 		Tooltip(bounds, hint);
-		return Click(bounds);
+		return Click(bounds, allowDuringItemUse);
 	}
 
 	private void DrawCraftCategoryGlyph(int category, Rectangle bounds, Color color)
 		=> InventoryGlyph("Category" + category, bounds, color, .76f);
 
 	// Terraria.Main.DrawDefenseCounter uses Extra_58 and the MouseText font.
-	private Texture2D NativeDefenseShield => UiTextureAssets.UseMobileTextures
-		? OriginalTexture("Defense") : TextureAssets.Extra[58].Value;
+	private Texture2D NativeDefenseShield => UiTextureAssets.Source != UiTextureSource.Pc
+		? OriginalTexture("Defense") : ResourcePackUi.FromPack(TextureAssets.Extra[58]) ?? OriginalTexture("Defense");
 
 	private void DrawLoadoutButton()
 	{

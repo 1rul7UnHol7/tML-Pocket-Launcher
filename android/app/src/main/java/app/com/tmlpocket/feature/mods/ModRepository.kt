@@ -33,7 +33,7 @@ class ModRepository @JvmOverloads constructor(
     private var byName: Map<String, List<File>> = emptyMap()
     private var indexedDirectoryTime: FileTime? = null
     private val iconCache = lazy {
-        object : android.util.LruCache<File, String>(4 * 1024 * 1024) {
+        object : androidx.collection.LruCache<File, String>(4 * 1024 * 1024) {
             override fun sizeOf(key: File, value: String) = 64 + value.length * 2
         }
     }
@@ -252,17 +252,27 @@ class ModRepository @JvmOverloads constructor(
     }
 
     @Synchronized fun importFile(file: File) {
-        installFile(file, null, false)
+        installFile(file, null, false, null)
     }
 
     @Synchronized internal fun installWorkshopFile(
-        file: File, sourceId: String, update: Boolean, validate: (TmodMetadata) -> Unit,
-    ): String = installFile(file, sourceId, update, validate)
+        file: File,
+        sourceId: String,
+        update: Boolean,
+        localRevision: JSONObject? = null,
+        validate: (TmodMetadata) -> Unit = {},
+    ): String = installFile(file, sourceId, update, localRevision, validate)
 
     private fun attributes(file: File) =
         Files.readAttributes(file.toPath(), BasicFileAttributes::class.java, LinkOption.NOFOLLOW_LINKS)
 
-    private fun installFile(file: File, sourceId: String?, update: Boolean, validate: (TmodMetadata) -> Unit = {}): String {
+    private fun installFile(
+        file: File,
+        sourceId: String?,
+        update: Boolean,
+        localRevision: JSONObject?,
+        validate: (TmodMetadata) -> Unit = {},
+    ): String {
         val staged = attributes(file)
         require(staged.isRegularFile) { "模组暂存文件无效" }
         val meta = TmodReader.read(file, verifyHash = true)
@@ -294,8 +304,18 @@ class ModRepository @JvmOverloads constructor(
         if (sourceId != null) {
             checkNotNull(record)
             require(!update || existing.isNotEmpty()) { "找不到要更新的已安装模组，请重新检查更新" }
-            require(!destination.exists() || workshopSource(destination) { digest(destination) } == sourceId) {
-                "已安装模组的工坊来源不同或未知。请先移除旧模组，再从选定的工坊项目安装。"
+            val installedSource = if (destination.isFile) workshopSource(destination) { digest(destination) } else null
+            if (localRevision != null) {
+                // A first Workshop update may adopt only the unchanged, unbound file the user selected.
+                require(update && installedSource == null && existing.size == 1) { "本地模组已更改，请重新检查更新" }
+                val installed = TmodReader.read(destination)
+                require(installed.name == meta.name && installed.version == localRevision.getString("version") &&
+                    destination.lastModified() == localRevision.getLong("changed") && installed.size == localRevision.getLong("size") &&
+                    newerVersion(meta.version, installed.version)) { "本地模组已更改，请重新检查更新" }
+            } else {
+                require(!destination.exists() || installedSource == sourceId) {
+                    "已安装模组的工坊来源不同或未知，请通过模组管理检查更新"
+                }
             }
         }
 
@@ -483,6 +503,22 @@ class ModRepository @JvmOverloads constructor(
             } finally {
                 temp.delete()
             }
+        }
+
+        // System.Version treats missing build/revision components as -1, unlike dependency minima.
+        private fun newerVersion(candidate: String, current: String): Boolean {
+            fun parts(value: String): List<Int>? {
+                val components = value.split('.')
+                if (components.size !in 2..4) return null
+                return components.map { it.toIntOrNull()?.takeIf { n -> n >= 0 } ?: return null }
+            }
+            val next = parts(candidate) ?: return false
+            val old = parts(current) ?: return false
+            for (i in 0..3) {
+                val diff = next.getOrElse(i) { -1 }.compareTo(old.getOrElse(i) { -1 })
+                if (diff != 0) return diff > 0
+            }
+            return false
         }
 
         internal fun versionAtLeast(actual: String, required: String): Boolean {

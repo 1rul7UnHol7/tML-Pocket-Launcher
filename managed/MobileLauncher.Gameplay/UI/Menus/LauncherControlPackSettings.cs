@@ -19,7 +19,7 @@ internal static class LauncherControlPackSettings
 		string T(string key) => MobileSettingsCatalog.Text(key);
 		var items = new List<MobileSetting>();
 		void Action(string key, System.Action run, Func<string> display = null) => items.Add(new MobileSetting {
-			LabelText = () => T(key), Kind = MobileSettingKind.Action, Activate = () => {
+			LabelKey = key, Kind = MobileSettingKind.Action, Activate = () => {
 				try { run(); } catch (Exception error) { status = T("PackFailed") + ": " + error.Message; Main.NewText(status, Color.OrangeRed); }
 			}, Display = display
 		});
@@ -39,12 +39,12 @@ internal static class LauncherControlPackSettings
 		if (pages > 1) Action("PackNextSources", () => { sourcePage = (sourcePage + 1) % pages; refresh(); }, () => (sourcePage + 1) + "/" + pages);
 		if (!sources.Contains(selectedSource)) { selectedSource = sources.FirstOrDefault(); preview = null; }
 		items.Add(new MobileSetting {
-			LabelText = () => T("PackSource"), Kind = MobileSettingKind.Choice,
+			LabelKey = "PackSource", Kind = MobileSettingKind.Choice,
 			ChoiceTexts = () => sources.Length == 0 ? new[] { T("PackNoSources") } : sources.Select(Path.GetFileName).ToArray(),
 			Read = () => Math.Max(0, Array.IndexOf(sources, selectedSource)), Write = index => { if (sources.Length > 0) { selectedSource = sources[Math.Clamp((int)index, 0, sources.Length - 1)]; preview = null; status = ""; } }
 		});
 		items.Add(new MobileSetting {
-			LabelText = () => T("PackTarget"), Kind = MobileSettingKind.Choice,
+			LabelKey = "PackTarget", Kind = MobileSettingKind.Choice,
 			ChoiceTexts = () => Enumerable.Range(0, MobileCustomControls.PresetCount).Select(i => (i + 1) + ": " + MobileMenuSystem.CustomPresetLabel(i, MobileJoystickConfig.Instance.CustomPresets.ElementAtOrDefault(i)?.Name ?? "Custom " + (i + 1))).ToArray(),
 			Read = () => target, Write = value => target = Math.Clamp((int)value, 0, MobileCustomControls.PresetCount - 1)
 		});

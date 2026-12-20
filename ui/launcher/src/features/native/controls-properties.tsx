@@ -19,24 +19,38 @@ export type ControlData = Record<string, unknown> & {
 };
 type Sector = { keycode: string; label: string };
 
-export function RadialPreview({ data, hideModLabels }: { data: ControlData; hideModLabels?: boolean }) {
+export function RadialPreview({ data, hideModLabels, textures }: {
+  data: ControlData; hideModLabels?: boolean; textures: Record<string, string>;
+}) {
   const count = Math.max(4, Math.min(12, Number(data.sectorCount ?? 8)));
   const diameter = `${Number(data.expandedScale ?? 2.5) * 100}%`;
   const step = 360 / count;
   const sectors = data.sectors as Sector[] | undefined;
+  const dial = data.gameArtwork && !data.customShape ? textures['Radial/Dial'] : undefined;
+  const duration = Number(data.expandDuration ?? 150);
+  const orbit = dial ? 33.6 : 36;
   return (
     <span className="controls-expanded-wheel" aria-hidden="true" style={{
       width: diameter,
       height: diameter,
-      backgroundImage: data.showDividers === false ? undefined :
+      '--wheel-open': `${duration}ms`,
+      '--wheel-close': `${Math.min(150, duration * .75)}ms`,
+      '--wheel-rest': 1 / Number(data.expandedScale ?? 2.5),
+      backgroundColor: dial ? 'transparent' : undefined,
+      backgroundImage: dial ? `url("${dial}")` : data.showDividers === false ? undefined :
         `repeating-conic-gradient(from ${-step / 2}deg, #fff5 0deg 1deg, transparent 1deg ${step}deg)`,
-    }}>
+    } as React.CSSProperties}>
+      {dial && <img className="wheel-hub" src={textures['Radial/Hub']} alt="" />}
+      {dial && data.showDividers !== false && Array.from({ length: count }, (_, i) => (
+        <img className="wheel-divider" key={i} src={textures['Radial/Divider']} alt=""
+          style={{ rotate: `${(i + .5) * step}deg` }} />
+      ))}
       {Array.from({ length: count }, (_, i) => {
         const key = sectors?.[i]?.keycode;
         if (hideModLabels && key?.startsWith('TRIGGER_') && key.includes('/')) return null;
         const angle = i * 2 * Math.PI / count;
-        return <span key={i} style={{ left: `${50 + 36 * Math.sin(angle)}%`, top: `${50 - 36 * Math.cos(angle)}%` }}>
-          {sectors?.[i]?.label ?? i + 1}
+        return <span key={i} style={{ left: `${50 + orbit * Math.sin(angle)}%`, top: `${50 - orbit * Math.cos(angle)}%` }}>
+          {sectors?.[i]?.label || i + 1}
         </span>;
       })}
     </span>

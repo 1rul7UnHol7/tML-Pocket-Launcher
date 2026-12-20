@@ -34,7 +34,14 @@ internal fun ControlProperties(
     update: (JSONObject) -> Unit,
 ) {
     val saved = c.launcherData
-    val style = c.paint ?: JSONObject()
+    val style = c.paint ?: JSONObject().apply {
+        if (c.kind == 1) {
+            put("gameArtwork", true)
+            put("bgColor", -1)
+            put("opacity", 1.0)
+            put("textOpacity", 1.0)
+        }
+    }
     val size = c.num("Size", 1f).coerceAtLeast(.01f)
     val kind = c.kind
     val type = when (kind) {
@@ -72,14 +79,13 @@ internal fun ControlProperties(
     }
     fun launcher(vararg changes: Pair<String, Any?>) = update(withLauncher(*changes))
     fun paint(vararg values: Pair<String, Any?>) {
-        if (saved != null) launcher(*values, "paintOverTexture" to true)
+        if (saved != null) launcher(*values)
         else
             change(
                 "Appearance" to
                     (c.optJSONObject("Appearance") ?: JSONObject()).merged(
                         "Data" to data.merged(*values)
                     ),
-                "CustomTexture" to null,
             )
     }
     fun nativeBinding(action: Int, key: String, mod: String): String =
@@ -141,12 +147,17 @@ internal fun ControlProperties(
         }
         LibraryChoice(
             ui.t("形状"),
-            data.optString("shape", "RECTANGLE"),
-            listOf("RECTANGLE" to ui.t("矩形"), "CIRCLE" to ui.t("圆形"), "POLYGON" to ui.t("多边形")),
+            if (data.optBoolean("gameArtwork") && !data.optBoolean("customShape")) "DEFAULT" else data.optString("shape", "RECTANGLE"),
+            buildList {
+                if (data.optBoolean("gameArtwork")) add("DEFAULT" to ui.t("默认"))
+                addAll(listOf("RECTANGLE" to ui.t("矩形"), "CIRCLE" to ui.t("圆形"), "POLYGON" to ui.t("多边形")))
+            },
         ) { shape ->
-            if (shape == "POLYGON" && data.optJSONArray("polygonPoints").objects().size < 3)
+            if (shape == "DEFAULT") paint("shape" to "CIRCLE", "customShape" to false)
+            else if (shape == "POLYGON" && data.optJSONArray("polygonPoints").objects().size < 3)
                 paint(
                     "shape" to shape,
+                    "customShape" to true,
                     "polygonPoints" to
                         JSONArray(
                             listOf(

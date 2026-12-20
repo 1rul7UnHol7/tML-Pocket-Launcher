@@ -30,6 +30,7 @@ internal class RustLibraryState(
     private val uploadThumb: (thumbId: Long, w: Int, h: Int, rgba: ByteArray) -> Unit,
 ) {
     private val appContext = context.applicationContext
+    val saves = RustSaveState(appContext, scope, uploadThumb)
     private val catalogPrefs = appContext.getSharedPreferences("launcher-catalog", Context.MODE_PRIVATE)
     private val uploadedThumbs = HashSet<Long>()
 
@@ -70,6 +71,7 @@ internal class RustLibraryState(
     var modsThumbIds by mutableStateOf<Map<String, Long>>(emptyMap())
     private var modsIconsLoadedKey = ""
     private var modsUpdatesCheckedKey = ""
+    private var updateJob: kotlinx.coroutines.Job? = null
 
     // ---- Mod Packs ----
     var packsQuery by mutableStateOf("")
@@ -131,6 +133,7 @@ internal class RustLibraryState(
 
     fun onPageVisible(page: String, ui: LauncherUi) {
         val instance = ui.state.optString("activeInstance")
+        saves.visit(page, ui)
         when (page) {
             "games" -> {
                 if (peInspection == null && !peInspectLoading) refreshPeInspection(ui)
@@ -278,15 +281,18 @@ internal class RustLibraryState(
     }
 
     fun ensureModUpdateChecks(ui: LauncherUi, force: Boolean) {
-        val instance = ui.state.optString("activeInstance")
         val loader = ui.state.libraryString("tml")
         val mods = ui.state.optJSONArray("mods").objects()
             .filter { !it.optBoolean("builtin") && it.libraryString("error").isEmpty() && it.libraryString("version").isNotBlank() }
-        val key = "$instance:${mods.size}:$loader"
-        if (!force && (key == modsUpdatesCheckedKey || modsCheckingUpdates)) return
-        if (mods.isEmpty()) return
+        val key = modCheckKey(ui.state)
+        if (key == modsUpdatesCheckedKey && (!force || modsCheckingUpdates)) return
+        updateJob?.cancel()
         modsUpdatesCheckedKey = key
-        modsCheckingUpdates = true
+        modsMatches = emptyMap()
+        overlayConfirmModUpdates = false
+        modsCheckingUpdates = mods.isNotEmpty()
+        if (mods.isEmpty()) return
+        val counts = mods.groupingBy { it.getString("id").lowercase() }.eachCount()
         val candidates = mods.map {
             params(
                 "id" to it.getString("id"),
@@ -297,31 +303,40 @@ internal class RustLibraryState(
                 "size" to it.optLong("size"),
             )
         }
-        scope.launch {
+        updateJob = scope.launch {
+            val results = mutableMapOf<String, JSONObject?>()
             try {
-                val results = if (force) mutableMapOf() else modsMatches.toMutableMap()
-                for (batch in candidates.chunked(8)) {
+                val unique = candidates.filter { counts[it.getString("id").lowercase()] == 1 }
+                for (batch in unique.chunked(8)) {
                     val found = ui.request("workshop.checkMods", params("mods" to JSONArray(batch))) as JSONObject
-                    for (c in batch) {
-                        val id = c.getString("id")
-                        results[id] = found.optJSONObject(id)
+                    if (key != modsUpdatesCheckedKey || key != modCheckKey(ui.state)) return@launch
+                    for (candidate in batch) {
+                        val id = candidate.getString("id")
+                        results[id] = found.optJSONObject(id) ?: params("status" to "unmatched")
                     }
                     modsMatches = results.toMap()
                 }
-                val updCount = results.values.count { it?.optBoolean("update") == true }
-                if (force || updCount > 0) {
-                    ui.notify(
-                        ui.t("检查完成：{updates} 个可更新，{unknown} 个无法确认。")
-                            .replace("{updates}", updCount.toString())
-                            .replace("{unknown}", results.values.count { it == null }.toString()),
-                    )
+                val updates = results.values.count { it?.optBoolean("update") == true }
+                val failed = results.values.count { it?.optString("status") == "failed" }
+                if (force || updates > 0 || failed > 0) {
+                    val summary = mutableListOf("${ui.t("可更新")} $updates")
+                    for ((status, label) in mapOf("unmatched" to "未匹配到唯一工坊项目", "incompatible" to "无兼容版本", "failed" to "工坊查询失败")) {
+                        val count = results.values.count { it?.optString("status") == status }
+                        if (count > 0) summary += "${ui.t(label)} $count"
+                    }
+                    if (unique.size != candidates.size) summary += "${ui.t("重复模组")} ${candidates.size - unique.size}"
+                    ui.notify(summary.joinToString(" · "))
                 }
+                if (failed > 0) modsUpdatesCheckedKey = ""
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                if (force) ui.notify(ui.t(e.localizedMessage.orEmpty()))
+                if (key == modsUpdatesCheckedKey) {
+                    modsUpdatesCheckedKey = ""
+                    ui.notify(ui.t("工坊查询失败") + " · " + ui.t(e.localizedMessage.orEmpty()))
+                }
             } finally {
-                modsCheckingUpdates = false
+                if (key == modsUpdatesCheckedKey || modsUpdatesCheckedKey.isEmpty()) modsCheckingUpdates = false
             }
         }
     }
@@ -333,13 +348,7 @@ internal class RustLibraryState(
             val id = mod.optString("id")
             val match = modsMatches[id]?.takeIf { it.optBoolean("update") } ?: return@mapNotNull null
             val title = stripTerrariaAndBbCode(mod.optString("title")).ifBlank { id }
-            val target = params(
-                "appId" to 1281930,
-                "id" to match.optString("id"),
-                "expectedMod" to id,
-                "expectedVersion" to match.optString("version"),
-                "title" to title,
-            )
+            val target = modUpdateTarget(mod, match, title) ?: return@mapNotNull null
             title to target
         }.distinctBy { it.second.optString("expectedMod") }
         return if (queue == null) all else all.filter { queue.matching("workshop.download", it.second) == null }
@@ -464,5 +473,39 @@ internal class RustLibraryState(
             }
             return if (h == 0L) 1L else h
         }
+    }
+}
+
+
+// Both the detail button and the bulk queue must request the same checked file and version.
+internal fun modUpdateTarget(mod: JSONObject?, match: JSONObject?, title: String): JSONObject? {
+    if (mod == null || mod.optBoolean("builtin") || mod.libraryString("error").isNotEmpty() ||
+        match == null || match.optString("status") != "checked" || !match.optBoolean("update")) return null
+    val name = mod.libraryString("id")
+    val source = match.libraryString("id")
+    val version = match.libraryString("version")
+    if (name.isBlank() || version.isBlank() || (source.toULongOrNull() ?: 0uL) == 0uL) return null
+    val bound = mod.libraryString("workshopId")
+    if (match.optBoolean("bound") != bound.isNotEmpty() || (bound.isNotEmpty() && bound != source)) return null
+    val target = params("appId" to 1281930, "id" to source, "expectedMod" to name,
+        "expectedVersion" to version, "title" to title)
+    if (bound.isEmpty()) {
+        // Keep the original file identity across queuing, pause/resume and deferred installation.
+        val revision = match.optJSONObject("localRevision") ?: return null
+        if (revision.libraryString("version") != mod.libraryString("version") ||
+            revision.optLong("changed", -1) != mod.optLong("changed") ||
+            revision.optLong("size", -1) != mod.optLong("size")) return null
+        target.put("localRevision", revision)
+    }
+    return target
+}
+
+internal fun modCheckKey(state: JSONObject): String = buildString {
+    append(state.optString("activeInstance")).append(':').append(state.libraryString("tml"))
+    for (m in state.optJSONArray("mods").objects()) {
+        append('|').append(m.optString("id")).append(':').append(m.libraryString("version"))
+        append(':').append(m.libraryString("workshopId")).append(':').append(m.libraryString("loaderVersion"))
+        append(':').append(m.optLong("changed")).append(':').append(m.optLong("size"))
+        append(':').append(m.optBoolean("builtin")).append(':').append(m.libraryString("error"))
     }
 }

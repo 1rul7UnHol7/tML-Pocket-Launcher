@@ -251,10 +251,28 @@ internal class RustLauncherView(
         runCatching { latch.await(400, java.util.concurrent.TimeUnit.MILLISECONDS) }
     }
 
+    private var pinchDistance = 0f
+
     @SuppressLint("ClickableViewAccessibility")
     override fun onTouchEvent(event: MotionEvent): Boolean {
         if (!RustUiBridge.isLoaded || renderPaused) return false
         val act = event.actionMasked
+        if (event.pointerCount == 2) {
+            val distance = kotlin.math.hypot(event.getX(1) - event.x, event.getY(1) - event.y)
+            val factor = if (pinchDistance > 0f) distance / pinchDistance else 1f
+            pinchDistance = if (act == MotionEvent.ACTION_POINTER_UP) 0f else distance
+            val focusX = (event.x + event.getX(1)) * .5f
+            val focusY = (event.y + event.getY(1)) * .5f
+            renderHandler.post {
+                if (handle != 0L && surfaceAttached && !renderPaused) {
+                    RustUiBridge.nativeTouch(handle, 10, focusX, focusY)
+                    RustUiBridge.nativeTouch(handle, 11, factor, 0f)
+                    scheduleNextFrameOnRenderThread()
+                }
+            }
+            return true
+        }
+        pinchDistance = 0f
         if (act !in 0..3) return true
         val x = event.x
         val y = event.y

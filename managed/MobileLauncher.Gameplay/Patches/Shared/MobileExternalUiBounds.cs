@@ -55,11 +55,30 @@ public sealed partial class MobileExternalUiSystem
 		}
 	}
 
-	private static bool CoversViewport(Rectangle bounds, Rectangle screen)
+	// Plain UIElements are often just a parent for a mod's HUD buttons. A fixed
+	// padding in UI units can exceed the normal viewport tolerance on small screens.
+	// Only pass through the empty canvas. GetElementAt still returns its children.
+	private static readonly Func<object, Delegate>[] canvasHandlers = Array.ConvertAll(
+		new[] { nameof(UIElement.OnLeftMouseDown), nameof(UIElement.OnLeftMouseUp), nameof(UIElement.OnLeftClick),
+			nameof(UIElement.OnLeftDoubleClick), nameof(UIElement.OnScrollWheel) },
+		name => CompileFieldGetter<Delegate>(typeof(UIElement).GetField(name, Flags)));
+
+	private static bool IsPaddedCanvas(UIElement element, Rectangle bounds, Rectangle screen, float scale)
+	{
+		if (element.GetType() != typeof(UIElement) || Main.playerInventory || Main.inFancyUI || Main.ingameOptionsWindow)
+			return false;
+		int padding = (int)MathF.Ceiling(16f * scale);
+		if (!CoversViewport(bounds, screen, padding)) return false;
+		foreach (var handler in canvasHandlers)
+			if (handler == null || handler(element) != null) return false;
+		return true;
+	}
+
+	private static bool CoversViewport(Rectangle bounds, Rectangle screen, int? padding = null)
 	{
 		// A mod canvas may leave a small inset on all four edges. Only its
 		// children occupy HUD space; include that inset and UI-to-pixel rounding.
-		int inset = Math.Clamp(Math.Min(screen.Width, screen.Height) / 100, 2, 16);
+		int inset = padding ?? Math.Clamp(Math.Min(screen.Width, screen.Height) / 100, 2, 16);
 		return bounds.Left <= screen.Left + inset && bounds.Top <= screen.Top + inset
 			&& bounds.Right >= screen.Right - inset && bounds.Bottom >= screen.Bottom - inset;
 	}

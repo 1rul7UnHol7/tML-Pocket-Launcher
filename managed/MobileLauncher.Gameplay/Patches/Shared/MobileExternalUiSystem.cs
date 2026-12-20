@@ -2,6 +2,7 @@ using System;
 using System.Reflection;
 using Microsoft.Xna.Framework;
 using Terraria;
+using Terraria.GameContent.UI.Elements;
 using Terraria.UI;
 
 namespace MobileJoystick;
@@ -23,6 +24,7 @@ public sealed partial class MobileExternalUiSystem : MobileSystem
 	{
 		if (Main.dedServ) return;
 		On_UserInterface.Update += UpdateExternalInterface;
+		On_UIImageButton.DrawSelf += ExternalUiElementScale.DrawImageButton;
 		MobileSettingsTouchAudio.Load();
 		LoadForeignInterfaces();
 	}
@@ -53,7 +55,10 @@ public sealed partial class MobileExternalUiSystem : MobileSystem
 
 	internal static bool IsFullScreenModPage(UserInterface ui) => ui?.CurrentState is { } state
 		&& (Main.gameMenu ? Main.menuMode == 888 && ui == Main.MenuUI : Main.inFancyUI && ui == Main.InGameUI)
-		&& (IsForeignState(state) || state.GetType().Namespace == "Terraria.ModLoader.Config.UI");
+		&& (IsForeignState(state) || state.GetType().Namespace == "Terraria.ModLoader.Config.UI"
+                || state.GetType().Namespace == "Terraria.ModLoader.UI"
+                || state.GetType().Namespace?.StartsWith("Terraria.ModLoader.UI.", StringComparison.Ordinal) == true
+                || state is Terraria.GameContent.UI.States.UIWorkshopHub);
 
 	[ThreadStatic] private static Terraria.ModLoader.ModSystem updatingSystem;
 	private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<UIState, Terraria.ModLoader.ModSystem> inputSystems = new();
@@ -67,14 +72,42 @@ public sealed partial class MobileExternalUiSystem : MobileSystem
 			var target = MobileModPopupTouch.Current?.Target;
 			bool owns = target != null && inputSystems.TryGetValue(target, out var owner) && ReferenceEquals(owner, system)
 				&& inputInterfaces.TryGetValue(target, out var ui) && ReferenceEquals(ui.CurrentState, target);
-			using var pointer = new MobileModPopupTouch.PointerScope(owns, Main.UIScale, target);
+			bool custom = MobileModPopupTouch.Current is { Custom.Mod: { } mod } && mod == system.Mod?.Name;
+			using var viewport = new MobileUiScale.ViewportScope(owns && DrawnUnscaled(target) == true ? 1f : 0f);
+			using var pointer = new MobileModPopupTouch.PointerScope(owns || custom, Main.UIScale, target,
+				customPanel: custom, receiver: new(null, system.Mod?.Name, null));
 			system.UpdateUI(time);
 		} finally { updatingSystem = previous; }
 	}
 
+	// Non-UI interface layers use screen pixels, including their UpdateUI pass.
+	// Prefer the last completed draw, excluding layers already redrawn without this state.
+	private static bool? DrawnUnscaled(UIState state)
+	{
+		if (state == null) return null;
+		for (int i = drawingInterfaces.Count - 1; i >= 0; --i)
+			if (ReferenceEquals(drawingInterfaces[i].State, state)) return drawingInterfaces[i].Unscaled;
+		for (int i = visibleInterfaces.Count - 1; i >= 0; --i) {
+			var panel = visibleInterfaces[i];
+			if (ReferenceEquals(panel.State, state) && !finishedLayers.Contains(panel.LayerName)
+				&& layerOrder.ContainsKey(panel.LayerName)) return panel.Unscaled;
+		}
+		return null;
+	}
+
 	private static void UpdateExternalInterface(On_UserInterface.orig_Update orig, UserInterface self, GameTime time)
 	{
-		if (Main.ingameOptionsWindow && IsForeignState(self.CurrentState) && MobileMenuSystem.DrawingEditorScene) return;
+		if (Main.ingameOptionsWindow && IsForeignState(self.CurrentState) && MobileMenuSystem.DrawingEditorScene) {
+			if (MobileMenuSystem.EditingInterfaceLayout) {
+				// Refresh visibility and geometry without UserInterface's pointer
+				// dispatcher. Editor gestures must never click or drag a mod button.
+				using var scene = new MobileMenuSystem.EditorSceneScope(true);
+				using var previewViewport = new MobileUiScale.ViewportScope(DrawnUnscaled(self.CurrentState) == true ? 1f : 0f);
+				RefreshModLayout(self);
+				self.CurrentState.Update(time);
+			}
+			return;
+		}
 		if (SuspendBrowserInput(self)) return;
 		var state = self.CurrentState;
 		using var menu = new MobileModMenuLayout(self);
@@ -84,8 +117,7 @@ public sealed partial class MobileExternalUiSystem : MobileSystem
 			inputInterfaces.AddOrUpdate(state, self);
 			if (updatingSystem != null) inputSystems.AddOrUpdate(state, updatingSystem);
 		}
-		// Full-screen pages share a vanilla layer. Apply the same scale inside their own update and draw.
-		using var modScale = new MobileUiScale.ModScope(overlay || fullScreen, fullScreenPage: fullScreen, menuScale: menu.Scale);
+		using var viewport = new MobileUiScale.ViewportScope(overlay && DrawnUnscaled(state) == true ? 1f : menu.Scale);
 		var sample = fullScreen && Main.hasFocus && MobileJoystickConfig.Instance is { EnableMobileControls: true, EnableTouchInput: true }
 			? MobileTouchInput.PointerForPage(state) : null;
 		if (overlay) BindStarsDialogue(state);
@@ -97,7 +129,7 @@ public sealed partial class MobileExternalUiSystem : MobileSystem
 		if (statSign != null && state == statSign.Root) statSign.Apply();
 		ApplyObservedBeforeInput(self.CurrentState);
 		MobileSpriteLayerLayout.UpdateInterface(orig, self, time);
-		if (overlay) MobileModPopupTouch.CompleteWithdrawal(self.CurrentState);
+		if (overlay && ReferenceEquals(self.CurrentState, state)) MobileModPopupTouch.CompleteWithdrawal(state);
 	}
 
 	private sealed class LayoutSize { internal Vector2 Value; }
@@ -118,7 +150,7 @@ public sealed partial class MobileExternalUiSystem : MobileSystem
 	{
 		if (panel == null) return Rectangle.Empty;
 		CalculatedStyle bounds = panel.GetOuterDimensions();
-		float scale = MobileUiScale.EffectiveModScale;
+		float scale = MobileUiScale.CurrentScale;
 		int x = (int)MathF.Floor(bounds.X * scale), y = (int)MathF.Floor(bounds.Y * scale);
 		return new Rectangle(x, y, (int)MathF.Ceiling((bounds.X + bounds.Width) * scale) - x,
 			(int)MathF.Ceiling((bounds.Y + bounds.Height) * scale) - y);
@@ -129,6 +161,7 @@ public sealed partial class MobileExternalUiSystem : MobileSystem
 		ResetForeignTouchScroll();
 		if (!Main.dedServ) {
 			On_UserInterface.Update -= UpdateExternalInterface;
+			On_UIImageButton.DrawSelf -= ExternalUiElementScale.DrawImageButton;
 			MobileSettingsTouchAudio.Unload();
 		}
 		UnloadRecipeBrowser();

@@ -151,6 +151,15 @@ object GameRuntime {
         setEnvironment("TML_CONTROL_TEXTURE_SOURCE", controlTextureSource)
         setEnvironment("TML_CONTROL_TEXTURE_SOURCE_PATH", GameInstances.controlTextureSourceFile(File(prepared.userDataDirectory)).absolutePath)
         setEnvironment("TML_DRAWN_CONTROL_ART", TouchDrawings.load(context).prepareGame(context).absolutePath)
+        // Both built-in sets can be selected in game, including on PC-only installs.
+        val calamity = try {
+            TouchDrawings.calamity(context).prepareGame(context).absolutePath
+        } catch (error: Exception) {
+            if (controlTextureSource == "calamity") throw error
+            Log.w(TAG, "Calamity interface assets unavailable", error)
+            ""
+        }
+        setEnvironment("TML_CALAMITY_CONTROL_ART", calamity)
         setEnvironment("TML_ANDROID_CACHE", context.cacheDir.absolutePath)
         val performanceProfile = preferences.optString("performanceProfile")
             .takeIf { it in LauncherSettings.PERFORMANCE_PROFILES }
@@ -211,6 +220,7 @@ object GameRuntime {
         if (useVulkanMailbox || forceVulkanMailboxVsync) {
             Log.i(TAG, "Vulkan MAILBOX enabled (frameRateCap=$frameRateCap, swappy=$swappyEnabled, vsyncMailbox=$forceVulkanMailboxVsync, hyperOs=$hyperOs, model=${Build.MODEL}, SDK=${Build.VERSION.SDK_INT})")
         }
+        setEnvironment("TML_RENDER_RESOLUTION_PATH", GameInstances.renderResolutionFile(File(prepared.userDataDirectory)).absolutePath)
         val renderResolution = preferences.optInt("renderResolutionPercent", 100)
             .coerceIn(LauncherSettings.MIN_RENDER_RESOLUTION_PERCENT, LauncherSettings.MAX_RENDER_RESOLUTION_PERCENT)
         val customWidth = preferences.optInt("customResolutionWidth", 0)

@@ -7,22 +7,37 @@ namespace MobileJoystick;
 
 internal static partial class MobileJoystickInput
 {
-    private static Vector2? parkedCursor, precisionCursor;
-    internal static bool KeepPrecisionAim => CanUseWorldItem && !Main.playerInventory && Main.LocalPlayer.talkNPC < 0
+    // A direct tap stays in screen space. A resting stick cross follows the
+    // player and world zoom, including when another item changes its reach.
+    private static Vector2? parkedCursor;
+    private static Vector2? parkedStickOffset;
+    internal static bool KeepPrecisionAim => !AimOnlyMode && CanUseWorldItem && !Main.playerInventory && Main.LocalPlayer.talkNPC < 0
         && !ControlsHidden && !SmartCursorEnabled && !MobileTouchInput.UsingKeyboardMouse && !PlayerInput.UsingGamepad;
     internal static bool AimStickHeld => attackFingerId != int.MinValue;
     internal static bool AimOnlyStickHeld => AimStickHeld || launcherCursorActive;
     internal static bool AimOnlyWorld => AimOnlyMode && CanUseWorldItem && !Main.playerInventory;
-    internal static Vector2 AimOnlyCursor => ClampCursor((KeepPrecisionAim ? precisionCursor : parkedCursor) ?? MobileWorldInteraction.ToScreen(Main.LocalPlayer.MountedCenter));
+    internal static Vector2 AimOnlyCursor => LimitStickRange && parkedStickOffset is { } offset
+        ? StickRange(false).Screen(offset)
+        : ClampItemCursor(parkedCursor ?? MobileWorldInteraction.ToScreen(Main.LocalPlayer.MountedCenter));
 
-    private static Vector2 ClampCursor(Vector2 point) => Vector2.Clamp(point, Vector2.Zero,
+    internal static Vector2 ClampCursor(Vector2 point) => Vector2.Clamp(point, Vector2.Zero,
         new Vector2(Math.Max(0, PlayerInput.RealScreenWidth - 1), Math.Max(0, PlayerInput.RealScreenHeight - 1)));
 
-    internal static void KeepAimOnlyCursorParked() => ParkAimOnlyCursor(AimOnlyCursor);
+    // Screen taps and virtual mouse controls only need the marker inset.
+    private static void CursorBounds(out Vector2 min, out Vector2 max) =>
+        MobilePrecisionMagnifier.MarkerBounds(SmartCursorEnabled, out min, out max);
+
+    internal static Vector2 ClampItemCursor(Vector2 point)
+    {
+        CursorBounds(out var min, out var max);
+        return Vector2.Clamp(point, min, max);
+    }
+
+    internal static void KeepAimOnlyCursorParked() => parkedCursor = AimOnlyCursor;
 
     internal static void ParkAimOnlyCursor(Vector2 screen)
     {
-        if (KeepPrecisionAim) precisionCursor = ClampCursor(screen);
-        else parkedCursor = ClampCursor(screen);
+        parkedStickOffset = null;
+        parkedCursor = ClampItemCursor(screen);
     }
 }

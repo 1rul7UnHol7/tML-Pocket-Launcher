@@ -3,6 +3,11 @@ package app.com.tmlpocket.feature.installation
 import app.com.tmlpocket.feature.mods.ModRepository
 import java.io.File
 import java.nio.file.Files
+import java.nio.file.LinkOption.NOFOLLOW_LINKS
+import java.nio.file.Path
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 import java.util.UUID
 import org.json.JSONArray
 import org.json.JSONObject
@@ -37,6 +42,36 @@ internal class GameInstances(private val root: File) {
     }
 
     fun userData(): File = directory(activeId())
+
+    /** Move only tML's own preferences. The launcher layout and mod configs are independent. */
+    fun resetGameConfig(id: String, includeSettings: Boolean): Boolean {
+        check(activeId() == id) { "当前实例已更改，请刷新后重试。" }
+        val root = directory(id).toPath()
+        val names = if (includeSettings) listOf("input profiles.json", "config.json") else listOf("input profiles.json")
+        val files = names.map { root.resolve(it) }.filterNot { Files.notExists(it, NOFOLLOW_LINKS) }
+        if (files.isEmpty()) return false
+        check(files.all { Files.isRegularFile(it, NOFOLLOW_LINKS) }) { "游戏配置文件异常，已取消重置。" }
+
+        val backups = root.resolve("ConfigBackups")
+        if (Files.notExists(backups, NOFOLLOW_LINKS)) Files.createDirectory(backups)
+        check(Files.isDirectory(backups, NOFOLLOW_LINKS)) { "配置备份目录无效，已取消重置。" }
+        val stamp = SimpleDateFormat("yyyyMMdd-HHmmss", Locale.ROOT).format(Date())
+        val backup = Files.createTempDirectory(backups, "$stamp-")
+        val moved = mutableListOf<Path>()
+        try {
+            for (file in files) {
+                Files.move(file, backup.resolve(file.fileName))
+                moved.add(file)
+            }
+        } catch (failure: Exception) {
+            for (file in moved.asReversed()) {
+                runCatching { Files.move(backup.resolve(file.fileName), file) }.onFailure(failure::addSuppressed)
+            }
+            runCatching { Files.delete(backup) }.onFailure(failure::addSuppressed)
+            throw IllegalStateException("重置失败，请检查文件权限和配置备份目录。", failure)
+        }
+        return true
+    }
 
     fun ensureModsDirectory(id: String) {
         val mods = File(directory(id), "Mods").toPath()
@@ -141,30 +176,30 @@ internal class GameInstances(private val root: File) {
                 if (Files.isRegularFile(file.toPath(), java.nio.file.LinkOption.NOFOLLOW_LINKS) && file.length() <= 64)
                     file.readText().trim() else null
             }.getOrNull()
-            val source = saved?.takeIf { it == "pe" || it == "drawn" }
-                ?: if (preferences.optString("controlTextureSource") == "pe") "pe" else "drawn"
+            val source = saved?.takeIf { it in CONTROL_TEXTURE_SOURCES }
+                ?: preferences.optString("controlTextureSource").takeIf { it in CONTROL_TEXTURE_SOURCES } ?: "drawn"
             preferences.put("controlTextureSource", source)
         }
         return preferences
     }
 
     fun saveControlTextureSource(source: String) {
-        require(source == "pe" || source == "drawn")
+        require(source in CONTROL_TEXTURE_SOURCES)
         ModRepository.write(controlTextureSourceFile(userData()), source)
     }
 
     fun initializeControlTextureSource(defaultSource: String): String {
-        require(defaultSource == "pe" || defaultSource == "drawn")
+        require(defaultSource in CONTROL_TEXTURE_SOURCES)
         val item = activeEntry()
         val file = controlTextureSourceFile(directory(item.getString("id")))
         val saved = runCatching {
             if (Files.isRegularFile(file.toPath(), java.nio.file.LinkOption.NOFOLLOW_LINKS) && file.length() <= 64)
                 file.readText().trim() else null
-        }.getOrNull()?.takeIf { it == "pe" || it == "drawn" }
+        }.getOrNull()?.takeIf { it in CONTROL_TEXTURE_SOURCES }
         if (saved != null) return saved
 
         val legacy = item.optJSONObject("preferences")?.optString("controlTextureSource")
-            ?.takeIf { it == "pe" || it == "drawn" }
+            ?.takeIf { it in CONTROL_TEXTURE_SOURCES }
         val source = legacy ?: defaultSource
         ModRepository.write(file, source)
         return source
@@ -187,6 +222,8 @@ internal class GameInstances(private val root: File) {
     companion object {
         const val DEFAULT = "default"
 
+        val CONTROL_TEXTURE_SOURCES = setOf("drawn", "pe", "calamity")
         fun controlTextureSourceFile(userData: File) = File(userData, "mobile-control-texture-source.txt")
+        fun renderResolutionFile(userData: File) = File(userData, "mobile-render-resolution.txt")
     }
 }

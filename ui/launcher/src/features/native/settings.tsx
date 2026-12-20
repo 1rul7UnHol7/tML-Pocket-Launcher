@@ -595,7 +595,6 @@ export function NativeRenderingSettings() {
 }
 
 type ControlsConfig = {
-  SingleTapLeftClick?: boolean;
   AutoHideControlsForKeyboardMouse?: boolean;
   ShowModHotkeyWheel?: boolean;
 };
@@ -634,19 +633,8 @@ export function NativeControlToggles() {
   return (
     <>
       <SettingRow
-        title={t('单指点按映射为鼠标左键')}
-        description={error ? t(error) : t('直接触控时，单指轻点会在触点位置单击左键。下次启动游戏时生效。')}
-      >
-        <Switch
-          label={t('单指点按映射为鼠标左键')}
-          checked={config?.SingleTapLeftClick === true}
-          disabled={!ready || savingKey !== null}
-          onChange={(value) => void updateToggle('SingleTapLeftClick', value)}
-        />
-      </SettingRow>
-      <SettingRow
         title={t('键鼠自动隐藏触控')}
-        description={t('使用实体键盘或鼠标时自动隐藏触控按键并切换为桌面快捷栏，轻触屏幕恢复触控。')}
+        description={error ? t(error) : t('使用实体键盘或鼠标时自动隐藏触控按键并切换为桌面快捷栏，轻触屏幕恢复触控。')}
       >
         <Switch
           label={t('键鼠自动隐藏触控')}

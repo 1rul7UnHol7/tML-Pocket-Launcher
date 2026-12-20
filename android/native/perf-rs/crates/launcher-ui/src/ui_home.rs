@@ -90,8 +90,11 @@ pub struct OpenDropdown {
 pub struct UiController {
     pub state: UiState,
     pub flow_time_nanos: u64,
+    pub save_view: crate::ui_saves::View,
     pub home_tab: u8, // 0 = dashboard, 1 = overview
     pub selected_dotnet_major: u8,
+    pub gog_panel: Option<[i32; 4]>,
+    pub steam_focus: Option<(u8, i32)>,
     pub scroll_y: f32,
     pub scroll_vel: f32,
     pub max_scroll: f32,
@@ -131,7 +134,7 @@ pub struct UiController {
     pub active_dropdown: Option<OpenDropdown>,
     dropdown_anim: f32,
     pub hit_clip: Option<Rect>,
-    hits: Vec<HitRegion>,
+    pub(crate) hits: Vec<HitRegion>,
     sliders: Vec<SliderRegion>,
     pending_slider: Option<SliderRegion>,
     active_slider: Option<(u32, i32, String)>,
@@ -143,8 +146,11 @@ impl UiController {
         Self {
             state: UiState::default(),
             flow_time_nanos: 0,
+            save_view: Default::default(),
             home_tab: 0,
             selected_dotnet_major: 10,
+            gog_panel: None,
+            steam_focus: None,
             scroll_y: 0.0,
             scroll_vel: 0.0,
             max_scroll: 0.0,
@@ -189,8 +195,24 @@ impl UiController {
     }
 
     pub fn apply_state(&mut self, next: UiState) {
+        let panel = |state: &UiState| match &state.library {
+            LibraryPayload::Saves(s) => (s.expanded.clone(), s.group),
+            _ => Default::default(),
+        };
+        if panel(&next) != panel(&self.state) {
+            self.save_view.reset_panel();
+            self.scroll_vel = 0.0;
+            self.pressed_hit_id = None;
+        }
         let screen_changed = next.screen_mode != self.state.screen_mode;
-        if screen_changed {
+        let steam_phase_changed = matches!((&self.state.library, &next.library),
+            (LibraryPayload::Steam(old), LibraryPayload::Steam(new)) if old.phase != new.phase);
+        let gog_phase_changed = matches!((&self.state.library, &next.library),
+            (LibraryPayload::Gog(old), LibraryPayload::Gog(new)) if old.ready != new.ready);
+        if screen_changed || steam_phase_changed || gog_phase_changed {
+            self.gog_panel = None;
+            self.steam_focus = None;
+            self.save_view = Default::default();
             self.scroll_y = 0.0;
             self.scroll_vel = 0.0;
             self.local_confirm = None;
@@ -221,7 +243,17 @@ impl UiController {
     }
 
     pub fn on_touch(&mut self, action: i32, x: f32, y: f32, density: f32) {
-        let modal_open = self.state.modal_kind != ModalKind::None || self.local_confirm.is_some();
+        let save_panel = matches!(&self.state.library, LibraryPayload::Saves(s) if !s.expanded.is_empty());
+        if matches!(self.state.library, LibraryPayload::Saves(_)) && self.local_confirm.is_none()
+            && self.state.modal_kind == ModalKind::None && self.save_view.touch(action, x, y, density) {
+            if let Some(pid) = self.pressed_hit_id.take() {
+                if let Some(b) = self.bounces.get_mut(&pid) { b.cancel(); }
+            }
+            self.pointer_down = false;
+            self.pointer_pos = None;
+            return;
+        }
+        let modal_open = save_panel || self.state.modal_kind != ModalKind::None || self.local_confirm.is_some();
         let overlay_open = modal_open || self.open_dropdown_id.is_some();
         match action {
             0 => {
@@ -455,6 +487,10 @@ impl UiController {
         if action.is_empty() {
             return;
         }
+        if let Some(command) = action.strip_prefix("saveview:") {
+            self.save_view.command(command);
+            return;
+        }
         if let Some(rest) = action.strip_prefix("confirm:") {
             let parts: Vec<&str> = rest.split('\x1f').collect();
             if parts.len() >= 5 {
@@ -672,7 +708,7 @@ impl UiController {
         !self.actions.is_empty()
     }
 
-    fn clip_rect(r: Rect, clip: Option<Rect>) -> Option<Rect> {
+    pub(crate) fn clip_rect(r: Rect, clip: Option<Rect>) -> Option<Rect> {
         let Some(c) = clip else {
             return Some(r);
         };
@@ -762,6 +798,10 @@ impl UiController {
         self.sliders.clear();
         self.active_dropdown = None;
         self.hit_clip = None;
+        self.save_view.regions.clear();
+        if !matches!(&self.state.library, LibraryPayload::Saves(s) if !s.map_path.is_empty()) {
+            atlas.set_map("", (0, 0));
+        }
         self.last_dt = dt.clamp(0.0, 0.05);
         if width <= 1.0 || height <= 1.0 {
             return;
@@ -776,6 +816,15 @@ impl UiController {
             ui_store::build_notice_screen(self, &state, notice, &palette, width, height, density, atlas, list);
         } else {
             self.build_shell_and_page(&state, &palette, width, height, density, dt, atlas, list);
+            if let LibraryPayload::Saves(saves) = &state.library {
+                if !saves.expanded.is_empty() {
+                    self.hits.clear();
+                    self.sliders.clear();
+                    self.hit_clip = None;
+                    self.save_view.regions.clear();
+                    crate::ui_saves::panel(self, saves, &palette, width, height, density, atlas, list);
+                }
+            }
             if let Some(local) = self.local_confirm.clone() {
                 self.build_local_confirm(&state, &local, &palette, width, height, density, atlas, list);
             } else if state.modal_kind != ModalKind::None {

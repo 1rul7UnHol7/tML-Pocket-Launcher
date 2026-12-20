@@ -25,14 +25,14 @@ public partial class MobileInventorySystem : MobileSystem
 	private bool pointerNeedsRelease;
 	private bool suppressOpeningPointer;
 	private Vector2 pointer, pointerReleasePosition;
-	private Vector2? pendingTouchPress;
+	private (Vector2 Position, bool Touch)? pendingPointerPress;
 	private ulong inputVersion, drawnVersion;
 	private Item repeatingOutput;
 	private Rectangle transactionBounds;
 	private ulong transactionStartTick, nextTransactionTick;
 	private MobileInventoryLayout layout;
 	private readonly Dictionary<string, Texture2D> textures = new();
-	private bool cachedMobileTextures;
+	private UiTextureSource cachedTextureSource;
 	private readonly Item[] trashSlot = { new Item() };
 	private static string T(string key) => MobileSettingsCatalog.Text(key);
 	private static ulong InventoryUiTick => (ulong)(System.Diagnostics.Stopwatch.GetTimestamp() * (60.0 / System.Diagnostics.Stopwatch.Frequency));
@@ -217,7 +217,7 @@ public partial class MobileInventorySystem : MobileSystem
 		}
 		if (Main.ingameOptionsWindow || MobileMenuSystem.EditingInterfaceLayout) {
 			pendingOffer = null;
-			pendingTouchPress = null;
+			pendingPointerPress = null;
 			ClearWorldUse();
 			// Never deliver a menu contact (or a release from a previous drag) to an inventory slot.
 			pointerDown = pointerPressed = pointerReleased = touchInput = dragging = splitSliding = false;
@@ -241,7 +241,7 @@ public partial class MobileInventorySystem : MobileSystem
 			}
 			suppressOpeningPointer = false;
 			if (!Main.hasFocus) pointerNeedsRelease = true;
-			pendingTouchPress = null;
+			pendingPointerPress = null;
 			wasOpen = nativeView = pointerDown = false;
 			pointerPressed = pointerReleased = touchInput = false;
 			touchId = -1;
@@ -268,7 +268,7 @@ public partial class MobileInventorySystem : MobileSystem
 		bool previousTouch = touchInput;
 		MouseState mouse = PlayerInput.MouseInfo;
 		if (touchId < 0) pointer = new(mouse.X, mouse.Y);
-		bool trackpadEnabled = MobileTrackpad.Enabled;
+		bool trackpadEnabled = MobileTrackpad.Enabled || MobileJoystickInput.TouchpadActive;
 		if (!trackpadEnabled && mouse.LeftButton == ButtonState.Released) pointerNeedsRelease = false;
 		bool hasTouch = !trackpadEnabled && MobileJoystickConfig.Instance.EnableTouchInput && MobileTouchInput.HasRawContacts;
 		// SDL's mouse follows one finger, which may still be holding a joystick.
@@ -291,7 +291,7 @@ public partial class MobileInventorySystem : MobileSystem
 				// Cancel the vanished contact before the fresh press reaches the slot.
 				touchId = -1;
 				pointerDown = pointerPressed = pointerReleased = false;
-				pendingTouchPress = null;
+				pendingPointerPress = null;
 				CancelInventoryGesture();
 			}
 		}
@@ -320,17 +320,18 @@ public partial class MobileInventorySystem : MobileSystem
 		if (!pointerDown || !previous || !transactionBounds.Contains(pointer.ToPoint())) {
 			repeatingOutput = null;
 		}
-		// Several input updates can precede a draw. Retain an edge until the
-		// inventory consumes it instead of overwriting a quick tap's press.
-		if (pointerDown && !previous && touchInput && !MobileTrackpad.Enabled && !pointerPressed)
-			pendingTouchPress = pointer;
-		pointerPressed |= pointerDown && !previous;
+		// Movement and release can both arrive before the next draw. Start
+		// the gesture at the original slot, including for the virtual mouse.
+		if (pointerDown && !previous && !pointerPressed) {
+			pendingPointerPress = (pointer, touchInput);
+			pointerPressed = true;
+		}
 		if (!pointerReleased && !pointerDown && previous && !pointerCancelled) {
 			pointerReleased = true;
 			pointerReleasePosition = pointer;
 		}
 		if (renameChest != null) {
-			if (pointerCancelled) { pendingTouchPress = null; pointerPressed = pointerReleased = false; }
+			if (pointerCancelled) { pendingPointerPress = null; pointerPressed = pointerReleased = false; }
 			Main.LocalPlayer.mouseInterface = true;
 			return;
 		}
@@ -341,8 +342,8 @@ public partial class MobileInventorySystem : MobileSystem
 			else if (worldUseFinger >= 0) touchCursorPosition = cursorUsePosition;
 			else if (touchInput || MobileTouchInput.UsingTouch && hasTouch) touchCursorPosition = pointer;
 		}
-		if (pointerCancelled) { pendingTouchPress = null; pointerPressed = pointerReleased = false; CancelInventoryGesture(); }
-		if (MobileJoystickInput.InventoryInteractRepeat || MobileJoystickInput.WasActionPressed(MobileControlAction.Interact) && !MobileJoystickInput.InteractDragCommitted)
+		if (pointerCancelled) { pendingPointerPress = null; pointerPressed = pointerReleased = false; CancelInventoryGesture(); }
+		if (MobileJoystickInput.InventoryInteractRepeat || MobileJoystickInput.WasActionPressed(MobileJoystickInput.SecondaryButton))
 			RightClickSelectedItem();
 		if (Active && HitArea(pointer)) Main.LocalPlayer.mouseInterface = true;
 	}
@@ -366,12 +367,8 @@ public partial class MobileInventorySystem : MobileSystem
 		drawnVersion = inputVersion;
 		Vector2 sampledPosition = pointer;
 		bool sampledTouch = touchInput;
-		// Render retained press edges at the captured finger's position, even if SDL's
-		// primary pointer already belongs to another finger when this frame is drawn.
-		if (pointerPressed && pendingTouchPress is Vector2 pressPosition) {
-			pointer = pressPosition;
-			touchInput = true;
-		}
+		if (pointerPressed && pendingPointerPress is { } press)
+			(pointer, touchInput) = press;
 		int mouseX = Main.mouseX, mouseY = Main.mouseY;
 		bool left = Main.mouseLeft, release = Main.mouseLeftRelease, right = Main.mouseRight, rightRelease = Main.mouseRightRelease;
 		bool inventoryRight = fresh && !touchInput && !SelectedItemRightHeld && !MobileWorldInteraction.UsesRightTrigger && !WorldRightUseHeld;
@@ -410,7 +407,7 @@ public partial class MobileInventorySystem : MobileSystem
 			bool consumeClick = ConsumeNativeClickRelease();
 			pointer = sampledPosition;
 			touchInput = sampledTouch;
-			pendingTouchPress = null;
+			pendingPointerPress = null;
 			pointerPressed = pointerReleased = false;
 			toolsBlockFrame = false;
 			PlayerInput.SetZoom_UI();
@@ -499,7 +496,7 @@ public partial class MobileInventorySystem : MobileSystem
 		CancelInventoryGesture();
 		touchId = -1;
 		pointerPressed = pointerReleased = pointerDown = touchInput = false;
-		pendingTouchPress = null;
+		pendingPointerPress = null;
 		pointerNeedsRelease = true;
 		ConsumeNativeClick();
 		if (Main.playerInventory) Main.LocalPlayer.ToggleInv();
@@ -510,7 +507,8 @@ public partial class MobileInventorySystem : MobileSystem
 		for (int i = 0; i < LeftTabIcons.Length; i++) {
 			int index = i;
 			string label = i == 0 ? T("Inventory") : i == 1 ? T("Housing") : "PvP";
-			if (NavigationButton(layout.LeftTab(i), LeftTabIcons[i], label, leftPage == i)) {
+			// The bag tab doubles as the inventory toggle, including when returning from housing or PvP.
+			if (NavigationButton(layout.LeftTab(i), LeftTabIcons[i], label, leftPage == i, allowDuringItemUse: i == 0)) {
 				if (i == 0 && leftPage == 0) { CloseMobileInventory(); return; }
 				if (HousingCursorActive && index != 1) Main.instance.SetMouseNPC(-1, -1);
 				leftPage = index; Main.EquipPage = index == 1 ? 1 : 0;
@@ -642,15 +640,16 @@ public partial class MobileInventorySystem : MobileSystem
 		if ((dropTarget && !bag) || selectedStorage) Border(r, Color.Yellow);
 	}
 	private static void SetSlotScale(Rectangle r) => Main.inventoryScale = r.Width / (float)TextureAssets.InventoryBack.Value.Width;
-	private bool Hover(Rectangle r)
+	private bool Hover(Rectangle r, bool allowDuringItemUse = false)
 	{
 		RecordHitArea(r);
-		return !editorRendering && !suppressOpeningPointer && (touchInput || !pointerNeedsRelease) && !toolsBlockFrame && !PlayerInput.IgnoreMouseInterface
+		return !editorRendering && !suppressOpeningPointer && (touchInput || !pointerNeedsRelease) && !toolsBlockFrame
+			&& (!PlayerInput.IgnoreMouseInterface || allowDuringItemUse && Main.LocalPlayer.itemAnimation > 0 && !PlayerInput.UsingGamepad)
 			&& r.Contains(pointer.ToPoint()) && (renameChest != null || !MobileExternalUiSystem.BlocksInventory(pointer));
 	}
-	private bool Click(Rectangle r)
+	private bool Click(Rectangle r, bool allowDuringItemUse = false)
 	{
-		if (used || !pointerPressed || !Hover(r)) return false;
+		if (used || !pointerPressed || !Hover(r, allowDuringItemUse)) return false;
 		used = true; ConsumeNativeClick();
 		SoundEngine.PlaySound(SoundID.MenuTick);
 		return true;
@@ -700,28 +699,25 @@ public partial class MobileInventorySystem : MobileSystem
 	}
 	private Texture2D OriginalTexture(string name)
 	{
-		if (cachedMobileTextures != UiTextureAssets.UseMobileTextures) {
+		if (cachedTextureSource != UiTextureAssets.Source) {
 			textures.Clear();
-			cachedMobileTextures = UiTextureAssets.UseMobileTextures;
+			cachedTextureSource = UiTextureAssets.Source;
 		}
 		if (textures.TryGetValue(name, out var texture)) return texture;
-		if (!UiTextureAssets.UseMobileTextures && IsChestButtonTexture(name)) return textures[name] = UiTextureAssets.EmbeddedIcon(name);
-		string path = "MobileJoystick/Assets/MobileInventory/" + name;
+		// Keep the element IDs for saved layouts, but use the inset glyphs on the themed tool face.
+		string glyph = UiTextureAssets.Source == UiTextureSource.Pc ? name switch {
+			"LootAllToBag" => "LootAll",
+			"DepositAllToChest" => "DepositAll",
+			"RestockBackpack" => "Restock",
+			_ => name
+		} : name;
+		string path = "MobileJoystick/Assets/MobileInventory/" + glyph;
 		return textures[name] = UiTextureAssets.HasAsset(path)
 			? UiTextureAssets.Request(path, AssetRequestMode.ImmediateLoad).Value : null;
 	}
-	private static bool IsChestButtonTexture(string name) => name is "LootAllToBag" or "DepositAllToChest" or "RestockBackpack";
 
 	private bool IconButton(InventoryElement r, string icon, string hint, bool active = false, bool enabled = true)
 	{
-		if (IsChestButtonTexture(icon) && !UiTextureAssets.UseMobileTextures) {
-			// These mobile button images include their own background and border.
-			Color color = enabled ? Color.White : Color.White * .55f;
-			if (!DrawElement(r, color, icon)) InventoryGlyph(icon, r, color, 1f);
-			if (enabled && pointerDown && Hover(r)) InventorySurface(r, "ToolOutline", Color.White);
-			Tooltip(r, hint);
-			return enabled && Click(r);
-		}
 		string material = active ? "ToolSelected" : icon is "Favorite" or "Unfavorite" or "Sort" ? "Slot"
 			: icon.StartsWith("QuickStack", StringComparison.Ordinal) || icon == "Settings" ? "SlotPink" : "Tool";
 		InventoryButtonSurface(r, material, Color.White * .86f, enabled);

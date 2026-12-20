@@ -1,13 +1,13 @@
 """Compile the launcher's touch drawing instructions for the Android Canvas renderer.
 
-The extraction catalog supplies the output dimensions. Android rasterizes the
-SVG paths for both in-game textures and launcher previews. The pixel drawing
-helpers also serve the separate inventory skin generator.
+The extraction catalog supplies the base dimensions. The theme compiler builds
+indexed pixel layers and fitted SVG symbols for both the game and its previews.
 """
 
 import argparse
 import json
 import math
+import subprocess
 import colorsys
 import xml.etree.ElementTree as ET
 from pathlib import Path
@@ -1109,7 +1109,9 @@ def main():
         if path.startswith("MobileControls/"):
             size = [dimension * 2 for dimension in size]
         drawings[path] = [size, viewport, svg[path]]
-    target.write_text(json.dumps(drawings, separators=(",", ":")), encoding="utf-8")
+    # Compile both built-in themes from the same set of named layers.
+    subprocess.run(["node", str(Path(__file__).with_name("touch-themes.mjs")), str(target)],
+                   input=json.dumps(drawings, separators=(",", ":")).encode("utf-8"), check=True)
 
 
 if __name__ == "__main__":

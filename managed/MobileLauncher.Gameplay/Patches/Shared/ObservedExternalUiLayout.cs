@@ -65,7 +65,7 @@ public sealed partial class MobileExternalUiSystem
 			sizing.Set(Element, layout.Scale);
 			if (anchorChanged) Element.Recalculate();
 			var style = Element.GetOuterDimensions();
-			float ui = Math.Max(.01f, Main.UIScale);
+			float ui = Math.Max(.01f, MobileUiScale.CurrentScale);
 			var screen = new Vector2(width, height);
 			Vector2 size = new(style.Width, style.Height);
 			Vector2 half = Vector2.Min(size * ui, screen) / 2f;

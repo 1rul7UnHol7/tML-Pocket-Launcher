@@ -85,7 +85,6 @@ internal fun SettingsHeading(label: String) {
 
 private val settingDescriptions = mapOf(
     "文本输入" to "游戏内使用 Android 系统键盘。",
-    "单指点按映射为鼠标左键" to "直接触控时，单指轻点会在触点位置单击左键。下次启动游戏时生效。",
     "MobileJoystick" to "随启动器加载的游戏补丁，提供双摇杆、触屏背包、菜单与地图。",
 )
 
@@ -212,14 +211,12 @@ internal fun InputSettings(ui: LauncherUi) {
         SettingsHeading(ui.t("触控与输入"))
         SettingsRow(ui, "MobileJoystick") { SettingsBadge(ui.t("内置触控系统")) }
         for ((field, title, description) in listOf(
-            Triple("SingleTapLeftClick", "单指点按映射为鼠标左键", "直接触控时，单指轻点会在触点位置单击左键。下次启动游戏时生效。"),
             Triple("AutoHideControlsForKeyboardMouse", "键鼠自动隐藏触控", "使用实体键盘或鼠标时自动隐藏触控按键并切换为桌面快捷栏，轻触屏幕恢复触控。"),
             Triple("ShowModHotkeyWheel", "模组快捷键轮盘", "在游戏内提供 4 向模组快捷轮盘，自动填充怒气、肾上腺素、冲刺与和谐法杖等常用模组键位。"),
         )) {
             SettingsRow(ui, title, description) {
-                val default = field != "SingleTapLeftClick"
                 LauncherSwitch(
-                    checked = profile?.optBoolean(field, default) ?: default,
+                    checked = profile?.optBoolean(field, true) ?: true,
                     enabled = profile != null && !saving,
                     onCheckedChange = { value ->
                         saving = true

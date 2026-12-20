@@ -120,6 +120,7 @@ class GameRuntimeHeapLimitTest {
         assertFalse(GameRuntime.shouldEnableBackbufferCas("cas", false, 100, 100, false, false))
         assertTrue(GameRuntime.shouldEnableBackbufferCas("cas", false, 100, 75, false, false))
         assertTrue(GameRuntime.shouldEnableBackbufferCas("cas", false, 100, 100, true, false))
+        assertTrue(GameRuntime.shouldEnableBackbufferCas("cas", false, 100, 100, false, true))
         assertFalse(GameRuntime.shouldEnableBackbufferCas("smooth", false, 100, 75, false, false))
     }
 

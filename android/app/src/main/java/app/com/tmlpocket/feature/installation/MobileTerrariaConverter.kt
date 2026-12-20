@@ -5,6 +5,7 @@ import android.os.Looper
 import android.system.Os
 import android.system.OsConstants
 import app.com.tmlpocket.R
+import app.com.tmlpocket.core.platform.loadNativeLibrary
 import java.io.DataOutputStream
 import java.io.File
 import java.io.InputStream
@@ -61,7 +62,7 @@ internal object MobileTerrariaConverter {
             extractUnity(archives, workspace, listOf("data.unity3d", "resources.resource"), progress)
             val controlSprites = prepareControlRecipes(context, workspace)
             val staged = File(workspace, "result")
-            System.loadLibrary("terraria_converter")
+            loadNativeLibrary("terraria_converter")
             val report = JSONObject(convertNative(workspace.absolutePath, staged.absolutePath, progress, INSTALL))
             check(report.getBoolean("complete"))
             val art = File(staged, MobileTerrariaPackage.CONTROL_ART_DIRECTORY)
@@ -125,7 +126,7 @@ internal object MobileTerrariaConverter {
                 prepareInventory(context, workspace)
                 extractUnity(MobileTerrariaPackage.archives(info), workspace, listOf("data.unity3d"), progress)
                 val staged = File(workspace, "result")
-                System.loadLibrary("terraria_converter")
+                loadNativeLibrary("terraria_converter")
                 val result = JSONObject(convertNative(workspace.absolutePath, staged.absolutePath, progress, WARM_TEXTURES))
                 check(result.getBoolean("complete")) { "Terraria PE 贴图缓存不完整" }
                 val pack = File(staged, "textures.bin")

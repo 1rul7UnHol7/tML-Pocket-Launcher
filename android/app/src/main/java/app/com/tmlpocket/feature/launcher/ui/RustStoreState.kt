@@ -67,6 +67,11 @@ internal class RustStoreState(
     private var statusPollJob: Job? = null
 
     // Steam Account & Library
+    // In-memory IME drafts. Never persist these or serialize the password into Rust snapshots.
+    var steamUsername by mutableStateOf("")
+    var steamPassword by mutableStateOf("")
+    var steamCode by mutableStateOf("")
+    var steamImeBottom by mutableIntStateOf(0)
     var steamPending by mutableStateOf(false)
     var steamFailure by mutableStateOf("")
     var steamProbe by mutableStateOf<JSONObject?>(null)
@@ -85,6 +90,11 @@ internal class RustStoreState(
     var gogInstallers by mutableStateOf<List<JSONObject>>(emptyList())
     var gogSelectedInstallerId by mutableStateOf("")
     private var gogInitTriggered = false
+    private var gogTask: Job? = null
+    var gogAddress by mutableStateOf<Uri?>(null)
+    var gogWebLoading by mutableStateOf(false)
+    var gogDomain by mutableStateOf("")
+    var gogPanel by mutableStateOf<android.graphics.Rect?>(null)
 
     // ---- Mod Source Projects (ModSources) ----
     var modProjects by mutableStateOf<List<File>>(emptyList())
@@ -114,7 +124,19 @@ internal class RustStoreState(
         modProjectsLoadedInstance = ""
     }
 
+    fun clearSteamInput() {
+        steamUsername = ""
+        steamPassword = ""
+        steamCode = ""
+        steamImeBottom = 0
+    }
+
     fun onPageVisible(page: String, ui: LauncherUi) {
+        if (page != "steam") clearSteamInput()
+        if (page != "gog" && gogInitTriggered) {
+            leaveGog()
+            gogPanel = null
+        }
         when (page) {
             "mods", "workshop", "workshop-resources" -> {
                 val targetApp = if (page == "workshop-resources") TERRARIA_APP_ID else MODS_APP_ID
@@ -323,8 +345,28 @@ internal class RustStoreState(
 
     // ---- Steam Actions ----
 
+    fun submitSteam(ui: LauncherUi, guard: Boolean) {
+        if (steamPending || ui.page != "steam") return
+        val account = storeStatus?.optJSONObject("steam")
+        val phase = account?.optString("phase") ?: return
+        if (guard) {
+            if (phase !in setOf("device", "email") || steamCode.isBlank()) return
+            val args = params("code" to steamCode.trim())
+            steamCode = ""
+            runSteamCommand(ui, "store.steam.guard", args)
+        } else {
+            if (ui.state.optBoolean("busy") || account.optBoolean("canReconnect") ||
+                phase in setOf("ready", "loading", "confirmation", "device", "email", "authenticating", "connecting", "reconnecting") ||
+                steamUsername.isBlank() || steamPassword.isEmpty()) return
+            val args = params("username" to steamUsername.trim(), "password" to steamPassword)
+            steamPassword = ""
+            runSteamCommand(ui, "store.steam.login", args)
+        }
+    }
+
     fun runSteamCommand(ui: LauncherUi, method: String, args: JSONObject = JSONObject()) {
         if (steamPending) return
+        if (method == "store.steam.logout") clearSteamInput()
         steamPending = true
         steamFailure = ""
         scope.launch {
@@ -389,74 +431,127 @@ internal class RustStoreState(
 
     // ---- GOG Actions ----
 
+    fun leaveGog() {
+        gogTask?.cancel()
+        gogInitTriggered = false
+        gogAddress = null
+        gogAccount = null
+        gogInstallers = emptyList()
+        gogSelectedInstallerId = ""
+        gogLoading = false
+        gogPending = false
+        gogError = ""
+        gogDomain = ""
+        gogWebLoading = false
+    }
+
     fun initGogAccount(ui: LauncherUi) {
+        if (ui.page != "gog" || gogPending) return
+        leaveGog()
         gogInitTriggered = true
         gogLoading = true
-        gogError = ""
-        scope.launch {
+        gogTask = scope.launch {
             try {
                 val cur = (ui.request("store.status") as JSONObject).getJSONObject("gog")
                 if (cur.optString("phase") == "ready") {
-                    gogAccount = cur
-                    if (cur.optBoolean("owned")) loadGogInstallers(ui)
+                    showGogLibrary(ui, cur)
                 } else {
-                    val res = ui.request("store.gog.authorize")
-                    if (res == false) {
-                        gogInitTriggered = false
-                        ui.back()
-                    } else if (res is JSONObject) {
-                        gogAccount = res
-                        if (res.optBoolean("owned")) loadGogInstallers(ui)
-                    }
+                    val args = params("state" to java.util.UUID.randomUUID().toString())
+                    val auth = ui.request("store.gog.auth", args) as JSONObject
+                    val address = Uri.parse(auth.getString("url"))
+                    require(address.scheme == "https" && address.encodedAuthority == "auth.gog.com" &&
+                        address.encodedPath == "/auth") { "GOG 授权失败" }
+                    gogWebLoading = true
+                    gogAddress = address
                 }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
                 gogError = e.message ?: "GOG 授权失败"
             } finally {
-                gogLoading = false
+                if (isActive) gogLoading = false
             }
         }
     }
 
-    fun loadGogInstallers(ui: LauncherUi) {
-        scope.launch {
-            gogLoading = true
-            gogError = ""
+    fun failGogLogin() {
+        gogAddress = null
+        gogWebLoading = false
+        gogDomain = ""
+        gogError = "GOG 授权失败"
+    }
+
+    fun exchangeGogCode(ui: LauncherUi, code: String) {
+        if (ui.page != "gog" || gogAddress == null || gogPending) return
+        gogAddress = null
+        gogDomain = ""
+        gogWebLoading = false
+        gogPending = true
+        gogTask = scope.launch {
             try {
-                val list = (ui.request("store.gog.installers") as JSONArray).objects()
-                gogInstallers = list
-                if (gogSelectedInstallerId.isBlank() || list.none { it.optString("id") == gogSelectedInstallerId }) {
-                    gogSelectedInstallerId = list.firstOrNull()?.optString("id").orEmpty()
+                val account = kotlinx.coroutines.withTimeoutOrNull(60_000) {
+                    val login = ui.request("store.gog.login", params("code" to code)) as? JSONObject
+                    if (login?.optString("phase") == "ready") login
+                    else (ui.request("store.status") as JSONObject).optJSONObject("gog")
                 }
+                if (account?.optString("phase") == "ready") showGogLibrary(ui, account)
+                else failGogLogin()
             } catch (e: CancellationException) {
                 throw e
-            } catch (e: Exception) {
-                gogError = e.message.orEmpty()
+            } catch (_: Exception) {
+                failGogLogin()
             } finally {
-                gogLoading = false
+                if (isActive) gogPending = false
             }
+        }
+    }
+
+    private suspend fun showGogLibrary(ui: LauncherUi, account: JSONObject) {
+        gogAccount = account
+        gogPending = false
+        if (account.optBoolean("owned")) readGogInstallers(ui)
+    }
+
+    fun loadGogInstallers(ui: LauncherUi) {
+        if (gogLoading || gogPending || gogAccount?.optBoolean("owned") != true) return
+        gogTask = scope.launch { readGogInstallers(ui) }
+    }
+
+    private suspend fun readGogInstallers(ui: LauncherUi) {
+        gogLoading = true
+        gogInstallers = emptyList()
+        gogSelectedInstallerId = ""
+        gogError = ""
+        try {
+            val list = (ui.request("store.gog.installers") as JSONArray).objects()
+            gogInstallers = list
+            gogSelectedInstallerId = list.firstOrNull()?.optString("id").orEmpty()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            gogError = e.message.orEmpty()
+        } finally {
+            if (kotlinx.coroutines.currentCoroutineContext().isActive) gogLoading = false
         }
     }
 
     fun logoutGog(ui: LauncherUi) {
-        if (gogPending) return
+        if (gogPending || ui.state.optBoolean("busy")) return
+        gogTask?.cancel()
+        gogLoading = false
         gogPending = true
-        scope.launch {
+        gogTask = scope.launch {
             try {
                 gogError = ""
                 ui.request("store.gog.logout")
-                gogAccount = null
-                gogInstallers = emptyList()
-                gogSelectedInstallerId = ""
-                gogInitTriggered = false
-                ui.back()
+                gogPending = false
+                initGogAccount(ui)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
                 gogError = e.message.orEmpty()
             } finally {
-                gogPending = false
+                if (isActive) gogPending = false
             }
         }
     }

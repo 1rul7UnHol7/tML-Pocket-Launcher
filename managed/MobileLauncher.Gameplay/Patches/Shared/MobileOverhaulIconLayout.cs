@@ -101,7 +101,7 @@ internal sealed class MobileOverhaulIconLayout : MobileSystem
 	private static Rectangle Place(int index, Rectangle native)
 	{
 		if (MobileJoystickConfig.Instance?.EnableMobileControls != true || ExternalUiLayoutRegistry.Layout(Ids[index]) is not { } entry) return native;
-		float pixels = MobileUiScale.ModLayerScale;
+		float pixels = MobileUiScale.CurrentScale;
 		if (!(pixels > 0) || PlayerInput.RealScreenWidth <= 0 || PlayerInput.RealScreenHeight <= 0) return native;
 		return MobileCalamityLayout.PanelBounds(native, Math.Max(1, (int)(PlayerInput.RealScreenWidth / pixels)),
 			Math.Max(1, (int)(PlayerInput.RealScreenHeight / pixels)), entry);
@@ -112,7 +112,7 @@ internal sealed class MobileOverhaulIconLayout : MobileSystem
 		Rectangle Bounds() {
 			if (Main.gameMenu || Main.instance == null || PlayerInput.RealScreenWidth <= 0) return Rectangle.Empty;
 			var r = Place(index, nativeBounds());
-			float pixels = MobileUiScale.ModLayerScale;
+			float pixels = MobileUiScale.CurrentScale;
 			int left = (int)MathF.Round(r.Left * pixels), top = (int)MathF.Round(r.Top * pixels);
 			return new Rectangle(left, top, (int)MathF.Round(r.Right * pixels) - left, (int)MathF.Round(r.Bottom * pixels) - top);
 		}

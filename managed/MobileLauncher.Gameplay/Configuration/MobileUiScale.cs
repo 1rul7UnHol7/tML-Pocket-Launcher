@@ -5,8 +5,6 @@ using Mono.Cecil.Cil;
 using MonoMod.Cil;
 using Terraria;
 using Terraria.GameInput;
-using Terraria.UI;
-using System.Collections.Generic;
 
 namespace MobileJoystick;
 
@@ -44,26 +42,7 @@ internal static class MobileUiScale
 
 	// Mod toolbars share Terraria's coordinate system for drawing, clipping and pointer input.
 	private static bool usingGameplayScale;
-	private static bool modContext;
-	private static readonly HashSet<GameInterfaceLayer> baseLayers = new();
-	private static readonly HashSet<GameInterfaceLayer> modLayers = new();
-
-	internal static void RememberBaseLayers(List<GameInterfaceLayer> layers)
-	{
-		baseLayers.Clear();
-		baseLayers.UnionWith(layers);
-	}
-
-	internal static void IdentifyModLayers(List<GameInterfaceLayer> layers)
-	{
-		modLayers.Clear();
-		foreach (var layer in layers)
-			if (!baseLayers.Contains(layer)) modLayers.Add(layer);
-		baseLayers.Clear();
-	}
-
-	internal static void ClearLayers() { baseLayers.Clear(); modLayers.Clear(); }
-	internal static bool UsesModScale(GameInterfaceLayer layer) => layer.Active && layer.ScaleType != InterfaceScaleType.Game && modLayers.Contains(layer);
+	private static bool explicitViewport;
 
 	// Cap UI scale to the active backbuffer so mods hooking Main.UIScaleMax (e.g. BetterZoom -> 4.0)
 	// cannot blow up Vanilla/Mod UI to 200% on low resolutions.
@@ -77,34 +56,70 @@ internal static class MobileUiScale
 		return Math.Min(byScreen, Math.Min(2f, Main.instance.UIScaleMax));
 	}
 
-	internal static float ModLayerScale => ScreenMaxScale() * MobileJoystickConfig.Instance.ModUiScale;
-	internal static float EffectiveModScale => MobileJoystickConfig.Instance?.EnableMobileControls == true ? ModLayerScale : Main.UIScale;
+	internal static float GameplayLayerScale => !Main.gameMenu && MobileJoystickConfig.Instance?.EnableMobileControls == true
+		? ScreenMaxScale() * SliderValue : Main.UIScale;
+	internal static float CurrentScale => explicitViewport ? Main.UIScale : GameplayLayerScale;
 
-	// Keep the mod's viewport, hit testing and draw matrix in the same coordinate system.
+	// The pinned patch sources reference these names. Both read the same UI scale.
+	internal static float ModLayerScale => CurrentScale;
+	internal static float EffectiveModScale => CurrentScale;
+
+	// UpdateUI and SilkyUI can run while the engine is still in world coordinates.
+	// Use Terraria's normal UI projection without replacing its scale or draw matrix.
 	internal readonly struct ModScope : IDisposable
+	{
+		private readonly bool active;
+		private readonly int width, height, x, y, lastX, lastY;
+		internal ModScope(bool enable)
+		{
+			active = enable && !Main.gameMenu && !explicitViewport && MobileJoystickConfig.Instance?.EnableMobileControls == true;
+			if (!active) return;
+			width = Main.screenWidth; height = Main.screenHeight;
+			x = Main.mouseX; y = Main.mouseY; lastX = Main.lastMouseX; lastY = Main.lastMouseY;
+			PlayerInput.SetZoom_UI();
+		}
+		public void Dispose()
+		{
+			if (!active) return;
+			Main.screenWidth = width; Main.screenHeight = height;
+			Main.mouseX = x; Main.mouseY = y; Main.lastMouseX = lastX; Main.lastMouseY = lastY;
+		}
+	}
+
+	// Only pixel-space layers, fitted title pages and hit tests outside their
+	// draw pass need a temporary viewport. Ordinary UI layers use SetZoom_UI.
+	internal readonly struct ViewportScope : IDisposable
 	{
 		private readonly bool active, previous;
 		private readonly float scale;
 		private readonly Matrix matrix;
 		private readonly int width, height, x, y, lastX, lastY;
-		internal ModScope(bool enable, bool setInput = true, bool fullScreenPage = false, float menuScale = 0f)
+
+		internal ViewportScope(float pixels, bool setInput = true)
 		{
-			active = enable && !modContext && (!Main.gameMenu || fullScreenPage) && MobileJoystickConfig.Instance?.EnableMobileControls == true;
-			if (!active) return;
-			previous = modContext;
+			if (!(pixels > 0) || !float.IsFinite(pixels) || MobileJoystickConfig.Instance?.EnableMobileControls != true
+				|| explicitViewport && pixels == Main.UIScale) return;
+			active = true;
+			previous = explicitViewport;
 			scale = Main.UIScale; matrix = Main.UIScaleMatrix;
 			width = Main.screenWidth; height = Main.screenHeight;
 			x = Main.mouseX; y = Main.mouseY; lastX = Main.lastMouseX; lastY = Main.lastMouseY;
-			modContext = true;
-			float effective = menuScale > 0 ? menuScale : ModLayerScale;
-			MobileItemDrawing.UiScaleUsed(null) = effective;
-			MobileItemDrawing.UiMatrix(null) = Matrix.CreateScale(effective, effective, 1f);
+			explicitViewport = true;
+			if (scale != pixels) {
+				MobileItemDrawing.UiScaleUsed(null) = pixels;
+				MobileItemDrawing.UiMatrix(null) = Matrix.CreateScale(pixels, pixels, 1f);
+			}
 			if (setInput) PlayerInput.SetZoom_UI();
+			else {
+				Main.screenWidth = (int)(PlayerInput.RealScreenWidth * (1f / pixels));
+				Main.screenHeight = (int)(PlayerInput.RealScreenHeight * (1f / pixels));
+			}
 		}
+
 		public void Dispose()
 		{
 			if (!active) return;
-			modContext = previous;
+			explicitViewport = previous;
 			MobileItemDrawing.UiScaleUsed(null) = scale; MobileItemDrawing.UiMatrix(null) = matrix;
 			Main.screenWidth = width; Main.screenHeight = height;
 			Main.mouseX = x; Main.mouseY = y; Main.lastMouseX = lastX; Main.lastMouseY = lastY;
@@ -113,10 +128,9 @@ internal static class MobileUiScale
 
 	internal static void SetZoomUI(On_PlayerInput.orig_SetZoom_UI orig)
 	{
-		if (modContext) { orig(); return; }
+		if (explicitViewport) { orig(); return; }
 		if (!Main.gameMenu && MobileJoystickConfig.Instance?.EnableMobileControls == true) {
-			float maximum = ScreenMaxScale();
-			float effective = maximum * SliderValue;
+			float effective = GameplayLayerScale;
 			if (Main.UIScale != effective) {
 				MobileItemDrawing.UiScaleUsed(null) = effective;
 				MobileItemDrawing.UiMatrix(null) = Microsoft.Xna.Framework.Matrix.CreateScale(effective, effective, 1f);
