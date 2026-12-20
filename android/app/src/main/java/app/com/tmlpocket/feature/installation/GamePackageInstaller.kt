@@ -18,6 +18,8 @@ import org.json.JSONObject
 
 /** Imports desktop ZIP layouts without modifying launcher files or user saves. */
 class GamePackageInstaller(private val filesDir: File) {
+    private val statusCache = PackageStatusCache<Layout>()
+
     private val gamesDir
         get() = File(filesDir, "games")
 
@@ -162,10 +164,13 @@ class GamePackageInstaller(private val filesDir: File) {
     fun installedVersions(): List<InstalledTmlVersion> =
         synchronized(installLock) { installedVersions(TmlVersionCatalog(readState())) }
 
-    private fun installedVersions(catalog: TmlVersionCatalog): List<InstalledTmlVersion> =
+    private fun installedVersions(
+        catalog: TmlVersionCatalog,
+        cache: PackageStatusCache<Layout>? = null,
+    ): List<InstalledTmlVersion> =
         catalog.records
             .map { (id, record) ->
-                val layout = runCatching { versionLayout(id, record) }.getOrNull()
+                val layout = runCatching { versionLayout(id, record, cache) }.getOrNull()
                 InstalledTmlVersion(
                     id,
                     layout?.version ?: record.optString("version", "未知版本"),
@@ -178,15 +183,20 @@ class GamePackageInstaller(private val filesDir: File) {
                     .thenByDescending { it.version }
             )
 
-    /** Each package is validated once for all fields of this launcher snapshot. */
-    internal fun launcherStatus(versionId: String?, mobilePackages: List<PackageInfo>): JSONObject = synchronized(installLock) {
+    /** Only UI snapshots may reuse layouts. Launch, install and recovery always validate in full. */
+    internal fun launcherStatus(
+        versionId: String?,
+        mobilePackages: List<PackageInfo>,
+        useCache: Boolean = false,
+    ): JSONObject = synchronized(installLock) {
         val state = readState()
+        val cache = if (useCache) statusCache.apply { begin(state.optString("_transaction")) } else null
         val catalog = TmlVersionCatalog(state)
-        val versions = installedVersions(catalog)
+        val versions = installedVersions(catalog, cache)
         val selectedId = versionId ?: catalog.activeId
         val tml = versions.firstOrNull { it.id == selectedId && it.available }
         val source = sourceFrom(state)
-        val editions = installedTerraria(state)
+        val editions = installedTerraria(state, cache)
         val terraria = editions[source]
         val useMobile = source == TerrariaSource.ANDROID || TerrariaSource.entries.none { terrariaPackage(state, it) != null }
         val mobileRecord = mobileRecord(state)
@@ -447,10 +457,13 @@ class GamePackageInstaller(private val filesDir: File) {
         }
     }
 
-    private fun installedTerraria(state: JSONObject): Map<TerrariaSource, Layout> =
+    private fun installedTerraria(
+        state: JSONObject,
+        cache: PackageStatusCache<Layout>? = null,
+    ): Map<TerrariaSource, Layout> =
         TerrariaSource.entries.mapNotNull { source ->
             val kind = terrariaPackage(state, source) ?: return@mapNotNull null
-            runCatching { installedLayout(kind, state) }.getOrNull()?.let { source to it }
+            runCatching { installedLayout(kind, state, cache) }.getOrNull()?.let { source to it }
         }.toMap()
 
     private fun supportsTerrariaContent(source: TerrariaSource, terrariaRoot: File, tmlContent: File): Boolean =
@@ -501,24 +514,35 @@ class GamePackageInstaller(private val filesDir: File) {
 
     private data class Layout(val root: File, val content: File, val version: String)
 
-    private fun installedLayout(kind: PackageKind, state: JSONObject): Layout? {
+    private fun installedLayout(kind: PackageKind, state: JSONObject, cache: PackageStatusCache<Layout>? = null): Layout? {
         if (kind == PackageKind.TMODLOADER) {
             val catalog = TmlVersionCatalog(state)
             val id = catalog.activeId ?: return null
-            return versionLayout(id, catalog.requireRecord(id))
+            return versionLayout(id, catalog.requireRecord(id), cache)
         }
         val record = state.optJSONObject(kind.name) ?: return null
-        return recordedLayout(kind, packageDirectory(kind), record)
+        return recordedLayout(kind, packageDirectory(kind), record, cache)
     }
 
-    private fun versionLayout(id: String, record: JSONObject) =
-        recordedLayout(PackageKind.TMODLOADER, packageDirectory(PackageKind.TMODLOADER, id), record)
+    private fun versionLayout(id: String, record: JSONObject, cache: PackageStatusCache<Layout>? = null) =
+        recordedLayout(PackageKind.TMODLOADER, packageDirectory(PackageKind.TMODLOADER, id), record, cache)
 
-    private fun recordedLayout(kind: PackageKind, directory: File, record: JSONObject): Layout? {
+    private fun recordedLayout(
+        kind: PackageKind,
+        directory: File,
+        record: JSONObject,
+        cache: PackageStatusCache<Layout>?,
+    ): Layout? {
         rejectLink(filesDir)
         rejectLink(gamesDir)
         rejectLink(directory)
-        val layout = validate(kind, directory)
+        val layout = try {
+            cache?.get(directory) { validate(kind, directory, it) } ?: validate(kind, directory)
+        } catch (failure: Exception) {
+            // A launch check can find edits hidden by restored directory timestamps.
+            statusCache.invalidate(directory)
+            throw failure
+        }
         if (
             relative(directory, layout.root) != record.getString("root") ||
                 relative(directory, layout.content) != record.getString("content")
@@ -530,7 +554,7 @@ class GamePackageInstaller(private val filesDir: File) {
         )
     }
 
-    private fun validate(kind: PackageKind, directory: File): Layout {
+    private fun validate(kind: PackageKind, directory: File, inputs: PackageStatusCache.Inputs? = null): Layout {
         if (!directory.isDirectory) throw IOException("Package directory is missing")
         // Metadata and archive contents cannot nominate paths outside the package.
         val files =
@@ -538,17 +562,19 @@ class GamePackageInstaller(private val filesDir: File) {
                 .walkTopDown()
                 .onEnter {
                     rejectLink(it)
+                    inputs?.watch(it)
                     true
                 }
                 .toList()
         files.forEach { rejectLink(it) }
+        inputs?.watchPackageFiles(files)
         if (kind != PackageKind.TMODLOADER) {
             val contents =
-                files.filter { it.isDirectory && it.name == "Content" && validContent(it) }
+                files.filter { it.isDirectory && it.name == "Content" && validContent(it, inputs) }
             val content =
                 when {
                     contents.size == 1 -> contents.single()
-                    contents.isEmpty() && validContent(directory) -> directory
+                    contents.isEmpty() && validContent(directory, inputs) -> directory
                     else ->
                         throw IOException(
                             "Terraria ZIP must contain one Content directory with Images resources"
@@ -649,17 +675,21 @@ class GamePackageInstaller(private val filesDir: File) {
                 }
         if (!foundFna) throw IOException("tModLoader managed FNA.dll is missing")
         val content = File(root, "Content")
-        if (!content.isDirectory || content.walkTopDown().none { it.isFile && it.length() > 0 }) {
+        val resource = content.walkTopDown().firstOrNull { it.isFile && it.length() > 0 }
+        if (!content.isDirectory || resource == null) {
             throw IOException("tModLoader Content resources are missing")
         }
+        inputs?.watch(resource)
         return Layout(root, content, PackageVersionReader.tml(assemblies.single(), detectedVersion))
     }
 
-    private fun validContent(directory: File) =
+    private fun validContent(directory: File, inputs: PackageStatusCache.Inputs?) =
         File(directory, "Images").let { images ->
             images.isDirectory &&
                 images.walkTopDown().any {
-                    it.isFile && it.extension.equals("xnb", true) && it.length() > 0
+                    if (!it.isFile || !it.extension.equals("xnb", true)) return@any false
+                    inputs?.watch(it)
+                    it.length() > 0
                 }
         }
 

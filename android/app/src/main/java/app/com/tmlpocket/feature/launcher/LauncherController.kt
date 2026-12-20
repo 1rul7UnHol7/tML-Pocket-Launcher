@@ -65,7 +65,7 @@ internal class LauncherController(private val context: Context) {
     private val worker = Executors.newSingleThreadExecutor()
     private val gameStorage = GameStorage(context)
     private val modDevelopment = ModDevelopmentPack(context.filesDir)
-    private val installer get() = GamePackageInstaller(gameStorage.packageRoot)
+    private val installer = GamePackageInstaller(gameStorage.packageRoot)
     private var activeModRepository: ModRepository? = null
     private val mods: ModRepository
         @Synchronized get() {
@@ -1450,7 +1450,7 @@ internal class LauncherController(private val context: Context) {
             try { saves.migrateFavorites(gameStorage.userData(), kind) }
             catch (e: Exception) { Log.w("tMLPocketLauncher", "Deferred favorite migration for $kind", e) }
         }
-        val available = packageStatus()
+        val available = packageStatus(useCache = false)
         if (available.isNull("terraria")) {
             if (installer.terrariaSource() == TerrariaSource.ANDROID) return JSONObject().put("missingTerrariaPe", true)
             error("请检查当前实例选择的 Terraria 资源与 tModLoader 版本")
@@ -1829,8 +1829,8 @@ internal class LauncherController(private val context: Context) {
         }
     }
 
-    private fun packageStatus() =
-        installer.launcherStatus(instances.versionId(), MobileTerrariaPackage.installedPackages(context))
+    private fun packageStatus(useCache: Boolean = true) =
+        installer.launcherStatus(instances.versionId(), MobileTerrariaPackage.installedPackages(context), useCache)
 
     private fun readState(): Pair<JSONObject, Pair<Long, JSONObject>> {
         val userData = gameStorage.userData()
