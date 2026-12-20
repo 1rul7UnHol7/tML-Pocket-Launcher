@@ -141,21 +141,16 @@ public partial class MobileJoystickSystem : MobileSystem
 	private static bool CanDrawNativeCursor => !HideNativeCursor && (!Main.gameMenu || drawTitleCursor);
 	private static void CaptureNativeCursor(On_Main.orig_DrawInterface_36_Cursor orig)
 	{
-		VirtualMouseDiag.CaptureCalls++;
 		if (CanDrawNativeCursor && !Main.gameMenu && MobileJoystickInput.EnabledThisFrame)
 			MobileJoystickInput.DrawnCursor ??= Vector2.Transform(new Vector2(Main.mouseX, Main.mouseY), Main.UIScaleMatrix);
 		orig();
 	}
 	private static void DrawNativeCursor(On_Main.orig_DrawCursor orig, Vector2 bonus, bool smart)
 	{
-		VirtualMouseDiag.DrawCursorCalls++;
 		if (CanDrawNativeCursor) orig(bonus, smart);
 	}
 	private static Vector2 DrawNativeCursorBorder(On_Main.orig_DrawThickCursor orig, bool smart)
-	{
-		VirtualMouseDiag.DrawBorderCalls++;
-		return CanDrawNativeCursor ? orig(smart) : Vector2.Zero;
-	}
+		=> CanDrawNativeCursor ? orig(smart) : Vector2.Zero;
 
 	// Draw the NPC HUD in the final pass while the dialogue or shop owns touch input.
 	private static bool ShowInventoryControls => MobileJoystickInput.InventoryGameplayControls || MobileJoystickInput.ShowNpcControls;
@@ -184,7 +179,6 @@ public partial class MobileJoystickSystem : MobileSystem
 				orig(main, time);
 			} finally { Main.mouseRight = right; }
 		} else orig(main, time);
-		VirtualMouseDiag.Heartbeat();
 		bool inventoryControls = ShowInventoryControls;
 		bool drawFinalControls = !controlsDrawnInLayer && (inventoryControls || DrawWorldControlsLast);
 		if (drawFinalControls || MobileInventorySystem.Active && !Main.hideUI && !Main.mapFullscreen) {
@@ -244,10 +238,7 @@ public partial class MobileJoystickSystem : MobileSystem
 
 	public override void ModifyInterfaceLayers(List<GameInterfaceLayer> layers)
 	{
-		bool hideCursor = HideNativeCursor;
-		var diagCursorLayer = layers.Find(layer => layer.Name == "Vanilla: Cursor");
-		VirtualMouseDiag.Write("layers", $"hide={hideCursor} canDraw={CanDrawNativeCursor} layerPresent={diagCursorLayer != null} layerActiveBefore={diagCursorLayer?.Active} layerType={diagCursorLayer?.GetType().Name}", 100);
-		if (hideCursor) foreach (var layer in layers)
+		if (HideNativeCursor) foreach (var layer in layers)
 			if (layer.Name == "Vanilla: Cursor") layer.Active = false;
 		MobileJoystickConfig config = MobileJoystickConfig.Instance;
 		if (config != null && config.EnableMobileControls && !PlayerInput.UsingGamepad && !MobileJoystickInput.AutoHiddenForKeyboardMouse && (!Main.playerInventory || MobileMenuSystem.DrawingEditorHud) && !Main.gameMenu) {
