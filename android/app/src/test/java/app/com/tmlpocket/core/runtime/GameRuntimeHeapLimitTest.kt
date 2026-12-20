@@ -139,7 +139,7 @@ class GameRuntimeHeapLimitTest {
     }
 
     @Test
-    fun turnipUbwcPolicyProtectsAdreno8xxWhileKeepingAdreno740Hint() {
+    fun turnipUbwcPolicyKeepsVulkanUbwcWhileGuardingDxvkAndAdreno740Hint() {
         // DXVK always disables UBWC regardless of SoC.
         assertEquals(
             GameRuntime.TurnipUbwcPolicy(disableUbwc = true, enableTpUbwcFlagHint = false),
@@ -150,13 +150,13 @@ class GameRuntimeHeapLimitTest {
             GameRuntime.TurnipUbwcPolicy(disableUbwc = false, enableTpUbwcFlagHint = true),
             GameRuntime.resolveTurnipUbwcPolicy(dxvk = false, sdkInt = 35, socModel = "SM8550", gpuRenderer = "Adreno (TM) 740"),
         )
-        // Adreno 830 (SM8750) / Adreno 810 (SM6650) disable UBWC on Turnip to prevent tiled black striping.
+        // Adreno 830 (SM8750/SM8750P) & Adreno 810 keep UBWC enabled on Vulkan (noubwc+sysmem regressed FPS ~34%).
         assertEquals(
-            GameRuntime.TurnipUbwcPolicy(disableUbwc = true, enableTpUbwcFlagHint = false),
+            GameRuntime.TurnipUbwcPolicy(disableUbwc = false, enableTpUbwcFlagHint = false),
             GameRuntime.resolveTurnipUbwcPolicy(dxvk = false, sdkInt = 36, socModel = "SM8750", gpuRenderer = "Adreno (TM) 830"),
         )
         assertEquals(
-            GameRuntime.TurnipUbwcPolicy(disableUbwc = true, enableTpUbwcFlagHint = false),
+            GameRuntime.TurnipUbwcPolicy(disableUbwc = false, enableTpUbwcFlagHint = false),
             GameRuntime.resolveTurnipUbwcPolicy(dxvk = false, sdkInt = 37, socModel = "UNKNOWN", gpuRenderer = "Adreno (TM) 810"),
         )
         // Older Adreno 6xx/7xx keep UBWC enabled.

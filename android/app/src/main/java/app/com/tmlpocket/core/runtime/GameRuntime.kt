@@ -656,7 +656,6 @@ object GameRuntime {
     }
 
     private const val VULKAN_API_1_3 = 0x00403000
-    private val ADRENO_8XX_REGEX = Regex("adreno[^0-9]*8[0-9]{2}", RegexOption.IGNORE_CASE)
 
     internal data class TurnipUbwcPolicy(
         val disableUbwc: Boolean,
@@ -682,11 +681,9 @@ object GameRuntime {
         if (isAdreno740 && sdkInt >= 35) {
             return TurnipUbwcPolicy(disableUbwc = false, enableTpUbwcFlagHint = true)
         }
-        // Adreno 8xx (Gen8 / UBWC 5.0) hits horizontal tiled striping with Turnip + SurfaceFlinger/overlays.
-        val isAdreno8xx = soc.startsWith("SM8750") || soc.startsWith("SM8850") ||
-            soc.startsWith("QCS8750") || soc.startsWith("SM6650") ||
-            soc == "SUN" || soc == "PAKALA" || ADRENO_8XX_REGEX.containsMatchIn(gpuRenderer)
-        return TurnipUbwcPolicy(disableUbwc = isAdreno8xx, enableTpUbwcFlagHint = false)
+        // Keep UBWC enabled on Vulkan/ANGLE (including Adreno 8xx): forcing TU_DEBUG=noubwc with sysmem
+        // cuts Adreno 830 world FPS by ~34% without overriding Android 16 aimapper UBWC swapchains.
+        return TurnipUbwcPolicy(disableUbwc = false, enableTpUbwcFlagHint = false)
     }
 
     private fun enableTurnip(
