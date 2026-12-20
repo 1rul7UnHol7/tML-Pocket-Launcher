@@ -9,6 +9,7 @@ if (args.Length != 3) throw new ArgumentException("Expected tModLoader directory
 var scratch = Directory.CreateTempSubdirectory("launcher-saves-");
 try
 {
+    AssemblyResolutionChecks.Run(scratch.CreateSubdirectory("resolution"));
     foreach (var player in new[] { true, false })
     {
         var source = Path.GetFullPath(args[player ? 1 : 2]);

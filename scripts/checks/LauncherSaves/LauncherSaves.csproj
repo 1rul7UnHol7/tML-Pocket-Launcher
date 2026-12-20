@@ -8,6 +8,7 @@
     <PredefinedCulturesOnly>false</PredefinedCulturesOnly>
   </PropertyGroup>
   <ItemGroup>
+    <Compile Include="../../../managed/MobileLauncher.Bootstrap/Runtime/GameAssemblyLookup.cs" Link="GameAssemblyLookup.cs" />
     <Compile Include="../../../managed/MobileLauncher.Stores/SaveService.cs" Link="SaveService.cs" />
     <ProjectReference Include="../../../managed/MobileLauncher.Saves/MobileLauncher.Saves.csproj" ReferenceOutputAssembly="false" />
     <None Include="../../../managed/MobileLauncher.Saves/bin/$(Configuration)/net10.0/MobileLauncher.Saves.dll"

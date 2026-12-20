@@ -1,3 +1,4 @@
+using MobileLauncher.Bootstrap.Runtime;
 using System.Reflection;
 using System.Runtime.Loader;
 using System.Text.Json.Nodes;
@@ -9,7 +10,7 @@ namespace MobileLauncher.Stores;
 internal sealed class SaveService : AssemblyLoadContext
 {
     private readonly string game;
-    private readonly Dictionary<string, string> libraries;
+    private readonly GameAssemblyLookup dependencies;
     private readonly Func<JsonObject, JsonObject> manage;
     private static SaveService? active;
     private readonly string key;
@@ -18,10 +19,7 @@ internal sealed class SaveService : AssemblyLoadContext
     {
         this.game = game;
         this.key = key;
-        libraries = Directory.EnumerateFiles(Path.Combine(game, "Libraries"), "*.dll", SearchOption.AllDirectories)
-            .Where(p => !p.Contains("/ref/") && !p.Contains("\\ref\\"))
-            .GroupBy(Path.GetFileNameWithoutExtension, StringComparer.OrdinalIgnoreCase)
-            .ToDictionary(g => g.Key!, g => g.First(), StringComparer.OrdinalIgnoreCase);
+        dependencies = new GameAssemblyLookup(game, skipRefDirectories: true);
         var worker = LoadFromAssemblyPath(Path.Combine(AppContext.BaseDirectory, "MobileLauncher.Saves.dll"));
         manage = worker.GetType("MobileLauncher.Saves.Library", true)!.GetMethod("Run")!
             .CreateDelegate<Func<JsonObject, JsonObject>>();
@@ -31,7 +29,7 @@ internal sealed class SaveService : AssemblyLoadContext
     {
         if (name.Name == "tModLoader") return LoadFromAssemblyPath(Path.Combine(game, "tModLoader.dll"));
         if (name.Name is null || name.Name.StartsWith("System.") || name.Name == "System") return null;
-        return libraries.TryGetValue(name.Name, out var path) ? LoadFromAssemblyPath(path) : null;
+        return dependencies.Load(this, name);
     }
 
     // Program serializes save requests through its gate.
