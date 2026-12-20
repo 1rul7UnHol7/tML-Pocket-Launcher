@@ -110,7 +110,7 @@ internal class SaveBackupRepository(
     fun importSelection(files: List<File>, cancelled: () -> Boolean = { false }): Int = locked { data, backups ->
         recoverLocked(data, backups)
         checkBackup(files.size <= MAX_DIRECTORY_ENTRIES) { "所选文件和目录过多。" }
-        restoreTransaction(data, "", null, cancelled, merge = true) { incoming ->
+        restoreTransaction(data, "", backups, cancelled, merge = true) { incoming ->
             val batch = ImportBatch()
             var count = 0
             for (file in files) {
@@ -300,7 +300,7 @@ internal class SaveBackupRepository(
             Files.newOutputStream(staged, CREATE_NEW, WRITE, NOFOLLOW_LINKS).use {
                 copy(input, it, MAX_BYTES, cancelled, CRC32())
             }
-            restoreLocked(data, staged, "", null, cancelled, merge = true).getInt("files")
+            restoreLocked(data, staged, "", backups, cancelled, merge = true).getInt("files")
         } finally {
             Files.deleteIfExists(staged)
         }
@@ -396,9 +396,12 @@ internal class SaveBackupRepository(
             val previous = Files.createDirectory(transaction.resolve("previous"))
             TREES.forEach { Files.createDirectory(incoming.resolve(it)) }
             val files = stage(incoming)
-            if (merge) retainOtherSaves(data, incoming, cancelled)
+            // Steam Cloud validates and backs up its selection separately before merging.
+            val needsBackup = if (merge) {
+                retainOtherSaves(data, incoming, cancelled, allowOmittedCompanion = safetyRoot != null)
+            } else safetyRoot != null && savesExist(data, cancelled)
             syncTreeDirectories(incoming)
-            val safetyBackup = if (!merge && savesExist(data, cancelled) && safetyRoot != null) {
+            val safetyBackup = if (needsBackup && safetyRoot != null) {
                 createLocked(data, safetyRoot, cancelled)
             } else null
             val journal = JSONObject().put("version", 1)
@@ -804,14 +807,49 @@ internal class SaveBackupRepository(
         }
     }
 
-    /** Stage a complete merged pair without writing into (or linking to) either live tree. */
-    private fun retainOtherSaves(data: Path, incoming: Path, cancelled: () -> Boolean) {
+    /** Keep each primary and its companion together, including independent .bak and .bak2 pairs. */
+    private class ImportedSaves {
+        private val primaries = HashSet<String>()
+        private val companions = HashSet<String>()
+
+        // Use the same portable spelling rules as Names. Keep the directory and backup suffix.
+        private fun family(path: String): Pair<String, Boolean>? {
+            val kind = if (path.startsWith("Players/")) SaveKind.PLAYER else SaveKind.WORLD
+            val suffix = kind.suffix(path) ?: return null
+            val stem = Normalizer.normalize(path.dropLast(suffix.length), Normalizer.Form.NFC).lowercase(Locale.ROOT)
+            val primary = suffix.startsWith(".${kind.primary}")
+            val generation = suffix.substringAfter('.', "").substringAfter('.', "")
+            return "$stem\u0000$generation" to primary
+        }
+
+        fun add(path: String) {
+            val (key, primary) = family(path) ?: return
+            if (primary) primaries.add(key) else companions.add(key)
+        }
+
+        fun replaces(path: String): Boolean {
+            val (key, primary) = family(path) ?: return false
+            if (key in primaries) return true
+            checkBackup(!primary || key !in companions) { "请同时导入模组存档对应的主文件：$path" }
+            return key in companions
+        }
+    }
+
+    /** Return whether a live save was displaced. Only staged trees are modified here. */
+    private fun retainOtherSaves(
+        data: Path, incoming: Path, cancelled: () -> Boolean, allowOmittedCompanion: Boolean
+    ): Boolean {
         val names = Names()
+        val imported = ImportedSaves()
+        var replaced = false
         var total = 0L
         for (name in TREES) {
             walk(incoming.resolve(name), name, 1, cancelled) { _, path, attrs ->
                 names.add(path + if (attrs.isDirectory) "/" else "")
-                if (attrs.isRegularFile) total += attrs.size()
+                if (attrs.isRegularFile) {
+                    imported.add(path)
+                    total += attrs.size()
+                }
             }
         }
         for (name in TREES) {
@@ -821,6 +859,12 @@ internal class SaveBackupRepository(
                 // Reject case/Unicode aliases even on filesystems that would silently fold them.
                 names.add(path + if (attrs.isDirectory) "/" else "", allowExisting = true)
                 val target = incoming.resolve(path)
+                if (attrs.isRegularFile && imported.replaces(path)) {
+                    // Cloud only backed up exact matches. Never drop an unselected variant there.
+                    checkBackup(allowOmittedCompanion || exists(target)) { "请同时选择本地存档对应的配套文件：$path" }
+                    replaced = true
+                    return@walk
+                }
                 if (exists(target)) {
                     checkBackup(safeAttributes(target).isDirectory == attrs.isDirectory) { "导入存档与现有文件的目录类型冲突。" }
                 } else if (attrs.isDirectory) {
@@ -833,6 +877,7 @@ internal class SaveBackupRepository(
                 }
             }
         }
+        return replaced
     }
 
     private fun copyFile(source: Path, attrs: BasicFileAttributes, target: Path, cancelled: () -> Boolean) {
