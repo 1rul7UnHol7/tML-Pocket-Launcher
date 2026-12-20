@@ -38,6 +38,21 @@ try
             throw new Exception($"Expected {action} to fail.");
         }
 
+        if (player && OperatingSystem.IsWindows())
+        {
+            // Deny the staging copy before the plan is published.
+            var failed = scratch.CreateSubdirectory("failed-import");
+            request["root"] = failed.FullName;
+            var locked = Path.Combine(stage.FullName, "locked.map");
+            using (File.Open(locked, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+                MustReject("import");
+            var transaction = Path.Combine(failed.FullName, ".individual-save-transaction");
+            if (!Directory.Exists(transaction) || File.Exists(Path.Combine(transaction, "plan")) ||
+                Directory.Exists(Path.Combine(failed.FullName, "Players", Path.GetFileNameWithoutExtension(source))))
+                throw new Exception("Map staging failure left an unexpected transaction or live folder.");
+            File.Delete(locked);
+            request["root"] = root.FullName;
+        }
         Call("import");
         var entry = Single();
         if (entry["canRename"]?.GetValue<bool>() != true) throw new Exception("Missing rename action.");

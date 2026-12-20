@@ -219,8 +219,8 @@ public static partial class Library
         finally { File.Delete(temp); }
     }
 
-    // Same journal read by LegacySaveRecovery under the shared instance lock. The plan is
-    // durable before the first move and the directory rename commits the entire batch.
+    // LegacySaveRecovery reads this journal under the shared instance lock. Publish the
+    // plan before creating character map folders. Renaming the transaction commits the batch.
     private static void Transact(string root, List<(string source, string target)> plan, bool import)
     {
         if (plan.Count is < 1 or > 100000) throw new InvalidDataException();
@@ -235,18 +235,22 @@ public static partial class Library
             NoLink(source);
             NoLink(target);
             if (!SafeName(Path.GetFileName(target))) throw new InvalidDataException();
-            if (import)
-            {
-                Directory.CreateDirectory(Path.GetDirectoryName(target)!);
-                File.Copy(source, Slot(i));
-            }
+            if (import) File.Copy(source, Slot(i));
         }
         File.WriteAllLines(Path.Combine(stage, "pending"), new[] { import ? "import" : "delete" }
             .Concat(plan.Select(p => Path.GetRelativePath(root, p.target))));
         File.Move(Path.Combine(stage, "pending"), Path.Combine(stage, "plan"));
         for (int i = 0; i < plan.Count; i++)
-            if (import) File.Move(Slot(i), plan[i].target);
+        {
+            if (import)
+            {
+                var parent = Path.GetDirectoryName(plan[i].target)!;
+                NoLink(parent);
+                Directory.CreateDirectory(parent);
+                File.Move(Slot(i), plan[i].target);
+            }
             else File.Move(plan[i].source, Slot(i));
+        }
         Directory.Move(stage, done);
         try { Directory.Delete(done, true); } catch (IOException) { /* recovered on next access */ }
     }

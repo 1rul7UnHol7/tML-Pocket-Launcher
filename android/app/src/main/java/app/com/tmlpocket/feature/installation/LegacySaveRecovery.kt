@@ -1,6 +1,7 @@
 package app.com.tmlpocket.feature.installation
 
 import java.io.File
+import java.nio.file.DirectoryNotEmptyException
 import java.nio.file.Files
 import java.nio.file.LinkOption.NOFOLLOW_LINKS
 import java.nio.file.Path
@@ -50,6 +51,19 @@ internal class LegacySaveRecovery(data: File) {
                     val (from, to) = if (importing) path to staged else staged to path
                     require(Files.isRegularFile(from, NOFOLLOW_LINKS)) { "存档恢复源文件无效。" }
                     Files.move(from, to)
+                }
+            }
+            // Imports reject existing character folders. Roll back only those map
+            // folders, including a crash between mkdir and the first file move.
+            if (importing) {
+                val players = root.resolve(SaveKind.PLAYER.folder)
+                for (folder in paths.map { it.parent }.distinct()) {
+                    if (folder.parent != players || !Files.isDirectory(folder, NOFOLLOW_LINKS)) continue
+                    try {
+                        Files.deleteIfExists(folder)
+                    } catch (_: DirectoryNotEmptyException) {
+                        // Preserve anything outside the journal.
+                    }
                 }
             }
             Files.delete(plan)
