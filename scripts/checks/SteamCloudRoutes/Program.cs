@@ -7,12 +7,15 @@ using SteamKit2.Internal;
 var temp = Directory.CreateTempSubdirectory("cloud-routes-");
 try
 {
-    foreach (var scenario in new[] { "cn", "global", "http", "timeout", "corrupt", "deleted", "encrypted", "cancel", "fallback", "gzip", "zip", "invalid" })
+    foreach (var scenario in new[] { "cn", "global", "http", "timeout", "corrupt", "deleted", "encrypted", "cancel", "fallback", "gzip", "zip", "invalid",
+        "fresh-direct", "fresh-list", "failed-resolution", "missing-list-digest", "wrong-list-digest" })
     {
         var dest = Path.Combine(temp.FullName, "example.plr");
         File.WriteAllText(dest, "original");
         var bytes = "test save data"u8.ToArray();
         var sha = SHA1.HashData(bytes);
+        var staleProxy = scenario is "fresh-direct" or "fresh-list" or "failed-resolution" or
+            "missing-list-digest" or "wrong-list-digest";
         var routes = new List<bool>();
         var visited = new List<string>();
         using var cancel = new CancellationTokenSource();
@@ -26,6 +29,8 @@ try
             if (scenario == "cancel") { cancel.Cancel(); cancel.Token.ThrowIfCancellationRequested(); }
             if (host == "proxy.example" && scenario == "timeout") throw new TaskCanceledException();
             if (scenario == "fallback" && host != "list.example" || scenario == "http" && host == "proxy.example")
+                return new HttpResponseMessage(HttpStatusCode.ServiceUnavailable);
+            if (staleProxy && (host == "proxy.example" || (host == "direct.example" && scenario != "fresh-direct")))
                 return new HttpResponseMessage(HttpStatusCode.ServiceUnavailable);
             var content = scenario == "invalid" || scenario == "corrupt" && host == "proxy.example"
                 ? new byte[bytes.Length] : bytes;
@@ -53,29 +58,46 @@ try
                 raw_file_size = (uint)bytes.Length, encrypted = scenario == "encrypted",
                 is_explicit_delete = scenario == "deleted"
             };
+            if (staleProxy)
+            {
+                if (!proxy && scenario == "failed-resolution") throw new HttpRequestException();
+                result.sha_file = proxy || scenario == "fresh-list" ? SHA1.HashData("old"u8) : [];
+                if (proxy || scenario == "fresh-list") result.raw_file_size = 3;
+            }
             result.request_headers.Add(new() { name = "X-Route", value = host });
             return Task.FromResult(result);
         }
+        var listed = scenario switch
+        {
+            "missing-list-digest" => null,
+            "wrong-list-digest" => Convert.ToHexString(SHA1.HashData("wrong"u8)),
+            _ => Convert.ToHexString(sha),
+        };
         var failed = false;
         try
         {
             await SteamCloudService.DownloadWithRoutesAsync(Resolve, 105600, "example.plr", dest,
-                "https://list.example/file", Convert.ToHexString(sha), scenario != "global", cancel.Token, fake);
+                "https://list.example/file", listed, scenario != "global", cancel.Token, fake);
         }
         catch (Exception e) when ((scenario, e) is ("cancel", OperationCanceledException) or
-            ("deleted", FileNotFoundException) or ("encrypted", NotSupportedException) or ("invalid", InvalidDataException))
+            ("deleted", FileNotFoundException) or ("encrypted", NotSupportedException) or ("invalid", InvalidDataException) or
+            ("missing-list-digest", HttpRequestException) or ("wrong-list-digest", InvalidDataException))
         {
             failed = true;
         }
         bool[] expected = scenario switch {
             "global" => [false],
             "http" or "timeout" or "corrupt" or "fallback" or "invalid" => [true, false],
+            _ when staleProxy => [true, false],
             _ => [true],
         };
-        if (!routes.SequenceEqual(expected) || failed != (scenario is "deleted" or "encrypted" or "cancel" or "invalid") ||
+        var shouldFail = scenario is "deleted" or "encrypted" or "cancel" or "invalid" or
+            "missing-list-digest" or "wrong-list-digest";
+        if (!routes.SequenceEqual(expected) || failed != shouldFail ||
             (failed ? File.ReadAllText(dest) != "original" : !File.ReadAllBytes(dest).SequenceEqual(bytes)) ||
             Directory.EnumerateFiles(temp.FullName, "*.tmp").Any() ||
-            (scenario == "fallback" && visited.Last() != "list.example"))
+            ((scenario is "fallback" or "fresh-list" or "failed-resolution" or "wrong-list-digest") && visited.Last() != "list.example") ||
+            ((scenario is "fresh-direct" or "missing-list-digest") && visited.Contains("list.example")))
             throw new Exception($"Failed: {scenario}");
         Console.WriteLine($"PASS {scenario}");
     }

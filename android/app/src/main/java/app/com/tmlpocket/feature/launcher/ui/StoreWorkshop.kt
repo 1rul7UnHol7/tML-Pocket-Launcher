@@ -23,14 +23,16 @@ import java.util.Locale
 
 private const val MODS = 1281930
 private val workshopId = Regex("[0-9]{1,20}")
+private val workshopWhitespace = Regex("\\s+")
+private val workshopSeparators = Regex("[\\p{P}\\p{Z}\\s]+")
 
 private fun normalize(text: String) =
     Normalizer.normalize(text, Normalizer.Form.NFKC)
         .lowercase(Locale.ROOT)
         .trim()
-        .replace(Regex("\\s+"), " ")
+        .replace(workshopWhitespace, " ")
 
-private fun compact(text: String) = text.replace(Regex("[\\p{P}\\p{Z}\\s]+"), "")
+private fun compact(text: String) = text.replace(workshopSeparators, "")
 
 private fun JSONObject.tag(tag: String): String {
     val values = optJSONObject("keyValues") ?: return ""

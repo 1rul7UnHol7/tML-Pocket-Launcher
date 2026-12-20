@@ -81,6 +81,8 @@ internal class RustStoreState(
     var steamDetailsError by mutableStateOf("")
     var steamHeaderThumbId by mutableLongStateOf(0L)
     private var steamDetailsLoaded = false
+    private var steamDetailsJob: Job? = null
+    private var steamSession = 0L
 
     // GOG Account & Installers
     var gogAccount by mutableStateOf<JSONObject?>(null)
@@ -152,7 +154,7 @@ internal class RustStoreState(
                 ensureStatusPolling(ui)
                 if (targetApp == TERRARIA_APP_ID) refreshInstalledResourceIds(ui)
                 val sig = currentWsSig()
-                if (wsLoadedSig != sig && !wsLoading) {
+                if (wsLoadedSig != sig) {
                     loadWorkshop(ui, reset = true)
                 }
             }
@@ -187,8 +189,10 @@ internal class RustStoreState(
         if (statusPollJob?.isActive == true) return
         statusPollJob = scope.launch {
             while (isActive) {
+                val session = steamSession
                 try {
                     val res = ui.request("store.status") as JSONObject
+                    if (!isActive || session != steamSession) continue
                     storeStatus = res
                     storeConnectionError = ""
                     if (res.optJSONObject("steam")?.optString("phase") == "ready" && !steamDetailsLoaded && !steamDetailsLoading) {
@@ -197,7 +201,7 @@ internal class RustStoreState(
                 } catch (e: CancellationException) {
                     throw e
                 } catch (e: Exception) {
-                    storeConnectionError = e.message.orEmpty()
+                    if (session == steamSession) storeConnectionError = e.message.orEmpty()
                 }
                 delay(1800L)
             }
@@ -210,14 +214,17 @@ internal class RustStoreState(
     }
 
     fun refreshStoreStatusNow(ui: LauncherUi) {
+        val session = steamSession
         scope.launch {
             try {
-                storeStatus = ui.request("store.status") as JSONObject
+                val status = ui.request("store.status") as JSONObject
+                if (!isActive || session != steamSession) return@launch
+                storeStatus = status
                 storeConnectionError = ""
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                storeConnectionError = e.message.orEmpty()
+                if (session == steamSession) storeConnectionError = e.message.orEmpty()
             }
         }
     }
@@ -277,9 +284,10 @@ internal class RustStoreState(
         wsQueryJob = scope.launch {
             try {
                 val cached = if (!forceRefresh) getCachedCatalog(cacheKey) else null
-                val result = cached ?: (ui.request("workshop.query", args) as JSONObject).also {
-                    putCachedCatalog(cacheKey, it)
-                }
+                val result = cached ?: (ui.request("workshop.query", args) as JSONObject)
+                // The dispatcher can return after cancellation, even for a same-page retry.
+                if (!isActive || wsLoadedSig != sig) return@launch
+                if (cached == null) putCachedCatalog(cacheKey, result)
                 val batch = result.optJSONArray("items").objects()
                 val base = if (reqPage == 1) emptyList() else wsResults
                 val seen = base.mapTo(HashSet()) { it.optString("id") }
@@ -291,9 +299,9 @@ internal class RustStoreState(
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                wsError = e.message ?: "工坊目录读取失败，请重试。"
+                if (isActive) wsError = e.message ?: "工坊目录读取失败，请重试。"
             } finally {
-                wsLoading = false
+                if (isActive) wsLoading = false
             }
         }
     }
@@ -377,8 +385,16 @@ internal class RustStoreState(
                     steamDiagOpen = true
                 }
                 if (method == "store.steam.logout") {
+                    // Ignore earlier status reads that could restart the signed-out account's detail load.
+                    steamSession++
+                    storeStatus = null
+                    steamDetailsJob?.cancel()
+                    steamDetailsJob = null
                     steamDetails = null
                     steamDetailsLoaded = false
+                    steamDetailsLoading = false
+                    steamDetailsError = ""
+                    steamHeaderThumbId = 0L
                 }
                 refreshStoreStatusNow(ui)
             } catch (e: CancellationException) {
@@ -392,39 +408,35 @@ internal class RustStoreState(
     }
 
     fun loadSteamDetails(ui: LauncherUi, force: Boolean) {
-        if (steamDetailsLoading) return
+        if (steamDetailsLoading || storeStatus?.optJSONObject("steam")?.optString("phase") != "ready") return
         steamDetailsLoading = true
         steamDetailsError = ""
         steamDetailsLoaded = true
-        scope.launch {
+        steamDetailsJob = scope.launch {
             try {
                 val res = ui.request("store.steam.details", params("refresh" to force)) as JSONObject
+                if (!isActive) return@launch
                 steamDetails = res
                 val headerUrl = res.optString("headerImage")
                 if (headerUrl.isNotBlank()) {
                     val tid = RustLibraryState.thumbHash("steam:header:$headerUrl")
-                    if (tid !in uploadedThumbs && inflightThumbs.add(tid)) {
-                        try {
-                            val payload = loadRemoteThumb(headerUrl, 460)
-                            if (payload != null) {
-                                uploadedThumbs.add(tid)
-                                uploadThumb(tid, payload.first, payload.second, payload.third)
-                                steamHeaderThumbId = tid
-                                thumbRevision++
-                            }
-                        } finally {
-                            inflightThumbs.remove(tid)
-                        }
-                    } else if (tid in uploadedThumbs) {
+                    if (tid !in uploadedThumbs) {
+                        val payload = loadRemoteThumb(headerUrl, 460)
+                        if (!isActive || payload == null) return@launch
+                        uploadedThumbs.add(tid)
+                        uploadThumb(tid, payload.first, payload.second, payload.third)
+                        steamHeaderThumbId = tid
+                        thumbRevision++
+                    } else {
                         steamHeaderThumbId = tid
                     }
                 }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                steamDetailsError = e.message.orEmpty()
+                if (isActive) steamDetailsError = e.message.orEmpty()
             } finally {
-                steamDetailsLoading = false
+                if (isActive) steamDetailsLoading = false
             }
         }
     }
