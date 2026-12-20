@@ -260,6 +260,7 @@ internal class RustSettingsState(
     fun loadInputProfile(ui: LauncherUi) {
         val instance = ui.state.optString("activeInstance")
         loadedControlsInstance = ""
+        controlsProfile = null
         scope.launch {
             try {
                 val profile = ui.request("controls.read") as JSONObject
