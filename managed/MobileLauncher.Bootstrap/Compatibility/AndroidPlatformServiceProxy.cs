@@ -271,30 +271,48 @@ public class AndroidPlatformServiceProxy : DispatchProxy, IDisposable
         var cancellationToken = _eventPumpCancellation.Token;
         _eventPump = Task.Run(async () =>
         {
+            int retryMs = 0;
             while (!cancellationToken.IsCancellationRequested)
             {
-                bridge.PumpEvents();
-                var events = bridge.Events;
-                while (events.TryDequeue(out var inputEvent))
+                try
                 {
-                    if (inputEvent.Kind is AndroidInputEventKind.ImeCommit
-                        or AndroidInputEventKind.ImeComposition
-                        or AndroidInputEventKind.ImeVisibility)
+                    PumpOnce(bridge, cancellationToken);
+                    retryMs = 0;
+                }
+                catch (Exception error) when (!cancellationToken.IsCancellationRequested)
+                {
+                    // A transient JNI failure must not silence all subsequent keyboard events.
+                    if (retryMs == 0)
                     {
-                        _imeEvents.Enqueue(inputEvent);
-                        continue;
+                        Console.Error.WriteLine($"[MobileLauncher.Bootstrap] Android input pump failed ({error.GetType().Name}). Retrying.");
                     }
-
-                    _platformEvents.Enqueue(inputEvent);
-                    if (inputEvent.Kind == AndroidInputEventKind.Text)
-                    {
-                        _imeEvents.Enqueue(inputEvent with { Kind = AndroidInputEventKind.ImeCommit });
-                    }
+                    retryMs = retryMs == 0 ? 32 : Math.Min(1000, retryMs * 2);
                 }
 
-                await Task.Delay(TimeSpan.FromMilliseconds(8), cancellationToken)
-                    .ConfigureAwait(false);
+                await Task.Delay(retryMs == 0 ? 8 : retryMs, cancellationToken).ConfigureAwait(false);
             }
         }, cancellationToken);
+    }
+
+    private void PumpOnce(IAndroidBridge bridge, CancellationToken cancellationToken)
+    {
+        bridge.PumpEvents();
+        var events = bridge.Events;
+        while (!cancellationToken.IsCancellationRequested && events.TryDequeue(out var inputEvent))
+        {
+            if (inputEvent.Kind is AndroidInputEventKind.ImeCommit
+                or AndroidInputEventKind.ImeComposition
+                or AndroidInputEventKind.ImeVisibility)
+            {
+                _imeEvents.Enqueue(inputEvent);
+                continue;
+            }
+
+            _platformEvents.Enqueue(inputEvent);
+            if (inputEvent.Kind == AndroidInputEventKind.Text)
+            {
+                _imeEvents.Enqueue(inputEvent with { Kind = AndroidInputEventKind.ImeCommit });
+            }
+        }
     }
 }

@@ -175,8 +175,8 @@ public sealed class MobileControlsSession : IDisposable
             MobileTouchInput.RefreshInputMode();
             if (TryGet<MobileNpcDialogSystem>(out var npcDialog)) npcDialog.PostUpdateInput();
             if (TryGet<MobileExternalUiSystem>(out var externalUi)) externalUi.PostUpdateInput();
-            Get<MobileJoystickSystem>().PostUpdateInput();
-            Get<MobileAssignedKeybinds>().PostUpdateInput();
+            if (TryGet<MobileJoystickSystem>(out var joystick)) joystick.PostUpdateInput();
+            if (TryGet<MobileAssignedKeybinds>(out var keybinds)) keybinds.PostUpdateInput();
         }
         if (ready) MobileMouseButtons.PollModInput(next);
         else next();

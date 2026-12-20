@@ -864,9 +864,12 @@ internal static partial class MobileJoystickInput
 	{
 		currentTouchFingerIds.Clear();
 		if (config.EnableTouchInput) {
-			TouchCollection touches = MobileTrackpad.Enabled ? MobileTrackpad.ControlContacts : MobileTouchInput.GetState();
-			for (int i = 0; i < touches.Count; i++) {
-				TouchLocation touch = touches[i];
+			bool trackpad = MobileTrackpad.Enabled;
+			var controls = trackpad ? MobileTrackpad.ControlContacts : default;
+			var touches = trackpad ? default : MobileTouchInput.GetState();
+			int count = trackpad ? controls.Length : touches.Count;
+			for (int i = 0; i < count; i++) {
+				TouchLocation touch = trackpad ? controls[i] : touches[i];
 				TouchLocationState state = touch.State;
 				// Classify a press by its DOWN point. A fast swipe may already be over
 				// a different HUD button when FNA publishes its first sample.

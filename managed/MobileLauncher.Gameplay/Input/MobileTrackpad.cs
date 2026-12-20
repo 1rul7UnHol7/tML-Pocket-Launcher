@@ -12,7 +12,6 @@ internal static class MobileTrackpad
     private const int NoContact = -1;
     private const int TapMilliseconds = 350;
     private const int DoubleTapMilliseconds = 280;
-    internal static readonly TouchCollection EmptyContacts = new(Array.Empty<TouchLocation>());
     private static readonly Dictionary<int, bool> directControls = new();
     private static readonly List<TouchLocation> controlSamples = new();
     private static readonly List<int> expiredContacts = new();
@@ -40,7 +39,8 @@ internal static class MobileTrackpad
     internal static bool WantsTapMouse => Main.hasFocus && (Main.gameMenu || Main.inFancyUI)
         && MobileJoystickConfig.Instance is { EnableTouchInput: true } && (!Enabled || DirectModPage)
         && !MobileMenuSystem.UsesDirectEditorTouch && switchingContacts.Count == 0;
-    internal static TouchCollection ControlContacts { get; private set; } = EmptyContacts;
+    // Read synchronously during this input update, before the next sample mutates the list.
+    internal static ReadOnlySpan<TouchLocation> ControlContacts => System.Runtime.InteropServices.CollectionsMarshal.AsSpan(controlSamples);
     internal static IReadOnlyList<MobileTouchContact> PinchContacts => pinchContacts;
     internal static void CancelMapPress() => mapPressEligible = false;
     private static Vector2 Bounds => new(Math.Max(1, TouchPanel.DisplayWidth), Math.Max(1, TouchPanel.DisplayHeight));
@@ -239,7 +239,6 @@ internal static class MobileTrackpad
         foreach (int id in directControls.Keys)
             if (!ContainsContact(touches, id)) expiredContacts.Add(id);
         foreach (int id in expiredContacts) directControls.Remove(id);
-        ControlContacts = controlSamples.Count == 0 ? EmptyContacts : new TouchCollection(controlSamples.ToArray());
         return (cursorPosition, pressed);
     }
 
@@ -285,7 +284,7 @@ internal static class MobileTrackpad
         lastTapAt = -DoubleTapMilliseconds - 1;
         directControls.Clear();
         pinchContacts.Clear();
-        ControlContacts = EmptyContacts;
+        controlSamples.Clear();
     }
 
     internal static void Reset()

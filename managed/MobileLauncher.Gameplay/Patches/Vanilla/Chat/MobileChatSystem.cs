@@ -33,6 +33,7 @@ public sealed class MobileChatSystem : MobileSystem
 		internal List<TextSnippet[]> Lines;
 	}
 	private ReLogic.Graphics.DynamicSpriteFont historyFont;
+	private readonly ChatInputText inputText = new();
 	private readonly List<Message> messages = new();
 	private readonly List<TextSnippet[]> historyLines = new();
 	private static MobileChatSystem instance;
@@ -113,6 +114,7 @@ public sealed class MobileChatSystem : MobileSystem
 	private void Close()
 	{
 		if (open && !Main.dedServ) { Main.ClosePlayerChat(); MobileTextInputSystem.Blur(this); }
+		inputText.Clear();
 		open = emotes = pointerWasDown = false;
 		pointerId = -1; offset = 0;
 	}
@@ -260,8 +262,7 @@ public sealed class MobileChatSystem : MobileSystem
 				Main.spriteBatch.Draw(TextureAssets.MagicPixel.Value, new Rectangle(layout.Panel.Left + 2, layout.Input.Top - 2,
 					layout.Panel.Width - 4, Math.Max(1, (int)(2 * layout.Scale))), Color.Black * .5f);
 				MobileHudArtwork.Icon("Emote", layout.Emote, Color.White);
-				string value = Main.drawingPlayerChat ? Main.chatText + ((int)(Now * 2) % 2 == 0 ? "|" : "") : T("SaySomething");
-				DrawInputText(value);
+				DrawInputText(Main.drawingPlayerChat ? Main.chatText ?? string.Empty : T("SaySomething"));
 				Utils.DrawBorderString(Main.spriteBatch, T("Send"), layout.Send.Center.ToVector2(), Color.Gold, .8f * layout.Scale, .5f, .5f);
 			}
 			DrawHistory();
@@ -294,7 +295,8 @@ public sealed class MobileChatSystem : MobileSystem
 	private void DrawInputText(string value)
 	{
 		float scale = .9f * layout.Scale;
-		while (FontAssets.MouseText.Value.MeasureString(value).X * scale > layout.Input.Width && value.Length > 1) value = value[1..];
+		bool caret = Main.drawingPlayerChat && (int)(Now * 2) % 2 == 0;
+		value = inputText.Fit(FontAssets.MouseText.Value, value, caret, scale, layout.Input.Width);
 		Utils.DrawBorderString(Main.spriteBatch, value, new(layout.Input.X, layout.Input.Center.Y - 10 * layout.Scale),
 			Main.drawingPlayerChat ? Color.White : new Color(190, 190, 190), scale);
 	}
