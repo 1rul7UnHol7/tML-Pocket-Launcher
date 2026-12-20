@@ -465,7 +465,10 @@ object GameRuntime {
                     else -> "400000"                          // 4 MiB Gen0 floor on <= 4 GB devices
                 }
             }
-            "7" -> "200000" // 2 MiB Gen0 floor (prevents Gen0 thrashing in aggressive mode on all tiers)
+            "7" -> when {
+                totalMemBytes >= sixGbClass -> "400000"  // 4 MiB Gen0 floor on >= 6 GB devices (prevents Gen0->Gen1 promotion storm in aggressive mode)
+                else -> "200000"                         // 2 MiB Gen0 floor on <= 4 GB devices
+            }
             else -> when {
                 totalMemBytes >= sixGbClass -> "400000"  // 4 MiB Gen0 floor (balanced / power-saving)
                 else -> "200000"                         // 2 MiB Gen0 floor on <= 4 GB devices

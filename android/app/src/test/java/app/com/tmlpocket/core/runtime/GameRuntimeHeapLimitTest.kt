@@ -50,6 +50,9 @@ class GameRuntimeHeapLimitTest {
         }
         assertEquals("200000", GameRuntime.resolveGcGen0SizeHex(ram3Gb, "5", "balanced"))
         assertEquals("200000", GameRuntime.resolveGcGen0SizeHex(ram3Gb, "7", "balanced"))
+        assertEquals("200000", GameRuntime.resolveGcGen0SizeHex(3600L * mib, "7", "power-saving"))
+        assertEquals("400000", GameRuntime.resolveGcGen0SizeHex(5717L * mib, "7", "power-saving"))
+        assertEquals("400000", GameRuntime.resolveGcGen0SizeHex(11139L * mib, "7", "power-saving"))
 
         // Existing higher-RAM tiers keep their tuned Gen0 floors.
         assertEquals("600000", GameRuntime.resolveGcGen0SizeHex(3600L * mib, "0", "high"))

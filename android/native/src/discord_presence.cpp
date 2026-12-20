@@ -260,7 +260,8 @@ extern "C" JNIEXPORT void JNICALL
 Java_app_com_tmlpocket_feature_game_DiscordPresence_nativeStop(JNIEnv*, jobject) {
     if (!g_ready) return;
     if (g_api.clientDisconnect) g_api.clientDisconnect(&g_client);
-    if (g_api.clientDrop) g_api.clientDrop(&g_client);
+    // Skip Discord_Client_Drop: GameHostActivity.onDestroy kills the process right after stop(),
+    // and dropping while the SDK's async disconnect thread is running aborts in cdiscord.cpp.
     g_client = Handle{};
     g_ready = false;
     g_last_update_state.store(0, std::memory_order_release);

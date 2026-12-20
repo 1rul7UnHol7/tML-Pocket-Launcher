@@ -702,7 +702,7 @@ index d46d467..44b994c 100644
  	}
  	MOJOSHADER_deleteEffect(glEffect);
  	SDL_free(effect);
-@@ -5728,11 +5800,172 @@ static void OPENGL_SetEffectTechnique(
+@@ -5728,11 +5800,175 @@ static void OPENGL_SetEffectTechnique(
  	FNA3D_Effect *effect,
  	MOJOSHADER_effectTechnique *technique
  ) {
@@ -798,8 +798,11 @@ index d46d467..44b994c 100644
 +				return OPENGL_PARAM_SNAPSHOT_UNTRACKABLE;
 +			}
 +			val = &effect->params[p].value;
-+			if (val->type.parameter_class == MOJOSHADER_SYMCLASS_OBJECT ||
-+				val->type.parameter_class == MOJOSHADER_SYMCLASS_STRUCT)
++			if (val->type.parameter_class == MOJOSHADER_SYMCLASS_OBJECT)
++			{
++				continue;
++			}
++			if (val->type.parameter_class == MOJOSHADER_SYMCLASS_STRUCT)
 +			{
 +				*snapshotSize = 0;
 +				return OPENGL_PARAM_SNAPSHOT_UNTRACKABLE;

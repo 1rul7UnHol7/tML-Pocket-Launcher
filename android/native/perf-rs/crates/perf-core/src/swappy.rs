@@ -593,6 +593,7 @@ pub extern "C" fn tml_swappy_vk_init_swapchain(
     state.vk_active = true;
     state.vk_applied_swap_ns = 0;
     VK_INTERVAL_DIRTY.store(false, Ordering::Release);
+    VK_RESET_REQUESTED.store(false, Ordering::Release);
     state.apply_vk_swap_interval();
     state.update_any_active();
     log::info(&format!(
