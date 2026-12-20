@@ -8,6 +8,7 @@ use crate::ui_widgets::{center_square, measure_text_multiline, measure_text_w};
 #[derive(Default)]
 pub struct View {
     selected: usize,
+    equipment: EquipmentLayout,
     map: Rect,
     zoom: f32,
     shift: (f32, f32),
@@ -30,7 +31,67 @@ pub struct ScrollArea {
     max_y: f32,
 }
 
+#[derive(Default)]
+struct EquipmentLayout {
+    key: Option<(f32, f32, usize)>,
+    rows: Vec<(bool, String, f32, f32)>,
+    total: f32,
+}
+
+impl EquipmentLayout {
+    fn measure(
+        &mut self,
+        s: &SavesState,
+        width: f32,
+        dp: f32,
+        selected: usize,
+        atlas: &mut TextureAtlas,
+    ) {
+        let key = (width, dp, selected);
+        if self.key == Some(key) {
+            return;
+        }
+        // Only cache real glyph heights. Android uploads text asynchronously, so an
+        // estimated first frame must be remeasured even when the panel did not change.
+        let mut ready = true;
+        let mut height = |text: &str, size: f32, bold: bool, lines: i32| {
+            if text.is_empty() {
+                return 0.;
+            }
+            let max_width = width.ceil().max(1.) as i32;
+            if let Some(entry) = atlas.lookup_or_request(text, size, bold, max_width, lines, 0) {
+                entry.height
+            } else {
+                ready = false;
+                crate::ui_widgets::estimate_text_size(text, size, width, lines).1
+            }
+        };
+        self.rows.clear();
+        self.total = 0.;
+        for (i, v) in s.contents.iter().enumerate() {
+            let header = i == 0 || s.contents[i - 1].section != v.section;
+            let mut location = v.location.clone();
+            for (shown, label) in [(v.wing, 63), (v.hidden, 64)] {
+                if shown {
+                    location.push_str(" · ");
+                    location.push_str(&s.labels[label]);
+                }
+            }
+            let lh = height(&location, 11. * dp, false, 3).max(15. * dp);
+            let nh = height(&v.name, 13. * dp, i == selected, 2).max(17. * dp);
+            let rh = (lh + nh + 10. * dp).max(42. * dp);
+            self.rows.push((header, location, lh, rh));
+            self.total += rh + 4. * dp + if header { 26. * dp } else { 0. };
+        }
+        self.key = ready.then_some(key);
+    }
+}
+
 impl View {
+    pub fn invalidate_equipment(&mut self) {
+        self.equipment.key = None;
+    }
+
     pub fn reset_panel(&mut self) {
         // Card rows stay mounted when a dialog closes. Reset only the dialog's own scroll areas.
         let mut offsets = std::mem::take(&mut self.offsets);
@@ -434,19 +495,25 @@ pub fn cards(
             return y - start + 12. * dp;
         }
     }
+    // Off-screen cards still need the wrapped height for scrolling, but all share this text.
+    let mut wrapped_hint = None;
     for (i, item) in s.items.iter().enumerate() {
         let id = 100000 + i as u32 * 20;
         let compact = body.w < 635.0 * dp;
         let offline = s.is_player && item.readable && !item.snapshot;
         let inline = !compact && !item.partial && s.inline_hint;
-        let hint = format!("{}  ·  {}", l[16], l[17]);
-        let extra = if offline && !inline {
-            5. * dp
-                + measure_text_multiline(atlas, &hint, 11. * dp, false, body.w - 22. * dp, 5)
-                    .1
-                    .max(15. * dp)
+        let (hint, extra) = if offline && !inline {
+            let (text, height) = wrapped_hint.get_or_insert_with(|| {
+                let text = format!("{}  ·  {}", l[16], l[17]);
+                let height =
+                    measure_text_multiline(atlas, &text, 11. * dp, false, body.w - 22. * dp, 5)
+                        .1
+                        .max(15. * dp);
+                (text, 5. * dp + height)
+            });
+            (text.as_str(), *height)
         } else {
-            0.
+            ("", 0.)
         };
         let identity_h = if s.is_player {
             if item.readable {
@@ -480,11 +547,6 @@ pub fn cards(
             } else {
                 42.0 / 126.0
             };
-        let title = if item.selected {
-            format!("✓ {}", item.name)
-        } else {
-            item.name.clone()
-        };
         list.rect_bordered(
             r,
             11.0 * dp,
@@ -697,7 +759,7 @@ pub fn cards(
                 } else {
                     list.text(
                         atlas,
-                        &hint,
+                        hint,
                         hx,
                         hy,
                         11. * dp,
@@ -710,14 +772,16 @@ pub fn cards(
                 }
             }
         } else {
+            let selected_title = item.selected.then(|| format!("✓ {}", item.name));
+            let title = selected_title.as_deref().unwrap_or(&item.name);
             let title_size = if compact { 12. } else { 15. } * dp;
             let lines = if compact { 2 } else { 1 };
             let th =
-                measure_text_multiline(atlas, &title, title_size, true, name_w - 6. * dp, lines).1;
+                measure_text_multiline(atlas, title, title_size, true, name_w - 6. * dp, lines).1;
             let ty = cy - (th + if compact { 53. } else { 62. } * dp) * 0.5;
             list.text(
                 atlas,
-                &title,
+                title,
                 inner.x + 3. * dp,
                 ty,
                 title_size,
@@ -970,6 +1034,18 @@ pub fn cards(
         }
     }
     y - start + 5.0 * dp
+}
+
+// Include the eight currency/ammo slots. Keep the original content index for hit actions
+// and the first match for duplicate slots, just like the previous linear search.
+fn slot_indices(contents: &[StoredItem]) -> [usize; 58] {
+    let mut indices = [usize::MAX; 58];
+    for (i, item) in contents.iter().enumerate() {
+        if let Some(entry) = indices.get_mut(item.slot as usize) {
+            *entry = (*entry).min(i);
+        }
+    }
+    indices
 }
 
 fn slot(row: i32, col: i32, bag: bool, horizontal: bool) -> Option<i32> {
@@ -1415,6 +1491,7 @@ pub fn panel(
             return;
         }
     } else {
+        let indices = slot_indices(&s.contents);
         let cols = if bag { 12 } else { 8 };
         let cell = (left.w / cols as f32)
             .min(left.h / 5.)
@@ -1442,8 +1519,9 @@ pub fn panel(
                     );
                     continue;
                 };
-                let found = s.contents.iter().enumerate().find(|(_, v)| v.slot == index);
-                let selected = found.is_some_and(|(i, _)| i == active);
+                let i = indices[index as usize];
+                let found = s.contents.get(i);
+                let selected = found.is_some() && i == active;
                 let alpha = if selected {
                     0.2
                 } else if bag && index < 10 {
@@ -1459,7 +1537,7 @@ pub fn panel(
                     if selected { p.primary } else { p.outline },
                     if selected { 2.0 * dp } else { dp },
                 );
-                if let Some((i, v)) = found {
+                if let Some(v) = found {
                     ctrl.push_hit(8500 + index as u32, r, format!("saveview:{i}"), true);
                     item_icon(list, atlas, center_square(r, cell * 0.66), v, p.primary);
                     if v.favorite {
@@ -2019,37 +2097,11 @@ fn equipment_view(
             p.on_surface_variant,
         );
     }
-    let mut heights = Vec::with_capacity(s.contents.len());
-    let mut total = 0.;
-    for (i, v) in s.contents.iter().enumerate() {
-        let header = i == 0 || s.contents[i - 1].section != v.section;
-        let mut location = v.location.clone();
-        if v.wing {
-            location.push_str(&format!(" · {}", l[63]));
-        }
-        if v.hidden {
-            location.push_str(&format!(" · {}", l[64]));
-        }
-        let tw = rows.w - 53. * dp;
-        let lh = measure_text_multiline(atlas, &location, 11. * dp, false, tw, 3)
-            .1
-            .max(15. * dp);
-        let nh = measure_text_multiline(
-            atlas,
-            &v.name,
-            13. * dp,
-            i == ctrl.save_view.selected,
-            tw,
-            2,
-        )
-        .1
-        .max(17. * dp);
-        let rh = (lh + nh + 10. * dp).max(42. * dp);
-        heights.push((header, location, lh, rh));
-        total += rh + 4. * dp + if header { 26. * dp } else { 0. };
-    }
-    let mut y = rows.y - ctrl.save_view.scroll(2, rows, rows.w, total).1;
-    for (i, (v, (header, location, lh, rh))) in s.contents.iter().zip(heights).enumerate() {
+    let mut layout = std::mem::take(&mut ctrl.save_view.equipment);
+    layout.measure(s, rows.w - 53. * dp, dp, ctrl.save_view.selected, atlas);
+    let mut y = rows.y - ctrl.save_view.scroll(2, rows, rows.w, layout.total).1;
+    for (i, (v, &(header, ref location, lh, rh))) in s.contents.iter().zip(&layout.rows).enumerate()
+    {
         if header {
             list.text(
                 atlas,
@@ -2096,7 +2148,7 @@ fn equipment_view(
         );
         list.text(
             atlas,
-            &location,
+            location,
             row.x + 46. * dp,
             row.y + 5. * dp,
             11. * dp,
@@ -2119,6 +2171,7 @@ fn equipment_view(
             p.on_surface,
         );
     }
+    ctrl.save_view.equipment = layout;
     list.pop_scissor();
     ctrl.hit_clip = None;
 }
@@ -2323,6 +2376,125 @@ mod tests {
         } else {
             panel(ctrl, s, &p, w, h, 1., &mut atlas, &mut list);
         }
+    }
+
+    #[test]
+    fn inventory_indices_preserve_first_matches_and_ignore_invalid_slots() {
+        let items: Vec<_> = [57, 8, -1, 0, 8, 40, 58, i32::MAX]
+            .into_iter()
+            .map(|slot| StoredItem {
+                slot,
+                ..Default::default()
+            })
+            .collect();
+        let indices = slot_indices(&items);
+        for (slot, i) in indices.into_iter().enumerate() {
+            let first = items.iter().position(|item| item.slot == slot as i32);
+            assert_eq!(items.get(i).map(|_| i), first);
+        }
+    }
+
+    #[test]
+    fn damaged_favorites_keep_details_accessible_and_edits_disabled() {
+        for player in [true, false] {
+            let mut ctrl = UiController::new();
+            let mut s = fixture(player);
+            s.editable = false;
+            s.status = "Read only".into();
+            frame(&mut ctrl, &s, 820., 440.);
+            assert!(ctrl
+                .hits
+                .iter()
+                .any(|h| h.enabled && h.action.starts_with("saves.open:")));
+            for action in ["favorite", "delete", "rename"] {
+                let name = format!("saves.{action}:sample");
+                assert!(!ctrl.hits.iter().any(|h| h.enabled && h.action == name));
+            }
+        }
+    }
+
+    #[test]
+    fn wrapped_hint_and_selection_follow_card_type_and_visibility() {
+        for (player, snapshot, inline, width, wrapped) in [
+            (false, false, false, 420., false),
+            (true, true, false, 420., false),
+            (true, false, true, 820., false),
+            (true, false, false, 820., true),
+            (true, false, true, 420., true),
+        ] {
+            let mut s = fixture(player);
+            s.inline_hint = inline;
+            s.items[0].selected = true;
+            s.items[0].snapshot = snapshot;
+            s.items = vec![s.items[0].clone(); 20];
+            let mut ctrl = UiController::new();
+            let mut atlas = TextureAtlas::new();
+            let theme = ThemePalette::for_skin(Skin::Tml, true);
+            let draw = |ctrl: &mut UiController, atlas: &mut TextureAtlas| {
+                cards(
+                    ctrl,
+                    &UiState::default(),
+                    &s,
+                    &theme,
+                    Rect::new(0., 0., width, 420.),
+                    1.,
+                    atlas,
+                    &mut DrawList::new(),
+                )
+            };
+            let height = draw(&mut ctrl, &mut atlas);
+            let mut text = Vec::new();
+            while let Some(request) = atlas.pop_pending_request() {
+                text.push(request.text);
+            }
+            assert_eq!(text.iter().any(|t| t == "label16  ·  label17"), wrapped);
+            assert_eq!(text.iter().any(|t| t == "✓ Example"), !player);
+            ctrl.scroll_y = height - 420.;
+            assert_eq!(height, draw(&mut ctrl, &mut atlas));
+        }
+    }
+
+    #[test]
+    fn equipment_waits_for_real_heights_and_invalidates_when_layout_changes() {
+        let mut ctrl = UiController::new();
+        let mut s = fixture(true);
+        s.group = 1;
+        s.expanded = "sample".into();
+        s.contents.push(StoredItem {
+            name: "Armor".into(),
+            location: "Slot".into(),
+            wing: true,
+            hidden: true,
+            ..Default::default()
+        });
+        let mut atlas = TextureAtlas::new();
+        let layout = &mut ctrl.save_view.equipment;
+        layout.measure(&s, 128., 1., 0, &mut atlas);
+        assert!(layout.key.is_none());
+        assert_eq!(layout.rows[0].1, "Slot · label63 · label64");
+        while let Some(req) = atlas.pop_pending_request() {
+            unsafe { atlas.upload_text_glyph(req.key, 50, 48, &[]) };
+        }
+        layout.measure(&s, 128., 1., 0, &mut atlas);
+        assert_eq!(layout.total, 136.);
+        assert!(layout.key.is_some());
+        for (width, dp, selected) in [(128., 1., 1), (90., 1., 0), (128., 2., 0)] {
+            layout.measure(&s, width, dp, selected, &mut atlas);
+            assert!(layout.key.is_none());
+            layout.measure(&s, 128., 1., 0, &mut atlas);
+            assert!(layout.key.is_some());
+        }
+        let next = UiState {
+            library: LibraryPayload::Saves(s.clone()),
+            ..Default::default()
+        };
+        ctrl.apply_state(next.clone());
+        ctrl.save_view
+            .equipment
+            .measure(&s, 128., 1., 0, &mut atlas);
+        assert!(ctrl.save_view.equipment.key.is_some());
+        ctrl.apply_state(next);
+        assert!(ctrl.save_view.equipment.key.is_none());
     }
 
     #[test]

@@ -104,6 +104,7 @@ internal class LauncherStrings(private val resources: Resources) {
             "导入存档" to "Import Saves",
             "角色、地图、ZIP 或文件夹" to "Players, worlds, ZIP, or folder",
             "存档已导入。" to "Saves imported.",
+            "无法读取 favorites.json，存档暂时只读。修复文件后请刷新。" to "Cannot read favorites.json. Saves are read-only. Repair the file and refresh.",
             "Vulkan 驱动已导入并设为当前驱动。" to "Vulkan driver imported and selected.",
             "最多可选择 100 项" to "You can select up to 100 items",
             "导入存档 · ZIP 或文件夹" to "Import Saves · ZIP or folder",

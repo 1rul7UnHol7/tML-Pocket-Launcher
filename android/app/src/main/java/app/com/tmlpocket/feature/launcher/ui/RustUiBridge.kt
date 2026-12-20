@@ -1241,11 +1241,12 @@ internal object RustUiBridge {
         val entries = saves.entries.takeIf { ready }.orEmpty()
         val detail = saves.detail.takeIf { ready }
         w.bool(isPlayer)
-        w.bool(!saves.loading && !state.optBoolean("busy") && !state.optBoolean("gameRunning"))
+        w.bool(!saves.loading && !saves.favoritesUnavailable && !state.optBoolean("busy") && !state.optBoolean("gameRunning"))
         w.str(when {
             saves.error.isNotBlank() -> saves.error
             !ready -> ui.t("无法读取当前实例。")
             saves.loading -> ui.t(if (!isPlayer && detail != null) "正在读取地图…" else "正在读取存档…")
+            saves.favoritesUnavailable -> ui.t("无法读取 favorites.json，存档暂时只读。修复文件后请刷新。")
             entries.isEmpty() -> ui.t(if (isPlayer) "当前实例没有角色存档。" else "当前实例没有世界存档。")
             else -> ""
         })

@@ -195,6 +195,8 @@ impl UiController {
     }
 
     pub fn apply_state(&mut self, next: UiState) {
+        // A replacement payload can change the equipment, translated labels or font in place.
+        self.save_view.invalidate_equipment();
         let panel = |state: &UiState| match &state.library {
             LibraryPayload::Saves(s) => (s.expanded.clone(), s.group),
             _ => Default::default(),

@@ -39,6 +39,11 @@ public static partial class Library
         return Convert.ToHexStringLower(SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(key)));
     }
 
+    // Captures store GameCulture.Name (e.g. zh-Hans), while embedded item resources use zh_Hans.
+    private static bool MatchesItemLanguage(string? language) =>
+        !string.IsNullOrEmpty(language) &&
+        string.Equals(language.Replace('-', '_'), loadedCulture, StringComparison.OrdinalIgnoreCase);
+
     // Old game-generated equipment and tooltip indexes are usable without loading mod assemblies.
     private static void ReadCatalog(string path, JsonObject card, JsonArray groups, Lazy<string> modStamp)
     {
@@ -60,6 +65,7 @@ public static partial class Library
                 var header = reader.ReadLine()?.Split('\t');
                 if (header == null || header.Length < 2 || header[0] != "v1" || header[1] != modStamp.Value) continue;
                 if (equipment) card["catalog"] = true;
+                bool localized = header.Length >= 3 && MatchesItemLanguage(header[2]);
                 for (int i = 0; i < 60000 && reader.ReadLine() is { } line; i++)
                 {
                     if (line.Length > 32768) continue;
@@ -74,11 +80,12 @@ public static partial class Library
                         }
                         else
                         {
+                            item["defense"] = value;
+                            if (!localized) continue;
                             string Decode(string field) => Encoding.UTF8.GetString(Convert.FromBase64String(field));
                             string name = Decode(fields[2]), tip = Decode(fields[3]);
                             if (name.Length is > 0 and <= 256) item["name"] = name;
                             if (tip.Length is > 0 and <= 4096) { item["tip"] = tip; item["pending"] = false; }
-                            item["defense"] = value;
                         }
                     }
                 }
@@ -121,6 +128,10 @@ public static partial class Library
                 card["portrait"] = Image(snap["portrait"]);
             card["drawnWing"] = snap["visibleWing"]?.GetValue<int>() > 0;
             if (groups == null) return;
+            bool localized = MatchesItemLanguage(snap["language"]?.ToString());
+            string[] fields = localized
+                ? ["name", "tip", "mod", "id", "defense", "wing", "hidden", "prefix", "stack"]
+                : ["id", "defense", "wing", "hidden", "prefix", "stack"];
             int[] banks = [0, 5, 6, 8, 7, 1, 2, 3, 4];
             foreach (var item in items.OfType<JsonObject>())
             {
@@ -130,14 +141,25 @@ public static partial class Library
                     item["stack"]!.GetValue<int>() <= 0) continue;
                 var group = groups[banks[bank]]!.AsArray();
                 var target = group.OfType<JsonObject>().FirstOrDefault(v => v["slot"]!.GetValue<int>() == slot);
-                if (target == null) { target = new JsonObject { ["slot"] = slot }; group.Add(target); }
-                foreach (string key in new[] { "name", "tip", "mod", "id", "defense", "wing", "hidden", "prefix", "stack" })
+                if (target == null)
+                {
+                    // A capture-only item has no fresh localized name to fall back to.
+                    target = new JsonObject { ["slot"] = slot };
+                    if (!localized)
+                    {
+                        target["name"] = $"#{item["id"]}";
+                        target["pending"] = true;
+                    }
+                    group.Add(target);
+                }
+                foreach (string key in fields)
                     if (item[key] is { } field && field.ToString().Length > 0) target[key] = field.DeepClone();
                 if (Image(item["icon"]) is { } icon)
                 {
                     target["image"] = icon;
                     target["frames"] = 1; // A captured icon has already been cropped from its sheet.
                 }
+                if (!localized) continue;
                 if (item["tip"]?.ToString().Length > 0) target["pending"] = false;
                 if (bank == 5 && slot < 3) target["bonus"] = snap["setBonus"]?.ToString();
             }

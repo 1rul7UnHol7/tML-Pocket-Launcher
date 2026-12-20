@@ -37,6 +37,8 @@ internal class RustSaveState(
         private set
     var entries by mutableStateOf<List<JSONObject>>(emptyList())
         private set
+    var favoritesUnavailable by mutableStateOf(false)
+        private set
     var selected by mutableStateOf("")
     var art by mutableStateOf(List(13) { 0L })
         private set
@@ -60,6 +62,7 @@ internal class RustSaveState(
         target = next
         revision++
         entries = emptyList()
+        favoritesUnavailable = false
         loading = false
         error = ""
         closeDetails()
@@ -146,6 +149,7 @@ internal class RustSaveState(
                         detail = response.put("file", entry!!.getString("file"))
                     } else {
                         entries = response.getJSONArray("entries").objects()
+                        favoritesUnavailable = response.optBoolean("favoritesUnavailable")
                         containerNames = response.optJSONArray("containers").libraryStrings()
                         if (action == "import") ui.notify(ui.t("存档已导入。"))
                         if (action == "rename" || action == "delete") {

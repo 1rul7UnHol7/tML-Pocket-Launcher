@@ -1,6 +1,7 @@
 using System.IO.Compression;
 using System.Text.Json.Nodes;
 using System.Security.Cryptography;
+using System.Text;
 using MobileLauncher.Stores;
 
 // dotnet run -c Release --project scripts/checks/LauncherSaves -- <tML folder> <sample.plr> <sample.wld>
@@ -82,11 +83,13 @@ try
             var snapshot = new JsonObject {
                 ["plrHash"] = Hash(source), ["tplrHash"] = File.Exists(sidecar) ? Hash(sidecar) : "",
                 ["modsHash"] = Convert.ToHexStringLower(SHA256.HashData("\n"u8)), ["setBonus"] = "Example bonus",
+                ["language"] = "zh-Hans",
                 ["items"] = new JsonArray(
-                    new JsonObject { ["slot"] = 0, ["bank"] = 5, ["stack"] = 1, ["name"] = "Example helm" },
-                    new JsonObject { ["slot"] = 3, ["bank"] = 5, ["stack"] = 1, ["name"] = "Example wings",
+                    new JsonObject { ["slot"] = 0, ["bank"] = 5, ["stack"] = 1, ["id"] = 4111, ["name"] = "Example helm",
+                        ["tip"] = "Example tooltip", ["mod"] = "Example mod" },
+                    new JsonObject { ["slot"] = 3, ["bank"] = 5, ["stack"] = 1, ["id"] = 4112, ["name"] = "Example wings",
                         ["wing"] = true, ["hidden"] = true },
-                    new JsonObject { ["slot"] = 39, ["bank"] = 3, ["stack"] = 8, ["name"] = "Void slot" })
+                    new JsonObject { ["slot"] = 39, ["bank"] = 3, ["stack"] = 8, ["id"] = 4113, ["name"] = "Void slot" })
             };
             var capture = Path.Combine(preview.FullName, "snapshot.json");
             File.WriteAllText(capture, snapshot.ToJsonString());
@@ -97,6 +100,44 @@ try
                 wing["hidden"]?.GetValue<bool>() != true || wing["wing"]?.GetValue<bool>() != true ||
                 !captured[8]!.AsArray().Any(i => i!["name"]?.ToString() == "Void slot"))
                 throw new Exception("Incomplete equipment or wrong storage bank.");
+            // Only the language changes. Keep the same save, mod fingerprint and capture on disk.
+            var catalog = Path.Combine(preview.Parent!.FullName, "item-text.tsv");
+            string Encode(string value) => Convert.ToBase64String(Encoding.UTF8.GetBytes(value));
+            var inventory = banks[0]!.AsArray().OfType<JsonObject>().FirstOrDefault(i => i["id"] != null);
+            var header = $"v1\t{snapshot["modsHash"]}";
+            var row = $"\nTerraria/{inventory?["id"]}\t7\t{Encode("Catalog name")}\t{Encode("Catalog tip")}\n";
+            File.WriteAllText(catalog, header + "\tZH_hans" + row);
+            File.WriteAllText(Path.Combine(preview.Parent.FullName, "equipment.tsv"), header + "\n");
+            void CheckPreview(bool localized)
+            {
+                var data = Call("details");
+                var groups = data["groups"]!.AsArray();
+                var head = groups[1]!.AsArray().OfType<JsonObject>().Single(i => i["slot"]!.GetValue<int>() == 0);
+                var wings = groups[1]!.AsArray().OfType<JsonObject>().Single(i => i["slot"]!.GetValue<int>() == 3);
+                if (data["snapshot"] == null || data["catalog"] == null || wings["hidden"]?.GetValue<bool>() != true ||
+                    (head["name"]?.ToString() == "Example helm") != localized ||
+                    (head["tip"]?.ToString() == "Example tooltip") != localized ||
+                    (head["mod"]?.ToString() == "Example mod") != localized ||
+                    (head["bonus"]?.ToString() == "Example bonus") != localized)
+                    throw new Exception("Snapshot text or neutral equipment data did not follow the requested language.");
+                if (inventory != null)
+                {
+                    var slot = groups[0]!.AsArray().OfType<JsonObject>().Single(i => i["slot"]!.ToString() == inventory["slot"]!.ToString());
+                    if ((slot["name"]?.ToString() == "Catalog name") != localized ||
+                        (slot["tip"]?.ToString() == "Catalog tip") != localized)
+                        throw new Exception("Stale or missing catalog text.");
+                }
+            }
+            CheckPreview(true);
+            request["language"] = "en";
+            CheckPreview(false);
+            request["language"] = "zh";
+            CheckPreview(true);
+            snapshot.Remove("language");
+            File.WriteAllText(capture, snapshot.ToJsonString());
+            File.WriteAllText(catalog, header + row);
+            CheckPreview(false);
+            Console.WriteLine($"Preview language switch OK (catalog item tested: {inventory != null})");
             // A later request on the same instance must see changes to the enabled mods.
             var enabled = Path.Combine(root.CreateSubdirectory("Mods").FullName, "enabled.json");
             File.WriteAllText(enabled, "[]");
@@ -151,6 +192,35 @@ try
         Call("favorite");
         request["entries"] = new JsonArray(Single());
         MustReject("delete");
+        // A broken favorites file must never be mistaken for a fresh, empty one.
+        var stars = Path.Combine(root.FullName, "favorites.json");
+        var valid = File.ReadAllBytes(stars);
+        var group = player ? "Player" : "World";
+        var live = Path.Combine(root.FullName, group + "s", Path.GetFileName(source));
+        var beforeDamage = SHA256.HashData(File.ReadAllBytes(live));
+        request["legacyStars"] = new JsonArray(live);
+        foreach (var damaged in new[] { "{", "null", "[]", $"{{\"{group}\":[]}}",
+            $"{{\"{group}\":null}}", $"{{\"{group}\":{{\"bad\":1}}}}",
+            $"{{\"{group}\":{{\"bad\":null}}}}", $"{{\"{group}\":{{}},\"{group}\":{{}}}}" })
+        {
+            File.WriteAllText(stars, damaged);
+            if (!player) File.Delete(map); // Each world detail request needs a fresh scratch map.
+            var listing = Call("list");
+            if (listing["favoritesUnavailable"]?.GetValue<bool>() != true || listing["migratedStars"] != null ||
+                listing["entries"]!.AsArray().Single()!["name"]!.ToString() != "测试 ABC" ||
+                Call("details")["name"]!.ToString() != "测试 ABC")
+                throw new Exception("Favorites damage hid a valid save or acknowledged a migration.");
+            MustReject("favorite");
+            MustReject("rename");
+            MustReject("delete");
+            if (File.ReadAllText(stars) != damaged || !SHA256.HashData(File.ReadAllBytes(live)).SequenceEqual(beforeDamage))
+                throw new Exception("Damaged favorites or protected save changed.");
+        }
+        request.Remove("legacyStars");
+        File.WriteAllBytes(stars, valid);
+        if (!Single()["favorite"]!.GetValue<bool>()) throw new Exception("Favorites did not recover.");
+        MustReject("delete");
+        Console.WriteLine($"{group} favorites damage and recovery OK");
         Call("favorite");
         Call("delete");
         if (Call("list")["entries"]!.AsArray().Count != 0) throw new Exception("Delete failed.");
