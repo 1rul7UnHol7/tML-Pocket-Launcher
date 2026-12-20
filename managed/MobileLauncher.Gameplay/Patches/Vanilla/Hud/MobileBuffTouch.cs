@@ -14,6 +14,7 @@ public partial class MobileResourceLayoutSystem
 	private static Placement buffPlacement;
 	private static ulong buffDrawTick;
 	private static int buffFinger = -1, pressedBuff, inspectedBuff, pendingBuffClick;
+	private static int drawingBuffClick;
 	private static Vector2 buffPressPosition;
 	private static long inspectUntil, firstBuffTap;
 	private static int firstBuffFinger = -1;
@@ -71,6 +72,8 @@ public partial class MobileResourceLayoutSystem
 		return 0;
 	}
 
+	internal static bool HitsBuff(Vector2 position) => BuffAt(position) > 0;
+
 	internal static bool ReadBuffTouches(List<MobileTouchContact> contacts)
 	{
 		if (Main.playerInventory || Main.hideUI || Main.mapFullscreen || Main.ingameOptionsWindow || Main.inFancyUI
@@ -83,7 +86,7 @@ public partial class MobileResourceLayoutSystem
 		bool consumed = false;
 		for (int i = 0; i < contacts.Count; i++) {
 			var contact = contacts[i];
-			if (contact.Id < 0) continue;
+			if (contact.Id < 0 || MobileNpcDialogSystem.OwnsContact(contact.Id)) continue;
 			if (contact.State == TouchLocationState.Pressed && buffFinger < 0) {
 				int type = BuffAt(contact.Position);
 				if (type == 0 || MobileExternalUiSystem.BlocksInventory(contact.Position)) {
@@ -128,31 +131,38 @@ public partial class MobileResourceLayoutSystem
 		inspectUntil = now + 3500;
 	}
 
+	// Mutant and other HUD mods can hide buffs and compact their slots inside draw(self).
+	// Wait for the tapped type to be drawn. A newly hidden buff must not click its neighbor.
+	internal static void MatchBuffClick(ref int pending, int type, Point icon)
+	{
+		if (pending <= 0 || pending != type) return;
+		pending = 0;
+		Main.mouseX = icon.X + 16;
+		Main.mouseY = icon.Y + 16;
+		Main.mouseLeft = true;
+	}
+
 	private static void DrawTouchBuffs(On_Main.orig_DrawInterface_Resources_Buffs draw, Main self)
 	{
 		// Mods can act on mouseLeft immediately after vanilla builds the buff tooltip.
 		// Only the completed HUD tap supplies a click, even while its tooltip stays visible.
-		int type = pendingBuffClick;
+		int previous = drawingBuffClick;
+		drawingBuffClick = pendingBuffClick;
 		pendingBuffClick = 0;
-		int slot = type > 0 ? Main.LocalPlayer.FindBuffIndex(type) : -1;
 		bool left = Main.mouseLeft, leftRelease = Main.mouseLeftRelease;
 		bool right = Main.mouseRight, rightRelease = Main.mouseRightRelease;
 		int x = Main.mouseX, y = Main.mouseY;
 		try {
-			Main.mouseLeft = slot >= 0;
+			Main.mouseLeft = false;
 			Main.mouseLeftRelease = true;
 			Main.mouseRight = Main.mouseRightRelease = false;
 			// A world cursor can overlap a freshly drawn icon. Only an actual HUD
 			// tap may present that icon as hovered to vanilla or a mod.
 			Main.mouseX = Main.mouseY = -10000;
-			if (slot >= 0) {
-				var icon = BuffIconPosition(slot);
-				Main.mouseX = icon.X + 16;
-				Main.mouseY = icon.Y + 16;
-			}
 			draw(self);
 		}
 		finally {
+			drawingBuffClick = previous;
 			Main.mouseX = x;
 			Main.mouseY = y;
 			Main.mouseLeft = left;

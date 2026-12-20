@@ -1,8 +1,10 @@
 using System;
 using System.Collections.Generic;
 using System.Globalization;
+using System.Reflection;
 using Microsoft.Xna.Framework;
 using Microsoft.Xna.Framework.Graphics;
+using MonoMod.RuntimeDetour;
 using ReLogic.Content;
 using ReLogic.Graphics;
 using Terraria;
@@ -10,11 +12,15 @@ using Terraria.GameContent;
 using Terraria.GameInput;
 using Terraria.ID;
 using Terraria.ModLoader;
+using Terraria.UI;
 
 namespace MobileJoystick;
 
 internal sealed class MobileNpcDialogSystem : MobileSystem
 {
+	private static MobileNpcDialogSystem instance;
+	private ModDialogTouch modTouch;
+	private int touchNpc = -1;
 	private string primaryText = "", secondaryText = "";
 	private int pendingAction = -1;
 	private bool drawingNative;
@@ -34,20 +40,59 @@ internal sealed class MobileNpcDialogSystem : MobileSystem
 	private int LastFirstLine => Math.Max(0, bodyLines.Count - visibleLines);
 
 	private static string T(string key) => MobileSettingsCatalog.Text(key);
-	internal static bool IsTalking => UiTextureAssets.Available && MobileJoystickConfig.Instance?.EnableMobileControls == true
+	private static bool DialogUiAvailable => UiTextureAssets.Available && MobileJoystickConfig.Instance?.EnableMobileControls == true
 		&& !PlayerInput.UsingGamepad && !MobileJoystickInput.AutoHiddenForKeyboardMouse && !Main.gameMenu && !Main.playerInventory && !Main.editSign && !Main.editChest
-		&& Main.LocalPlayer.talkNPC >= 0 && Main.LocalPlayer.talkNPC < Main.maxNPCs
 		&& !string.IsNullOrEmpty(Main.npcChatText);
+	internal static bool IsTalking => DialogUiAvailable && Main.LocalPlayer.talkNPC >= 0 && Main.LocalPlayer.talkNPC < Main.maxNPCs;
+	// Signs share GUIChatDrawInner and Dialect's style selector, but use a separate owner key.
+	internal static int ActiveOwner(Player player) => player == null ? -1
+		: player.talkNPC >= 0 && player.talkNPC < Main.maxNPCs ? player.talkNPC
+		: player.sign >= 0 ? -2 - player.sign : -1;
+	private static int ModDialogOwner => DialogUiAvailable ? ActiveOwner(Main.LocalPlayer) : -1;
 
 	public override void Load()
 	{
 		if (Main.dedServ) return;
+		instance = this;
+		// Mods load before the embedded UI. A chat replacement can skip DrawNPCChatButtons
+		// entirely, so never clip or suppress its draw in order to discover its labels.
+		if (ModLoader.HasMod("BetterDialogue") || ModLoader.HasMod("DialogueTweak") || HasChatHooks()) {
+			modTouch = new ModDialogTouch();
+			MobileControlsSession.Logger.Info("Keeping modded NPC dialogue and its native button dispatcher.");
+			return;
+		}
 		On_Main.GUIChatDrawInner += DrawDialog;
 		On_Main.DrawNPCChatButtons += NativeButtons;
 	}
+
+	internal static bool HasChatHooks()
+	{
+		const BindingFlags flags = BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance | BindingFlags.Static;
+		try {
+			foreach (string name in new[] { "GUIChatDraw", "GUIChatDrawInner", "DrawNPCChatButtons" }) {
+				var method = typeof(Main).GetMethod(name, flags);
+				if (method == null) return true;
+				var info = DetourManager.GetDetourInfo(method);
+				using (info.WithLock()) {
+					foreach (var hook in info.Detours)
+						if (hook.IsApplied) return true;
+					foreach (var hook in info.ILHooks)
+						if (hook.IsApplied && hook.ManipulatorMethod?.DeclaringType?.Assembly.GetName().Name != "MobileLauncher.Patches")
+							return true;
+				}
+			}
+			return false;
+		}
+		catch (Exception error) {
+			MobileControlsSession.Logger.Warn("Unable to inspect NPC chat hooks. Keeping native dialogue.", error);
+			return true;
+		}
+	}
+
 	public override void Unload()
 	{
-		if (!Main.dedServ) {
+		instance = null;
+		if (!Main.dedServ && modTouch == null) {
 			On_Main.GUIChatDrawInner -= DrawDialog;
 			On_Main.DrawNPCChatButtons -= NativeButtons;
 		}
@@ -56,17 +101,83 @@ internal sealed class MobileNpcDialogSystem : MobileSystem
 
 	public override void PostUpdateInput()
 	{
-		if (!IsTalking || Main.ingameOptionsWindow) {
-			down = previousDown = released = draggingBody = false;
-			touchId = pendingAction = dialogNpc = -1;
+		if (Main.ingameOptionsWindow || !Main.hasFocus || Main.hideUI || Main.inFancyUI || Main.mapFullscreen) {
+			ResetPointer();
 			return;
 		}
+		if (modTouch != null) {
+			int owner = ModDialogOwner;
+			// Leave replaced or disabled layers to their own popup/input handlers.
+			if (owner == -1 || !DirectTouch || !MobileExternalUiSystem.HasNpcDialogLayer) { ResetPointer(); return; }
+			if (touchNpc != -1 && owner != touchNpc) ResetPointer();
+			touchNpc = owner;
+			bool cancelled = false;
+			bool pressed = (touchId >= 0 || MobileTouchInput.HasRawContacts)
+				&& MobileTouchInput.ReadUiPointer(ref touchId, ref pointer, out cancelled, AcceptsModPress);
+			modTouch.Update(owner, pointer, pressed && touchId >= 0, cancelled);
+			return;
+		}
+		if (!IsTalking) {
+			ResetPointer();
+			return;
+		}
+		int npc = Main.LocalPlayer.talkNPC;
+		// A draw can build the new mobile panel before its first input tick.
+		if (touchNpc >= 0 && npc != touchNpc) ResetPointer();
+		touchNpc = npc;
 		ReadPointer();
 	}
 
-	internal static bool ContainsPoint(Vector2 point) => IsTalking && MobileControlsSession.Get<MobileNpcDialogSystem>().panel.Contains(point.ToPoint());
+	public override void OnWorldUnload() => ResetPointer();
 
-	internal static bool OwnsContact(int id) => id >= 0 && IsTalking && MobileControlsSession.Get<MobileNpcDialogSystem>().touchId == id;
+	private void ResetPointer()
+	{
+		down = previousDown = released = draggingBody = false;
+		touchId = touchNpc = pendingAction = dialogNpc = -1;
+		primaryText = secondaryText = "";
+		panel = Rectangle.Empty;
+		modTouch?.Reset();
+	}
+
+	private static bool DirectTouch => !MobileTrackpad.Enabled && !MobileTouchInput.UsingKeyboardMouse && !InputDeviceHud.HasTargets && !MobileChatSystem.IsOpen
+		&& MobileJoystickConfig.Instance?.EnableTouchInput == true;
+
+	private static bool AcceptsModPress(Vector2 point) => !MobileJoystickInput.NpcHudCovers(point)
+		&& !MobileJoystickInput.VisibleHotbarSlotAt(point) && !MobileInventorySystem.HotbarDetailsContains(point)
+		&& !MobileResourceLayoutSystem.HitsBuff(point) && !MobileMinimapSystem.HitsButton(point)
+		&& !MobileMinimapSystem.TouchBounds().Contains(point.ToPoint())
+		&& !MobileExternalUiSystem.BlocksInventory(point) && !MobileChatSystem.BlocksControl(point);
+
+	internal static bool ContainsPoint(Vector2 point) => instance != null && IsTalking && instance.panel.Contains(point.ToPoint());
+
+	internal static bool OwnsContact(int id) => id >= 0 && instance?.touchId == id
+		&& (instance.modTouch != null ? ModDialogOwner != -1 : IsTalking);
+
+	internal static bool RoutesLayer(string name) => instance?.modTouch != null
+		&& name is "Vanilla: NPC / Sign Dialog" or "Dialect: Dialogue Cycle Button"
+		&& ModDialogOwner != -1 && DirectTouch && !Main.ingameOptionsWindow && Main.hasFocus && !Main.hideUI && !Main.inFancyUI && !Main.mapFullscreen;
+
+	internal static bool DrawModLayer(On_GameInterfaceLayer.orig_Draw orig, GameInterfaceLayer layer)
+	{
+		var touch = instance.modTouch;
+		bool selector = layer.Name == "Dialect: Dialogue Cycle Button";
+		var player = Main.LocalPlayer;
+		var sample = touch.Read(ActiveOwner(player), selector);
+		using var input = new MobileModPopupTouch.PointerScope(sample,
+			layer.ScaleType == InterfaceScaleType.UI ? MobileUiScale.GameplayLayerScale : 1f, null, syntheticClick: true);
+		// Dialect checks the shared mouseInterface flag after its hit test. A different
+		// finger on the HUD must not count as a hit on its style selector.
+		bool wasOverUi = player.mouseInterface;
+		if (selector) player.mouseInterface = false;
+		try {
+			bool result = orig(layer);
+			if (selector && sample.Phase == MobileModPopupTouch.Phase.Down && !Main.mouseLeftRelease) touch.Consume();
+			return result;
+		}
+		finally {
+			if (selector) player.mouseInterface |= wasOverUi;
+		}
+	}
 
 	private static bool AcceptsPress(Vector2 point) => ContainsPoint(point) && !MobileJoystickInput.NpcHudCovers(point);
 
@@ -97,6 +208,7 @@ internal sealed class MobileNpcDialogSystem : MobileSystem
 	private void DrawDialog(On_Main.orig_GUIChatDrawInner orig, Main self)
 	{
 		if (!IsTalking) { orig(self); return; }
+		if (touchNpc >= 0 && touchNpc != Main.LocalPlayer.talkNPC) ResetPointer();
 		if (released) {
 			BuildLayout();
 			if (Hit(close)) pendingAction = 0;

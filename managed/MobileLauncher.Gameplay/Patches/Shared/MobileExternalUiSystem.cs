@@ -128,7 +128,8 @@ public sealed partial class MobileExternalUiSystem : MobileSystem
 		if (overlay || fullScreen) RefreshModLayout(self, menu.NeedsRecalculate);
 		if (statSign != null && state == statSign.Root) statSign.Apply();
 		ApplyObservedBeforeInput(self.CurrentState);
-		MobileSpriteLayerLayout.UpdateInterface(orig, self, time);
+		if (!overlay || !MobileInventorySystem.TryUpdateFargoMode(orig, self, time))
+			MobileSpriteLayerLayout.UpdateInterface(orig, self, time);
 		if (overlay && ReferenceEquals(self.CurrentState, state)) MobileModPopupTouch.CompleteWithdrawal(state);
 	}
 

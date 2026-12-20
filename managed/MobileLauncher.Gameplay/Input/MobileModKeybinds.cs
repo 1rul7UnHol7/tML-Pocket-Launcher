@@ -16,7 +16,11 @@ internal static class MobileModKeybinds
     private static readonly HashSet<string> previous = new(StringComparer.Ordinal);
     internal static readonly HashSet<string> HoldableRadialKeys = new(StringComparer.Ordinal) {
         "CalamityOverhaul/Onikiri_SakuraFlight", "CalamityOverhaul/Kikasa_DomainMutate",
-        "CalamityOverhaul/Kikasa_TideControl", "CalamityOverhaul/RadialWheel_Key"
+        "CalamityOverhaul/Kikasa_TideControl", "CalamityOverhaul/RadialWheel_Key",
+        // Returnal dispatches separate press/hold/release callbacks. Spirit Walker
+        // requires over 60 consecutive ticks and cannot activate from a release pulse.
+        "FargowiltasSouls/ActiveSkill1", "FargowiltasSouls/ActiveSkill2", "FargowiltasSouls/ActiveSkill3",
+        "FargowiltasSouls/PrecisionSeal", "Redemption/SpiritWalkerKey"
     };
 
     // These are world actions even when selected from a touch wheel. Keep the

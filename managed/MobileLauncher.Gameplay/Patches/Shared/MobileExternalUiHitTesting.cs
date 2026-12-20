@@ -70,6 +70,7 @@ public sealed partial class MobileExternalUiSystem
 	private static List<DrawnRoot> visibleRoots = new(), drawingRoots = new();
 	private static readonly HashSet<string> finishedLayers = new();
 	private static readonly Dictionary<string, int> layerOrder = new();
+	internal static bool HasNpcDialogLayer => layerOrder.ContainsKey("Vanilla: NPC / Sign Dialog");
 	private static string drawingUiLayer;
 	private static bool drawingUnscaled;
 	private static readonly HashSet<GameInterfaceLayer> baseLayers = new(), modLayers = new();
@@ -340,7 +341,9 @@ public sealed partial class MobileExternalUiSystem
 			using var spriteScope = MobileSpriteLayerLayout.Begin(layer);
 			if (drawingUiLayer != null && (HasSavedLegacyLayer(drawingUiLayer) || HasSavedSilkyLayout(layer)))
 				MobileSpriteLayerLayout.PreferElementAdapter();
-			bool result = MobileInventorySystem.DrawWithCellDrop(orig, layer, drawingSlotMod);
+			bool result = !passive && layer.Active && MobileNpcDialogSystem.RoutesLayer(layer.Name)
+				? MobileNpcDialogSystem.DrawModLayer(orig, layer)
+				: MobileInventorySystem.DrawWithCellDrop(orig, layer, drawingSlotMod);
 			if (drawingSlotMod != null) {
 				finishedLayers.Add(layer.Name);
 				if (MobileModPopupTouch.Current is { BagIndex: >= 0, Target: null } tap

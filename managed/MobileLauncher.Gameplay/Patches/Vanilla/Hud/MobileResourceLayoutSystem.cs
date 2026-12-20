@@ -846,6 +846,7 @@ public partial class MobileResourceLayoutSystem : MobileSystem
 			int type = Main.LocalPlayer.buffType[buffSlotOnPlayer];
 			var rect = new Rectangle(x, y, 32, 32);
 			drawnBuffs.Add((type, rect));
+			MatchBuffClick(ref drawingBuffClick, type, position);
 			if (type == inspectedBuff && Environment.TickCount64 < inspectUntil) {
 				Main.spriteBatch.Draw(TextureAssets.MagicPixel.Value, new Rectangle(x, y + 32, 32, 2), Color.Gold);
 				if (!Main.mouseLeft && !Main.mouseRight) drawBuffText = buffSlotOnPlayer;
