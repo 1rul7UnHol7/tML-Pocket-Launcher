@@ -4,6 +4,9 @@ using Microsoft.Xna.Framework.Input;
 using MobileJoystick;
 using MonoMod.RuntimeDetour;
 using Terraria.GameInput;
+using Terraria.GameContent.UI.BigProgressBar;
+using Terraria.ModLoader;
+using Microsoft.Xna.Framework.Graphics;
 using Terraria.UI;
 using static MobileJoystick.MobileModPopupTouch.Phase;
 using Game = Terraria.Main;
@@ -460,7 +463,121 @@ foreach (var (w, h) in new[] { (1280, 576), (960, 540), (1920, 1080), (2400, 108
         }
     }
 }
+TestBossBars();
+void TestBossBars()
+{
+    var screen = new Rectangle(0, 0, 2848, 1312);
+    Point bar = new(352, 104);
+    var buttons = new Rectangle[] {
+        new(1340, 1138, 112, 112), new(1526, 1138, 112, 112),
+        new(902, 978, 116, 116), new(1834, 978, 116, 116),
+        new(420, 860, 320, 320), new(2106, 860, 320, 320)
+    };
+    var gray = new Color(160, 160, 160);
+    Check(MobileBossBarPalette.Accent([gray, Color.Transparent]) == new Color(201, 92, 113), "Fallback color on neutral icons");
+    var tint = MobileBossBarPalette.Accent([Color.Blue, Color.Blue, Color.Red, gray]);
+    Check(tint.B > tint.R && tint.B > tint.G, "Dominant icon hue");
+    var pixels = new Color[516 * 348];
+    pixels[100] = Color.White;
+    Check(!MobileBossBarPalette.Prepare(pixels, true) && pixels[100] == Color.White, "Do not modify unknown textures");
+    pixels[145 * 516 + 32] = new Color(201, 92, 113);
+    pixels[319 * 516 + 32] = new Color(111, 215, 189);
+    Check(MobileBossBarPalette.Prepare(pixels, true) && pixels[100] == Color.Transparent &&
+        pixels[319 * 516 + 32].A == 255, "Compact mode preserves the shield strip");
+    Check(MobileBossBarLayout.TryFit(screen, bar, .22f, 1, [], out var lifted, .2f) &&
+        lifted.Bounds.Bottom <= 1050, "Manual bottom margin");
+    Check(new MobileJoystickConfig() is { FitBossBars: true, BossBarWidth: .22f }, "Default mobile boss bar settings");
+    Check(MobileBossBarLayout.Width(float.NaN) == .22f && MobileBossBarLayout.Width(-1) == .16f &&
+        MobileBossBarLayout.Width(3) == .4f, "Invalid boss width settings");
+    Check(MobileBossBarLayout.TryFit(screen, bar, .22f, 1.8f, buttons, out var fit), "Recording fits");
+    Check(fit.Bounds.Center.X == 1424 && Math.Abs(fit.Bounds.Width - 627) <= 1 && fit.Bounds.Bottom <= 1119,
+        "A 22% Infernum frame sits above both bottom buttons");
+    buttons[0].Inflate(24, 24);
+    Check(MobileBossBarLayout.TryFit(screen, bar, .22f, 1.8f, buttons, out var raised) &&
+        raised.Bounds.Bottom < fit.Bounds.Bottom, "An enlarged pad moves the bar up");
+    var wide = new MobileControlButton(MobileControlAction.Inventory, "inventory", new Vector2(1424, 1080), 30,
+        dimensions: new Vector2(320, 90));
+    Check(MobileBossBarLayout.ButtonBounds(wide) == new Rectangle(1264, 1035, 320, 90), "Use rectangular buttons");
+    Check(MobileBossBarLayout.ButtonBounds(wide, 2).Width == 640, "Expanded control geometry");
+    Check(!MobileBossBarLayout.TryFit(screen, bar, .22f, 1, [screen], out _), "No room preserves native placement");
+    Check(!MobileBossBarLayout.TryFit(default, bar, .22f, 1, [], out _), "No layout during resize");
+    Check(!MobileBossBarLayout.TryFit(screen, bar, .22f, float.NaN, [], out _), "Bad projection");
+    Check(!MobileBossBarSystem.TryGroup(true, 0, 0, 0, 0, out _, out _), "No phantom stack");
+    Check(!MobileBossBarSystem.TryGroup(true, 4, 4, 0, 0, out _, out _), "Missing row stays with mod");
+    foreach (bool infernum in new[] { true, false }) {
+        for (int count = 1; count <= 4; count++) {
+            int step = infernum ? 110 : 70;
+            Check(MobileBossBarSystem.TryGroup(infernum, count, 0, 500, 800, out var size, out var center),
+                "Recognized mod stack");
+            for (int i = 0; i < count; i++) {
+                Check(MobileBossBarSystem.TryGroup(infernum, count, i, 500, 800 - i * step, out var s, out var c) &&
+                    size == s && c == center, "All rows use exactly the same transform");
+            }
+            foreach (var (w, h) in new[] { (854, 480), (1280, 720), (2048, 1536), (2400, 1080), (2848, 1312) }) {
+                var safe = new Rectangle(20, 4, w - 40, h - 8);
+                Rectangle pad = new(w / 2 - 30, h - 76, 60, 60);
+                foreach (float zoom in new[] { .5f, .9f, 1.8f, 2f }) {
+                    bool ok = MobileBossBarLayout.TryFit(safe, size, .22f, zoom, [pad], out var result);
+                    Check(ok || count > 1, $"Single bar must fit {w}x{h} at {zoom} (Infernum={infernum})");
+                    if (!ok) continue;
+                    Check(safe.Contains(result.Bounds) && !pad.Intersects(result.Bounds) && result.Bounds.Top > h / 2,
+                        "Keep entire stack below player, inside viewport and off controls");
+                    Matrix transform = result.Transform(center);
+                    Check(Vector2.Distance(Vector2.Transform(center, transform), new Vector2(result.Bounds.Center.X, result.Bounds.Center.Y)) < .01f,
+                        "Map the provider's anchor to screen space exactly once");
+                    Check(transform.M11 == transform.M22 && transform.M11 >= .85f, "Uniform readable scale");
+                }
+            }
+        }
+    }
+    Check(MobileBossBarSystem.UsesStandardFrame(typeof(FixtureBossBar)), "Texture-only ModBossBar supported");
+    Check(!MobileBossBarSystem.UsesStandardFrame(typeof(FixtureCustomBar)), "Independent drawing stays intact");
+    var mobile = new MobileBossBarSystem();
+    var row = new FixtureBossRow();
+    var adapter = new MobileBossBarSystem.StackAdapter(mobile, BossBarLoader.CurrentStyle.GetType(), new[] { row }, true);
+    using (var rowHook = new Hook(typeof(FixtureBossRow).GetMethod(nameof(FixtureBossRow.Draw))!,
+        (Action<Action<object, SpriteBatch, int, int>, object, SpriteBatch, int, int>)adapter.Draw)) {
+        row.Draw(null!, Game.screenWidth - 220, 123);
+        Check(row.Draws == 1 && row.Y == 123, "Unusable batch calls the original mod row exactly once");
+        row.Draw(null!, Game.screenWidth - 470, 456);
+        Check(row.Draws == 2 && row.Y == 456, "An event-shifted row retains its position");
+    }
+    var system = new BigProgressBarSystem();
+    var fake = new FixtureTracker();
+    typeof(BigProgressBarSystem).GetField("_currentBar", BindingFlags.NonPublic | BindingFlags.Instance)!.SetValue(system, fake);
+    for (int n = 0; n < 2; n++) {
+        mobile.PostSetupContent();
+        try {
+            Check((bool)typeof(MobileBossBarSystem).GetField("installed", BindingFlags.NonPublic | BindingFlags.Instance)!.GetValue(mobile)!,
+                "Register the tML draw hook on load");
+            system.Draw(null!);
+            Check(fake.Draws == n + 1, "Unrecognized provider invoked exactly once");
+        }
+        finally { mobile.Unload(); }
+    }
+}
+
 Console.WriteLine($"Mod compatibility checks passed ({checks}).");
+
+sealed class FixtureBossRow
+{
+    internal int Draws, Y;
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+    public void Draw(SpriteBatch batch, int x, int y) { Draws++; Y = y; }
+}
+
+sealed class FixtureTracker : IBigProgressBar
+{
+    internal int Draws;
+    public bool ValidateAndCollectNecessaryInfo(ref BigProgressBarInfo info) => true;
+    public void Draw(ref BigProgressBarInfo info, SpriteBatch batch) => Draws++;
+}
+
+sealed class FixtureBossBar : ModBossBar { }
+sealed class FixtureCustomBar : ModBossBar
+{
+    public override bool PreDraw(SpriteBatch batch, Terraria.NPC npc, ref Terraria.DataStructures.BossBarDrawParams drawParams) => false;
+}
 
 namespace Fargowiltas.Content.UI
 {

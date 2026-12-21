@@ -127,6 +127,13 @@ internal static class MobileSettingsCatalog
 				Toggle("BuildingGrid", () => Main.MouseShowBuildingGrid, v => Main.MouseShowBuildingGrid=v);
 				Action("BossBarStyle", MobileNativeSettings.CycleBossBar);
 				items[^1].Display = MobileNativeSettings.BossBarLabel;
+				Toggle("FitBossBars", () => c.FitBossBars, v => c.FitBossBars = v, true);
+				Slider("BossBarWidth", () => MobileBossBarLayout.Width(c.BossBarWidth),
+					v => c.BossBarWidth = MathF.Round(v * 100) / 100, .16f, .4f, true);
+				Slider("BossBarLift", () => MobileBossBarLayout.Lift(c.BossBarLift),
+					v => c.BossBarLift = MathF.Round(v * 100) / 100, 0, .25f, true);
+				if (PeTextureSource.Current != null)
+					Toggle("CompactPocketBossBar", () => c.CompactPocketBossBar, v => c.CompactPocketBossBar = v, true);
 				Action("NativeMinimapBorder", () => Main.MinimapFrameManagerInstance.CycleSelection());
 				items[^1].Display = () => Language.GetTextValue("UI.MinimapFrame_"+Main.MinimapFrameManagerInstance.ActiveSelectionKeyName);
 				Toggle("BossHealthText", () => BigProgressBarSystem.ShowText, v => { if(BigProgressBarSystem.ShowText!=v) BigProgressBarSystem.ToggleShowText(); });

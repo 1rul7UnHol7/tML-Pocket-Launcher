@@ -693,6 +693,10 @@ UI: {
 	BorderOpacity: 边框不透明度
 	BorderSaturation: 边框饱和度
 	BossBarStyle: Boss 血条样式
+	FitBossBars: Boss 血条避开触控按钮
+	BossBarWidth: 首选 Boss 血条宽度
+	BossBarLift: Boss 血条底部边距
+	CompactPocketBossBar: 紧凑式 Pocket Boss 血条
 	BossHealthText: 显示 Boss 血量文字
 	Brightness: 亮度
 	BuildingGrid: 建筑网格

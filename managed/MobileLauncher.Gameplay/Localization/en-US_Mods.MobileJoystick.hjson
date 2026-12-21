@@ -693,6 +693,10 @@ UI: {
 	BorderOpacity: Border opacity
 	BorderSaturation: Border saturation
 	BossBarStyle: Boss bar style
+	FitBossBars: Fit boss bars around controls
+	BossBarWidth: Preferred boss bar width
+	BossBarLift: Boss bar bottom margin
+	CompactPocketBossBar: Compact Pocket boss bar
 	BossHealthText: Boss health text
 	Brightness: Brightness
 	BuildingGrid: Building grid

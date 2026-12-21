@@ -143,6 +143,10 @@ public class MobileJoystickConfig
 
 	public bool LargeMinimap { get; set; }
 	public bool InventoryCameraShift { get; set; } = true;
+	public bool FitBossBars { get; set; } = true;
+	public float BossBarWidth { get; set; } = .22f;
+	public float BossBarLift { get; set; }
+	public bool CompactPocketBossBar { get; set; }
 	public int PerformanceHudDetail { get; set; } = 1;
 
 	public MobileControlLayoutMode ControlLayout { get; set; } = DefaultControlLayout;
@@ -304,6 +308,8 @@ public class MobileJoystickConfig
 		UseMobileInventory = true;
 		UseMobileMinimap = true;
 		ControlScale = Math.Clamp(ControlScale, MinControlScale, MaxControlScale);
+		BossBarWidth = MobileBossBarLayout.Width(BossBarWidth);
+		BossBarLift = MobileBossBarLayout.Lift(BossBarLift);
 
 		UIFontScale = Math.Clamp(UIFontScale, 0.9f, 1.4f);
 

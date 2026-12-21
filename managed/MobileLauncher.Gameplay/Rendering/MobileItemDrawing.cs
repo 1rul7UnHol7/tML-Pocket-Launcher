@@ -89,7 +89,7 @@ internal readonly struct MobileItemDrawing : IDisposable
 		next(batch, sort, blend, sampler, depth, rasterizer, effect, transform);
 	}
 
-	internal MobileItemDrawing(SpriteBatch batch)
+	internal MobileItemDrawing(SpriteBatch batch, Matrix? scopedTransform = null)
 	{
 		this.batch = batch;
 		transform = Transform(batch);
@@ -117,10 +117,12 @@ internal readonly struct MobileItemDrawing : IDisposable
 		passIntercepted = false;
 		savedTargetCount = device.GetRenderTargetsNoAllocEXT(null);
 		savedTarget = Target(device, savedTargetCount);
-		current = new Pass(batch, transform, previous.Batch == batch ? previous.Desktop : savedUiMatrix,
+		current = new Pass(batch, scopedTransform ?? transform, previous.Batch == batch ? previous.Desktop : savedUiMatrix,
 			rasterizer, clip, savedTarget, savedTargetCount);
 		itemPassActive = true;
-		UiMatrix(null) = transform;
+		// Boss bars may restart their shader batch using the desktop UI matrix.
+		// Redirect only this batch on the same target, leaving the global UI matrix alone.
+		if (!scopedTransform.HasValue) UiMatrix(null) = transform;
 	}
 
 	public void Dispose()
