@@ -14,12 +14,21 @@ internal sealed class MobileBossBarPalette : IDisposable
 	private readonly record struct Sample(Texture2D Atlas, Texture2D Icon, Rectangle Frame, bool Compact);
 	private readonly Dictionary<Texture2D, Color> colors = new();
 	private Sample pending, ready;
+	private Sample pendingColor;
 	private Texture2D replacement;
 	private bool unavailable;
 	private bool compact;
 	private Texture2D original;
 	private const int Width = 516, Height = 348;
-	private static readonly Color Red = new(201, 92, 113);
+	internal static readonly Color Red = new(201, 92, 113);
+
+	internal Color SampleColor(Texture2D icon, Rectangle frame)
+	{
+		if (icon == null || icon.IsDisposed) return Red;
+		if (colors.TryGetValue(icon, out Color cached)) return cached;
+		pendingColor = new Sample(null, icon, frame.Width > 0 && frame.Height > 0 ? frame : icon.Bounds, false);
+		return Red;
+	}
 
 	internal void Apply(ref BossBarDrawParams data, bool thin)
 	{
@@ -38,6 +47,11 @@ internal sealed class MobileBossBarPalette : IDisposable
 
 	internal void Update()
 	{
+		var colorSample = pendingColor;
+		if (colorSample.Icon != null) {
+			pendingColor = default;
+			if (!colorSample.Icon.IsDisposed) SampleIconColor(colorSample.Icon, colorSample.Frame);
+		}
 		var sample = pending;
 		if (unavailable || sample.Atlas == null) return;
 		pending = default;
@@ -54,30 +68,48 @@ internal sealed class MobileBossBarPalette : IDisposable
 				original = sample.Atlas;
 				compact = sample.Compact;
 			}
-			if (!colors.TryGetValue(sample.Icon, out Color color)) {
-				color = Red;
-				var frame = sample.Frame;
-				if (sample.Icon.Format == SurfaceFormat.Color && frame.Width is > 0 and <= 128 &&
-					frame.Height is > 0 and <= 128 && sample.Icon.Bounds.Contains(frame)) {
-					var pixels = new Color[frame.Width * frame.Height];
-					sample.Icon.GetData(0, frame, pixels, 0, pixels.Length);
-					color = Accent(pixels);
-				}
-				if (colors.Count >= 64) colors.Clear();
-				colors[sample.Icon] = color;
-			}
+			Color color = SampleIconColor(sample.Icon, sample.Frame);
 			var strip = new Color[44];
-			for (int y = 0; y < 22; y++) {
-				Color c = y < 3 ? Color.Lerp(color, Color.White, .65f) : Color.Lerp(color, Color.Black, y * .012f);
-				if (compact && (y < 4 || y >= 18)) c = Color.Transparent;
-				strip[y * 2] = strip[y * 2 + 1] = c;
-			}
+			FillStrip(strip, color, compact);
 			replacement.SetData(0, new Rectangle(32, 140, 2, 22), strip, 0, strip.Length);
 			ready = sample;
 		}
 		catch (Exception e) {
 			unavailable = true;
 			MobileControlsSession.Logger.Warn("Keeping the original Pocket boss bar texture", e);
+		}
+	}
+
+	private Color SampleIconColor(Texture2D icon, Rectangle frame)
+	{
+		if (colors.TryGetValue(icon, out Color color)) return color;
+		color = Red;
+		if (icon.Format == SurfaceFormat.Color && frame.Width is > 0 and <= 128 &&
+			frame.Height is > 0 and <= 128 && icon.Bounds.Contains(frame)) {
+			try {
+				var pixels = new Color[frame.Width * frame.Height];
+				icon.GetData(0, frame, pixels, 0, pixels.Length);
+				color = Accent(pixels);
+			}
+			catch (Exception e) {
+				MobileControlsSession.Logger.Warn("Using default Pocket boss bar color for unreadable icon", e);
+			}
+		}
+		if (colors.Count >= 64) colors.Clear();
+		colors[icon] = color;
+		return color;
+	}
+
+	internal static void FillStrip(Span<Color> strip, Color color, bool compact)
+	{
+		for (int y = 0; y < 22; y++) {
+			Color c;
+			if (compact && (y < 4 || y >= 18)) c = Color.Transparent;
+			else {
+				bool highlight = compact ? y < 6 : y < 3;
+				c = highlight ? Color.Lerp(color, Color.White, .65f) : Color.Lerp(color, Color.Black, y * .012f);
+			}
+			strip[y * 2] = strip[y * 2 + 1] = c;
 		}
 	}
 
@@ -121,7 +153,8 @@ internal sealed class MobileBossBarPalette : IDisposable
 	{
 		replacement?.Dispose();
 		replacement = original = null;
-		pending = ready = default;
+		pending = ready = pendingColor = default;
+		unavailable = false;
 		colors.Clear();
 	}
 }

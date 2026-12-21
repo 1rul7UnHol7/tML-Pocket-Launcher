@@ -64,7 +64,7 @@ internal static partial class MobileMenuFrame
 		"UIFontSize" or "StatusTextOffsetX" or "StatusTextOffsetY" or "ItemNames" => "MobileMenu/WorldName",
 		"GameZoom" or "PinchZoom" => "MobileControls/PhoneZoomInGlyph",
 		"HighlightNewItems" or "Quality" => "MobileInventory/Favorite",
-		"HealthAndManaStyle" or "BossHealthText" or "BossBarStyle" or "FitBossBars" or "BossBarWidth" or "BossBarLift" or "CompactPocketBossBar" or "BloodAndGore" => "MenuChrome/Heart",
+		"HealthAndManaStyle" or "BossHealthText" or "BossBarStyle" or "FitBossBars" or "BossBarWidth" or "BossBarLift" or "BossBarMode" or "CompactPocketBossBar" or "BloodAndGore" => "MenuChrome/Heart",
 		"BuildingGrid" or "SmartBlockPlacement" => "MobileInventory/Grid",
 		"PlacementPreview" or "PackPreview" => "MobileInventory/VisibilityOn",
 		"Background" or "Ambient" or "WindSway" or "StormEffects" => "MenuChrome/WorldSeed",

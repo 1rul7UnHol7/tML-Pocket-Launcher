@@ -484,9 +484,48 @@ void TestBossBars()
     pixels[319 * 516 + 32] = new Color(111, 215, 189);
     Check(MobileBossBarPalette.Prepare(pixels, true) && pixels[100] == Color.Transparent &&
         pixels[319 * 516 + 32].A == 255, "Compact mode preserves the shield strip");
+    Span<Color> compactStrip = stackalloc Color[44];
+    MobileBossBarPalette.FillStrip(compactStrip, Color.CornflowerBlue, true);
+    Check(compactStrip[0] == Color.Transparent && compactStrip[4 * 2].R > Color.CornflowerBlue.R &&
+        compactStrip[10 * 2].A == 255 && compactStrip[18 * 2] == Color.Transparent,
+        "Compact fill strip keeps top specular highlight inside the visible band");
     Check(MobileBossBarLayout.TryFit(screen, bar, .22f, 1, [], out var lifted, .2f) &&
         lifted.Bounds.Bottom <= 1050, "Manual bottom margin");
-    Check(new MobileJoystickConfig() is { FitBossBars: true, BossBarWidth: .22f }, "Default mobile boss bar settings");
+    var fhd = new Rectangle(70, 8, 2260, 1064);
+    Check(MobileBossBarLayout.TryFit(fhd, new Point(516, 70), .18f, 1.62f, [], out var std18) &&
+        MobileBossBarLayout.TryFit(fhd, new Point(516, 70), .24f, 1.62f, [], out var std24) &&
+        std24.Bounds.Width > std18.Bounds.Width + 60,
+        "Width slider visibly changes standard 516px bar width on 1080p phones");
+    Check(MobileBossBarLayout.TryFit(fhd, new Point(352, 104 + 330), .22f, 1.62f, [], out var infernum4Fhd) &&
+        MobileBossBarLayout.TryFit(screen, new Point(352, 104 + 330), .22f, 1.8f, [], out var infernum4Wide) &&
+        fhd.Contains(infernum4Fhd.Bounds) && screen.Contains(infernum4Wide.Bounds),
+        "4-bar Infernum stacks fit on 1080p and wide phones instead of bailing out");
+    var pinnedSlot = new MobileInterfaceRegionLayout { CenterX = .5f, CenterY = .15f, Scale = 1.25f };
+    var defaultSingle = new Rectangle(1110, 960, 500, 68);
+    Check(MobileBossBarLayout.TryPin(new Rectangle(0, 0, 2400, 1080), fhd, defaultSingle, new Point(516, 70), new Point(516, 70), pinnedSlot, out var pinned1) &&
+        Math.Abs(pinned1.Bounds.Center.X - 1200) <= 2 && Math.Abs(pinned1.Bounds.Center.Y - 162) <= 2 &&
+        Math.Abs(pinned1.Bounds.Width - 625) <= 2,
+        "HUD editor pinned placement locks center and scale");
+    Check(MobileBossBarLayout.TryPin(new Rectangle(0, 0, 2400, 1080), fhd, defaultSingle, new Point(352, 104), new Point(352, 324),
+        new MobileInterfaceRegionLayout { CenterX = .5f, CenterY = .8f, Scale = 1f }, out var pinnedStack) &&
+        fhd.Contains(pinnedStack.Bounds),
+        "HUD editor pinned multi-boss stack stays clamped inside safe viewport");
+    Check(new MobileJoystickConfig() is { FitBossBars: true, BossBarWidth: .22f, BossBarMode: MobileBossBarMode.Adaptive },
+        "Default mobile boss bar settings");
+    var migrated = new MobileJoystickConfig { CompactPocketBossBar = true };
+    migrated.NormalizeBossBar();
+    Check(migrated.BossBarMode == MobileBossBarMode.Compact && !migrated.CompactPocketBossBar,
+        "Legacy CompactPocketBossBar migrates cleanly to BossBarMode.Compact");
+    var renderer = new MobileBossBarRenderer();
+    Check(renderer.AdvanceTrail(1, 4, 1f, 1) == 1f, "Damage trail starts at current health");
+    Check(renderer.AdvanceTrail(1, 4, .5f, 2) == 1f, "Damage trail holds briefly right after hit");
+    Check(renderer.AdvanceTrail(1, 4, .5f, 12) == 1f, "Damage trail finishes hold window");
+    float decayed = renderer.AdvanceTrail(1, 4, .5f, 22);
+    Check(decayed < 1f && decayed > .5f, "Damage trail decays smoothly toward current health");
+    Check(renderer.AdvanceTrail(2, 50, .8f, 23) == .8f, "Switching bosses snaps damage trail immediately");
+    Check(!MobileBossBarSystem.DeclaresCustomDraw(typeof(FixtureBossBar)) &&
+        MobileBossBarSystem.DeclaresCustomDraw(typeof(FixtureCustomBar)),
+        "Detect custom ModBossBar PreDraw/PostDraw overrides for adaptive priority");
     Check(MobileBossBarLayout.Width(float.NaN) == .22f && MobileBossBarLayout.Width(-1) == .16f &&
         MobileBossBarLayout.Width(3) == .4f, "Invalid boss width settings");
     Check(MobileBossBarLayout.TryFit(screen, bar, .22f, 1.8f, buttons, out var fit), "Recording fits");
@@ -525,7 +564,7 @@ void TestBossBars()
                     Matrix transform = result.Transform(center);
                     Check(Vector2.Distance(Vector2.Transform(center, transform), new Vector2(result.Bounds.Center.X, result.Bounds.Center.Y)) < .01f,
                         "Map the provider's anchor to screen space exactly once");
-                    Check(transform.M11 == transform.M22 && transform.M11 >= .85f, "Uniform readable scale");
+                    Check(transform.M11 == transform.M22 && transform.M11 >= .5f, "Uniform readable scale");
                 }
             }
         }

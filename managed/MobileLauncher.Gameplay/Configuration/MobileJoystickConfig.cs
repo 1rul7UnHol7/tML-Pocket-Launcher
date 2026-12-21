@@ -9,6 +9,7 @@ namespace MobileJoystick;
 public enum MobileControlLayoutMode { Simple, Advanced, Custom }
 public enum MobileHotbarOrientation { Vertical, Horizontal }
 public enum MobileTargetLockPriority { Nearest, NearCursor }
+public enum MobileBossBarMode { Adaptive, Compact, Default }
 public enum MobileAimMode { ByCategory = 0, AimAndUse = 1 }
 public enum MobileCursorStyle {
 	Vanilla = 0,
@@ -146,6 +147,7 @@ public class MobileJoystickConfig
 	public bool FitBossBars { get; set; } = true;
 	public float BossBarWidth { get; set; } = .22f;
 	public float BossBarLift { get; set; }
+	public MobileBossBarMode BossBarMode { get; set; } = MobileBossBarMode.Adaptive;
 	public bool CompactPocketBossBar { get; set; }
 	public int PerformanceHudDetail { get; set; } = 1;
 
@@ -289,6 +291,17 @@ public class MobileJoystickConfig
 	public float StatusTextOffsetY { get; set; }
 	public float StatusTextScale { get; set; } = 1f;
 
+	internal void NormalizeBossBar()
+	{
+		BossBarWidth = MobileBossBarLayout.Width(BossBarWidth);
+		BossBarLift = MobileBossBarLayout.Lift(BossBarLift);
+		if (!Enum.IsDefined(BossBarMode)) BossBarMode = MobileBossBarMode.Adaptive;
+		if (CompactPocketBossBar) {
+			if (BossBarMode == MobileBossBarMode.Adaptive) BossBarMode = MobileBossBarMode.Compact;
+			CompactPocketBossBar = false;
+		}
+	}
+
 	internal void Apply()
 	{
 		MobileTouchInput.SyncCursorSwitch();
@@ -308,8 +321,7 @@ public class MobileJoystickConfig
 		UseMobileInventory = true;
 		UseMobileMinimap = true;
 		ControlScale = Math.Clamp(ControlScale, MinControlScale, MaxControlScale);
-		BossBarWidth = MobileBossBarLayout.Width(BossBarWidth);
-		BossBarLift = MobileBossBarLayout.Lift(BossBarLift);
+		NormalizeBossBar();
 
 		UIFontScale = Math.Clamp(UIFontScale, 0.9f, 1.4f);
 

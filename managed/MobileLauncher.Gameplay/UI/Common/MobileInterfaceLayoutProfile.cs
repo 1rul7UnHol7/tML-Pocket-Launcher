@@ -16,7 +16,7 @@ public enum MobileInterfaceRegion
 	Crafting,
 	CalamityDifficulty,
 	Housing, Pvp, Container, Shop, Reforge, StackSplit,
-	Life, Mana, Buffs, Chat, Emotes, Minimap, InfoDisplays,
+	Life, Mana, Buffs, Chat, Emotes, Minimap, InfoDisplays, BossBar,
 	TitleSinglePlayer, TitleMultiplayer, TitleAchievements, TitleWorkshop, TitleSettings, TitleCredits, TitleExit,
 	CharacterSelect, WorldSelect, MultiplayerBrowser, CharacterCreate, WorldCreate, PauseMenu, SettingsMenu, NpcDialog, PerformanceHud,
 	InventoryLeftPanel, InventoryRightPanel

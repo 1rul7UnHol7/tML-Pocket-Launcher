@@ -359,6 +359,10 @@ public partial class MobileMenuSystem : MobileSystem
 				Main.instance.DrawInterface_Resources_Buffs();
 				return true;
 			}, InterfaceScaleType.UI));
+			layers.Add(new LegacyGameInterfaceLayer("MobileJoystick: Editor Boss Bar", () => {
+				MobileBossBarSystem.DrawEditorPreview(Main.spriteBatch);
+				return true;
+			}, InterfaceScaleType.None));
 		}
 		layers.Add(new LegacyGameInterfaceLayer(EditorLayerName, () => {
 			DrawMenu(Main.spriteBatch);

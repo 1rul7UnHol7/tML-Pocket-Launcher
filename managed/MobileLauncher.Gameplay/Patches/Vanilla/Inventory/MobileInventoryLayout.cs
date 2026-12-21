@@ -304,6 +304,7 @@ internal readonly struct MobileInventoryLayout
 		MobileInterfaceRegion.StackSplit => At(104, 200, 258, 60),
 		MobileInterfaceRegion.Chat or MobileInterfaceRegion.Emotes => MobileChatLayout.DefaultBounds(region, Width, Height),
 		MobileInterfaceRegion.PerformanceHud => MobilePerformanceHud.DefaultBounds(Width, Height),
+		MobileInterfaceRegion.BossBar => MobileBossBarSystem.DefaultEditorBounds(Width, Height),
 		MobileInterfaceRegion.Minimap => MobileJoystickLayout.DefaultMinimapBounds(MobileJoystickConfig.Instance, Width, Height),
 		MobileInterfaceRegion.Life or MobileInterfaceRegion.Mana or MobileInterfaceRegion.Buffs or MobileInterfaceRegion.InfoDisplays => MobileResourceLayoutSystem.DefaultBounds(region, Width, Height),
 		MobileInterfaceRegion.Crafting => Right(0, 0, 460, RightPanelHeight),
