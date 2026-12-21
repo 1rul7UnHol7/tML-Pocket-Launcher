@@ -9,7 +9,8 @@ internal static partial class MobileJoystickInput
 {
     private static Vector2? parkedCursor, precisionCursor;
     internal static bool KeepPrecisionAim => CanUseWorldItem && !Main.playerInventory && Main.LocalPlayer.talkNPC < 0
-        && !ControlsHidden && !SmartCursorEnabled && !MobileTouchInput.UsingKeyboardMouse && !PlayerInput.UsingGamepad;
+        && !ControlsHidden && !SmartCursorEnabled && !MobileTouchInput.UsingKeyboardMouse && !PlayerInput.UsingGamepad
+        && !MobileTrackpad.Enabled;
     internal static bool AimStickHeld => attackFingerId != int.MinValue;
     internal static bool AimOnlyStickHeld => AimStickHeld || launcherCursorActive;
     internal static bool AimOnlyWorld => AimOnlyMode && CanUseWorldItem && !Main.playerInventory;

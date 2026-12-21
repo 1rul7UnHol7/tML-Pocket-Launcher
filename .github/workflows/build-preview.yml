@@ -185,7 +185,8 @@ jobs:
             exit 1
           fi
           mkdir -p build/ci-artifacts
-          APK_NAME="tML-Pocket-v0.1.17-preview-${SHORT_SHA}-${BUILD_TYPE}-arm64.apk"
+          VERSION_NAME="$(grep -E '^\s*versionName\s*=' android/app/build.gradle.kts | head -n 1 | sed -E 's/.*"([^"]+)".*/\1/')"
+          APK_NAME="tML-Pocket-v${VERSION_NAME}-preview-${SHORT_SHA}-${BUILD_TYPE}-arm64.apk"
           cp "${APK_SRC}" "build/ci-artifacts/${APK_NAME}"
           SHA256="$(sha256sum "build/ci-artifacts/${APK_NAME}" | awk '{print $1}')"
           SIZE="$(stat -c%s "build/ci-artifacts/${APK_NAME}")"

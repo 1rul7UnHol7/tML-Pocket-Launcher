@@ -191,15 +191,13 @@ public class MobileJoystickPlayer
 		if (MobileJoystickInput.GrappleOwnsCursor) return MobileJoystickInput.GrappleCursor;
 		if (MobileJoystickInput.HasInteractAim) return MobileJoystickInput.InteractAimPosition;
 		if (MobileJoystickInput.AimOnlyWorld) return MobileJoystickInput.AimOnlyCursor;
+		if (MobileTrackpad.Enabled) return MobileTrackpad.ScreenPosition;
 		Player player = Main.LocalPlayer;
 		MobileJoystickConfig config = MobileJoystickConfig.Instance;
 		float aimDistance = config?.AimDistance ?? 440f;
 		Vector2 playerScreenCenter = MobileWorldInteraction.ToScreen(player.MountedCenter);
 		Vector2 cursor;
-		if (MobileTrackpad.Enabled && !MobileJoystickInput.AttackHeld && !MobileJoystickInput.HasExplicitTouchAim) {
-			cursor = MobileTrackpad.ScreenPosition;
-		}
-		else if (MobileJoystickInput.HasTouchAimPosition) {
+		if (MobileJoystickInput.HasTouchAimPosition) {
 			cursor = MobileJoystickInput.TouchAimPosition;
 		}
 		else if (Main.playerInventory && MobileWorldInteraction.IsPrecisionItem(player.HeldItem)) {
