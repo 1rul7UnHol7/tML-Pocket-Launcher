@@ -191,7 +191,7 @@ public class MobileJoystickPlayer
 		if (MobileJoystickInput.GrappleOwnsCursor) return MobileJoystickInput.GrappleCursor;
 		if (MobileJoystickInput.HasInteractAim) return MobileJoystickInput.InteractAimPosition;
 		if (MobileJoystickInput.AimOnlyWorld) return MobileJoystickInput.AimOnlyCursor;
-		if (MobileTrackpad.Enabled) return MobileTrackpad.ScreenPosition;
+		if (MobileTrackpad.Enabled && !MobileJoystickInput.AimStickHeld) return MobileTrackpad.ScreenPosition;
 		Player player = Main.LocalPlayer;
 		MobileJoystickConfig config = MobileJoystickConfig.Instance;
 		float aimDistance = config?.AimDistance ?? 440f;

@@ -274,7 +274,7 @@ internal static partial class MobileJoystickInput
 		&& Main.LocalPlayer.HeldItem is { IsAir: false } item && (item.pick > 0 || item.axe > 0 || item.hammer > 0);
 
 	public static Vector2 TouchAimPosition => GrappleOwnsCursor ? GrappleCursor : HasInteractAim ? InteractAimPosition
-		: MobileTrackpad.Enabled ? MobileTrackpad.ScreenPosition : StickAimPosition;
+		: MobileTrackpad.Enabled && !AimStickHeld ? MobileTrackpad.ScreenPosition : StickAimPosition;
 	private static bool UseParkedAim => AimOnlyWorld || KeepPrecisionAim && !StickAiming && !launcherCursorActive
 		|| MobileInventorySystem.AimOnlyWorldTouch && !AimStickHeld;
 	private static Vector2 StickAimPosition => UseParkedAim || gridFinger != int.MinValue || precisionAimFinger != int.MinValue ? AimOnlyCursor
@@ -288,7 +288,7 @@ internal static partial class MobileJoystickInput
 		|| hasTouchAimPosition && IsActionDown(MobileControlAction.UseItem);
 
 	internal static Vector2 TouchCrosshairPosition => GrappleOwnsCursor ? GrappleCursor
-		: MobileTrackpad.Enabled ? MobileTrackpad.ScreenPosition
+		: MobileTrackpad.Enabled && !AimStickHeld ? MobileTrackpad.ScreenPosition
 		: MobileWorldInteraction.DirectUseHeld || MobileWorldInteraction.DirectRightAim
 		? MobileWorldInteraction.PrecisionPosition
 		: InteractDragging || HasInteractAim && InteractTapUsesCursor ? InteractAimPosition
@@ -1109,8 +1109,7 @@ internal static partial class MobileJoystickInput
 			if (contact.Id == attackFingerId && !AimOnlyMode) {
 				Player player = Main.LocalPlayer;
 				if (HeldCategory == AimCategory.Weapon) {
-					Vector2 cursor = MobileTrackpad.Enabled ? MobileTrackpad.ScreenPosition
-						: MobilePrecisionMagnifier.DrawnLockCursor ?? touchAimPosition;
+					Vector2 cursor = MobilePrecisionMagnifier.DrawnLockCursor ?? touchAimPosition;
 					Vector2 center = MobileWorldInteraction.ToScreen(player.Center);
 					AttackHeld = ReachesWeaponFireRadius(player, cursor - center, Main.GameViewMatrix.Zoom);
 				} else {

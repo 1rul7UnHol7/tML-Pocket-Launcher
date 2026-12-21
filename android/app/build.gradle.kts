@@ -165,7 +165,7 @@ android {
         )
         minSdk = if (arm32) 25 else 28
         targetSdk = 37
-        versionCode = 1040485
+        versionCode = 1040486
         versionName = "0.2.2"
 
         externalNativeBuild {
