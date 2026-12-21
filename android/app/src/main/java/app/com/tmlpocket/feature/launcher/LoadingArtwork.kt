@@ -32,6 +32,7 @@ internal object LoadingArtwork {
         VIDEO,
         ANIMATED_IMAGE,
         STATIC_OR_SPRITESHEET,
+        FRAME_SEQUENCE,
     }
 
     internal data class ArtworkInfo(
@@ -39,6 +40,7 @@ internal object LoadingArtwork {
         val imageWidth: Int = 0,
         val imageHeight: Int = 0,
         val spec: SpritesheetSpec = SpritesheetSpec(),
+        val frameCount: Int = 0,
     )
 
     private const val MAX_IMPORT_BYTES = 32L * 1024 * 1024
@@ -72,6 +74,11 @@ internal object LoadingArtwork {
                 } finally {
                     metadata.release()
                 }
+            } else if (ZipFrameSequence.isZip(file)) {
+                runCatching {
+                    val info = ZipFrameSequence.inspect(file)
+                    (info.frameWidth.toFloat() / info.frameHeight.toFloat()).coerceIn(0.55f, 2.2f)
+                }.getOrDefault(1f)
             } else {
                 val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
                 BitmapFactory.decodeFile(file.path, bounds)
@@ -100,6 +107,19 @@ internal object LoadingArtwork {
     fun inspect(context: Context, background: Boolean = false): ArtworkInfo {
         val file = custom(context, background).takeIf(File::isFile) ?: return ArtworkInfo(ArtworkKind.DEFAULT)
         if (runCatching { isVideo(file) }.getOrDefault(false)) return ArtworkInfo(ArtworkKind.VIDEO)
+        if (ZipFrameSequence.isZip(file)) {
+            return runCatching {
+                val info = ZipFrameSequence.inspect(file)
+                val spec = readSpritesheetSpec(context, background) ?: SpritesheetSpec()
+                ArtworkInfo(
+                    kind = ArtworkKind.FRAME_SEQUENCE,
+                    imageWidth = info.frameWidth,
+                    imageHeight = info.frameHeight,
+                    spec = spec.copy(columns = 1, rows = 1, frameCount = 1, autoDetected = false),
+                    frameCount = info.frameCount,
+                )
+            }.getOrElse { ArtworkInfo(ArtworkKind.DEFAULT) }
+        }
         val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
         BitmapFactory.decodeFile(file.path, bounds)
         if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return ArtworkInfo(ArtworkKind.DEFAULT)
@@ -125,6 +145,16 @@ internal object LoadingArtwork {
 
     fun decodePreviewBitmap(context: Context, background: Boolean): Bitmap? {
         val file = custom(context, background).takeIf(File::isFile) ?: return null
+        if (ZipFrameSequence.isZip(file)) {
+            return runCatching {
+                val info = ZipFrameSequence.inspect(file)
+                ZipFrameSequence.decodeFrame(
+                    file,
+                    info.entries.first(),
+                    ZipFrameSequence.sampleSize(info.frameWidth, info.frameHeight, background),
+                )
+            }.getOrNull()
+        }
         return decodeRasterBitmap(file, cover = background, spec = null)
     }
 
@@ -134,6 +164,16 @@ internal object LoadingArtwork {
         val animate: Boolean,
         val cover: Boolean,
         val drawable: SpritesheetDrawable?,
+        val listener: View.OnAttachStateChangeListener?,
+    )
+
+    private class FrameSequenceBinding(
+        val file: File,
+        val info: ZipFrameInfo,
+        val spec: SpritesheetSpec,
+        val animate: Boolean,
+        val cover: Boolean,
+        val drawable: ZipFrameDrawable,
         val listener: View.OnAttachStateChangeListener?,
     )
 
@@ -169,10 +209,51 @@ internal object LoadingArtwork {
         }
     }
 
+    fun bindFrameSequenceView(
+        image: ImageView,
+        file: File,
+        info: ZipFrameInfo,
+        spec: SpritesheetSpec,
+        animate: Boolean,
+        cover: Boolean,
+        firstFrame: Bitmap?,
+    ) {
+        image.scaleType = if (cover) ImageView.ScaleType.CENTER_CROP else ImageView.ScaleType.FIT_CENTER
+        val existing = image.tag as? FrameSequenceBinding
+        if (
+            existing != null && existing.file == file && existing.info == info &&
+            existing.spec == spec && existing.animate == animate && existing.cover == cover
+        ) {
+            if (animate && info.frameCount > 1 && image.isAttachedToWindow) existing.drawable.start()
+            return
+        }
+        releaseSpritesheetView(image)
+        val drawable = ZipFrameDrawable(file, info, spec, animate, cover, firstFrame)
+        image.setImageDrawable(drawable)
+        var listener: View.OnAttachStateChangeListener? = null
+        if (animate && info.frameCount > 1) {
+            listener = object : View.OnAttachStateChangeListener {
+                override fun onViewAttachedToWindow(v: View) = drawable.start()
+                override fun onViewDetachedFromWindow(v: View) = drawable.stop()
+            }
+            image.addOnAttachStateChangeListener(listener)
+            if (image.isAttachedToWindow) drawable.start()
+        }
+        image.tag = FrameSequenceBinding(file, info, spec, animate, cover, drawable, listener)
+    }
+
     fun releaseSpritesheetView(image: ImageView) {
-        val binding = image.tag as? SpritesheetBinding ?: return
-        binding.drawable?.stop()
-        binding.listener?.let { image.removeOnAttachStateChangeListener(it) }
+        when (val binding = image.tag) {
+            is SpritesheetBinding -> {
+                binding.drawable?.stop()
+                binding.listener?.let { image.removeOnAttachStateChangeListener(it) }
+            }
+            is FrameSequenceBinding -> {
+                binding.drawable.release()
+                binding.listener?.let { image.removeOnAttachStateChangeListener(it) }
+            }
+            else -> return
+        }
         image.tag = null
     }
 
@@ -201,6 +282,13 @@ internal object LoadingArtwork {
                         player.prepare()
                     } finally { player.release() }
                 }
+            } else if (ZipFrameSequence.isZip(temp)) {
+                val info = ZipFrameSequence.inspect(temp)
+                val sample = ZipFrameSequence.sampleSize(info.frameWidth, info.frameHeight, background)
+                val firstFrame = ZipFrameSequence.decodeFrame(temp, info.entries.first(), sample)
+                    ?: throw InvalidFile("无法读取 ZIP 帧序列")
+                firstFrame.recycle()
+                detectedSpec = SpritesheetSpec(fps = SpritesheetSpec.DEFAULT_FPS)
             } else {
                 val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
                 BitmapFactory.decodeFile(temp.path, bounds)
@@ -463,6 +551,9 @@ internal object LoadingArtwork {
         if (file != null) {
             try {
                 if (isVideo(file)) return video(context, file, motion, background || cropFill, playAudio, volume)
+                if (ZipFrameSequence.isZip(file)) {
+                    return frameSequenceView(context, file, motion, background, background || cropFill)
+                }
                 val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
                 BitmapFactory.decodeFile(file.path, bounds)
                 if (bounds.outWidth > 0 && bounds.outHeight > 0 &&
@@ -480,6 +571,17 @@ internal object LoadingArtwork {
             setImageResource(resource)
         }
         return image(context, null, resource, motion, false)
+    }
+
+    private fun frameSequenceView(context: Context, file: File, motion: Boolean, background: Boolean, cover: Boolean): View {
+        val info = ZipFrameSequence.inspect(file)
+        val spec = readSpritesheetSpec(context, background) ?: SpritesheetSpec()
+        val sample = ZipFrameSequence.sampleSize(info.frameWidth, info.frameHeight, cover)
+        val firstFrame = ZipFrameSequence.decodeFrame(file, info.entries.first(), sample)
+            ?: throw IOException("Unable to decode the first frame")
+        return ImageView(context).apply {
+            bindFrameSequenceView(this, file, info, spec, animate = motion, cover = cover, firstFrame = firstFrame)
+        }
     }
 
     private fun rasterOrSpritesheet(context: Context, file: File, motion: Boolean, cover: Boolean, fill: Boolean = false): View {

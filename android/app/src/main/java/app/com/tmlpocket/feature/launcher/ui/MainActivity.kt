@@ -1572,8 +1572,8 @@ class MainActivity : ComponentActivity() {
             action.startsWith("artwork.spritesheet:") -> {
                 rustCfg.overlaySpritesheetBg = action.removePrefix("artwork.spritesheet:") == "1"
             }
-            action == "artwork.pick:0" -> loadingAnimPicker.launch(arrayOf("image/gif", "image/webp", "image/png", "image/jpeg", "video/mp4"))
-            action == "artwork.pick:1" -> loadingBgPicker.launch(arrayOf("image/gif", "image/webp", "image/png", "image/jpeg", "video/mp4"))
+            action == "artwork.pick:0" -> loadingAnimPicker.launch(arrayOf("image/gif", "image/webp", "image/png", "image/jpeg", "video/mp4", "application/zip", "application/x-zip-compressed"))
+            action == "artwork.pick:1" -> loadingBgPicker.launch(arrayOf("image/gif", "image/webp", "image/png", "image/jpeg", "video/mp4", "application/zip", "application/x-zip-compressed"))
             action == "artwork.removeAnim" -> {
                 rustCfg.loadingArtworkBusy = true
                 ui.run {

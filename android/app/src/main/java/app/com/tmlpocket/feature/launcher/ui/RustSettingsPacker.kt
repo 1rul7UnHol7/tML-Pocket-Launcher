@@ -61,7 +61,7 @@ internal object RustSettingsPacker {
         SearchHit("外观", "主题模式与样式", "浅色/深色、泰拉风、玻璃风与液态玻璃效果", "theme dark light tml liquid glass skin"),
         SearchHit("外观", "启动器方向", "横屏或竖屏显示启动器", "orientation landscape portrait"),
         SearchHit("外观", "自定义背景", "纯色、自定义色调、图片或本地视频背景", "wallpaper background tint video image"),
-        SearchHit("外观", "游戏加载动画", "自定义启动动画（GIF / WebP / MP4）", "loading animation gif webp mp4"),
+        SearchHit("外观", "游戏加载动画", "自定义启动动画（GIF / WebP / PNG / MP4 / ZIP 帧序列）", "loading animation gif webp mp4 zip frame sequence"),
         SearchHit("外观", "游戏加载背景", "PNG / JPEG / GIF / WebP / MP4", "loading background wallpaper"),
         SearchHit("控制", "单指点按映射为鼠标左键", "直接触控单指轻点映射为左键点击", "tap click touch mouse"),
         SearchHit("控制", "键鼠自动隐藏触控", "使用实体键盘鼠标时自动隐藏触控并切换桌面快捷栏", "kbm keyboard mouse auto hide hotbar"),
@@ -1152,12 +1152,16 @@ internal object RustSettingsPacker {
         val animRemoved = !p.optBoolean("loadingAnimationEnabled", true)
         val animDetail = when {
             animRemoved -> ui.t("已移除游戏加载动画")
+            animInfo.kind == LoadingArtwork.ArtworkKind.FRAME_SEQUENCE ->
+                "ZIP · ${animInfo.frameCount} ${ui.t("帧")} · ${animInfo.spec.fps} FPS"
             animInfo.kind == LoadingArtwork.ArtworkKind.STATIC_OR_SPRITESHEET && animInfo.spec.isSpritesheet ->
                 "${ui.t("精灵图")} ${animInfo.spec.columns}×${animInfo.spec.rows} · ${animInfo.spec.frameCount} ${ui.t("帧")} · ${animInfo.spec.fps} FPS"
-            else -> ui.t("自定义启动动画（GIF / WebP / PNG / MP4）")
+            else -> ui.t("自定义启动动画（GIF / WebP / PNG / MP4 / ZIP 帧序列）")
         }
         val animBtns = mutableListOf<BtnOut>()
-        if (!animRemoved && animInfo.kind == LoadingArtwork.ArtworkKind.STATIC_OR_SPRITESHEET) {
+        if (!animRemoved && animInfo.kind == LoadingArtwork.ArtworkKind.FRAME_SEQUENCE) {
+            animBtns.add(BtnOut(ui.t("帧序列设置"), "artwork.spritesheet:0", enabled = !cfg.loadingArtworkBusy))
+        } else if (!animRemoved && animInfo.kind == LoadingArtwork.ArtworkKind.STATIC_OR_SPRITESHEET) {
             animBtns.add(BtnOut(ui.t("精灵图设置"), "artwork.spritesheet:0", enabled = !cfg.loadingArtworkBusy))
         }
         animBtns.add(BtnOut(ui.t("选择动图"), "artwork.pick:0", enabled = !cfg.loadingArtworkBusy))
@@ -1172,11 +1176,17 @@ internal object RustSettingsPacker {
         // Game Loading Background
         val bgInfo = LoadingArtwork.inspect(context, true)
         val bgCustom = bgInfo.kind != LoadingArtwork.ArtworkKind.DEFAULT
-        val bgDetail = if (bgInfo.kind == LoadingArtwork.ArtworkKind.STATIC_OR_SPRITESHEET && bgInfo.spec.isSpritesheet) {
-            "${ui.t("精灵图")} ${bgInfo.spec.columns}×${bgInfo.spec.rows} · ${bgInfo.spec.frameCount} ${ui.t("帧")} · ${bgInfo.spec.fps} FPS"
-        } else "PNG / JPEG / GIF / WebP / MP4"
+        val bgDetail = when {
+            bgInfo.kind == LoadingArtwork.ArtworkKind.FRAME_SEQUENCE ->
+                "ZIP · ${bgInfo.frameCount} ${ui.t("帧")} · ${bgInfo.spec.fps} FPS"
+            bgInfo.kind == LoadingArtwork.ArtworkKind.STATIC_OR_SPRITESHEET && bgInfo.spec.isSpritesheet ->
+                "${ui.t("精灵图")} ${bgInfo.spec.columns}×${bgInfo.spec.rows} · ${bgInfo.spec.frameCount} ${ui.t("帧")} · ${bgInfo.spec.fps} FPS"
+            else -> "PNG / JPEG / GIF / WebP / MP4 / ZIP"
+        }
         val bgBtns = mutableListOf<BtnOut>()
-        if (bgInfo.kind == LoadingArtwork.ArtworkKind.STATIC_OR_SPRITESHEET) {
+        if (bgInfo.kind == LoadingArtwork.ArtworkKind.FRAME_SEQUENCE) {
+            bgBtns.add(BtnOut(ui.t("帧序列设置"), "artwork.spritesheet:1", enabled = !cfg.loadingArtworkBusy))
+        } else if (bgInfo.kind == LoadingArtwork.ArtworkKind.STATIC_OR_SPRITESHEET) {
             bgBtns.add(BtnOut(ui.t("精灵图设置"), "artwork.spritesheet:1", enabled = !cfg.loadingArtworkBusy))
         }
         bgBtns.add(BtnOut(ui.t("选择背景文件"), "artwork.pick:1", enabled = !cfg.loadingArtworkBusy))

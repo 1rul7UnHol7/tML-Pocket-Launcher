@@ -32,6 +32,8 @@ import app.com.tmlpocket.feature.launcher.LauncherAppIcon
 import app.com.tmlpocket.feature.launcher.LoadingArtwork
 import app.com.tmlpocket.feature.launcher.SpritesheetAnalyzer
 import app.com.tmlpocket.feature.launcher.SpritesheetSpec
+import app.com.tmlpocket.feature.launcher.ZipFrameInfo
+import app.com.tmlpocket.feature.launcher.ZipFrameSequence
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -401,6 +403,136 @@ internal fun SpritesheetSettingsDialog(
                     }
                 },
             ) { Text(ui.t("自动识别")) }
+            TextButton(enabled = !busy, onClick = onDismiss) { Text(ui.t("取消")) }
+        },
+        confirmButton = {
+            LauncherButton(
+                enabled = !busy,
+                onClick = {
+                    busy = true
+                    ui.run {
+                        try {
+                            withContext(Dispatchers.IO) { LoadingArtwork.saveSpritesheetSpec(context, background, draft) }
+                            onSaved()
+                        } finally {
+                            busy = false
+                        }
+                    }
+                },
+            ) { Text(ui.t("保存")) }
+        },
+    )
+}
+
+@Composable
+internal fun FrameSequenceSettingsDialog(
+    ui: LauncherUi,
+    background: Boolean,
+    info: LoadingArtwork.ArtworkInfo,
+    version: Int,
+    onDismiss: () -> Unit,
+    onSaved: () -> Unit,
+) {
+    val context = LocalContext.current
+    val file = remember(version, background) { LoadingArtwork.custom(context, background) }
+    var draft by remember(info) { mutableStateOf(info.spec) }
+    var previewBitmap by remember(version, background) { mutableStateOf<Bitmap?>(null) }
+    var zipInfo by remember(version, background) { mutableStateOf<ZipFrameInfo?>(null) }
+    var busy by remember { mutableStateOf(false) }
+
+    LaunchedEffect(version, background) {
+        previewBitmap = withContext(Dispatchers.IO) { LoadingArtwork.decodePreviewBitmap(context, background) }
+        zipInfo = withContext(Dispatchers.IO) {
+            runCatching { ZipFrameSequence.inspect(file) }.getOrNull()
+        }
+    }
+    val frames = zipInfo?.frameCount ?: info.frameCount
+
+    LauncherAlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(ui.t("帧序列设置")) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Row(
+                    Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Box(
+                        Modifier
+                            .size(if (background) 96.dp else 72.dp, 72.dp)
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f))
+                            .border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(10.dp)),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        val bmp = previewBitmap
+                        val zip = zipInfo
+                        if (bmp != null && zip != null) {
+                            AndroidView(
+                                modifier = Modifier.fillMaxSize().padding(4.dp),
+                                factory = { ctx ->
+                                    ImageView(ctx).apply {
+                                        LoadingArtwork.bindFrameSequenceView(
+                                            this, file, zip, draft, animate = true, cover = background, firstFrame = bmp,
+                                        )
+                                    }
+                                },
+                                update = { view ->
+                                    LoadingArtwork.bindFrameSequenceView(
+                                        view, file, zip, draft, animate = true, cover = background, firstFrame = bmp,
+                                    )
+                                },
+                                onRelease = { view ->
+                                    LoadingArtwork.releaseSpritesheetView(view)
+                                    view.setImageDrawable(null)
+                                },
+                            )
+                        }
+                    }
+                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Text(
+                            "${info.imageWidth}×${info.imageHeight} px",
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.SemiBold,
+                        )
+                        Text(
+                            "$frames ${ui.t("帧")} · ${draft.fps} FPS",
+                            fontSize = 11.sp,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        SettingsBadge(ui.t("ZIP 帧序列"))
+                    }
+                }
+                SpritesheetStepperRow(
+                    label = ui.t("帧率 (FPS)"),
+                    valueText = "${draft.fps} FPS",
+                    canDec = draft.fps > SpritesheetSpec.MIN_FPS,
+                    canInc = draft.fps < SpritesheetSpec.MAX_FPS,
+                    onDec = { draft = draft.copy(fps = (draft.fps - 1).coerceAtLeast(SpritesheetSpec.MIN_FPS)) },
+                    onInc = { draft = draft.copy(fps = (draft.fps + 1).coerceAtMost(SpritesheetSpec.MAX_FPS)) },
+                )
+                Row(
+                    Modifier.fillMaxWidth().padding(vertical = 2.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Column(Modifier.weight(1f).padding(end = 8.dp)) {
+                        Text(ui.t("像素清晰缩放"), fontSize = 13.sp)
+                        Text(
+                            ui.t("关闭平滑插值，保持像素画边缘锐利。"),
+                            fontSize = 11.sp,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    LauncherSwitch(
+                        checked = draft.crispPixels,
+                        onCheckedChange = { draft = draft.copy(crispPixels = it) },
+                    )
+                }
+            }
+        },
+        dismissButton = {
             TextButton(enabled = !busy, onClick = onDismiss) { Text(ui.t("取消")) }
         },
         confirmButton = {

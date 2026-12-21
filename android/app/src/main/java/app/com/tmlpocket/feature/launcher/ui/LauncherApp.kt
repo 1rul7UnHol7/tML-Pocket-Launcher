@@ -348,6 +348,18 @@ private fun RustTransientOverlays(
                         cfg.overlaySpritesheetBg = null
                     },
                 )
+            } else if (info.kind == LoadingArtwork.ArtworkKind.FRAME_SEQUENCE) {
+                FrameSequenceSettingsDialog(
+                    ui = ui,
+                    background = isBg,
+                    info = info,
+                    version = ver,
+                    onDismiss = { cfg.overlaySpritesheetBg = null },
+                    onSaved = {
+                        if (isBg) ui.loadingBackgroundVersion++ else ui.loadingArtworkVersion++
+                        cfg.overlaySpritesheetBg = null
+                    },
+                )
             } else {
                 LaunchedEffect(Unit) { cfg.overlaySpritesheetBg = null }
             }
