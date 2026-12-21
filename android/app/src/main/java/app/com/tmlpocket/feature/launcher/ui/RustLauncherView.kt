@@ -9,6 +9,7 @@ import android.os.HandlerThread
 import android.os.Looper
 import android.text.TextPaint
 import android.view.Choreographer
+import android.view.InputDevice
 import android.view.MotionEvent
 import android.view.SurfaceHolder
 import android.view.SurfaceView
@@ -242,6 +243,25 @@ internal class RustLauncherView(
             }
         }
         return true
+    }
+
+    override fun onGenericMotionEvent(event: MotionEvent): Boolean {
+        if (!RustUiBridge.isLoaded || renderPaused) return false
+        if (event.actionMasked == MotionEvent.ACTION_SCROLL && event.isFromSource(InputDevice.SOURCE_CLASS_POINTER)) {
+            val vScroll = event.getAxisValue(MotionEvent.AXIS_VSCROLL)
+            if (vScroll != 0f) {
+                val x = event.x
+                val y = event.y
+                renderHandler.post {
+                    if (handle != 0L && surfaceAttached && !renderPaused) {
+                        RustUiBridge.nativeScroll(handle, x, y, vScroll)
+                        scheduleNextFrameOnRenderThread()
+                    }
+                }
+                return true
+            }
+        }
+        return super.onGenericMotionEvent(event)
     }
 
     private fun scheduleNextFrameOnRenderThread() {

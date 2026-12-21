@@ -426,6 +426,24 @@ impl UiController {
         }
     }
 
+    pub fn on_scroll(&mut self, x: f32, y: f32, delta_y: f32, density: f32) {
+        let modal_open = self.state.modal_kind != ModalKind::None || self.local_confirm.is_some();
+        let overlay_open = modal_open || self.open_dropdown_id.is_some();
+        if self.state.screen_mode == ScreenMode::DotnetDownload
+            || overlay_open
+            || self.max_scroll <= 0.5
+            || !delta_y.is_finite()
+            || delta_y.abs() <= f32::EPSILON
+            || !self.scroll_viewport.contains(x, y)
+        {
+            return;
+        }
+        let step = 64.0 * density.max(1.0);
+        // Android reports positive AXIS_VSCROLL for scrolling up and negative for scrolling down.
+        self.scroll_vel = 0.0;
+        self.scroll_y = (self.scroll_y - delta_y * step).clamp(0.0, self.max_scroll);
+    }
+
     pub fn on_back(&mut self) -> bool {
         if self.state.screen_mode == ScreenMode::DotnetDownload {
             self.actions.push_back("cancel".into());

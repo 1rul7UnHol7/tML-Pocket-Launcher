@@ -83,6 +83,7 @@ internal object RustUiBridge {
     @JvmStatic external fun nativeUploadThumb(handle: Long, thumbId: Long, width: Int, height: Int, rgba: ByteArray)
     @JvmStatic external fun nativeSetState(handle: Long, stateBytes: ByteArray): Boolean
     @JvmStatic external fun nativeTouch(handle: Long, action: Int, x: Float, y: Float)
+    @JvmStatic external fun nativeScroll(handle: Long, x: Float, y: Float, deltaY: Float)
     @JvmStatic external fun nativeBack(handle: Long): Boolean
     @JvmStatic external fun nativePrepareFrame(handle: Long, dtSecs: Float): Boolean
     @JvmStatic external fun nativeNeedsRedraw(handle: Long): Boolean

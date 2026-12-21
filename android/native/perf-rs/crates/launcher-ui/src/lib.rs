@@ -142,6 +142,16 @@ pub unsafe extern "C" fn tml_ui_touch(engine: *mut RustUiEngine, action: i32, x:
 }
 
 #[no_mangle]
+pub unsafe extern "C" fn tml_ui_scroll(engine: *mut RustUiEngine, x: f32, y: f32, delta_y: f32) {
+    if engine.is_null() {
+        return;
+    }
+    let e = &mut *engine;
+    let d = e.renderer.density;
+    e.controller.on_scroll(x, y, delta_y, d);
+}
+
+#[no_mangle]
 pub unsafe extern "C" fn tml_ui_back(engine: *mut RustUiEngine) -> i32 {
     if engine.is_null() {
         return 0;
