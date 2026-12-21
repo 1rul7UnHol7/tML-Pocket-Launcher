@@ -22,7 +22,7 @@ namespace MobileJoystick;
 internal sealed class MobileBossBarSystem : MobileSystem
 {
 	private sealed record ModStyleProvider(Type StyleType, ModBossBarStyle Style, IList Bars, FieldInfo NpcIndexField,
-		bool IsInfernum, FieldInfo PhaseInfosField, PropertyInfo CanUseCustomAIsProp);
+		bool IsInfernum, FieldInfo PhaseInfosField, PropertyInfo CanUseCustomAIsProp, FieldInfo OneToManyField);
 
 	private readonly List<Rectangle> obstacles = new(64);
 	private readonly Dictionary<Type, bool> supported = new();
@@ -35,6 +35,8 @@ internal sealed class MobileBossBarSystem : MobileSystem
 	private Type adaptiveStyle;
 	private bool installed, drawingStandard, adaptiveBarsOwned;
 	private int activeNpcIndex = -1;
+	private Rectangle lastBossBounds;
+	private ulong lastBossFrame;
 
 	[UnsafeAccessor(UnsafeAccessorKind.Field, Name = "_currentBar")]
 	private static extern ref IBigProgressBar CurrentBar(BigProgressBarSystem system);
@@ -54,6 +56,7 @@ internal sealed class MobileBossBarSystem : MobileSystem
 			if (vanilla != null && hasFields) {
 				On_BigProgressBarSystem.Update += UpdateStandard;
 				On_BigProgressBarSystem.Draw += DrawStandard;
+				On_Main.DrawInvasionProgress += DrawInvasion;
 				installed = true;
 				var draw = typeof(BossBarLoader).GetMethod(nameof(BossBarLoader.DrawFancyBar_TML),
 					new[] { typeof(SpriteBatch), typeof(BossBarDrawParams) });
@@ -76,6 +79,7 @@ internal sealed class MobileBossBarSystem : MobileSystem
 	{
 		palette.Dispose();
 		renderer.Reset();
+		lastBossBounds = Rectangle.Empty;
 		ClearAdaptiveBars();
 	}
 
@@ -84,6 +88,7 @@ internal sealed class MobileBossBarSystem : MobileSystem
 		if (installed) {
 			On_BigProgressBarSystem.Update -= UpdateStandard;
 			On_BigProgressBarSystem.Draw -= DrawStandard;
+			On_Main.DrawInvasionProgress -= DrawInvasion;
 		}
 		installed = false;
 		ClearAdaptiveBars();
@@ -152,7 +157,11 @@ internal sealed class MobileBossBarSystem : MobileSystem
 			if (registered == null || npcField?.FieldType != typeof(int)) return null;
 			FieldInfo phaseField = infernum ? style.GetField("PhaseInfos", BindingFlags.Static | BindingFlags.NonPublic | BindingFlags.Public) : null;
 			PropertyInfo customAiProp = infernum ? mod.GetType().GetProperty("CanUseCustomAIs", BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic) : null;
-			return new ModStyleProvider(style, registered, bars, npcField, infernum, phaseField, customAiProp);
+			Type calManager = infernum && ModLoader.TryGetMod("CalamityMod", out var calMod)
+				? calMod.Code.GetType("CalamityMod.UI.BossHealthBarManager")
+				: style;
+			FieldInfo oneToManyField = calManager?.GetField("OneToMany", BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic);
+			return new ModStyleProvider(style, registered, bars, npcField, infernum, phaseField, customAiProp, oneToManyField);
 		}
 		catch (Exception e) {
 			MobileControlsSession.Logger.Warn($"Leaving {name} boss bars at their original position", e);
@@ -164,6 +173,9 @@ internal sealed class MobileBossBarSystem : MobileSystem
 	{
 		if (npc == null || !npc.active || npc.BossBar is not ModBossBar modBar) return false;
 		if (BossBarLoader.GetTexture(modBar) != BossBarLoader.VanillaBossBarTexture) return true;
+		// Infernum/Calamity vanilla-style ModBossBars (e.g. BereftVassalBossBar, SlimeGodBossBar)
+		// have no custom frame artwork; let their own BossBarManager handle them in Adaptive mode.
+		if (modBar.Mod?.Name is "CalamityMod" or "InfernumMode") return false;
 		Type type = modBar.GetType();
 		if (customBarCache.TryGetValue(type, out bool custom)) return custom;
 		return customBarCache[type] = DeclaresCustomDraw(type);
@@ -304,11 +316,27 @@ internal sealed class MobileBossBarSystem : MobileSystem
 		return true;
 	}
 
-	private bool ProviderCoversNpc(ModStyleProvider provider, int npcIndex)
+	private bool ProviderCoversNpc(ModStyleProvider provider, int npcIndex, NPC tracked)
 	{
-		if (provider == null || npcIndex < 0) return false;
-		for (int i = 0; i < provider.Bars.Count; i++)
-			if (RowNpcIndex(provider, provider.Bars[i]) == npcIndex) return true;
+		if (provider == null || provider.Bars.Count == 0) return false;
+		if (npcIndex >= 0) {
+			for (int i = 0; i < provider.Bars.Count; i++)
+				if (RowNpcIndex(provider, provider.Bars[i]) == npcIndex) return true;
+		}
+		if (tracked == null || !tracked.active) return false;
+		// Suppress excluded/secondary parts (e.g. SlimeGodCore, Artemis, Ares arms, worm bodies)
+		// whenever the active Calamity/Infernum provider is already drawing their boss stack.
+		if (PrefersModProvider(tracked, provider)) return true;
+		if (provider.OneToManyField?.GetValue(null) is Dictionary<int, int[]> oneToMany) {
+			for (int i = 0; i < provider.Bars.Count; i++) {
+				int idx = RowNpcIndex(provider, provider.Bars[i]);
+				if (idx < 0 || idx >= Main.maxNPCs) continue;
+				NPC barNpc = Main.npc[idx];
+				if (barNpc != null && barNpc.active && oneToMany.TryGetValue(barNpc.type, out int[] group) &&
+					Array.IndexOf(group, tracked.type) >= 0)
+					return true;
+			}
+		}
 		return false;
 	}
 
@@ -316,6 +344,7 @@ internal sealed class MobileBossBarSystem : MobileSystem
 	{
 		var info = CurrentInfo(system);
 		int npcIndex = info.npcIndexToAimAt;
+		NPC tracked = npcIndex >= 0 && npcIndex < Main.maxNPCs ? Main.npc[npcIndex] : null;
 		var provider = ActiveModProvider;
 		bool drewAdaptiveMod = false;
 		if (AdaptiveRoutingEnabled && provider != null && provider.Bars.Count > 0) {
@@ -331,8 +360,9 @@ internal sealed class MobileBossBarSystem : MobileSystem
 			finally { adaptiveStyle = null; }
 		}
 
-		// If the mod style already drew this NPC, skip vanilla drawing so it isn't rendered twice.
-		if (drewAdaptiveMod && ProviderCoversNpc(provider, npcIndex)) return;
+		// If the mod style already drew this NPC (or its multi-part boss group, e.g. Slime God / Exo Mechs / Moon Lord),
+		// skip vanilla drawing so two boss bars are never shown for the same fight.
+		if (drewAdaptiveMod && ProviderCoversNpc(provider, npcIndex, tracked)) return;
 
 		bool standard = BossBarLoader.CurrentStyle?.GetType() == vanilla && CurrentBar(system) is { } bar && IsStandard(bar.GetType());
 		if (!standard) {
@@ -341,7 +371,6 @@ internal sealed class MobileBossBarSystem : MobileSystem
 		}
 
 		var mode = MobileJoystickConfig.Instance?.BossBarMode ?? MobileBossBarMode.Adaptive;
-		NPC tracked = npcIndex >= 0 && npcIndex < Main.maxNPCs ? Main.npc[npcIndex] : null;
 		bool customTracked = HasCustomModBar(tracked);
 		MobileBossBarMode effectiveMode = customTracked ? MobileBossBarMode.Default : mode;
 		Point size = StandardSourceSize(effectiveMode);
@@ -388,10 +417,16 @@ internal sealed class MobileBossBarSystem : MobileSystem
 	internal static bool UsesStandardFrame(Type type)
 	{
 		if (!typeof(ModBossBar).IsAssignableFrom(type)) return false;
-		// Both custom renderers deconstruct the standard draw parameters. Other
-		// custom draw hooks can own an arbitrary viewport, so leave those alone.
-		if (type.FullName is "FargowiltasSouls.Content.BossBars.MutantBossBar" or
-			"NoxusBoss.Content.NPCs.Bosses.Avatar.SpecificEffectManagers.AvatarBossBar") return true;
+		// Verified custom renderers that draw a standard 456x22 frame centered at drawParams.BarCenter
+		// without owning a full-screen RenderTarget (NamelessBossBar is intentionally excluded).
+		if (type.FullName is
+			"FargowiltasSouls.Content.BossBars.MutantBossBar" or
+			"FargowiltasSouls.Content.BossBars.AbominationnBossBar" or
+			"FargowiltasSouls.Content.BossBars.DevianttBossBar" or
+			"FargowiltasSouls.Content.BossBars.BaronBossBar" or
+			"FargowiltasSouls.Content.BossBars.TrojanSquirrelBossBar" or
+			"NoxusBoss.Content.NPCs.Bosses.Avatar.SpecificEffectManagers.AvatarBossBar" or
+			"NoxusBoss.Content.NPCs.Bosses.Draedon.SpecificEffectManagers.MarsBossBar") return true;
 		return !DeclaresCustomDraw(type);
 	}
 
@@ -479,6 +514,51 @@ internal sealed class MobileBossBarSystem : MobileSystem
 		MobileBossBarRenderer.DrawEditorPreview(batch, bounds, config.BossBarMode);
 	}
 
+	private void DrawInvasion(On_Main.orig_DrawInvasionProgress next)
+	{
+		if (Main.invasionProgress == -1 || Main.invasionProgressMode == 0 ||
+			(Main.invasionProgressAlpha <= 0f && Main.invasionProgressDisplayLeft <= 0) ||
+			!TryInvasionProjection(Main.spriteBatch, out var projection)) {
+			next();
+			return;
+		}
+		var batch = Main.spriteBatch;
+		using var state = new MobileItemDrawing(batch, projection);
+		MobileItemDrawing.RestartWithTransform(batch, projection);
+		next();
+	}
+
+	private bool TryInvasionProjection(SpriteBatch batch, out Matrix projection)
+	{
+		projection = default;
+		if (MobileJoystickConfig.Instance is not { EnableMobileControls: true, FitBossBars: true } config ||
+			!MobileJoystickInput.EnabledThisFrame || MobileJoystickInput.ControlsHidden ||
+			MobileJoystickInput.AutoHiddenForKeyboardMouse || PlayerInput.UsingGamepad || Main.gameMenu ||
+			Main.playerInventory || Main.mapFullscreen || Main.ingameOptionsWindow || Main.hideUI ||
+			batch != Main.spriteBatch || batch == null || !MobileItemDrawing.Begun(batch)) return false;
+
+		var layout = MobileJoystickInput.Layout;
+		int w = PlayerInput.RealScreenWidth, h = PlayerInput.RealScreenHeight;
+		if (w <= 0 || h <= 0 || layout.Buttons == null || layout.Sticks == null ||
+			batch.GraphicsDevice.Viewport.Bounds != new Rectangle(0, 0, w, h)) return false;
+		Matrix matrix = MobileItemDrawing.Transform(batch);
+		if (matrix != Main.UIScaleMatrix && matrix != Matrix.Identity) return false;
+
+		Rectangle safe = SafeViewport(w, h, config.EdgePadding);
+		CollectObstacles(obstacles, config, w, h, includeActiveGestures: true);
+		if (!lastBossBounds.IsEmpty && Main.GameUpdateCount >= lastBossFrame && Main.GameUpdateCount - lastBossFrame <= 2)
+			obstacles.Add(lastBossBounds);
+
+		// Vanilla invasion widget draws a 200x45 progress box at (W-120, H-40) with a title banner above it.
+		Point size = new(220, 96);
+		Vector2 center = new(Main.screenWidth - 120f, Main.screenHeight - 64f);
+		float maxRatio = Math.Clamp(size.X * Math.Max(.85f, matrix.M11) / Math.Max(1f, safe.Width), .16f, .24f);
+		if (!MobileBossBarLayout.TryFit(safe, size, maxRatio, matrix.M11,
+			CollectionsMarshal.AsSpan(obstacles), out var placement, config.BossBarLift)) return false;
+		projection = placement.Transform(center);
+		return true;
+	}
+
 	private bool TryProjection(SpriteBatch batch, Point singleSize, Point size, Vector2 center, out Matrix projection)
 	{
 		projection = default;
@@ -504,6 +584,8 @@ internal sealed class MobileBossBarSystem : MobileSystem
 			Rectangle defaults = DefaultEditorBounds(w, h);
 			if (!MobileBossBarLayout.TryPin(new Rectangle(0, 0, w, h), safe, defaults, singleSize, size,
 				profile.Get(MobileInterfaceRegion.BossBar), out var pinnedPlacement)) return false;
+			lastBossBounds = pinnedPlacement.Bounds;
+			lastBossFrame = Main.GameUpdateCount;
 			projection = pinnedPlacement.Transform(center);
 			return true;
 		}
@@ -511,6 +593,8 @@ internal sealed class MobileBossBarSystem : MobileSystem
 		CollectObstacles(obstacles, config, w, h, includeActiveGestures: true);
 		if (!MobileBossBarLayout.TryFit(safe, size, config.BossBarWidth, matrix.M11,
 			CollectionsMarshal.AsSpan(obstacles), out var placement, config.BossBarLift)) return false;
+		lastBossBounds = placement.Bounds;
+		lastBossFrame = Main.GameUpdateCount;
 		projection = placement.Transform(center);
 		return true;
 	}

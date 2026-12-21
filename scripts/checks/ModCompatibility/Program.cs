@@ -492,8 +492,8 @@ void TestBossBars()
     Check(MobileBossBarLayout.TryFit(screen, bar, .22f, 1, [], out var lifted, .2f) &&
         lifted.Bounds.Bottom <= 1050, "Manual bottom margin");
     var fhd = new Rectangle(70, 8, 2260, 1064);
-    Check(MobileBossBarLayout.TryFit(fhd, new Point(516, 70), .18f, 1.62f, [], out var std18) &&
-        MobileBossBarLayout.TryFit(fhd, new Point(516, 70), .24f, 1.62f, [], out var std24) &&
+    Check(MobileBossBarLayout.TryFit(fhd, new Point(516, 70), .18f, 1.62f, [], out var std18), "18% width fits");
+    Check(MobileBossBarLayout.TryFit(fhd, new Point(516, 70), .24f, 1.62f, [], out var std24) &&
         std24.Bounds.Width > std18.Bounds.Width + 60,
         "Width slider visibly changes standard 516px bar width on 1080p phones");
     Check(MobileBossBarLayout.TryFit(fhd, new Point(352, 104 + 330), .22f, 1.62f, [], out var infernum4Fhd) &&
@@ -526,6 +526,9 @@ void TestBossBars()
     Check(!MobileBossBarSystem.DeclaresCustomDraw(typeof(FixtureBossBar)) &&
         MobileBossBarSystem.DeclaresCustomDraw(typeof(FixtureCustomBar)),
         "Detect custom ModBossBar PreDraw/PostDraw overrides for adaptive priority");
+    Check(MobileBossBarLayout.TryFit(fhd, new Point(220, 96), .16f, 1.62f, [std24.Bounds], out var invFit) &&
+        !invFit.Bounds.Intersects(std24.Bounds) && fhd.Contains(invFit.Bounds),
+        "Invasion progress bar stacks cleanly clear of active boss bar");
     Check(MobileBossBarLayout.Width(float.NaN) == .22f && MobileBossBarLayout.Width(-1) == .16f &&
         MobileBossBarLayout.Width(3) == .4f, "Invalid boss width settings");
     Check(MobileBossBarLayout.TryFit(screen, bar, .22f, 1.8f, buttons, out var fit), "Recording fits");
