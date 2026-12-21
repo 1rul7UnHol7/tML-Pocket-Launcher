@@ -1,35 +1,67 @@
 package app.com.tmlpocket.feature.releases
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class PreviewKeyManagerTest {
-    private val validKey =
-        "TMLP1.eyJrIjoiVE1MUC0wMDEiLCJsIjoiQEtodXJhaWUifQ.MEUCIQCcggiCG4X2Bb3xVow3dNk-7NBglIWN8aBk0UaiAc8QqQIgP6nItWkMcnAe7LkHnI-aUroNkDR93tEWd62AvRBLXQU"
+    private val shapeExample = "TMLP-PV-" + "A".repeat(32)
 
     @Test
-    fun acceptsValidMintedKey() {
-        val result = PreviewKeyManager.verifyKey(validKey)
-        assertTrue(result is PreviewKeyManager.VerifyResult.Valid)
-        val key = (result as PreviewKeyManager.VerifyResult.Valid).key
-        assertEquals("TMLP-001", key.keyId)
-        assertEquals("@Khuraie", key.label)
-        assertEquals(0L, key.expiresAtEpochSec)
+    fun cleansWhitespaceFromPastedOnlineKeys() {
+        val wrapped = "  TMLP-PV-ABCDEFGHIJKLMN\nOPQRSTUVWXYZabcdef \t "
+        assertEquals("TMLP-PV-ABCDEFGHIJKLMNOPQRSTUVWXYZabcdef", PreviewKeyManager.normalizeKey(wrapped))
     }
 
     @Test
-    fun rejectsTamperedPayloadOrSignature() {
-        val tamperedPayload = validKey.replace("VE1MUC0wMDE", "VE1MUC0wMDI")
-        assertTrue(PreviewKeyManager.verifyKey(tamperedPayload) is PreviewKeyManager.VerifyResult.Invalid)
-        val tamperedSig = validKey.dropLast(2) + "AA"
-        assertTrue(PreviewKeyManager.verifyKey(tamperedSig) is PreviewKeyManager.VerifyResult.Invalid)
-        assertTrue(PreviewKeyManager.verifyKey("TMLP-FAKE-KEY") is PreviewKeyManager.VerifyResult.Invalid)
+    fun acceptsOnlyOpaqueOnlineKeyShapeAndRejectsLegacySignedTokens() {
+        val normalized = PreviewKeyManager.normalizeKey(shapeExample)
+        assertTrue(PreviewKeyManager.isWellFormedKey(normalized))
+
+        // The old offline ECDSA token and arbitrary text must never reach the Worker as a key.
+        assertFalse(PreviewKeyManager.isWellFormedKey("TMLP1.eyJrIjoiVE1MUC0wMDEifQ.signature"))
+        assertFalse(PreviewKeyManager.isWellFormedKey("TMLP-PV-too-short"))
+        assertFalse(PreviewKeyManager.isWellFormedKey("TMLP-PV-" + "A".repeat(31)))
+        assertFalse(PreviewKeyManager.isWellFormedKey("TMLP-PV-" + "A".repeat(33)))
+        assertFalse(PreviewKeyManager.isWellFormedKey("tmlp-pv-" + "A".repeat(32)))
+        assertFalse(PreviewKeyManager.isWellFormedKey("TMLP-PV-" + "A".repeat(31) + "!"))
     }
 
     @Test
-    fun rejectsRevokedKeyId() {
-        val result = PreviewKeyManager.verifyKey(validKey, revokedKeyIds = setOf("TMLP-001"))
-        assertTrue(result is PreviewKeyManager.VerifyResult.Invalid)
+    fun verifiedKeyDisplaysServerLabelAndFallsBackToKeyId() {
+        val labeled = PreviewKeyManager.VerifiedKey(keyId = "PV-0123456789AB", label = "Alex Tester")
+        assertEquals("Alex Tester", labeled.displayLabel)
+        val unlabeled = PreviewKeyManager.VerifiedKey(keyId = "PV-0123456789AB", label = "")
+        assertEquals("PV-0123456789AB", unlabeled.displayLabel)
+    }
+
+    @Test
+    fun invalidResultsDistinguishRevocationFromTemporaryNetworkFailure() {
+        val revoked = PreviewKeyManager.VerifyResult.Invalid("revoked", revoked = true)
+        assertTrue(revoked.revoked)
+        assertFalse(revoked.keepStoredKey)
+
+        val offline = PreviewKeyManager.VerifyResult.Invalid("offline", keepStoredKey = true)
+        assertFalse(offline.revoked)
+        assertTrue(offline.keepStoredKey)
+    }
+
+    @Test
+    fun derivesStableOpaqueDeviceIdThatMatchesServerContract() {
+        val derived = PreviewKeyManager.deriveDeviceId("a1b2c3d4e5f60708")
+        assertTrue(derived != null)
+        assertTrue(Regex("^dv1-[A-Za-z0-9_-]{43}$").matches(derived!!))
+
+        // Stable across validation calls/whitespace, including same value after reinstall on the
+        // same signing key. Raw Android ID never appears in the derived identifier.
+        assertEquals(derived, PreviewKeyManager.deriveDeviceId("a1b2c3d4e5f60708"))
+        assertEquals(derived, PreviewKeyManager.deriveDeviceId("  a1b2c3d4e5f60708  "))
+        assertFalse(derived.contains("a1b2c3d4e5f60708"))
+        assertNotEquals(derived, PreviewKeyManager.deriveDeviceId("a1b2c3d4e5f60709"))
+        assertNull(PreviewKeyManager.deriveDeviceId(""))
+        assertNull(PreviewKeyManager.deriveDeviceId("   "))
     }
 }
