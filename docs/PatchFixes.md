@@ -1,6 +1,7 @@
 # PatchFixes (`C:\MTPort-preview\external\tML-Pocket-Patches`)
 
-> **Target repo:** `C:\MTPort-preview\external\tML-Pocket-Patches` (`preview` @ `2f6bc31` + uncommitted WIP) inside `C:\MTPort-preview` (`preview` @ `ad5c7c38`).
+> **Original audit baseline:** `C:\MTPort-preview\external\tML-Pocket-Patches` (`preview` @ `2f6bc31` + uncommitted WIP) inside `C:\MTPort-preview` (`preview` @ `ad5c7c38`).
+> **Verified patch revision** `824e36c` on `preview`
 > **Created:** 2026-12-21
 > **Rules:**
 > - Keep edits scoped to `C:\MTPort-preview` / `external/tML-Pocket-Patches`.
@@ -12,7 +13,7 @@
 ## Items
 
 ### `[x]` PF-1. Fix Calamity `DrawParticleCollectionFast` crash on Save & Exit — `[P0 · Crash]`
-- **Status:** Implemented locally (uncommitted); audited below — 1 should-fix test gap open (Audit #2).
+- **Status:** Resolved, including Audit #2. The tests race both shader dictionary levels against clears and exercise the invalidated-enumerator fallback.
 - **Evidence:** `tML-crash-319abec5-d053-4323-8f8e-0ba5069b733b_(1).zip` (`0.2.1.36`, Xiaomi 2412DPC0AG / Mali-G720 / .NET 11):
   `System.InvalidOperationException: Enumeration has either not started or has already finished.` at `Dictionary<,>.Enumerator.IDictionaryEnumerator.get_Key()` inside `CalamityPerfPatch.DrawParticleCollectionFast` right after `Saving modded world data`.
 - **Files:**
@@ -20,10 +21,10 @@
   - `external/tML-Pocket-Patches/Tests/Program.cs` (`TestCalamityParticleSnapshotConcurrentClear`)
 - **Root cause:** `WorldGen.SaveAndQuitCallBack` runs `SystemLoader.OnWorldUnload()` on a `.NET TP Worker` thread after setting `Main.gameMenu = true`. `CalamityMod.Particles.GeneralParticleHandler.OnWorldUnload()` calls `.Clear()` on `particlesToDraw`, `particlesToDraw_Pixelated`, and `particlesToDraw_CustomShader` while the main thread is still inside `Main.DoDraw` → `DrawBackgroundBlackFill` → `DrawParticleCollectionFast`. Resetting `_count = 0` between `MoveNext()` and `IDictionaryEnumerator.Key` trips `_index == _dictionary._count + 1` (`1 == 0 + 1`) and crashes the engine.
 - **Fix:** Synchronize `GeneralParticleHandler.OnWorldUnload` with `ParticleSyncLock`; snapshot dictionary entries into reusable scratch lists under the lock (with an `InvalidOperationException` fallback) before releasing the lock to draw; guard `SpriteBatch.Begin`/`End` with `try`/`finally`; guard `OnParticleHandlerUpdate` under the same lock.
-- **Checks run:** `MobileLauncher.slnx` Release build (0 warnings/0 errors), `MobileLauncher.Patches.Tests` (741/741 passed), `scripts/checks/ModCompatibility` (2,547/2,547 passed).
+- **Initial checks:** `MobileLauncher.slnx` Release build (0 warnings/0 errors), `MobileLauncher.Patches.Tests` (741/741 passed), `scripts/checks/ModCompatibility` (2,547/2,547 passed).
 
 ### `[x]` PF-2. Fix Champion of Cosmos / Fargo `Main.OnPreDraw` dangling render target wipe — `[P0 · Rendering Bug]`
-- **Status:** Implemented locally (uncommitted); audited below — 1 must-fix config gap (Audit #1) and 1 should-fix diagnostic gap (Audit #3) open.
+- **Status:** Resolved, including Audits #1 and #3. The cadence and lighting-only paths select a single owner and report the restore match separately.
 - **Evidence:** `tML-game-4367265694735084143.zip` (`0.2.1.36`, Meizu Lucky 08 / Adreno 710 / GLES 3.2, `rtCadence=2`, `empty=l`, `filterBypass=on`, `FargowiltasSouls` v2.0.0.5) + decompiled `FargowiltasSouls.dll` v2.0.0.5 and `tModLoader.dll`.
 - **Files:**
   - `external/tML-Pocket-Patches/Game/Performance/RenderTargetCachePatch.cs` (`DeviceRenderTargetCountRef`, `TryPatchDoDrawBackBufferRestore`, `EnsureBackBufferBound`)
@@ -32,7 +33,7 @@
   1. `Clear(Color.Black)` wipes `OverHoleTarget` / `DeathrayTarget` to opaque black `(0,0,0,255)` (breaking `BlackHoleDistortion` and erasing beams).
   2. When no screen filter is active (`FilterBypass`), `BeginCapture` does not run, so the entire world and UI draw into `DeathrayTarget` instead of the backbuffer (flickering/black frames and GLES texture feedback when `DrawDeathrayTarget` samples `DeathrayTarget`).
 - **Fix:** Inject `EnsureBackBufferBound(GraphicsDevice)` right before `GraphicsDevice.Clear(Color.Black)` in `Main.DoDraw` to call `gd.SetRenderTarget(null)` whenever `renderTargetCount > 0`.
-- **Checks run:** `TestDoDrawBackBufferRestoreBeforeClear` confirmed exact 1-site IL match on real `Terraria.Main.DoDraw` (741/741 tests passed).
+- **Initial checks:** `TestDoDrawBackBufferRestoreBeforeClear` confirmed exact 1-site IL match on real `Terraria.Main.DoDraw` (741/741 tests passed).
 
 ---
 
@@ -42,7 +43,7 @@
 
 **Load assumed:** Single-player and hosted mobile Android sessions (`60–120 FPS`, `FargowiltasSouls` v2.0.0.5 + `CalamityMod` v2.2.4, CoreCLR 10/11, OpenGL ES 3.2 and Vulkan).
 
-### Must fix
+### Resolved blocking finding
 
 1. **`LightingBudgetPatch` still parks `Main.renderCount = -1` with no backbuffer restore when `RenderTargetCadence == 0`** (`Game/Performance/RenderTargetCachePatch.cs:L124-129`, `Game/Performance/LightingBudgetPatch.cs:L219-226`)
    - **What this is:** `RenderTargetCachePatch` only installs `TryPatchDoDrawBackBufferRestore` when `config.RenderTargetCadence > 0`.
@@ -50,7 +51,7 @@
    - **Fix:** Install the `Main.DoDraw` backbuffer-restore IL edit whenever either `RenderTargetCachePatch` or `LightingBudgetPatch` can park `Main.renderCount` (e.g., expose `RenderTargetCachePatch.InstallBackBufferRestore(created)` and call it from `LightingBudgetPatch.Install` when `!RenderTargetCachePatch.IsRoundRobinManaged`, or install it once in `RenderTargetCachePatch` whenever either feature is active).
    - **If we skip it:** Any player running with `RenderTargetCadence = 0` and `LightingUpdateBudget >= 2` (or thermal step-down) still hits the Champion of Cosmos / Fargo black-screen and wiped-beam bug.
 
-### Should fix
+### Resolved test and diagnostic findings
 
 2. **`TrySnapshotShaderLists` has no regression test** (`Game/Performance/CalamityPerfPatch.cs:L680-718`, `Tests/Program.cs:L943-996`)
    - **What this is:** `TrySnapshotShaderLists` is the two-level dictionary snapshot (`Effect -> BlendState -> List`) used by `DrawParticlesWithShadersFast` to prevent the same `OnWorldUnload` race on `particlesToDraw_CustomShader`.
@@ -66,11 +67,15 @@
 
 ### Verdict
 
-**Verdict: Fix 1, 2, and 3 before committing / building the preview APK.**
+**All three audit findings passed the host regression suite.**
 
 **Not checked:** On-device Android gameplay (Champion of Cosmos on Adreno 710 GLES + Vulkan, and Calamity Save & Exit on Mali-G720 / .NET 11) has not been run yet.
 
 ---
+
+## Verification summary
+
+Both Release builds finished with zero warnings and errors in the audit and P0 run and again after P1. The patch suite passed 770 checks after the first batch and 796 after the second. All 2,549 ModCompatibility checks passed both times. The tests use the local tModLoader and FNA references. Android gameplay and frame rates remain unmeasured.
 
 ## Full Patch Scan Findings (2026-12-21)
 
@@ -79,6 +84,7 @@ Full read-only audit of `external/tML-Pocket-Patches/Game/Performance/` (+ `Game
 ### P0 — Default-On Missing Effects, Flickering, Crashes & GPU Corruption
 
 #### `[x]` PF-3. Destructive dust/gore culling and `maxDustToDraw` freezing newer particles — `[P0 · Missing Effects]`
+- **Verification** The real NewDust IL matched the viewport guard. Sparse slot and burst tests cover 600, 2,000 and 3,500 particles. The draw hook calls tML’s scaled frame bounds.
 - **Gate:** Default-on in all presets (`OffscreenDustCulling`, `OffscreenGoreCulling`, `MaxActiveDustBudget`: 600 low / 2000 rec / 3500 high / 6000 flagship; `ThermalStepDownMode`).
 - **Files:** `Game/Performance/ParticleBudgetPatch.cs:379-574, 636-645`
 - **Root cause:**
@@ -88,24 +94,28 @@ Full read-only audit of `external/tML-Pocket-Patches/Game/Performance/` (+ `Game
 - **Perf impact:** **Medium risk if done naively** (disabling dust/gore budgets altogether hurts low-end bullet-hell FPS). **Zero-regression fix:** keep draw-time culling, fix `(0,0)` dummy-spawn + modded-dust margin in `OnNewDust`, derive gore draw bounds from texture × `scale`, and enforce the budget by **evicting/capping at spawn time** rather than lowering `Main.maxDustToDraw` below `Dust.NewDust`'s allocation range (same 600/2000/3500 active cap, zero frozen/hidden slots).
 
 #### `[x]` PF-4. Projectile visual culling tightens below vanilla fluff (400px < 480px), dropping boss beams/trails — `[P0 · Missing Effects]`
+- **Verification** Tests cover the 480 px minimum, larger vanilla margins, fractional scale and an actual PreDraw override.
 - **Gate:** Default-on in all presets (`OffscreenVisualDrawCulling = true`).
 - **Files:** `Game/Performance/ParallelAndLockPatch.cs:1081-1129, 1188-1237`
 - **Root cause:** `ComputeEffectiveProjectileDrawMargin` clamps ordinary projectiles to `400px` (tighter than vanilla `DrawScreenCheckFluff = 480`) and `ShouldDrawProjectile` ignores `proj.scale < 2f`. Modded boss beams, deathrays, telegraphs, whips, and procedural vertex-strip trails with small hitboxes and custom `PreDraw` disappear whenever `proj.position` is >400px offscreen even while spanning the screen.
 - **Perf impact:** **Negligible with targeted fix.** Keep culling active on vanilla and non-`PreDraw` projectiles; only raise the floor from `400px` back to vanilla `480px` (`DrawScreenCheckFluff`), account for `proj.scale`, and exempt modded projectiles (`type >= ProjectileID.Count`) that actually override `PreDraw`.
 
 #### `[x]` PF-5. `EntityReplayPatch` caches `k == 0` draws, hiding culled entities and flickering procedural/primitive mod VFX — `[P0 · Missing/Flickering Effects]`
+- **Verification** Regression tests reject empty captures and recognize manual trails. The replay key checks projectile appearance and zoom.
 - **Gate:** Default-on in `rec`/`high`/`flagship` (`ReplayEntityDraws = true`, active at >60 FPS / uncapped / `HighFPSSupport`).
 - **Files:** `Game/Performance/PerfFixes/EntityReplayPatch.cs:489-765`
 - **Root cause:** `FinishEntityRecord` marks `shot.Valid = true` even when `k == 0` sprites were emitted and `_appliedDraws` did not change. Entities culled on frame 1 of a tick stay invisible for the entire tick even after camera pan; mods queueing Luminance/Calamity/NoxusBoss/Infernum primitives/pixelation in `PreDraw`/`PostDraw` without `SpriteBatch` or `ApplySamplers` flicker at 60 Hz or vanish. Also ignores manual `oldPos` trails when `TrailingMode < 0` and omits `scale`/`alpha`/`frame`/`direction`/`spriteDirection`/`Zoom` from cache validation.
 - **Perf impact:** **Zero regression** (only stops falsely caching `k == 0` empty/procedural draws; normal multi-sprite `SpriteBatch` entities still replay at full speed). **Fix direction:** Never cache/replay shots with `k == 0`, check `oldPos[0] != Vector2.Zero` instead of `TrailingMode`, and include `scale`/`alpha`/`frame`/`direction`/`spriteDirection`/`Zoom` in the cache key.
 
 #### `[x]` PF-6. `LuminancePerfPatch` particle `OnWorldUnload` vs `OnDrawParticles` concurrent crash race — `[P0 · Crash]`
+- **Verification** A copied bucket survives a clear and the next snapshot drops the previous entries. Manual rendering and unload use the same lock.
 - **Gate:** Default-on in all presets (`HotLoopPooling = true`).
 - **Files:** `Game/Performance/LuminancePerfPatch.cs:1632-1682, 1725-1747`
 - **Root cause:** Same Save & Exit TP-worker vs main-thread race as `PF-1`: `OnParticleWorldUnload` clears `_manualDrawCollections` and `_manualRenderers[type].Particles` without locking while `OnDrawParticles` iterates `DrawCollectionsByBlendState` (`for i < count` without bounds re-check) and `_manualRenderers`.
 - **Perf impact:** **Zero regression** (one uncontended lock + reusable scratch snapshot per blend bucket, `<5 µs`). **Fix direction:** Mirror `PF-1` (shared lock + snapshot lists + `try`/`finally` around `sb.End()`) across Luminance `ParticleManager` update/draw/unload.
 
 #### `[x]` PF-7. `LazyTexturesPatch` skips `VertexTextures` pre-resolve (`GL_TEXTURE0` clobber) and publishes stand-ins before registration — `[P0 · GPU State Corruption]`
+- **Verification** Compiled hook checks cover dirty vertex and pixel samplers and registration before publication.
 - **Gate:** Default-on in all presets (`LazyTextures = true`).
 - **Files:** `Game/Performance/PerfFixes/LazyTexturesPatch.cs:236-256, 500-538, 716-723`
 - **Root cause:**
@@ -114,6 +124,7 @@ Full read-only audit of `external/tML-Pocket-Patches/Game/Performance/` (+ `Game
 - **Perf impact:** **Zero regression** (`modifiedVertexSamplers` is a 4-bool check, zero cost when clean; `TryDefer` reorder is free). **Fix direction:** Pre-resolve dirty `gd.VertexTextures` in `PreResolveSamplers` and dirty `modifiedSamplers[0]` on any resolution; register `StandIns`/`_unresolvedStandInCount`/`SetAssetWaitFast` *before* `SubmitLoadedContentFast`.
 
 #### `[x]` PF-8. Projectile shader-bucketing reorders dyed draws & caps at 1000; Calamity liquid light skipped on tiles — `[P0 · Layering & Lighting]`
+- **Verification** Checks cover one ordered projectile loop and liquid emission on nonempty liquid cells. Compared the loop with Main.DrawProjectiles.
 - **Gate:** Always-on when `mobile-perf` active (`EntityAndLightingFastPathPatch`) / default-on all presets (`ParallelAndLockPatch`).
 - **Files:** `Game/Performance/EntityAndLightingFastPathPatch.cs:605-681`, `Game/Performance/ParallelAndLockPatch.cs:1690-1723, 2070-2075`
 - **Root cause:**
@@ -123,19 +134,10 @@ Full read-only audit of `external/tML-Pocket-Patches/Game/Performance/` (+ `Game
 
 ---
 
-## Verification notes for completed PF-1 through PF-17
-
-- PF-1 and PF-2 retain the existing WIP and now include synchronized particle snapshots, nested shader snapshot coverage, backbuffer restoration when lighting parks `renderCount`, and startup diagnostics for a missing IL match.
-- PF-3 through PF-8 preserve active budgets and draw culling while fixing dummy dust spawns, scaled gore bounds, vanilla projectile margins, replay empties, particle unload races, vertex-sampler stand-ins, projectile draw order, and Calamity liquid light.
-- PF-9 through PF-12 add complete liquid scans with render-target restore, bounded single-player tile-cache TTL, stale GPU-state invalidation, scaled/custom offscreen exemptions, live lighting-area union, per-renderer wave generations, and active underground sky protection.
-- PF-13 through PF-17 add safe metaball compaction and target handling, fail-open mod maintenance, zoom-aware NoxusBoss demand gating, UI/cache lifecycle guards, tick-split cleanup, transient EGL retry, and generic pixel-access scanning.
-- Release verification completed with the patches test suite at 744 checks, the full `MobileLauncher.slnx` Release build with 0 warnings and 0 errors, and ModCompatibility at 2,549 checks.
-
----
-
 ### P1 — Default-On Visual, Shader, Liquid, Mod & UI Abnormalities
 
 #### `[x]` PF-9. Liquid dry-skip hides Shimmer, clobbers `WaterShaderData` RT & misses SP liquid edits — `[P1 · Missing Liquids]`
+- **Verification** Independent renderer visibility and both distortion clears are covered. Verified the PlaceLiquid signature and inspected the full Shimmer scan.
 - **Gate:** Default-on in all presets (`HotLoopPooling = true`).
 - **Files:** `Game/Performance/EngineFastPathPatch.V4.cs:560-627, 899-906, 1213-1328, 1420-1536`
 - **Root cause:**
@@ -145,6 +147,7 @@ Full read-only audit of `external/tML-Pocket-Patches/Game/Performance/` (+ `Game
 - **Fix direction:** Scan until both `hasNormal && hasShimmer` (remove `!mayHaveShimmer` short-circuit); check `SceneMetrics` + save/restore previous RT + clear `rtSwap` in `OnWaterShaderPreDraw`; bump `_liquidMutationEpoch` on `SquareTileFrame`/`PlaceLiquid` and scope dry flags per renderer.
 
 #### `[x]` PF-10. Infinite SP dry-viewport RT cache hides unframed tile/wall edits; water behind half-blocks skipped — `[P1 · Missing Tiles/Liquids]`
+- **Verification** Tests cover single-player and multiplayer cache expiry, mutation invalidation and liquid behind a half-block.
 - **Gate:** Default-on in all presets (`RenderTargetCadence`, `TileBatching`).
 - **Files:** `Game/Performance/RenderTargetCachePatch.cs:524-547, 935-951`, `Game/Performance/WorldRenderFastPathPatch.cs:491-495`
 - **Root cause:**
@@ -153,6 +156,7 @@ Full read-only audit of `external/tML-Pocket-Patches/Game/Performance/` (+ `Game
 - **Fix direction:** Apply a bounded TTL (e.g., 15 ticks) in SP when any clean-empty flag is active; add `&& !tile.IsHalfBlock` in `OnDrawLiquidBehindTiles`.
 
 #### `[x]` PF-11. Stale GPU state in `GpuBandwidthFastPathPatch` and `ShaderWarmupPatch` — `[P1 · Stale GPU State]`
+- **Verification** Checks inspect target, viewport and scissor reads, effect pass tracking and warmup sampler restoration. Native state still needs device testing.
 - **Gate:** Always-on (`GpuBandwidthFastPathPatch`) / default-on on cold stamp (`ShaderWarmupPatch`).
 - **Files:** `Game/Performance/GpuBandwidthFastPathPatch.cs:626-685`, `Game/Performance/ShaderWarmupPatch.cs:520-549, 674-712, 892-955`
 - **Root cause:**
@@ -161,6 +165,7 @@ Full read-only audit of `external/tML-Pocket-Patches/Game/Performance/` (+ `Game
 - **Fix direction:** Invalidate `_lastRasterDevice` when RT instance/height or `ScissorRectangle` changes (and after `.fx` passes); bail out of `StepWarmup` if `prevTargets.Length > 0` and restore all touched textures/samplers/shader state.
 
 #### `[x]` PF-12. Over-aggressive offscreen draw, lighting, wave-mask, particle & sky skips — `[P1 · Missing Effects]`
+- **Verification** Tests cover custom item drawing, the three lighting areas and an active underground sky. Wave uploads track renderer identity as well as generation.
 - **Gate:** Default-on (`OffscreenVisualDrawCulling`) / always-on when `mobile-perf` active.
 - **Files:** `Game/Performance/EntityHookDispatchPatch.cs:399-432, 673-713`, `Game/Performance/EntityAndLightingFastPathPatch.cs:336-367, 454-505, 538-567`, `Game/Performance/SimulationAndWorldFastPathPatch.cs:780-799`, `Game/Performance/ParticleBudgetPatch.cs:493-521`, `Game/Performance/ParallelAndLockPatch.cs:1293-1327`
 - **Root cause:**
@@ -173,6 +178,7 @@ Full read-only audit of `external/tML-Pocket-Patches/Game/Performance/` (+ `Game
 - **Perf impact:** **Negligible with targeted fix.** Keep offscreen culling on normal vanilla entities; only include `scale` + exempt custom `PreDrawInWorld` items / active `SkyManager` skies / custom `ABasicParticle` subclasses, union `_workingProcessedArea` + live viewport in `OnAddLight` (4 int compares), and track wave-mask generation per `LiquidRenderer`.
 
 #### `[x]` PF-13. `LuminancePerfPatch` metaball corruption, primitive scissor clipping & pixelation target guards — `[P1 · Mod VFX Bugs]`
+- **Verification** A recursive metaball test preserves appended particles and updates the original tail. Pixel target checks cover disposal, content loss and batch closure.
 - **Gate:** Default-on in all presets (`HotLoopPooling = true`).
 - **Files:** `Game/Performance/LuminancePerfPatch.cs:548-557, 658, 689-717, 1079-1094, 1164-1259, 2442-2495`, `Game/Performance/CalamityPerfPatch.cs:431-443`
 - **Root cause:**
@@ -182,6 +188,7 @@ Full read-only audit of `external/tML-Pocket-Patches/Game/Performance/` (+ `Game
 - **Fix direction:** Compact metaballs only after full scan + pass owner as 2-arg param; use `gd.Viewport.Bounds` + set scissor on swap + check `IsDisposed`; add RT/disposed checks, `try`/`finally`, and save/restore RTs.
 
 #### `[x]` PF-14. Mod-specific VFX/dialogue bugs (Calamity metaballs, NoxusBoss tile targets, StarsAbove dialogue) — `[P1 · Missing Mod VFX]`
+- **Verification** Tests cover a partial lease failure and retry, clearing NoxusBoss demand on unload and an unknown dialogue category. A demand read during a discard-only capture waits for the next safe recording pass.
 - **Gate:** Default-on in all presets (`ModPackFixes`, `HotLoopPooling`).
 - **Files:** `Game/Performance/PerfFixes/ModPackFixes.Calamity.cs:557-638`, `Game/Performance/NoxusBossPerfPatch.cs:332-430`, `Game/Performance/PerfFixes/ModPackFixes.Mods.cs:881-915`
 - **Root cause:**
@@ -191,6 +198,7 @@ Full read-only audit of `external/tML-Pocket-Patches/Game/Performance/` (+ `Game
 - **Fix direction:** Isolate per-metaball recreate exceptions without nulling `_metaballs` while `MetaballReleased.Count > 0`; divide screen bounds by zoom + reset on unload in NoxusBoss; fail open (`return false;`) on unknown StarsAbove categories.
 
 #### `[x]` PF-15. UI scissor/SpriteBatch clobber, `InterfaceListPerTick` stale layers, `PlayerReplay` cache leak & `TickSplit` error leak — `[P1 · UI & Replay Bugs]`
+- **Verification** Tests cover disabled scissor rectangles, camera movement, zoom and partial interpolation failure. Inspected the per-player caches and UI batch restore paths.
 - **Gate:** Always-on (`UiAndInventoryFastPathPatch`) / default-on presets (`InterfaceListPerTick`, `ReplayEntityDraws`, `SplitTicks`).
 - **Files:** `Game/Performance/UiAndInventoryFastPathPatch.cs:255-347`, `Game/Performance/PerfFixes/TextAndUiFastPathPatch.cs:769-813`, `Game/Performance/PerfFixes/EntityReplayPatch.cs:787-1095`, `Game/Performance/PerfFixes/HighFpsFramePatch.cs:513-565, 662-812`
 - **Root cause:**
@@ -201,12 +209,14 @@ Full read-only audit of `external/tML-Pocket-Patches/Game/Performance/` (+ `Game
 - **Fix direction:** Gate scissor intersect on `ScissorTestEnable` & preserve rasterizer/batch state; expand `InterfaceListPerTick` bypass flags; clear/per-slot `DustCache`/`GoreCache` + expand `PlayerLook`; always close `_tsEnd` in error path.
 
 #### `[x]` PF-16. `FullscreenPresentPatch` permanent EGL→SdlGpu lock, stale 250–500 ms bounds & spurious resets — `[P1 · Android Present]`
+- **Verification** A simulated EGL loss falls back to Android bounds, retries EGL and invalidates cached dimensions on a window event.
 - **Gate:** Always-on on Android (`Runtime/PatchSession.cs`).
 - **Files:** `Game/Rendering/FullscreenPresentPatch.cs:113-195, 267-333, 368-376`
 - **Root cause:** A single transient `probeEgl` failure (e.g. `EGL_NO_SURFACE` on resume) permanently locks `_surfaceBackend = SdlGpu`, stopping scaled `Present(...)` on EGL devices; surface/display size caches last 250–500 ms across rotation/PIP/insets; `SynchronizeDrawableSize` calls `device.Reset(parameters)` with unchanged parameters and drops the frame on `SdlGpu`.
 - **Fix direction:** Don't permanently lock `SdlGpu` after one failed probe; invalidate size cache on window/surface/focus changes; avoid no-op `device.Reset` frame drops.
 
 #### `[x]` PF-17. `LazyTexturesPatch` `ModCodeScanner` skips generics/reflection `GetData`/`SetData` — `[P1 · Mod Pixel Access]`
+- **Verification** Scanner fixtures cover generic types, generic methods and a delegate. Open generics, detected indirect pixel access and failed hooks use real textures for the owning mod. Dynamically constructed reflection names cannot be identified statically.
 - **Gate:** Default-on in all presets (`LazyTextures = true`).
 - **Files:** `Game/Performance/PerfFixes/LazyTexturesPatch.cs:347-366, 395-427, 1340-1348`
 - **Root cause:** `Texture2D.GetData`/`SetData` are only rewritten in non-generic, JIT-accepted mod IL methods. Calls from generic types/methods, delegates, or reflection hit the shared 1×1 `_sentinelTexture` (wrong pixels, size-mismatch crashes, or corrupting `_sentinelTexture` globally).
