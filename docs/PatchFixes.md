@@ -1,7 +1,7 @@
 # PatchFixes (`C:\MTPort-preview\external\tML-Pocket-Patches`)
 
 > **Original audit baseline:** `C:\MTPort-preview\external\tML-Pocket-Patches` (`preview` @ `2f6bc31` + uncommitted WIP) inside `C:\MTPort-preview` (`preview` @ `ad5c7c38`).
-> **Verified patch revision** `824e36c` on `preview`
+> **Verified patch revision** [`86b21170333d7ee53b99d87206ed4825aa10532c`](https://github.com/Khuraie/tML-Pocket-Patches/commit/86b21170333d7ee53b99d87206ed4825aa10532c) on `preview`
 > **Created:** 2026-12-21
 > **Rules:**
 > - Keep edits scoped to `C:\MTPort-preview` / `external/tML-Pocket-Patches`.
@@ -76,6 +76,14 @@
 ## Verification summary
 
 Both Release builds finished with zero warnings and errors in the audit and P0 run and again after P1. The patch suite passed 770 checks after the first batch and 796 after the second. All 2,549 ModCompatibility checks passed both times. The tests use the local tModLoader and FNA references. Android gameplay and frame rates remain unmeasured.
+
+### P2 verification for preview 0.2.1.40
+
+After the self-audit, the Release builds of `MobileLauncher.slnx` and the patch tests at `86b2117` each finished with zero warnings and errors. All 892 patch checks and 2,549 ModCompatibility checks passed. ModConfigRegression, GameplayInput (including the simulated I/O retry) and all four PeTextures cases also passed.
+
+The ARM64 preview APK (version code `1040488`) passed `apksigner` v3 verification with the same certificate as 0.2.1.39, `check-apk.ps1` and a separate `check-runtime-assets.py` run. All 35 payload hashes matched the manifest and the packaged patch DLL matched the tested assembly. Gradle reported nine warnings in unchanged Kotlin files.
+
+The audit covered target ownership and discard behavior, shader and texture state, thread access during world unload, and per-frame allocations. The tests exercise managed FNA and tModLoader behavior and inspect compiled hooks. No Android or MuMu run was performed. FPS and live GLES output remain unmeasured. The main performance tradeoffs are an extra native copy on previously direct scaled frames, live NPC scans on misses and an idle check across chest slots.
 
 ## Full Patch Scan Findings (2026-12-21)
 
@@ -226,17 +234,20 @@ Full read-only audit of `external/tML-Pocket-Patches/Game/Performance/` (+ `Game
 
 ### P2 — Opt-In, Low-Preset & Edge-Case Abnormalities
 
-#### `[ ]` PF-18. `DecoupledWorldScalePatch` hijacks custom captures and leaves `Main.screenTarget` blank for mod shaders — `[P2 · Opt-In]`
+#### `[x]` PF-18. `DecoupledWorldScalePatch` hijacks custom captures and leaves `Main.screenTarget` blank for mod shaders — `[P2 · Opt-In]`
+- **Verified at `86b2117`** Only the scene manager and its own screen target can start a scaled capture. Resolve to the native scene before downstream processing, match MRT attachments without mutating caller arrays, and restore shader screen-size values after upload. Tests cover custom targets, secondary MRT slots, binding restoration and native versus custom UV sizes.
 - **Gate:** Opt-in (`TML_DECOUPLED_WORLD_SCALE=1` / `TML_DYNAMIC_RES_SCALE=1`).
 - **Files:** `Game/Performance/DecoupledWorldScalePatch.cs:443, 502-517, 609-647`
 - **Root cause:** `OnBeginCapture` binds `_worldTarget1` even when `screenTarget1 != Main.screenTarget`; fast-path `OnEndCapture` never writes `Main.screenTarget` (breaking distortion/refraction/afterimage shaders that sample it); `OnSetRenderTargets` ignores MRT calls (`Length > 1`); `gl_FragCoord / ScreenSize` shaders shift UVs to top-left quadrant.
 
-#### `[ ]` PF-19. `MultiplayerPerfPatch` over-throttling in `WeakPcMode` & `HideOtherPlayersAttacks` + 30s `TileStreaming` freeze — `[P2 · Low Preset / Opt-In]`
+#### `[x]` PF-19. `MultiplayerPerfPatch` over-throttling in `WeakPcMode` & `HideOtherPlayersAttacks` + 30s `TileStreaming` freeze — `[P2 · Low Preset / Opt-In]`
+- **Verified at `86b2117`** Remote players update every tick. Only ordinary remote shots qualify for throttling or hiding. Held weapons, summons, special AI, modded shots, NPC attacks and PvP stay active and visible. A continuous missing-section wait ends after 30 ticks (about half a second at 60 ticks/s). Tests cover exclusions, timeout and rearming.
 - **Gate:** `WeakPcMode` default-on `low` only; `HideOtherPlayersAttacks` opt-in; `TileStreaming` default-on all presets.
 - **Files:** `Game/Performance/PerfFixes/MultiplayerPerfPatch.cs:53, 275-350, 493-605`
 - **Root cause:** `WeakPcMode` throttles minions/sentries/beams/whips/hooks/remote players to 1/6 tick by hitbox alone; `HideOtherPlayersAttacks` hides held weapons, minions, whips, yoyos, flails, and NPC-owned friendly `owner == 0` projectiles; `TileStreaming` zeroes player velocity for up to 1800 ticks (30s) on missing sections.
 
-#### `[ ]` PF-20. Edge-case hygiene bundle (mutable caches, InnoVault, Luminance filter blend, Smart Cursor, BlurAhead) — `[P2 · Edge Cases]`
+#### `[x]` PF-20. Edge-case hygiene bundle (mutable caches, InnoVault, Luminance filter blend, Smart Cursor, BlurAhead) — `[P2 · Edge Cases]`
+- **Verified at `86b2117`** Keep per-instance ammo and allowed-mod sets, copy constant collections, and let OmniSwing evaluate live item and config state. Tests cover sparse sync, cloud and particle cleanup, universal and throwing InnoVault hooks, opaque filter output and runtime technique changes, early blur presentation, modded tools, culture-aware item clones, head cosmetics, direct NPC and chest writes, and hook rebuild diagnostics.
 - **Files & triggers:**
   - `ModPackFixes.Calamity.cs:1091-1124` & `ModPackFixes.Mods.cs:390-491, 1218-1258`: shared mutable singletons (`GetSharedEmptyAmmo`, `GetThrowerAllowedMods`, `ApplyConstantGetters`).
   - `ModPackFixes.Mods.cs:223-242, 712-716, 836-842` & `CalamityPerfPatch.cs:1063-1081`: `ApplyOmniSwingCache` ignores per-item prefixes/config; `ListSetOrAppend` shifts indices on out-of-order writes; `_skyCloudLastTs` not reset on world unload; `DrainSpawnQueue` leaks `DeadCollectionCleanupScratch` on exception.
