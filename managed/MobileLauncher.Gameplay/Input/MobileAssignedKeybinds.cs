@@ -69,7 +69,7 @@ internal sealed class MobileAssignedKeybinds : MobileSystem
         if (config == null || profile == null) return;
         var preset = MobileJoystickLayout.GetCustomPreset(config);
         bool builtin = preset == null || preset.UseMobileLayoutPositions;
-        var controls = config.EnableMobileControls && !builtin ? preset.Controls : null;
+        var controls = config.VirtualControlsEnabled && !builtin ? preset.Controls : null;
         var state = new LayoutState(preset, controls, controls?.Count ?? 0,
             config.EnableMobileControls && builtin && config.ShowModHotkeyWheel,
             PlayerInput.Triggers.Current.KeyStatus.Count, culture, profile);

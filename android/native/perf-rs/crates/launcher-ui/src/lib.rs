@@ -439,4 +439,103 @@ mod tests {
             _ => panic!("expected second icon UiBatch"),
         }
     }
+
+    #[test]
+    fn controls_screen_disables_textures_outside_mobile_and_hides_pc_nodes() {
+        let mut engine = RustUiEngine::new(3.0);
+        unsafe {
+            engine.renderer.resize(2400, 1080, 3.0);
+        }
+
+        let make_controls = |mode: u8| {
+            state::ControlsState {
+                busy: false,
+                loading: false,
+                error: String::new(),
+                show_bg: false,
+                bg_thumb_id: 0,
+                texture_source: 1,
+                can_pe: true,
+                selected_id: "pack-1".into(),
+                active_id: "pack-1".into(),
+                selected_title: "RAL layout".into(),
+                selected_meta: "Creator · tML Pocket Launcher".into(),
+                selected_desc: String::new(),
+                selected_notes_full: String::new(),
+                s_header: "Control layout packs".into(),
+                s_new: "New".into(),
+                s_import: "Import".into(),
+                s_apply: "Apply".into(),
+                s_applied: "Applied".into(),
+                s_export: "Export".into(),
+                s_copy: "Copy".into(),
+                s_delete: "Delete".into(),
+                s_tex_label: "Interface and control textures".into(),
+                s_tex_drawn: "PC textures".into(),
+                s_tex_calamity: "Calamity".into(),
+                s_tex_pe: "PE textures".into(),
+                s_bg_label: "Show game background".into(),
+                s_notes_label: "Description".into(),
+                s_hint: "Hint".into(),
+                s_empty: "Empty".into(),
+                s_refresh: "Refresh".into(),
+                s_apply_confirm: "Apply?".into(),
+                s_delete_confirm: "Delete?".into(),
+                control_mode: mode,
+                s_mode_label: "Control Mode".into(),
+                s_mode_mobile: "Mobile".into(),
+                s_mode_ral: "RAL".into(),
+                s_mode_pc: "PC".into(),
+                s_pc_canvas_hint: "No on-screen touch controls in PC mode".into(),
+                packs: vec![state::ControlPackItem {
+                    id: "pack-1".into(),
+                    name: "RAL layout".into(),
+                    active: true,
+                    selected: true,
+                }],
+                nodes: vec![state::ControlCanvasNode {
+                    x: 0.2,
+                    y: 0.7,
+                    w: 0.14,
+                    h: 0.24,
+                    kind: 0,
+                    is_rect: false,
+                    label: String::new(),
+                    bg_argb: 0xB8243648,
+                    stroke_argb: 0xAAD8E6FF,
+                    opacity: 0.85,
+                    knob_ratio: 0.42,
+                    thumb_id: 0,
+                }],
+            }
+        };
+
+        for mode in [0u8, 1u8, 2u8] {
+            engine.controller.state.screen_mode = state::ScreenMode::Controls;
+            engine.controller.state.library = state::LibraryPayload::Controls(make_controls(mode));
+            engine.controller.build_frame(
+                2400.0,
+                1080.0,
+                3.0,
+                0.016,
+                &mut engine.atlas,
+                &mut engine.draw_list,
+            );
+            assert!(!engine.draw_list.ops.is_empty());
+
+            let has_enabled = |action: &str| {
+                engine
+                    .controller
+                    .hits
+                    .iter()
+                    .any(|h| h.action == action && h.enabled)
+            };
+            assert!(has_enabled("input.mode:Mobile"));
+            assert!(has_enabled("input.mode:Ral"));
+            assert!(has_enabled("input.mode:Pc"));
+            assert_eq!(has_enabled("controls.texture:drawn"), mode == 0);
+            assert_eq!(has_enabled("controls.texture:calamity"), mode == 0);
+            assert_eq!(has_enabled("controls.texture:pe"), mode == 0);
+        }
+    }
 }

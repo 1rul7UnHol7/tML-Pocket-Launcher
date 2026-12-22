@@ -6,6 +6,7 @@ using Newtonsoft.Json;
 
 namespace MobileJoystick;
 
+public enum MobileControlMode { Mobile = 0, Ral = 1, Pc = 2 }
 public enum MobileControlLayoutMode { Simple, Advanced, Custom }
 public enum MobileHotbarOrientation { Vertical, Horizontal }
 public enum MobileTargetLockPriority { Nearest, NearCursor }
@@ -102,6 +103,17 @@ public class MobileJoystickConfig
 		}
 		finally { if (File.Exists(temporary)) File.Delete(temporary); }
 	}
+
+	public MobileControlMode ControlMode { get; set; } = MobileControlMode.Mobile;
+
+	[JsonIgnore]
+	public bool VirtualControlsEnabled => ControlMode != MobileControlMode.Pc;
+
+	[JsonIgnore]
+	public bool IsRalMode => ControlMode == MobileControlMode.Ral;
+
+	[JsonIgnore]
+	public bool IsPcMode => ControlMode == MobileControlMode.Pc;
 
 	[JsonIgnore]
 	public bool EnableMobileControls { get; set; } = true;
@@ -304,7 +316,7 @@ public class MobileJoystickConfig
 
 	internal void Apply()
 	{
-		MobileTouchInput.SyncCursorSwitch();
+		if (!Enum.IsDefined(ControlMode)) ControlMode = MobileControlMode.Mobile;
 		if (!Enum.IsDefined(TargetLockPriority)) TargetLockPriority = MobileTargetLockPriority.Nearest;
 		if (!Enum.IsDefined(AimMode)) AimMode = MobileAimMode.AimAndUse;
 		if (!Enum.IsDefined(CursorStyle)) CursorStyle = MobileCursorStyle.Vanilla;
@@ -317,9 +329,10 @@ public class MobileJoystickConfig
 		StatusTextOffsetX = float.IsFinite(StatusTextOffsetX) ? Math.Clamp(StatusTextOffsetX, -.5f, .5f) : 0f;
 		StatusTextOffsetY = float.IsFinite(StatusTextOffsetY) ? Math.Clamp(StatusTextOffsetY, -.705f, .295f) : 0f;
 		StatusTextScale = float.IsFinite(StatusTextScale) ? Math.Clamp(StatusTextScale, .5f, 2f) : 1f;
-		EnableMobileControls = true;
-		UseMobileInventory = true;
-		UseMobileMinimap = true;
+		bool mobileUi = ControlMode == MobileControlMode.Mobile;
+		EnableMobileControls = mobileUi;
+		UseMobileInventory = mobileUi;
+		UseMobileMinimap = mobileUi;
 		ControlScale = Math.Clamp(ControlScale, MinControlScale, MaxControlScale);
 		NormalizeBossBar();
 
@@ -331,6 +344,7 @@ public class MobileJoystickConfig
 		RightStickOffsetY = Math.Clamp(RightStickOffsetY, -800f, 800f);
 
 		Instance = this;
+		MobileTouchInput.SyncCursorSwitch();
 		InitialInterfaceLayout?.Validate();
 		if (InterfaceLayouts != null) {
 			foreach (string key in new List<string>(InterfaceLayouts.Keys)) {

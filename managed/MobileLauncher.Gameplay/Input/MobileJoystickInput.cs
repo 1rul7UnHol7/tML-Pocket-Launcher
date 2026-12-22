@@ -499,6 +499,12 @@ internal static partial class MobileJoystickInput
 	{
 		if (MobileKeyboardButton.IsDedicated(button)) return false; // Drawn and captured above menus as well as gameplay.
 		if (ControlsHidden && !IsControlVisibilityToggle(button)) return false;
+		if (MobileJoystickConfig.Instance?.IsRalMode == true) {
+			if (button.PartOfHotbar && !MobileMenuSystem.DrawingEditorHud) return false;
+			if (button.Launcher != null && !button.Launcher.Flag("isVisible", true)) return false;
+			if (Main.playerInventory && button.ShowInInventory == false) return false;
+			return true;
+		}
 		if (InventoryGameplayControls || ShowNpcControls) return ShowOnInventoryOverlay(button);
 		if (button.PartOfHotbar && !HotbarVisible && !MobileMenuSystem.DrawingEditorHud) return false;
 		if (MobileChatSystem.BlocksControl(button.Center) && button.Action != MobileControlAction.Chat) return false;
@@ -511,6 +517,8 @@ internal static partial class MobileJoystickInput
 	internal static bool IsStickAvailable(MobileControlStick stick)
 	{
 		if (ControlsHidden || stick.Radius <= 0f) return false;
+		if (MobileJoystickConfig.Instance?.IsRalMode == true)
+			return !Main.playerInventory || stick.ShowInInventory != false;
 		return !(InventoryGameplayControls || ShowNpcControls)
 			|| (stick.ShowInInventory ?? DefaultInventoryStickVisibility(stick.Id));
 	}
@@ -598,6 +606,28 @@ internal static partial class MobileJoystickInput
 			else if (HasHeldOnlyMouseItem && (uint)lastHotbarSlot < 50) local.oldSelectItem = lastHotbarSlot;
 		}
 		ReadTouchContacts(config);
+		if (config.IsRalMode) {
+			CaptureButtons();
+			npcHudContacts.Clear();
+			externalUiContacts.Clear();
+			UpdateLauncherControls();
+			UpdateRadialControls();
+			UpdateGrappleControl();
+			UpdateInteractAim();
+			UpdateFingerAssignments();
+			weaponOffset = null;
+			if (AimStickHeld && attackFingerId != previousAttackFinger) weaponAim = default;
+			UpdateAnalogControls();
+			AttackJustPressed = AttackHeld && (!previousAttackHeld || attackFingerId != previousAttackFinger);
+			UpdateButtonActions();
+			JoinWeaponButtons();
+			if (!AimStickHeld) ReleaseStickMotion(previousAttackFinger != int.MinValue);
+			hotbarPress = null;
+			ApplyImmediateActions();
+			weaponAim = default;
+			UpdateHeldZoom();
+			return;
+		}
 		bool buffTouch = MobileResourceLayoutSystem.ReadBuffTouches(Contacts);
 		CaptureButtons();
 		bool minimapTouch = MobileControlsSession.Get<MobileMinimapSystem>().ReadButtonTouches(Contacts);
@@ -717,6 +747,9 @@ internal static partial class MobileJoystickInput
 		if (!ShouldUseControls(config) || !config.EnableTouchInput) return false;
 		var point = touch.State == TouchLocationState.Pressed ? MobileTouchInput.UiPress(touch) : touch.Position;
 		var contact = new MobileTouchContact(touch.Id, ScaleTouchPosition(point), touch.State);
+		if (config.IsRalMode) {
+			return HitsHudControl(contact.Position, CreateLayout(config), excludePassThrough: true);
+		}
 		// CreateWand receives this touch through its Silky control tree. Park the emulated world mouse.
 		if (MobileExternalUiSystem.CreateWandUiAt(contact.Position) != null) return true;
 		var layout = CreateLayout(config);
@@ -738,12 +771,13 @@ internal static partial class MobileJoystickInput
 		|| MobileNpcDialogSystem.OwnsContact(contact.Id) || !ButtonOwnsContact(contact.Id)
 			&& (ShowNpcControls ? !npcHudContacts.Contains(contact.Id) : MobileInventorySystem.BlocksControl(contact.Position));
 
-	private static bool HitsHudControl(Vector2 point, MobileControlLayout layout)
+	private static bool HitsHudControl(Vector2 point, MobileControlLayout layout, bool excludePassThrough = false)
 	{
-		if (MobileCalamityUiSystem.HitsInteractivePanel(point)) return false;
+		if (!excludePassThrough && MobileCalamityUiSystem.HitsInteractivePanel(point)) return false;
 		// Sticks own the whole drag. Let their gameplay actions publish mouse buttons.
 		if (TouchesStick(point, layout)) return true;
 		foreach (MobileControlButton button in layout.Buttons) {
+			if (excludePassThrough && button.Launcher?.Flag("isPassThrough") == true) continue;
 			if (IsButtonAvailable(button) && button.Contains(point)) {
 				return true;
 			}
@@ -783,7 +817,7 @@ internal static partial class MobileJoystickInput
 
 	internal static bool ShouldUseControls(MobileJoystickConfig config)
 	{
-		if (config == null || !config.EnableMobileControls || PlayerInput.UsingGamepad || StargazingTouch.Active || AutoHiddenForKeyboardMouse) {
+		if (config == null || !config.VirtualControlsEnabled || PlayerInput.UsingGamepad || StargazingTouch.Active || AutoHiddenForKeyboardMouse) {
 			return false;
 		}
 
@@ -792,7 +826,13 @@ internal static partial class MobileJoystickInput
 		}
 
 		Player player = Main.LocalPlayer;
-		if (!player.active || player.dead || player.ghost) {
+		if (!player.active) {
+			return false;
+		}
+		if (config.IsRalMode) {
+			return true;
+		}
+		if (player.dead || player.ghost) {
 			return false;
 		}
 
@@ -806,7 +846,7 @@ internal static partial class MobileJoystickInput
 
 	internal static MobileControlLayout CreateLayout(MobileJoystickConfig config)
 	{
-		MobileControlLayout layout = Main.mapFullscreen ? CreateMapLayout(config)
+		MobileControlLayout layout = Main.mapFullscreen && config?.IsRalMode != true ? CreateMapLayout(config)
 			: MobileJoystickLayout.CreateControlsLayout(config, PlayerInput.RealScreenWidth, PlayerInput.RealScreenHeight);
 		if (!ControlsHidden || layout.Buttons.Any(IsControlVisibilityToggle)) return layout;
 		MobileHotbarLayout hotbar = MobileJoystickLayout.CreateHotbarLayout(config);
@@ -1324,40 +1364,47 @@ internal static partial class MobileJoystickInput
 
     internal static void ApplyGameplayTriggers()
     {
-        // Held projectiles (including InnoVault and Calamity holdout weapons) read
-        // PlayerInput.Triggers or Main.mouseLeft during Player/Projectile updates.
-        // Mirror Main.mouseLeft strictly during non-UI world use and clear it before UI passes.
-        bool use = CanUseWorldItem && (!MobileWorldInteraction.UsesRightTrigger || MobileWorldInteraction.ControlMouseChord)
-            && (MobileWorldInteraction.DirectUseHeld || MobileInventorySystem.WorldLeftUseHeld || ItemUseControlHeld);
-        bool canMirrorMouseLeft = !Main.playerInventory && !Main.gameMenu && !Main.inFancyUI && !Main.mapFullscreen
-            && (!Main.drawingPlayerChat || MobileChatSystem.IsOpen) && !HasExternalUiTouch
-            && !MobileChatSystem.BlocksControl(new Vector2(Main.mouseX, Main.mouseY))
-            && !MobileExternalUiSystem.BlocksInventory(new Vector2(Main.mouseX, Main.mouseY));
-        if (use) {
-            PlayerInput.Triggers.Current.MouseLeft = true;
-            PlayerInput.Triggers.JustPressed.MouseLeft = !gameplayUseWasDown || FreshPrimary;
-            PlayerInput.Triggers.JustReleased.MouseLeft = false;
-            if (canMirrorMouseLeft) {
-                Main.mouseLeft = true;
-                Main.mouseLeftRelease = !gameplayUseWasDown || FreshPrimary;
-                synthesizedWorldMouseLeft = true;
-                mirroredWorldMouseLeft = true;
+        if (MobileJoystickConfig.Instance?.EnableMobileControls == true) {
+            // Held projectiles (including InnoVault and Calamity holdout weapons) read
+            // PlayerInput.Triggers or Main.mouseLeft during Player/Projectile updates.
+            // Mirror Main.mouseLeft strictly during non-UI world use and clear it before UI passes.
+            bool use = CanUseWorldItem && (!MobileWorldInteraction.UsesRightTrigger || MobileWorldInteraction.ControlMouseChord)
+                && (MobileWorldInteraction.DirectUseHeld || MobileInventorySystem.WorldLeftUseHeld || ItemUseControlHeld);
+            bool canMirrorMouseLeft = !Main.playerInventory && !Main.gameMenu && !Main.inFancyUI && !Main.mapFullscreen
+                && (!Main.drawingPlayerChat || MobileChatSystem.IsOpen) && !HasExternalUiTouch
+                && !MobileChatSystem.BlocksControl(new Vector2(Main.mouseX, Main.mouseY))
+                && !MobileExternalUiSystem.BlocksInventory(new Vector2(Main.mouseX, Main.mouseY));
+            if (use) {
+                PlayerInput.Triggers.Current.MouseLeft = true;
+                PlayerInput.Triggers.JustPressed.MouseLeft = !gameplayUseWasDown || FreshPrimary;
+                PlayerInput.Triggers.JustReleased.MouseLeft = false;
+                if (canMirrorMouseLeft) {
+                    Main.mouseLeft = true;
+                    Main.mouseLeftRelease = !gameplayUseWasDown || FreshPrimary;
+                    synthesizedWorldMouseLeft = true;
+                    mirroredWorldMouseLeft = true;
+                }
             }
-        }
-        else if (gameplayUseWasDown && !PlayerInput.Triggers.Current.MouseLeft) {
-            PlayerInput.Triggers.JustReleased.MouseLeft = true;
-            if (synthesizedWorldMouseLeft || mirroredWorldMouseLeft) {
-                Main.mouseLeft = false;
-                Main.mouseLeftRelease = true;
-                synthesizedWorldMouseLeft = false;
+            else if (gameplayUseWasDown && !PlayerInput.Triggers.Current.MouseLeft) {
+                PlayerInput.Triggers.JustReleased.MouseLeft = true;
+                if (synthesizedWorldMouseLeft || mirroredWorldMouseLeft) {
+                    Main.mouseLeft = false;
+                    Main.mouseLeftRelease = true;
+                    synthesizedWorldMouseLeft = false;
+                    mirroredWorldMouseLeft = false;
+                }
+            }
+            else {
                 mirroredWorldMouseLeft = false;
+                if (synthesizedWorldMouseLeft) ClearSynthesizedWorldMouseLeft();
             }
+            gameplayUseWasDown = use;
         }
         else {
+            gameplayUseWasDown = false;
             mirroredWorldMouseLeft = false;
             if (synthesizedWorldMouseLeft) ClearSynthesizedWorldMouseLeft();
         }
-        gameplayUseWasDown = use;
         if (!EnabledThisFrame || Main.mapFullscreen) return;
         // CopyInto and mod ProcessTriggers run before SetControls. Expose stick direction there too.
         if (!Main.drawingPlayerChat) {

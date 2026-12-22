@@ -179,7 +179,8 @@ internal static class MobileMouseButtons
 		}
 	}
 
-	private static bool WorldInputEligible => Main.hasFocus && !Main.gameMenu && !Main.playerInventory && Main.LocalPlayer.talkNPC < 0
+	private static bool WorldInputEligible => MobileJoystickConfig.Instance?.EnableMobileControls == true
+		&& Main.hasFocus && !Main.gameMenu && !Main.playerInventory && Main.LocalPlayer.talkNPC < 0
 		&& MobileJoystickInput.CanUseWorldItem && !MobileExternalUiSystem.BlocksWorldClickThrough;
 	private static bool WorldLeftDown => (MobileWorldInteraction.DirectUseHeld || MobileWorldInteraction.LeftControlHeld)
 		&& (!MobileWorldInteraction.UsesRightTrigger || MobileWorldInteraction.ControlMouseChord);
@@ -250,7 +251,8 @@ internal static class MobileMouseButtons
 		var selectionPoint = MobileInventorySystem.SelectedRightPointer;
 		if (selectionPoint is { } point) PositionPointer(point);
 		active = heldControlButtons | InputDeviceHud.ApplyMouse() | (middle ? Buttons.Middle : Buttons.None) | (both ? Buttons.Left | Buttons.Right : Buttons.None);
-		if (MobileJoystickInput.TouchpadLeft) active |= Buttons.Left;
+		if (MobileJoystickInput.TouchpadLeft || MobileJoystickInput.LauncherMouseLeft) active |= Buttons.Left;
+		if (MobileJoystickInput.LauncherMouseRight) active |= Buttons.Right;
 		// SDL can keep emulating left while another HUD finger remains down.
 		// A deliberate chord still supplies Buttons.Left, which wins in Merge.
 		maskTouchLeft = MobileWorldInteraction.MaskAimTouchMouse

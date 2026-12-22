@@ -216,6 +216,9 @@ internal class RustSettingsState(
                 if (loadedStorageKey != skey) loadStorageInfo(ui)
             }
             "controls" -> {
+                if (loadedControlsInstance != instance || controlsProfile == null) {
+                    loadInputProfile(ui)
+                }
                 if (controlShowBg) ensureControlWorldBgThumb()
                 if (loadedControlPackInstance != instance || controlListing == null) {
                     loadControlPacks(ui)
@@ -286,6 +289,23 @@ internal class RustSettingsState(
         scope.launch {
             try {
                 controlsProfile = ui.request("controls.save", params("category" to "controls", "settings" to params(field to value))) as JSONObject
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                ui.notify(e.localizedMessage ?: "Android 操作失败")
+            } finally {
+                controlsSaving = false
+            }
+        }
+    }
+
+    fun setControlMode(ui: LauncherUi, mode: String) {
+        if (controlsSaving) return
+        val normalized = app.com.tmlpocket.feature.launcher.MobileControlsSettings.normalizeControlMode(mode)
+        controlsSaving = true
+        scope.launch {
+            try {
+                controlsProfile = ui.request("controls.save", params("category" to "controls", "settings" to params("ControlMode" to normalized))) as JSONObject
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {

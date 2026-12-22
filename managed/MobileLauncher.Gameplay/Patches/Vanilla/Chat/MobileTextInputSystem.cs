@@ -39,7 +39,7 @@ public sealed class MobileTextInputSystem : MobileSystem
     private static ulong? lastTextReader;
     internal static bool HasTextReader => Main.hasFocus && (HasNativeTextField || owner != null || PlayerInput.WritingText
         || lastTextReader is ulong frame && inputFrame - frame <= 1);
-    internal static bool AutoInput => AutoImeEnabled && Main.hasFocus && MobileJoystickConfig.Instance?.EnableMobileControls == true && !MobileMenuSystem.DrawingEditorScene;
+    internal static bool AutoInput => AutoImeEnabled && Main.hasFocus && !MobileTouchInput.UsingKeyboardMouse && !MobileMenuSystem.DrawingEditorScene;
     internal static readonly bool AutoImeEnabled = ReadAutoImeEnabled();
     private static bool ReadAutoImeEnabled()
     {
@@ -104,8 +104,7 @@ public sealed class MobileTextInputSystem : MobileSystem
         bool shift = keyboard.IsKeyDown(Keys.LeftShift) || keyboard.IsKeyDown(Keys.RightShift);
         bool shortcut = control && !alt
             || shift && (keyboard.IsKeyDown(Keys.Insert) || keyboard.IsKeyDown(Keys.Delete));
-        if (MobileJoystickConfig.Instance?.EnableMobileControls != true || !Main.hasFocus
-            || keyboard.IsKeyDown(Keys.Back) || shortcut) {
+        if (!Main.hasFocus || keyboard.IsKeyDown(Keys.Back) || shortcut) {
             overflowKeys.Clear();
             seenKeyCount = 0;
             return orig(oldString, allowMultiLine);

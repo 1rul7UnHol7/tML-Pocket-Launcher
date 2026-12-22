@@ -92,13 +92,16 @@ public partial class MobileJoystickSystem : MobileSystem
 	{
 		if (!Main.hasFocus) MobileTouchInput.Reset(preserveContactIdentities: true);
 		MobileJoystickInput.Update();
+		bool mobileUi = MobileJoystickConfig.Instance?.EnableMobileControls == true;
 		if (MobileInventorySystem.Enabled)
 			MobileControlsSession.Get<MobileInventorySystem>().ReadPointer();
-		MobileModPopupTouch.Update();
-		MobileWorldInteraction.UpdateInput();
-		MobileJoystickInput.PublishWeaponPointer();
-		MobileWorldInteraction.SyncDirectionalCross();
-		MobileTargetLock.SampleCursor();
+		if (mobileUi) {
+			MobileModPopupTouch.Update();
+			MobileWorldInteraction.UpdateInput();
+			MobileJoystickInput.PublishWeaponPointer();
+			MobileWorldInteraction.SyncDirectionalCross();
+			MobileTargetLock.SampleCursor();
+		}
 		MobileJoystickInput.ApplyGameplayTriggers();
 		// Apply the chord after ordinary right-click handling, which can suppress left-click.
 		MobileMouseButtons.Apply(MobileJoystickInput.IsActionDown(MobileControlAction.MouseMiddle),
@@ -121,6 +124,10 @@ public partial class MobileJoystickSystem : MobileSystem
 
 	private static void ApplyItemCheckInput(On_Player.orig_ItemCheck orig, Player player)
 	{
+		if (MobileJoystickConfig.Instance?.EnableMobileControls != true) {
+			orig(player);
+			return;
+		}
 		bool npcHud = MobileJoystickInput.ShowNpcControls;
 		bool npcUse = npcHud && MobileJoystickInput.ItemUseControlHeld
 			&& (!MobileWorldInteraction.UsesRightTrigger || MobileWorldInteraction.ControlMouseChord);
@@ -137,7 +144,8 @@ public partial class MobileJoystickSystem : MobileSystem
 		orig(player);
 	}
 
-	private static bool HideNativeCursor => !PlayerInput.UsingGamepad && !MobileTouchInput.UsingKeyboardMouse
+	private static bool HideNativeCursor => MobileJoystickConfig.Instance?.EnableMobileControls == true
+		&& !PlayerInput.UsingGamepad && !MobileTouchInput.UsingKeyboardMouse
 		&& (MobileJoystickInput.EnabledThisFrame && !Main.mapFullscreen && !Main.hideUI && !MobileMenuSystem.DrawingEditorHud
 			&& (MobileJoystickInput.ShowTouchCrosshair || MobileJoystickInput.GrappleOwnsCursor || MobileJoystickInput.AimOnlyWorld || MobileJoystickInput.KeepPrecisionAim)
 			|| !InputDeviceHud.MouseVisible && (MobileJoystickConfig.Instance?.ShowMouseCursor != true || MobileJoystickInput.AimOnlyWorld || MobileJoystickInput.HasButtonAimContact));
@@ -162,12 +170,13 @@ public partial class MobileJoystickSystem : MobileSystem
 	// Later interface layers can cover a successfully drawn control layer. Use the final
 	// physical-pixel pass during exploration, keeping modal and editor layers in order.
 	private static bool DrawWorldControlsLast => MobileJoystickInput.EnabledThisFrame && Main.hasFocus
-		&& !Main.gameMenu && !Main.hideUI && !Main.mapFullscreen && !Main.playerInventory
-		&& !Main.ingameOptionsWindow && !Main.inFancyUI && !Main.drawingPlayerChat && !MobileChatSystem.IsOpen
-		&& !MobileInventorySystem.HotbarDetailsOpen && !MobileWorldInteraction.ShowMagnifier
-		&& !Main.editChest && !Main.editSign && !Main.hairWindow && !Main.CreativeMenu.Enabled
-		&& !Main.LocalPlayer.creativeInterface && !Main.LocalPlayer.tileEntityAnchor.InUse && Main.LocalPlayer.talkNPC < 0
-		&& !Terraria.Graphics.Capture.CaptureManager.Instance.Active;
+		&& !Main.gameMenu && !Main.hideUI && !Terraria.Graphics.Capture.CaptureManager.Instance.Active
+		&& (MobileJoystickConfig.Instance?.IsRalMode == true
+			|| !Main.mapFullscreen && !Main.playerInventory
+			&& !Main.ingameOptionsWindow && !Main.inFancyUI && !Main.drawingPlayerChat && !MobileChatSystem.IsOpen
+			&& !MobileInventorySystem.HotbarDetailsOpen && !MobileWorldInteraction.ShowMagnifier
+			&& !Main.editChest && !Main.editSign && !Main.hairWindow && !Main.CreativeMenu.Enabled
+			&& !Main.LocalPlayer.creativeInterface && !Main.LocalPlayer.tileEntityAnchor.InUse && Main.LocalPlayer.talkNPC < 0);
 
 	private static void DrawTitleCursor(On_Main.orig_Draw orig, Main main, GameTime time)
 	{
@@ -207,10 +216,10 @@ public partial class MobileJoystickSystem : MobileSystem
 		MobileKeyboardButton.Draw(Main.spriteBatch);
 		InputDeviceHud.Draw(Main.spriteBatch);
 		if (!Main.gameMenu) return;
-		bool trim = UiTextureAssets.UseCalamityTextures && Main.menuMode == 0;
+		bool trim = MobileJoystickConfig.Instance?.EnableMobileControls == true && UiTextureAssets.UseCalamityTextures && Main.menuMode == 0;
 		bool cursorVisible = !HideNativeCursor && !PlayerInput.UsingGamepad && TextureAssets.Cursors[0]?.IsLoaded == true;
 		if (!trim && !cursorVisible) return;
-		Vector2 cursor = MobileTouchInput.UsingKeyboardMouse && !MobileTrackpad.Enabled
+		Vector2 cursor = (MobileTouchInput.UsingKeyboardMouse || MobileJoystickConfig.Instance?.IsPcMode == true) && !MobileTrackpad.Enabled
 			? new Vector2(Main.mouseX, Main.mouseY)
 			: MobileTrackpad.ScreenPosition;
 		int oldX = Main.mouseX, oldY = Main.mouseY;
@@ -304,7 +313,7 @@ public partial class MobileJoystickSystem : MobileSystem
 		MobileJoystickConfig config = MobileJoystickConfig.Instance;
 		bool editingHud = MobileMenuSystem.DrawingEditorHud;
 		bool telescope = !editingHud && !PlayerInput.UsingGamepad && !MobileJoystickInput.AutoHiddenForKeyboardMouse && StargazingTouch.ShowMoveSticks;
-		if (config == null || !editingHud && (!config.EnableMobileControls || !MobileJoystickInput.EnabledThisFrame && !inventoryOverlay && !telescope)
+		if (config == null || !editingHud && (!config.VirtualControlsEnabled || !MobileJoystickInput.EnabledThisFrame && !inventoryOverlay && !telescope)
 			|| MobileMenuSystem.UsesDirectEditorTouch && !MobileMenuSystem.EditingInterfaceLayout
 			|| editingHud && (Main.LocalPlayer.dead || Main.LocalPlayer.ghost || Main.LocalPlayer.talkNPC >= 0)) {
 			return;

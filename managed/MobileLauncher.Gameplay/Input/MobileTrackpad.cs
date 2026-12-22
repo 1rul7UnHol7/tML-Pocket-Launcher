@@ -31,6 +31,8 @@ internal static class MobileTrackpad
     private static readonly HashSet<int> pointerControlFingers = new();
     private static bool parkDirectPointer;
     private static int directPointerFinger = NoContact;
+    private static readonly HashSet<int> ralControlFingers = new();
+    private static int ralPointerFinger = NoContact;
     internal static Vector2 WheelPointer => Enabled || parkDirectPointer && directPointerFinger != NoContact
         ? ScreenPosition : MobileMouseButtons.LastPointer;
     internal static bool Enabled => !MobileTouchInput.UsingKeyboardMouse && MobileJoystickConfig.Instance?.ShowMouseCursor == true;
@@ -45,6 +47,65 @@ internal static class MobileTrackpad
     internal static void CancelMapPress() => mapPressEligible = false;
     private static Vector2 Bounds => new(Math.Max(1, TouchPanel.DisplayWidth), Math.Max(1, TouchPanel.DisplayHeight));
     internal static Vector2 ScreenPosition => MobileJoystickInput.ScaleTouchPosition(cursor * (Bounds - Vector2.One));
+
+    private static Vector2 ToTouchPanel(Vector2 screen)
+    {
+        int dw = TouchPanel.DisplayWidth > 0 ? TouchPanel.DisplayWidth : PlayerInput.RealScreenWidth;
+        int dh = TouchPanel.DisplayHeight > 0 ? TouchPanel.DisplayHeight : PlayerInput.RealScreenHeight;
+        int rw = Math.Max(1, PlayerInput.RealScreenWidth);
+        int rh = Math.Max(1, PlayerInput.RealScreenHeight);
+        return new Vector2(screen.X * dw / rw, screen.Y * dh / rh);
+    }
+
+    private static (Vector2 Position, bool Pressed)? SampleRalDirect()
+    {
+        MobileTouchInput.SampleTapMouse(false);
+        ClearGesture();
+        pointerControlFingers.Clear();
+        directPointerFinger = NoContact;
+        parkDirectPointer = false;
+
+        if (!Main.hasFocus || MobileTouchInput.UsingKeyboardMouse || PlayerInput.UsingGamepad || MobileMenuSystem.UsesDirectEditorTouch) {
+            ralControlFingers.Clear();
+            ralPointerFinger = NoContact;
+            return null;
+        }
+
+        if (MobileJoystickInput.TouchpadActive && MobileJoystickInput.TouchpadPointer is { } padScreen) {
+            SetScreenPosition(padScreen);
+            return (ToTouchPanel(padScreen), MobileJoystickInput.TouchpadLeft);
+        }
+
+        TouchCollection touches = MobileTouchInput.GetState();
+        ralControlFingers.RemoveWhere(id => !ContainsContact(touches, id));
+        TouchLocation? selected = null;
+        foreach (var touch in touches) {
+            if (touch.State == TouchLocationState.Pressed && !Main.gameMenu && MobileJoystickInput.StartsOnDirectControl(touch)) {
+                ralControlFingers.Add(touch.Id);
+            }
+            if (ralControlFingers.Contains(touch.Id)) continue;
+            if (ralPointerFinger == NoContact && touch.State == TouchLocationState.Pressed) {
+                ralPointerFinger = touch.Id;
+            }
+            if (touch.Id == ralPointerFinger) {
+                selected = touch;
+            }
+        }
+
+        if (selected is { } activeTouch) {
+            bool down = activeTouch.State is TouchLocationState.Pressed or TouchLocationState.Moved;
+            cursor = Vector2.Clamp(activeTouch.Position / Vector2.Max(Bounds - Vector2.One, Vector2.One), Vector2.Zero, Vector2.One);
+            if (!down) ralPointerFinger = NoContact;
+            return (activeTouch.Position, down);
+        }
+
+        ralPointerFinger = NoContact;
+        if (MobileJoystickInput.RalMouseCursor is { } stickScreen) {
+            SetScreenPosition(stickScreen);
+            return (ToTouchPanel(stickScreen), MobileJoystickInput.RalMouseLeftDown);
+        }
+        return (cursor * (Bounds - Vector2.One), false);
+    }
 
     internal static void SetScreenPosition(Vector2 position)
     {
@@ -64,6 +125,23 @@ internal static class MobileTrackpad
 
     internal static (Vector2 Position, bool Pressed)? Sample()
     {
+        var activeConfig = MobileJoystickConfig.Instance;
+        if (activeConfig?.IsPcMode == true) {
+            MobileTouchInput.SampleTapMouse(false);
+            ClearGesture();
+            pointerControlFingers.Clear();
+            directPointerFinger = NoContact;
+            parkDirectPointer = false;
+            ralControlFingers.Clear();
+            ralPointerFinger = NoContact;
+            return null;
+        }
+        if (activeConfig?.IsRalMode == true) {
+            return SampleRalDirect();
+        }
+        ralControlFingers.Clear();
+        ralPointerFinger = NoContact;
+
         if (InputDeviceHud.HasTargets || InputDeviceHud.CapturedThisSample) {
             var remaining = MobileTouchInput.GetState();
             if (InputDeviceHud.CapturedThisSample && !MobileTouchInput.UsingKeyboardMouse) {
@@ -294,6 +372,8 @@ internal static class MobileTrackpad
         pointerControlFingers.Clear();
         directPointerFinger = NoContact;
         parkDirectPointer = false;
+        ralControlFingers.Clear();
+        ralPointerFinger = NoContact;
         cursor = new(.5f, .5f);
     }
 }

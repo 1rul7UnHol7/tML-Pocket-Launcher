@@ -1894,6 +1894,9 @@ class MainActivity : ComponentActivity() {
                 val eq = rest.indexOf('=')
                 if (eq > 0) rustCfg.toggleInputSetting(ui, rest.substring(0, eq), rest.substring(eq + 1) == "1")
             }
+            action.startsWith("input.mode:") -> {
+                rustCfg.setControlMode(ui, action.removePrefix("input.mode:"))
+            }
             action.startsWith("slider:liquidBlur:") -> {
                 action.removePrefix("slider:liquidBlur:").toIntOrNull()?.let { ui.save("liquidBlur", it.coerceIn(0, 32)) }
             }

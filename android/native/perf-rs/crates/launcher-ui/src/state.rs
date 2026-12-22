@@ -769,6 +769,12 @@ pub struct ControlsState {
     pub s_refresh: String,
     pub s_apply_confirm: String,
     pub s_delete_confirm: String,
+    pub control_mode: u8,
+    pub s_mode_label: String,
+    pub s_mode_mobile: String,
+    pub s_mode_ral: String,
+    pub s_mode_pc: String,
+    pub s_pc_canvas_hint: String,
     pub packs: Vec<ControlPackItem>,
     pub nodes: Vec<ControlCanvasNode>,
 }
@@ -2270,6 +2276,12 @@ impl UiState {
                 let s_refresh = r.read_str()?;
                 let s_apply_confirm = r.read_str()?;
                 let s_delete_confirm = r.read_str()?;
+                let control_mode = r.read_u8()?;
+                let s_mode_label = r.read_str()?;
+                let s_mode_mobile = r.read_str()?;
+                let s_mode_ral = r.read_str()?;
+                let s_mode_pc = r.read_str()?;
+                let s_pc_canvas_hint = r.read_str()?;
                 let pn = (r.read_u32()? as usize).min(256);
                 let mut packs = Vec::with_capacity(pn);
                 for _ in 0..pn {
@@ -2331,6 +2343,12 @@ impl UiState {
                     s_refresh,
                     s_apply_confirm,
                     s_delete_confirm,
+                    control_mode,
+                    s_mode_label,
+                    s_mode_mobile,
+                    s_mode_ral,
+                    s_mode_pc,
+                    s_pc_canvas_hint,
                     packs,
                     nodes,
                 });

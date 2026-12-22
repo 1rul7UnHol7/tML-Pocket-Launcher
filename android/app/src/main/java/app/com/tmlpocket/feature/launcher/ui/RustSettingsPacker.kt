@@ -6,6 +6,7 @@ import android.os.Process
 import app.com.tmlpocket.BuildConfig
 import app.com.tmlpocket.feature.launcher.EngineEffectsConfig
 import app.com.tmlpocket.feature.launcher.LauncherSettings
+import app.com.tmlpocket.feature.launcher.MobileControlsSettings
 import app.com.tmlpocket.feature.launcher.PerfCustomConfig
 import app.com.tmlpocket.feature.launcher.LoadingArtwork
 import app.com.tmlpocket.feature.launcher.launcherThemeStyle
@@ -66,6 +67,7 @@ internal object RustSettingsPacker {
         SearchHit("外观", "自定义背景", "纯色、自定义色调、图片或本地视频背景", "wallpaper background tint video image"),
         SearchHit("外观", "游戏加载动画", "自定义启动动画（GIF / WebP / MP4）", "loading animation gif webp mp4"),
         SearchHit("外观", "游戏加载背景", "PNG / JPEG / GIF / WebP / MP4", "loading background wallpaper"),
+        SearchHit("控制", "控制模式", "切换移动版、RAL / 直触与 PC 模式", "control mode mobile ral pc direct sdl touch virtual buttons"),
         SearchHit("控制", "键鼠自动隐藏触控", "使用实体键盘鼠标时自动隐藏触控并切换桌面快捷栏", "kbm keyboard mouse auto hide hotbar"),
         SearchHit("控制", "模组快捷键轮盘", "4 向模组快捷轮盘（怒气、肾上腺素、冲刺等）", "hotkey wheel calamity rage adrenaline dash"),
         SearchHit("控制", "游戏补丁", "内置适配随启动器更新。", "patch perfconfig optimization suite", flag = "patches"),
@@ -92,6 +94,7 @@ internal object RustSettingsPacker {
     private data class ChipOut(val label: String, val action: String, val selected: Boolean = false, val enabled: Boolean = true, val progress: Int = -1)
     private data class CardOut(val title: String, val tag: String, val summary: String, val selected: Boolean, val highlightedTag: Boolean, val action: String)
     private data class MetricOut(val label: String, val level: Int, val warnHigh: Boolean = false)
+    private data class Quad<A, B, C, D>(val first: A, val second: B, val third: C, val fourth: D)
 
     private sealed class BlockOut {
         class Banner(val text: String, val tone: Int = 0, val btnLabel: String = "", val btnAction: String = "") : BlockOut()
@@ -1123,7 +1126,29 @@ internal object RustSettingsPacker {
     private fun buildControlsAndPatches(ui: LauncherUi, cfg: RustSettingsState, out: MutableList<PanelOut>) {
         val prof = cfg.controlsProfile
         val ready = prof != null && !cfg.controlsSaving
+        val modeIdx = MobileControlsSettings.controlModeIndex(prof)
         val panel = PanelOut(title = ui.t("触控与输入"))
+        panel.blocks.add(BlockOut.Divider(ui.t("控制模式")))
+        panel.blocks.add(
+            BlockOut.OptionCards(
+                colsWide = 3,
+                cards = listOf(
+                    Triple("Mobile", "移动版", "移动界面与 PE 触控按键。"),
+                    Triple("Ral", "RAL / 直触", "PC 界面 + 虚拟按键与 RAL 布局包。"),
+                    Triple("Pc", "PC", "纯 PC 界面，无屏幕触控按键。"),
+                ).mapIndexed { idx, (id, title, summary) ->
+                    val sel = modeIdx == idx
+                    CardOut(
+                        title = ui.t(title),
+                        tag = if (sel) "✓" else "",
+                        summary = ui.t(summary),
+                        selected = sel,
+                        highlightedTag = sel,
+                        action = if (ready) "input.mode:$id" else "",
+                    )
+                },
+            ),
+        )
         panel.blocks.add(
             BlockOut.ActionRow(
                 ui.t("控制布局包"),
@@ -1131,12 +1156,12 @@ internal object RustSettingsPacker {
                 buttons = listOf(BtnOut(ui.t("管理"), "nav:controls", style = 2)),
             ),
         )
-        for ((field, title, desc) in listOf(
-            Triple("AutoHideControlsForKeyboardMouse", "键鼠自动隐藏触控", "使用实体键盘或鼠标时自动隐藏触控按键并切换为桌面快捷栏，轻触屏幕恢复触控。"),
-            Triple("ShowModHotkeyWheel", "模组快捷键轮盘", "在游戏内提供 4 向模组快捷轮盘，自动填充怒气、肾上腺素、冲刺与和谐法杖等常用模组键位。"),
+        for ((field, title, desc, modeEnabled) in listOf(
+            Quad("AutoHideControlsForKeyboardMouse", "键鼠自动隐藏触控", "使用实体键盘或鼠标时自动隐藏触控按键并切换为桌面快捷栏，轻触屏幕恢复触控。", modeIdx != 2),
+            Quad("ShowModHotkeyWheel", "模组快捷键轮盘", "在游戏内提供 4 向模组快捷轮盘，自动填充怒气、肾上腺素、冲刺与和谐法杖等常用模组键位。", modeIdx == 0),
         )) {
             val cur = prof?.optBoolean(field, true) ?: true
-            panel.blocks.add(BlockOut.ToggleRow(ui.t(title), ui.t(desc), cur, enabled = ready, action = "input.toggle:$field=${if (cur) 0 else 1}"))
+            panel.blocks.add(BlockOut.ToggleRow(ui.t(title), ui.t(desc), cur, enabled = ready && modeEnabled, action = "input.toggle:$field=${if (cur) 0 else 1}"))
         }
         out.add(panel)
 
@@ -1500,9 +1525,10 @@ internal object RustSettingsPacker {
         val activeId = listing?.optString("activeId").orEmpty()
         val selId = cfg.controlSelectedId
         val selected = packs.find { it.optString("id") == selId }
-        val busy = cfg.controlBusy || ui.state.optBoolean("busy")
+        val busy = cfg.controlBusy || cfg.controlsSaving || ui.state.optBoolean("busy")
         val canPe = ui.state.optJSONArray("installedTerraria").objects().any { it.optBoolean("hasPeTextures") }
         val texSource = ui.preferences.optString("controlTextureSource", "drawn")
+        val controlMode = MobileControlsSettings.controlModeIndex(cfg.controlsProfile)
 
         fun packName(pack: JSONObject) = if (pack.optBoolean("bundled")) ui.t(pack.optString("name")) else pack.optString("name")
 
@@ -1561,6 +1587,12 @@ internal object RustSettingsPacker {
         w.str(ui.t("刷新"))
         w.str(ui.t("用此包替换当前布局？"))
         w.str(ui.t("删除这个布局包？"))
+        w.u8(controlMode)
+        w.str(ui.t("控制模式"))
+        w.str(ui.t("移动版"))
+        w.str("RAL")
+        w.str("PC")
+        w.str(ui.t("PC 模式不显示屏幕触控按键"))
 
         w.i32(packs.size)
         for (pk in packs) {

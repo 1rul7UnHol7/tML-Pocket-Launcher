@@ -469,7 +469,8 @@ internal static class MobileTouchInput
 
     internal static void SyncCursorSwitch()
     {
-        bool show = UsingKeyboardMouse || InputDeviceHud.MouseVisible || MobileJoystickConfig.Instance?.ShowMouseCursor == true;
+        bool forceCursor = MobileJoystickConfig.Instance is { ControlMode: not MobileControlMode.Mobile };
+        bool show = forceCursor || UsingKeyboardMouse || InputDeviceHud.MouseVisible || MobileJoystickConfig.Instance?.ShowMouseCursor == true;
         AppContext.SetSwitch("MobileLauncher.ShowMouseCursor", show);
         setShowMouseCursorCallback ??= AppContext.GetData("MobileLauncher.SetShowMouseCursor") as Action<bool>;
         setShowMouseCursorCallback?.Invoke(show);

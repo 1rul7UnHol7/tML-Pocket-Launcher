@@ -20,7 +20,7 @@ internal class ControlLayoutPacks(private val directory: File, private val asset
     private val defaultPackId = bundledId("svg-dual-stick.zip").toString()
     private val styledPacks = setOf("calamity-mobile.zip", "player-mobile.zip")
     private val styledPackIds = styledPacks.map { bundledId(it).toString() }.toSet()
-    private val extraBundledPacks = setOf("compact-small-screen.zip", "low-end-boss-combat.zip")
+    private val extraBundledPacks = setOf("compact-small-screen.zip", "low-end-boss-combat.zip", "ral-default.zip")
     private val extraBundledPackIds = extraBundledPacks.map { bundledId(it).toString() }.toSet()
     private val defaultLayoutName = "默认布局"
     private val previousDefaultNames = setOf("SVG 双摇杆", "科技风布局")

@@ -48,6 +48,7 @@ internal class LauncherStrings(private val resources: Resources) {
             else -> b.english
         }
         catalog[source]?.let { return it }
+        if (language == "ru") extraRussian[source]?.let { return it }
         b.english[source]?.let { return it }
         extraEnglish[source]?.let { return it }
         if (source.any { it in '\u3400'..'\u9fff' }) {
@@ -360,6 +361,33 @@ internal class LauncherStrings(private val resources: Resources) {
             "全开提速" to "All Speedups",
             "省电、均衡、高性能、极致性能、超极限性能与自定义性能（CPU 调度、ADPF、温控与 GC）" to "Power Saving, Balanced, High, Max, Ultra, and Custom profiles (CPU, ADPF, thermal, GC)",
             "按手机配置选择低配、中配、高配、旗舰或超极限，自定义粒子上限、光照速度、4x 极限缓存与流畅度开关" to "Choose Low, Mid, High, Flagship, or Ultra, or customize dust cap, lighting speed, 4x cache, and speedups",
+
+            // Control Mode (Mobile / RAL / PC) & bundled RAL starter pack
+            "控制模式" to "Control Mode",
+            "移动版" to "Mobile",
+            "RAL / 直触" to "RAL / Direct",
+            "移动界面与 PE 触控按键。" to "Mobile UI & PE touch controls.",
+            "PC 界面 + 虚拟按键与 RAL 布局包。" to "PC UI + virtual buttons & RAL packs.",
+            "纯 PC 界面，无屏幕触控按键。" to "PC UI only, no on-screen controls.",
+            "切换移动版、RAL / 直触与 PC 模式" to "Switch between Mobile, RAL / Direct, and PC modes",
+            "移动界面与 PE 触控按键 / PC 界面 + 虚拟按键与 RAL 布局包 / 纯 PC 界面" to "Mobile UI & PE touch / PC UI + virtual buttons & RAL packs / PC UI only",
+            "PC 模式不显示屏幕触控按键" to "No on-screen touch controls in PC mode",
+            "RAL 布局" to "RAL layout",
+            "适配 RAL / 直触模式的起始键鼠虚拟布局：含移动与鼠标摇杆、Shift/Alt/Ctrl、触控板与右键。" to "Starter RAL / Direct virtual layout with WASD & mouse sticks, Shift/Alt/Ctrl, touchpad, and right-click.",
+        )
+
+        private val extraRussian: Map<String, String> = mapOf(
+            "控制模式" to "Режим управления",
+            "移动版" to "Мобильный",
+            "RAL / 直触" to "RAL / Прямой",
+            "移动界面与 PE 触控按键。" to "Мобильный интерфейс и сенсорное управление PE.",
+            "PC 界面 + 虚拟按键与 RAL 布局包。" to "ПК-интерфейс + виртуальные кнопки и паки RAL.",
+            "纯 PC 界面，无屏幕触控按键。" to "Только ПК-интерфейс, без экранных кнопок.",
+            "切换移动版、RAL / 直触与 PC 模式" to "Переключение между Мобильным, RAL и ПК режимами",
+            "移动界面与 PE 触控按键 / PC 界面 + 虚拟按键与 RAL 布局包 / 纯 PC 界面" to "Мобильный UI / ПК UI + кнопки RAL / Только ПК UI",
+            "PC 模式不显示屏幕触控按键" to "В режиме ПК экранные кнопки не отображаются",
+            "RAL 布局" to "Раскладка RAL",
+            "适配 RAL / 直触模式的起始键鼠虚拟布局：含移动与鼠标摇杆、Shift/Alt/Ctrl、触控板与右键。" to "Стартовая раскладка RAL: стики WASD и мыши, Shift/Alt/Ctrl, тачпад и ПКМ.",
         )
 
         private fun loadBundle(resources: Resources): Bundle {
