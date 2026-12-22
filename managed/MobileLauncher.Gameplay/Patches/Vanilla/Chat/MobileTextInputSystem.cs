@@ -184,6 +184,12 @@ public sealed class MobileTextInputSystem : MobileSystem
         finally { managingFna = outer; }
     }
 
+    private static void SyncImeToggle(bool enabled)
+    {
+        if (imeToggleField != null && Main.instance != null)
+            imeToggleField.SetValue(Main.instance, enabled);
+    }
+
     private static void SetImeEnabled(bool enabled)
     {
         var service = Platform.Get<IImeService>();
@@ -195,8 +201,7 @@ public sealed class MobileTextInputSystem : MobileSystem
         }
         // Direct Enable/Disable bypasses Terraria's HandleIME toggle. Keep it in
         // sync so Main.HandleIME re-enables the service after a field closes.
-        if (imeToggleField != null && Main.instance != null)
-            imeToggleField.SetValue(Main.instance, enabled);
+        SyncImeToggle(enabled);
     }
 
     private static void EnsureInputSession()
@@ -306,6 +311,7 @@ public sealed class MobileTextInputSystem : MobileSystem
             finally { managingFna = false; }
             SetImeVisible(0);
         }
+        else SyncImeToggle(false);
         manualKeyboard = fnaField = false;
     }
 
