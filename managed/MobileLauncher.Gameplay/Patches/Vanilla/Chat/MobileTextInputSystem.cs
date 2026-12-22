@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Globalization;
+using System.Reflection;
 using System.Runtime.InteropServices;
 using System.Text;
 using Microsoft.Xna.Framework;
@@ -24,6 +25,7 @@ public sealed class MobileTextInputSystem : MobileSystem
     private static bool manualKeyboard;
     private Hook startTextHook, stopTextHook;
     private static bool fnaField;
+    private static FieldInfo imeToggleField;
     [ThreadStatic] private static bool managingFna;
     private static readonly List<char> overflowKeys = new(32);
     private static int seenKeyCount;
@@ -58,6 +60,7 @@ public sealed class MobileTextInputSystem : MobileSystem
             Platform.Get<IImeService>().AddKeyListener(CaptureOverflowKey);
             startTextHook = new Hook(typeof(TextInputEXT).GetMethod(nameof(TextInputEXT.StartTextInput)), (Action<Action>)StartFnaInput);
             stopTextHook = new Hook(typeof(TextInputEXT).GetMethod(nameof(TextInputEXT.StopTextInput)), (Action<Action>)StopFnaInput);
+            imeToggleField = typeof(Main).GetField("_imeToggle", BindingFlags.Instance | BindingFlags.NonPublic);
             MobileTextInputApi.Register();
         }
     }
@@ -95,8 +98,9 @@ public sealed class MobileTextInputSystem : MobileSystem
                 hadWritingReader = true;
                 lastWritingRead = inputFrame;
                 if (!started && beganWriting && MobileExternalUiSystem.ClickedCustomTextLayer()) FocusNativeField(default);
+                ObserveField();
             }
-            if (started) ObserveField();
+            else if (started) ObserveField();
         }
         KeyboardState keyboard = Keyboard.GetState();
         bool control = keyboard.IsKeyDown(Keys.LeftControl) || keyboard.IsKeyDown(Keys.RightControl);
@@ -159,7 +163,7 @@ public sealed class MobileTextInputSystem : MobileSystem
     private static void BeforeUpdateInput(On_PlayerInput.orig_UpdateInput orig)
     {
         if (Main.hasFocus && PlayerInput.WritingText) lastTextReader = inputFrame;
-        if (started && AutoInput && PlayerInput.WritingText) ObserveField();
+        if (AutoInput && PlayerInput.WritingText) ObserveField();
         orig();
     }
 
@@ -167,7 +171,7 @@ public sealed class MobileTextInputSystem : MobileSystem
     {
         if (AutoInput && PlayerInput.WritingText) {
             MobileTextFieldClicks.ConfirmTextReader();
-            if (started) ObserveField();
+            ObserveField();
         }
         // Vanilla chat also calls HandleIME while no chat is open. A mod may
         // draw its active field later in the same frame; keep its composition alive.
@@ -180,17 +184,39 @@ public sealed class MobileTextInputSystem : MobileSystem
         finally { managingFna = outer; }
     }
 
+    private static void SetImeEnabled(bool enabled)
+    {
+        var service = Platform.Get<IImeService>();
+        if (enabled) {
+            if (!service.IsEnabled) service.Enable();
+        }
+        else if (service.IsEnabled) {
+            service.Disable();
+        }
+        // Direct Enable/Disable bypasses Terraria's HandleIME toggle. Keep it in
+        // sync so Main.HandleIME re-enables the service after a field closes.
+        if (imeToggleField != null && Main.instance != null)
+            imeToggleField.SetValue(Main.instance, enabled);
+    }
+
+    private static void EnsureInputSession()
+    {
+        managingFna = true;
+        try {
+            SetImeEnabled(true);
+            if (!TextInputEXT.IsTextInputActive()) TextInputEXT.StartTextInput();
+        }
+        finally { managingFna = false; }
+    }
+
     private static void ObserveField()
     {
         lastReadFrame = inputFrame;
         readByField = true;
-        if (!TextInputEXT.IsTextInputActive()) {
-            // A stop can leave the Android session open. Restore text events
-            // without explicitly reopening a keyboard the user may have dismissed.
-            managingFna = true;
-            try { TextInputEXT.StartTextInput(); }
-            finally { managingFna = false; }
-        }
+        // A field can begin writing through Main.HandleIME without our explicit
+        // click focus hook. Restore the IME key listener and SDL text events so
+        // physical keys reach Main.keyInt even after a previous field stopped.
+        EnsureInputSession();
     }
 
     private static void StartFnaInput(Action original)
@@ -216,13 +242,7 @@ public sealed class MobileTextInputSystem : MobileSystem
     private static void OpenSession(Rectangle bounds, bool manualRequest = false)
     {
         if (bounds.Width > 0) TextInputEXT.SetInputRectangle(bounds);
-        managingFna = true;
-        try {
-            var service = Platform.Get<IImeService>();
-            if (!service.IsEnabled) service.Enable();
-            if (!TextInputEXT.IsTextInputActive()) TextInputEXT.StartTextInput();
-        }
-        finally { managingFna = false; }
+        EnsureInputSession();
         // SDL can collect text while GameActivity still requires an explicit show request.
         started = SetImeVisible(manualRequest ? ManualImeRequest : FieldClickImeRequest) >= 0;
     }
@@ -275,11 +295,12 @@ public sealed class MobileTextInputSystem : MobileSystem
 
     private static void Stop()
     {
-        if (started) {
+        var service = Platform.Get<IImeService>();
+        if (started || service.IsEnabled || TextInputEXT.IsTextInputActive()) {
             started = false;
             managingFna = true;
             try {
-                Platform.Get<IImeService>().Disable();
+                SetImeEnabled(false);
                 TextInputEXT.StopTextInput();
             }
             finally { managingFna = false; }
