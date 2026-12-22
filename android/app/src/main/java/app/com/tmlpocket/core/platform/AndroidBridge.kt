@@ -683,7 +683,16 @@ object AndroidBridge {
                 activity.windowManager.defaultDisplay.getRealMetrics(metrics)
                 metrics.widthPixels to metrics.heightPixels
             }
-        return (width.toLong() shl 32) or (height.toLong() and 0xffffffffL)
+        val (effectiveWidth, effectiveHeight) =
+            (activity as? GameHostActivity)?.activeSurfaceDisplaySize(width, height) ?: (width to height)
+        return (effectiveWidth.toLong() shl 32) or (effectiveHeight.toLong() and 0xffffffffL)
+    }
+
+    @JvmStatic
+    fun setRenderAspect(width: Int, height: Int): Int {
+        val game = currentActivity() as? GameHostActivity ?: return 0
+        game.runOnUiThread { game.updateSurfaceAspect(width, height) }
+        return 0
     }
 
     @JvmStatic

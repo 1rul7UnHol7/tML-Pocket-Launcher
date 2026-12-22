@@ -36,6 +36,7 @@ struct BridgeMethods {
     jmethodID set_clipboard_text = nullptr;
     jmethodID set_orientation = nullptr;
     jmethodID get_display_size = nullptr;
+    jmethodID set_render_aspect = nullptr;
     jmethodID set_fullscreen = nullptr;
     jmethodID set_ime_visible = nullptr;
     jmethodID show_toast = nullptr;
@@ -296,6 +297,7 @@ Java_app_com_tmlpocket_core_platform_NativeCoreClr_nativeRegisterBridgeActivity(
             g_bridge_methods.set_clipboard_text = resolve_static_method(env, local_class, "setClipboardText", "(Ljava/lang/String;)I");
             g_bridge_methods.set_orientation = resolve_static_method(env, local_class, "setOrientation", "(I)I");
             g_bridge_methods.get_display_size = resolve_static_method(env, local_class, "getDisplaySize", "()J");
+            g_bridge_methods.set_render_aspect = resolve_static_method(env, local_class, "setRenderAspect", "(II)I");
             g_bridge_methods.set_fullscreen = resolve_static_method(env, local_class, "setFullscreen", "(I)I");
             g_bridge_methods.set_ime_visible = resolve_static_method(env, local_class, "setImeVisible", "(I)I");
             g_bridge_methods.show_toast = resolve_static_method(env, local_class, "showToast", "(Ljava/lang/String;I)I");
@@ -593,6 +595,17 @@ extern "C" std::int64_t tml_pocket_bridge_get_display_size() {
     JNIEnv* env = mobile_launcher_get_env();
     if (env == nullptr) return 0;
     const std::int64_t result = call_long(env, &BridgeMethods::get_display_size, "getDisplaySize", "()J", nullptr);
+    mobile_launcher_detach_current_thread();
+    return result;
+}
+
+extern "C" int tml_pocket_bridge_set_render_aspect(int width, int height) {
+    JNIEnv* env = mobile_launcher_get_env();
+    if (env == nullptr) return -1;
+    jvalue arguments[2]{};
+    arguments[0].i = width;
+    arguments[1].i = height;
+    const int result = call_int(env, &BridgeMethods::set_render_aspect, "setRenderAspect", "(II)I", arguments);
     mobile_launcher_detach_current_thread();
     return result;
 }

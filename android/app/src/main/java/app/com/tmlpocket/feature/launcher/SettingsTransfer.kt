@@ -143,10 +143,10 @@ internal object SettingsTransfer {
                 "customResolutionWidth",
                 preferences.optInt("customResolutionWidth", LauncherSettings.DEFAULT_CUSTOM_RESOLUTION_WIDTH),
             )
-            .put(
-                "customResolutionHeight",
+            .put("customResolutionHeight",
                 preferences.optInt("customResolutionHeight", LauncherSettings.DEFAULT_CUSTOM_RESOLUTION_HEIGHT),
             )
+            .put("keepAspectRatio", preferences.optBoolean("keepAspectRatio", false))
             .put("worldUpscaleFilter", preferences.optString("worldUpscaleFilter", "smooth"))
             .put("gameFrameRateCap", preferences.optInt("gameFrameRateCap", 60))
             .put("highRefreshRate", preferences.optBoolean("highRefreshRate", true))
@@ -554,6 +554,7 @@ internal object SettingsTransfer {
         }
 
         for (key in listOf(
+            "keepAspectRatio",
             "highRefreshRate",
             "turnipSysmem",
             "vulkanDiagnostics",

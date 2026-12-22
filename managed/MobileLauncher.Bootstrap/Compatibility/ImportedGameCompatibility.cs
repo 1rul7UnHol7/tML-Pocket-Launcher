@@ -415,6 +415,8 @@ public sealed class ImportedGameCompatibility : IDisposable
                     {
                         loggedTargetW = width;
                         loggedTargetH = height;
+                        bool fitAspect = !decoupledWorldScale && (explicitForBackBuffer || selected.HasValue);
+                        bridge.SetRenderAspect(fitAspect ? width : 0, fitAspect ? height : 0);
                         Console.WriteLine(
                             $"[ImportedGame] Resolved display resolution: {width}x{height} " +
                             $"(mode={resolutionModeLabel}, display={lastDisplayW}x{lastDisplayH}).");

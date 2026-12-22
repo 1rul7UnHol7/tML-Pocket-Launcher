@@ -219,6 +219,10 @@ internal class LauncherStrings(private val resources: Resources) {
             "启动器图形引擎 (libtml_ui.so) 未加载。" to "Launcher graphics engine (libtml_ui.so) failed to load.",
             "渲染器插件" to "Renderer Plugins",
             "调整液态玻璃" to "Customize Liquid Glass",
+            "保持画面比例" to "Keep Aspect Ratio",
+            "保持画面比例（防拉伸）" to "Keep aspect ratio (no stretch)",
+            "自定义分辨率与屏幕比例不同时居中加黑边防拉伸（如 800×600、1280×720）" to "Center non-native custom resolutions (e.g. 800×600, 1280×720) with black bars instead of stretching",
+            "使用非屏幕比例的自定义分辨率（如 800×600、1280×720）时居中显示黑边，避免画面拉伸；百分比缩放和 UI 独立缩放模式下不生效。" to "Letterbox/pillarbox non-native custom resolutions (e.g. 800×600, 1280×720) with black bars instead of stretching. Inactive in percentage or Decoupled UI modes.",
 
             // Store / Workshop / Prompts
             "类型" to "Genre",

@@ -40,6 +40,7 @@ internal object RustSettingsPacker {
         SearchHit("外观", "加载界面自定义", "加载背景音乐", "loading audio music progress orbit timer 进度条 颜色 环绕 计时器"),
         SearchHit("性能与运行", "性能模式", "省电、均衡、高性能、极致性能（CPU 调度、ADPF 与温控）", "performance profile cpu adpf thermal power saving balanced high max fps battery heat"),
         SearchHit("游戏渲染", "内部渲染分辨率", "独立调节渲染分辨率（25%–100% 档位滑块、2400×1080、1600×720、自定义）", "resolution 1600x720 720p 1080p scale custom 25% 40% 55% 70% 85% 100% slider"),
+        SearchHit("游戏渲染", "保持画面比例", "自定义分辨率与屏幕比例不同时居中加黑边防拉伸（如 800×600、1280×720）", "aspect ratio letterbox pillarbox stretch fit 4:3 16:9 800x600 black bars"),
         SearchHit("游戏渲染", "游戏帧率上限", "按实例保存，重启游戏后生效。", "fps cap frame rate 60 120 unlimited"),
         SearchHit("游戏渲染", "解锁高刷新率", "请求屏幕支持的最高刷新率", "refresh rate 90hz 120hz 120fps"),
         SearchHit("游戏渲染", "渲染模式", "OpenGL ES 3、SDL GPU Vulkan 或 MobileGlues 渲染插件", "renderer fna3d sdl3 vulkan opengl gles mobileglues plugin"),
@@ -335,6 +336,15 @@ internal object RustSettingsPacker {
                 actionPrefix = "slider:res",
                 editAction = "res.custom",
                 presets = resPresets,
+            ),
+        )
+        val keepAspect = p.optBoolean("keepAspectRatio", false)
+        dispPanel.blocks.add(
+            BlockOut.ToggleRow(
+                ui.t("保持画面比例（防拉伸）"),
+                ui.t("使用非屏幕比例的自定义分辨率（如 800×600、1280×720）时居中显示黑边，避免画面拉伸；百分比缩放和 UI 独立缩放模式下不生效。"),
+                keepAspect,
+                action = "pref.bool:keepAspectRatio=${if (keepAspect) 0 else 1}",
             ),
         )
         val decoupled = p.optBoolean("decoupledWorldScale", false)

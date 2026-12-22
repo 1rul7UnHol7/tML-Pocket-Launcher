@@ -232,6 +232,7 @@ object GameRuntime {
                 customHeight in LauncherSettings.MIN_CUSTOM_RESOLUTION_HEIGHT..LauncherSettings.MAX_CUSTOM_RESOLUTION_HEIGHT &&
                 customWidth >= customHeight
         val fixed1080p = !useCustomResolution && preferences.optBoolean("fixed1080p")
+        val keepAspectRatio = preferences.optBoolean("keepAspectRatio", false)
         val decoupledWorldScale = preferences.optBoolean("decoupledWorldScale", false)
         val dynamicResolutionScale = preferences.optBoolean("dynamicResolutionScale", false)
         // Only consulted while Decoupled World Scale is on: it becomes the BackBuffer percentage so
@@ -258,7 +259,7 @@ object GameRuntime {
                     renderResolution < 100 -> "scale(${renderResolution}%)"
                     else -> "native(100%)"
                 }
-            }",
+            }${if (keepAspectRatio && !decoupledWorldScale) " [keepAspect]" else ""}",
         )
         // The game's FNA.dll calls the SDL2 ABI provided by sdl2-compat on SDL3.
         setEnvironment("FNA_PLATFORM_BACKEND", "SDL2")

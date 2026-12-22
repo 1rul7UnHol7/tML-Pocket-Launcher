@@ -30,6 +30,7 @@ import android.view.WindowManager
 import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.ProgressBar
+import android.widget.RelativeLayout
 import android.widget.TextView
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleRegistry
@@ -226,6 +227,10 @@ abstract class GameHostActivity : Activity(), InputManager.InputDeviceListener {
     private var crashSession: String? = null
     @Volatile private var failed = false
     @Volatile private var userRequestedExit = false
+    @Volatile private var keepAspectRatio = false
+    @Volatile private var decoupledWorldScaleActive = false
+    @Volatile private var surfaceAspectWidth = 0
+    @Volatile private var surfaceAspectHeight = 0
     private var bridgeAttached = false
     private var documentSelection: CompletableFuture<Intent?>? = null
     private var activityResumed = false
@@ -297,6 +302,24 @@ abstract class GameHostActivity : Activity(), InputManager.InputDeviceListener {
         gameSurface.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> updateGameWindowVisibility() }
         val launcherSettings = LauncherSettings(this)
         val preferences = launcherSettings.read()
+        keepAspectRatio = preferences.optBoolean("keepAspectRatio", false)
+        decoupledWorldScaleActive = preferences.optBoolean("decoupledWorldScale", false)
+        GameSurfacePolicy.resolveAspectTarget(preferences)?.let { (w, h) ->
+            surfaceAspectWidth = w
+            surfaceAspectHeight = h
+        }
+        (gameSurface.parent as? View)?.let { container ->
+            container.addOnLayoutChangeListener { _, left, top, right, bottom, oldLeft, oldTop, oldRight, oldBottom ->
+                val newW = right - left
+                val newH = bottom - top
+                if (keepAspectRatio && !decoupledWorldScaleActive && surfaceAspectWidth > 0 &&
+                    (newW != oldRight - oldLeft || newH != oldBottom - oldTop)
+                ) {
+                    container.post { applySurfaceAspectLayout(newW, newH) }
+                }
+            }
+        }
+        applySurfaceAspectLayout()
         val strings = launcherSettings.localizedContext(preferences)
         startupStringsContext = strings
         val loadingAnimationEnabled = preferences.optBoolean("loadingAnimationEnabled", true)
@@ -783,7 +806,83 @@ abstract class GameHostActivity : Activity(), InputManager.InputDeviceListener {
         val visible = !startupVisible || failed || overlayInteractive
         toolsOverlay?.visibility = if (!startupVisible && !coldBootRevealing && !reloadBusy && !failed && !overlayInteractive) View.VISIBLE else View.GONE
         startupView?.visibility = if (startupVisible && !failed && !overlayInteractive) View.VISIBLE else View.GONE
-        sdlSurface()?.let { it.translationX = if (visible) 0f else it.width.toFloat() }
+        sdlSurface()?.let { surface ->
+            val offscreenX = ((surface.parent as? View)?.width?.takeIf { it > 0 } ?: surface.width).toFloat()
+            surface.translationX = if (visible) 0f else offscreenX
+        }
+    }
+
+    internal fun updateSurfaceAspect(width: Int, height: Int) {
+        val nextW = if (width > 0 && height > 0) maxOf(width, height) else 0
+        val nextH = if (width > 0 && height > 0) minOf(width, height) else 0
+        if (surfaceAspectWidth == nextW && surfaceAspectHeight == nextH) return
+        surfaceAspectWidth = nextW
+        surfaceAspectHeight = nextH
+        applySurfaceAspectLayout()
+    }
+
+    internal fun activeSurfaceDisplaySize(rawWidth: Int, rawHeight: Int): Pair<Int, Int> {
+        val targetW = surfaceAspectWidth
+        val targetH = surfaceAspectHeight
+        if (!keepAspectRatio || decoupledWorldScaleActive || targetW <= 0 || targetH <= 0) {
+            return rawWidth to rawHeight
+        }
+        val parent = sdlSurface()?.parent as? View
+        val (containerW, containerH) = if (parent != null && parent.width >= parent.height && parent.height > 0) {
+            parent.width to parent.height
+        } else {
+            maxOf(rawWidth, rawHeight) to minOf(rawWidth, rawHeight)
+        }
+        return GameSurfacePolicy.computeFittedSurfaceSize(containerW, containerH, targetW, targetH)
+    }
+
+    private fun currentWindowBounds(): Pair<Int, Int> =
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            val bounds = windowManager.currentWindowMetrics.bounds
+            bounds.width() to bounds.height()
+        } else {
+            val metrics = android.util.DisplayMetrics()
+            @Suppress("DEPRECATION")
+            windowManager.defaultDisplay.getRealMetrics(metrics)
+            metrics.widthPixels to metrics.heightPixels
+        }
+
+    private fun applySurfaceAspectLayout(overrideW: Int = 0, overrideH: Int = 0) {
+        val surface = sdlSurface() ?: return
+        val parent = surface.parent as? View
+        val (containerW, containerH) = when {
+            overrideW > 0 && overrideH > 0 -> overrideW to overrideH
+            parent != null && parent.width > 0 && parent.height > 0 -> parent.width to parent.height
+            else -> currentWindowBounds()
+        }
+        val targetW = surfaceAspectWidth
+        val targetH = surfaceAspectHeight
+        // Keep MATCH_PARENT while transiently portrait so SDLSurface's portrait-skip guard stays intact.
+        val shouldFit = keepAspectRatio && !decoupledWorldScaleActive &&
+            targetW > 0 && targetH > 0 &&
+            containerW >= containerH && containerH > 0
+        val (desiredW, desiredH) = if (shouldFit) {
+            val (fittedW, fittedH) = GameSurfacePolicy.computeFittedSurfaceSize(containerW, containerH, targetW, targetH)
+            if (fittedW == containerW && fittedH == containerH) {
+                ViewGroup.LayoutParams.MATCH_PARENT to ViewGroup.LayoutParams.MATCH_PARENT
+            } else {
+                fittedW to fittedH
+            }
+        } else {
+            ViewGroup.LayoutParams.MATCH_PARENT to ViewGroup.LayoutParams.MATCH_PARENT
+        }
+        val existing = surface.layoutParams as? RelativeLayout.LayoutParams
+        val centered = desiredW != ViewGroup.LayoutParams.MATCH_PARENT || desiredH != ViewGroup.LayoutParams.MATCH_PARENT
+        val existingCentered = existing != null && existing.getRule(RelativeLayout.CENTER_IN_PARENT) == RelativeLayout.TRUE
+        if (existing != null && existing.width == desiredW && existing.height == desiredH && existingCentered == centered) {
+            return
+        }
+        surface.layoutParams = RelativeLayout.LayoutParams(desiredW, desiredH).apply {
+            if (centered) addRule(RelativeLayout.CENTER_IN_PARENT)
+        }
+        if (centered) {
+            Log.i(TAG, "Aspect-fitted SDL surface: ${desiredW}x${desiredH} inside ${containerW}x${containerH} (target=${targetW}x${targetH})")
+        }
     }
 
     protected var isSdlFullscreen = true

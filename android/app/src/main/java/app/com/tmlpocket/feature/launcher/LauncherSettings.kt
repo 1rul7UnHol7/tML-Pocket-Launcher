@@ -179,6 +179,7 @@ class LauncherSettings(private val context: Context) {
                 "shaderLowPrecision",
                 "fixed1080p",
                 "customResolutionEnabled",
+                "keepAspectRatio",
                 "decoupledWorldScale",
                 "dynamicResolutionScale",
                 "adpfEnabled",
@@ -341,7 +342,7 @@ class LauncherSettings(private val context: Context) {
         val INSTANCE_FIELDS = RESOLUTION_FIELDS + setOf(
             "fna3dSdl", "fna3dVersion", "rendererPlugin", "vulkanDriver",
             "gameFrameRateCap", "highRefreshRate", "vulkanDiagnostics",
-            "glesDiscardTargets", "textureMemorySaving", "textureOriginalsOnDisk", "worldUpscaleFilter", "decoupledWorldScale", "dynamicResolutionScale", "uiResolutionPercent", "shaderLowPrecision", "managedMemoryMode", "managedHeapLimitMiB",
+            "glesDiscardTargets", "textureMemorySaving", "textureOriginalsOnDisk", "worldUpscaleFilter", "keepAspectRatio", "decoupledWorldScale", "dynamicResolutionScale", "uiResolutionPercent", "shaderLowPrecision", "managedMemoryMode", "managedHeapLimitMiB",
             "gameCores", "steadyCores", "gpuHighClock", "turnipSysmem",
             "dotnetRuntime", "cpuScheduling", "performanceProfile", "adpfEnabled", "swappyEnabled", "fastModLoad", "modLoadFastPath", "backgroundModLoading",
             "launchArguments", "autoBackup", "controlTextureSource",

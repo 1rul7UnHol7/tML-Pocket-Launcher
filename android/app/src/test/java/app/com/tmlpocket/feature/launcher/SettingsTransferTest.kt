@@ -39,6 +39,7 @@ class SettingsTransferTest {
         .put("customResolutionEnabled", true)
         .put("customResolutionWidth", 1600)
         .put("customResolutionHeight", 720)
+        .put("keepAspectRatio", true)
         .put("worldUpscaleFilter", "smooth")
         .put("gameFrameRateCap", 120)
         .put("highRefreshRate", true)
@@ -109,6 +110,7 @@ class SettingsTransferTest {
             assertEquals(true, plan.preferencesPatch.optBoolean("gpuHighClock"))
             assertEquals(120, plan.preferencesPatch.optInt("gameFrameRateCap"))
             assertEquals(1600, plan.preferencesPatch.optInt("customResolutionWidth"))
+            assertEquals(true, plan.preferencesPatch.optBoolean("keepAspectRatio"))
 
             // Missing ANGLE and .NET 11 are deferred until auto-download succeeds.
             assertEquals("dev.tml.renderer.angle:angle", plan.pendingRendererPlugin)
@@ -135,6 +137,7 @@ class SettingsTransferTest {
         assertEquals(true, perf.getBoolean("swappyEnabled"))
         assertEquals(false, perf.getBoolean("gpuHighClock"))
         assertEquals("native", rend.getString("rendererPlugin"))
+        assertEquals(false, rend.getBoolean("keepAspectRatio"))
         assertEquals("smooth", rend.getString("worldUpscaleFilter"))
         assertEquals(60, rend.getInt("gameFrameRateCap"))
         assertEquals(true, rend.getBoolean("highRefreshRate"))

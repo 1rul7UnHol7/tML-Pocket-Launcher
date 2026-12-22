@@ -42,6 +42,7 @@ const char* tml_pocket_bridge_get_clipboard_text();
 int tml_pocket_bridge_set_clipboard_text(const char* text);
 int tml_pocket_bridge_set_orientation(int landscape);
 std::int64_t tml_pocket_bridge_get_display_size();
+int tml_pocket_bridge_set_render_aspect(int width, int height);
 int tml_pocket_bridge_set_fullscreen(int fullscreen);
 // 0 closes, 1 requests the IME, 2 starts a new editing session or explicitly reopens it.
 int tml_pocket_bridge_set_ime_visible(int visible);

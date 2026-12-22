@@ -498,7 +498,7 @@ private fun RustCustomResolutionDialog(ui: LauncherUi, onDismiss: () -> Unit) {
         pw in LauncherSettings.MIN_CUSTOM_RESOLUTION_WIDTH..LauncherSettings.MAX_CUSTOM_RESOLUTION_WIDTH &&
         ph in LauncherSettings.MIN_CUSTOM_RESOLUTION_HEIGHT..LauncherSettings.MAX_CUSTOM_RESOLUTION_HEIGHT &&
         pw >= ph
-    val presets = listOf(640 to 480, 854 to 480, 960 to 540, 1280 to 720, 1600 to 900, 1920 to 1080)
+    val presets = listOf(640 to 480, 800 to 600, 854 to 480, 960 to 540, 1280 to 720, 1600 to 900, 1920 to 1080)
     LauncherAlertDialog(
         onDismissRequest = { if (!saving) onDismiss() },
         title = { Text(ui.t("自定义分辨率")) },

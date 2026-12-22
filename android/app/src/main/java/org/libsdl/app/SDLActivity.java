@@ -464,6 +464,7 @@ public abstract class SDLActivity extends app.com.tmlpocket.feature.game.GameHos
         mSurface = createSDLSurface(this);
 
         mLayout = new RelativeLayout(this);
+        mLayout.setBackgroundColor(android.graphics.Color.BLACK);
         mLayout.addView(mSurface);
 
         // Get our current screen orientation and pass it down.
@@ -999,7 +1000,8 @@ public abstract class SDLActivity extends app.com.tmlpocket.feature.game.GameHos
         Display display = ((WindowManager) getSystemService(Context.WINDOW_SERVICE)).getDefaultDisplay();
         DisplayMetrics realMetrics = new DisplayMetrics();
         display.getRealMetrics(realMetrics);
-        return realMetrics.widthPixels == mSurface.getWidth() && realMetrics.heightPixels == mSurface.getHeight();
+        View target = mLayout != null ? mLayout : mSurface;
+        return target != null && realMetrics.widthPixels == target.getWidth() && realMetrics.heightPixels == target.getHeight();
     }
 
     protected boolean sendCommand(int command, Object data) {
