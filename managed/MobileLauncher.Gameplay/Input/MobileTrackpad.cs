@@ -23,9 +23,6 @@ internal static class MobileTrackpad
     private static Vector2 fingerStart, lastFinger;
     private static int fingerId = NoContact;
     private static bool active, moved, dragging, pressed, mapPressEligible, heldPress;
-    // Real finger IDs are normalized to positive integers by MobileTouchInput.
-    private const int CursorContact = 0;
-    private static bool cursorButtonDown, cursorOwnsControl;
     private static long startedAt, lastTapAt = -DoubleTapMilliseconds - 1;
     private static int pairFirst = NoContact, pairSecond = NoContact;
     private static Vector2 pairFirstStart, pairSecondStart;
@@ -272,20 +269,8 @@ internal static class MobileTrackpad
         }
 
         // A trackpad tap happens at the cursor, independently of the finger that moved it.
-        // Capture the target on the down edge so a world drag crossing a shortcut stays a world drag.
         Vector2 cursorPosition = cursor * (bounds - Vector2.One);
-        var cursorState = !pressed ? TouchLocationState.Released
-            : cursorButtonDown ? TouchLocationState.Moved : TouchLocationState.Pressed;
-        var cursorContact = new TouchLocation(CursorContact, cursorState, cursorPosition);
-        if (pressed && !cursorButtonDown)
-            cursorOwnsControl = MobileJoystickInput.StartsOnDirectControl(cursorContact);
-        cursorButtonDown = pressed;
-        if (cursorOwnsControl) {
-            controlSamples.Add(cursorContact);
-            if (!pressed) cursorOwnsControl = false;
-            pressed = false;
-        }
-        else if (mapTap) MobileJoystickInput.QueueMapPress(ScreenPosition, longPress: false);
+        if (mapTap) MobileJoystickInput.QueueMapPress(ScreenPosition, longPress: false);
 
         expiredContacts.Clear();
         foreach (int id in directControls.Keys)
@@ -355,7 +340,6 @@ internal static class MobileTrackpad
         heldPress = false;
         if (!active) return;
         active = pressed = mapPressEligible = false;
-        cursorButtonDown = cursorOwnsControl = false;
         fingerId = NoContact;
         lastTapAt = -DoubleTapMilliseconds - 1;
         rightPulse = false;
