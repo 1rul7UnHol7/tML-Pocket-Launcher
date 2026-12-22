@@ -9,18 +9,28 @@ import zipfile
 
 
 def exports(data, symbol):
-    if data[:6] != b'\x7fELF\x02\x01':
-        raise ValueError('Expected little-endian ELF64 libmain.so')
-    offset, = struct.unpack_from('<Q', data, 40)
-    stride, count = struct.unpack_from('<HH', data, 58)
-    sections = [struct.unpack_from('<IIQQQQIIQQ', data, offset + i * stride) for i in range(count)]
+    if data[:6] == b'\x7fELF\x02\x01':
+        offset, = struct.unpack_from('<Q', data, 40)
+        stride, count = struct.unpack_from('<HH', data, 58)
+        sections = [struct.unpack_from('<IIQQQQIIQQ', data, offset + i * stride) for i in range(count)]
+        is_elf32 = False
+    elif data[:6] == b'\x7fELF\x01\x01':
+        offset, = struct.unpack_from('<I', data, 32)
+        stride, count = struct.unpack_from('<HH', data, 46)
+        sections = [struct.unpack_from('<IIIIIIIIII', data, offset + i * stride) for i in range(count)]
+        is_elf32 = True
+    else:
+        raise ValueError('Expected little-endian ELF32/ELF64 libmain.so')
     for section in sections:
         if section[1] != 11:  # SHT_DYNSYM
             continue
         strings = sections[section[6]]
         names = data[strings[4]:strings[4] + strings[5]]
         for pos in range(section[4], section[4] + section[5], section[9]):
-            name, info, visibility, index = struct.unpack_from('<IBBH', data, pos)
+            if is_elf32:
+                name, _, _, info, visibility, index = struct.unpack_from('<IIIBBH', data, pos)
+            else:
+                name, info, visibility, index = struct.unpack_from('<IBBH', data, pos)
             if index and info >> 4 in (1, 2) and visibility & 3 in (0, 3) and names.startswith(symbol + b'\0', name):
                 return True
     return False
@@ -29,7 +39,8 @@ def exports(data, symbol):
 def check(path):
     with zipfile.ZipFile(path) as apk:
         bridge = b'Java_app_com_tmlpocket_core_platform_NativeCoreClr_nativeRegisterBridgeActivity'
-        if not exports(apk.read('lib/arm64-v8a/libmain.so'), bridge):
+        libmain = 'lib/arm64-v8a/libmain.so' if 'lib/arm64-v8a/libmain.so' in apk.namelist() else 'lib/armeabi-v7a/libmain.so'
+        if not exports(apk.read(libmain), bridge):
             raise ValueError('Rebuild libmain.so: missing activity registration JNI export')
         drawings = json.loads(apk.read('assets/launcher/touch-drawings.json'))
         if not drawings.get('MobileControls/JoystickPad'):

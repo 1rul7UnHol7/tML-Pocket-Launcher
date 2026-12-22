@@ -33,30 +33,42 @@ if ($entries -match '^lib/[^/]+/lib(SDL2_native|FNA3D_sdl2|FAudio_sdl2)\.so$') {
     throw 'APK contains the retired native SDL2 backend'
 }
 
+$isArm32 = ($entries -contains 'lib/armeabi-v7a/libmain.so') -and -not ($entries -contains 'lib/arm64-v8a/libmain.so')
+$abi = if ($isArm32) { 'armeabi-v7a' } else { 'arm64-v8a' }
+$runtimeRequired = if ($isArm32) {
+    @(
+        'assets/runtime-arm32/dotnet.tar.xz',
+        'assets/runtime-arm32/file-sha256.json'
+    )
+} else {
+    @(
+        'assets/runtime/file-sha256.json',
+        'assets/runtime/libSystem.Security.Cryptography.Native.Android.so',
+        'assets/runtime-arm64-net11/file-sha256.json'
+    )
+}
+
 foreach ($required in @(
-    'lib/arm64-v8a/libmain.so',
-    'lib/arm64-v8a/libtheorafile.so',
-    'lib/arm64-v8a/libSDL3.so',
-    'lib/arm64-v8a/libSDL2_compat.so',
-    'lib/arm64-v8a/libFNA3D_sdl3.so',
-    'lib/arm64-v8a/libFNA3D_017.so',
-    'lib/arm64-v8a/libFNA3D_016.so',
-    'lib/arm64-v8a/libFAudio_sdl3.so',
-    'lib/arm64-v8a/libc++_shared.so',
-    'lib/arm64-v8a/libterraria_converter.so',
+    "lib/$abi/libmain.so",
+    "lib/$abi/libtheorafile.so",
+    "lib/$abi/libSDL3.so",
+    "lib/$abi/libSDL2_compat.so",
+    "lib/$abi/libFNA3D_sdl3.so",
+    "lib/$abi/libFNA3D_017.so",
+    "lib/$abi/libFNA3D_016.so",
+    "lib/$abi/libFAudio_sdl3.so",
+    "lib/$abi/libc++_shared.so",
+    "lib/$abi/libterraria_converter.so",
     'assets/mobile-controls/control-sprites.json',
     'assets/mobile-controls/control-textures.json',
     'assets/mobile-controls/asset-aliases.json',
-    'assets/runtime/file-sha256.json',
-    'assets/runtime/libSystem.Security.Cryptography.Native.Android.so',
-    'assets/runtime-arm64-net11/file-sha256.json',
     'assets/launcher/manifest.json',
     'assets/launcher/touch-drawings.json',
     'assets/launcher/payload.tar.xz',
     'assets/patches/Game/manifest.json',
     'assets/patches/Mods/NoxusBoss/manifest.json',
     'assets/licenses/steamkit-license.txt'
-)) {
+) + $runtimeRequired) {
     if (-not ($entries -contains $required)) { throw "APK is missing $required" }
     Write-Output "Found $required"
 }
@@ -91,7 +103,8 @@ if ($LASTEXITCODE -ne 0) { throw 'Packaged runtime and control artwork checks fa
 Add-Type -AssemblyName System.IO.Compression.FileSystem
 $archive = [System.IO.Compression.ZipFile]::OpenRead((Resolve-Path -LiteralPath $ApkPath))
 try {
-    $prefix = 'lib/arm64-v8a/'
+    $prefix = "lib/$abi/"
+    $expectedElfClass = if ($isArm32) { 1 } else { 2 }
     $systemLibraries = @('libc.so', 'libm.so', 'libdl.so', 'liblog.so', 'libandroid.so', 'libOpenSLES.so', 'libGLESv1_CM.so', 'libGLESv2.so', 'libGLESv3.so', 'libEGL.so', 'libvulkan.so', 'libz.so', 'libjnigraphics.so', 'libaaudio.so')
     $pending = [Collections.Generic.Queue[string]]::new()
     $visited = [Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
@@ -112,13 +125,15 @@ try {
             $memory.Dispose()
             $stream.Dispose()
         }
-        if ($elf.Length -lt 64 -or [BitConverter]::ToUInt32($elf, 0) -ne 0x464c457f -or $elf[4] -ne 2 -or $elf[5] -ne 1) {
-            throw "Expected a little-endian ELF64 native library: $name"
+        $minHeader = if ($isArm32) { 52 } else { 64 }
+        if ($elf.Length -lt $minHeader -or [BitConverter]::ToUInt32($elf, 0) -ne 0x464c457f -or $elf[4] -ne $expectedElfClass -or $elf[5] -ne 1) {
+            throw "Expected a little-endian ELF$(if ($isArm32) { 32 } else { 64 }) native library: $name"
         }
-        $sectionOffset = [BitConverter]::ToUInt64($elf, 40)
-        $sectionSize = [BitConverter]::ToUInt16($elf, 58)
-        $sectionCount = [BitConverter]::ToUInt16($elf, 60)
-        if ($sectionSize -lt 64 -or $sectionCount -eq 0 -or $sectionOffset + $sectionSize * $sectionCount -gt $elf.Length) {
+        $sectionOffset = if ($isArm32) { [uint64][BitConverter]::ToUInt32($elf, 32) } else { [BitConverter]::ToUInt64($elf, 40) }
+        $sectionSize = [BitConverter]::ToUInt16($elf, $(if ($isArm32) { 46 } else { 58 }))
+        $sectionCount = [BitConverter]::ToUInt16($elf, $(if ($isArm32) { 48 } else { 60 }))
+        $minSectionSize = if ($isArm32) { 40 } else { 64 }
+        if ($sectionSize -lt $minSectionSize -or $sectionCount -eq 0 -or $sectionOffset + $sectionSize * $sectionCount -gt $elf.Length) {
             throw "Invalid ELF section headers: $name"
         }
         $foundDynamic = $false
@@ -126,20 +141,21 @@ try {
             $section = [int]($sectionOffset + $index * $sectionSize)
             if ([BitConverter]::ToUInt32($elf, $section + 4) -ne 6) { continue } # SHT_DYNAMIC
             $foundDynamic = $true
-            $offset = [BitConverter]::ToUInt64($elf, $section + 24)
-            $size = [BitConverter]::ToUInt64($elf, $section + 32)
-            $link = [BitConverter]::ToUInt32($elf, $section + 40)
-            $stride = [BitConverter]::ToUInt64($elf, $section + 56)
-            if ($link -ge $sectionCount -or $stride -lt 16 -or $offset + $size -gt $elf.Length) { throw "Invalid ELF dynamic table: $name" }
+            $offset = if ($isArm32) { [uint64][BitConverter]::ToUInt32($elf, $section + 16) } else { [BitConverter]::ToUInt64($elf, $section + 24) }
+            $size = if ($isArm32) { [uint64][BitConverter]::ToUInt32($elf, $section + 20) } else { [BitConverter]::ToUInt64($elf, $section + 32) }
+            $link = [BitConverter]::ToUInt32($elf, $section + $(if ($isArm32) { 24 } else { 40 }))
+            $stride = if ($isArm32) { [uint64][BitConverter]::ToUInt32($elf, $section + 36) } else { [BitConverter]::ToUInt64($elf, $section + 56) }
+            $entryWidth = if ($isArm32) { 8 } else { 16 }
+            if ($link -ge $sectionCount -or $stride -lt $entryWidth -or $offset + $size -gt $elf.Length) { throw "Invalid ELF dynamic table: $name" }
             $strings = [int]($sectionOffset + $link * $sectionSize)
-            $stringOffset = [BitConverter]::ToUInt64($elf, $strings + 24)
-            $stringSize = [BitConverter]::ToUInt64($elf, $strings + 32)
+            $stringOffset = if ($isArm32) { [uint64][BitConverter]::ToUInt32($elf, $strings + 16) } else { [BitConverter]::ToUInt64($elf, $strings + 24) }
+            $stringSize = if ($isArm32) { [uint64][BitConverter]::ToUInt32($elf, $strings + 20) } else { [BitConverter]::ToUInt64($elf, $strings + 32) }
             if ($stringOffset + $stringSize -gt $elf.Length) { throw "Invalid ELF string table: $name" }
-            for ($position = $offset; $position + 16 -le $offset + $size; $position += $stride) {
-                $tag = [BitConverter]::ToInt64($elf, [int]$position)
+            for ($position = $offset; $position + $entryWidth -le $offset + $size; $position += $stride) {
+                $tag = if ($isArm32) { [int64][BitConverter]::ToInt32($elf, [int]$position) } else { [BitConverter]::ToInt64($elf, [int]$position) }
                 if ($tag -eq 0) { break } # DT_NULL
                 if ($tag -ne 1) { continue } # DT_NEEDED
-                $value = [BitConverter]::ToUInt64($elf, [int]($position + 8))
+                $value = if ($isArm32) { [uint64][BitConverter]::ToUInt32($elf, [int]($position + 4)) } else { [BitConverter]::ToUInt64($elf, [int]($position + 8)) }
                 if ($value -ge $stringSize) { throw "Invalid ELF dependency name: $name" }
                 $start = [int]($stringOffset + $value)
                 $end = $start

@@ -2,6 +2,7 @@ package app.com.tmlpocket.feature.releases
 
 import android.content.Context
 import android.net.Uri
+import android.os.Build
 import app.com.tmlpocket.BuildConfig
 import java.io.File
 import java.io.IOException
@@ -93,7 +94,12 @@ internal object ChannelReleaseRepository {
         }
     }
 
-    internal fun parseReleasesArray(array: JSONArray, fromCache: Boolean, fetchedAtMs: Long): ChannelReleasesCatalog {
+    internal fun parseReleasesArray(
+        array: JSONArray,
+        fromCache: Boolean,
+        fetchedAtMs: Long,
+        abis: List<String> = runCatching { Build.SUPPORTED_ABIS?.toList().orEmpty() }.getOrDefault(emptyList()),
+    ): ChannelReleasesCatalog {
         val stable = mutableListOf<ChannelRelease>()
         val preview = mutableListOf<ChannelRelease>()
 
@@ -105,25 +111,10 @@ internal object ChannelReleaseRepository {
             val isPre = obj.optBoolean("prerelease") || tag.contains("preview", ignoreCase = true)
             val body = obj.optString("body")
 
-            var apkName: String? = null
-            var apkUrl: String? = null
-            var apkSize = 0L
-            val assets = obj.optJSONArray("assets")
-            if (assets != null) {
-                for (a in 0 until assets.length()) {
-                    val asset = assets.optJSONObject(a) ?: continue
-                    val name = asset.optString("name")
-                    if (name.endsWith(".apk", ignoreCase = true)) {
-                        val prefersArm64 = name.contains("arm64", ignoreCase = true)
-                        if (apkUrl == null || prefersArm64) {
-                            apkName = name
-                            apkUrl = asset.optString("browser_download_url")
-                            apkSize = asset.optLong("size", 0L)
-                            if (prefersArm64) break
-                        }
-                    }
-                }
-            }
+            val asset = LauncherRelease.selectApkAsset(obj.optJSONArray("assets"), abis, isInferFlavor = false)
+            val apkName = asset?.optString("name")?.ifBlank { null }
+            val apkUrl = asset?.optString("browser_download_url")?.ifBlank { null }
+            val apkSize = asset?.optLong("size", 0L) ?: 0L
 
             val release = ChannelRelease(
                 tag = tag,
