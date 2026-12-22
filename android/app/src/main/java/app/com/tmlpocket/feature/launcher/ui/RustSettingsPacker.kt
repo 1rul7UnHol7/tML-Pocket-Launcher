@@ -449,7 +449,7 @@ internal object RustSettingsPacker {
                 driversPanel.blocks.add(BlockOut.ToggleRow(ui.t("低精度着色器 mediump（实验，省 GPU）"),
                     checked = low, action = "pref.bool:shaderLowPrecision=${if (low) 0 else 1}"))
             }
-            val gles = p.optBoolean("glesDiscardTargets", false)
+            val gles = p.optBoolean("glesDiscardTargets", true)
             driversPanel.blocks.add(BlockOut.ToggleRow(ui.t("GLES 离屏渲染优化（实验）"), checked = gles, action = "pref.bool:glesDiscardTargets=${if (gles) 0 else 1}"))
         }
         if (renderer == "vulkan" || dxvk || isAngle) {

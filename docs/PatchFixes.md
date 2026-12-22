@@ -257,3 +257,34 @@ Full read-only audit of `external/tML-Pocket-Patches/Game/Performance/` (+ `Game
   - `UiAndInventoryFastPathPatch.cs:383-414`: `IsPureCombatWeaponForSmartCursor` disables Smart Cursor on modded tools with `damage > 0`.
   - `PerfFixes/TextAndUiFastPathPatch.cs:352-380`: `ItemTags` shares live mutable `Item` instances across snippets without language invalidation.
   - `EngineFastPathPatch.V4.cs:90-137` (`MapHeadCacheKey` omits beard/faceFlower), `EngineFastPathPatch.cs:227-311` (`npcLookupCache` misses direct `Main.npc[]` writes), `PerfFixes/AssetMemoryPatch.cs:833-872` (`TrimHookMemory` silent catch), `SimulationAndWorldFastPathPatch.cs:526-618` (`OnUpdateChestFrames` misses direct mod frame mutations).
+
+---
+
+## 2026-12-22 Bounty Report #1 Fixes (`0.2.1.41-preview`, `FancyLighting` + Warmup + `LazyTextures`)
+
+> Evidence: `/bounty` Report #1 (`d6n5S0HTop.zip`, `nj1GWoVq8M.mp4`, Samsung `SM-X730` Mali-G925 GLES 3.2, `0.2.1.41-preview`) and follow-up `fTHvegrzVi.zip` (confirmed `rtCadence=0` alone left `blurAhead=on` active).
+> **Verification (`0.2.1.42-preview`, submodule `09be336`):** `MobileLauncher.slnx` Release build (`0` warnings / `0` errors), `MobileLauncher.Patches.Tests` (`910/910` checks passed, `+18` new checks in `TestFancyLightingAndWarmupFixes`), and `:app:compileDebugKotlin` (`BUILD SUCCESSFUL`).
+
+#### `[x]` PF-21. Guard `HighFpsFramePatch` (`BlurAhead`) against external lighting-engine hooks (`FancyLighting`) — `[P0 · Visual Blackout / Data Race]`
+- **Gate:** Default-on in `rec`/`high`/`flagship` (`BlurLightInBackground = true`).
+- **Files:** `Game/Performance/PerfFixes/HighFpsFramePatch.cs` (`HasExternalLightingHooks`, `InstallBlurAhead`), `Tests/Program.cs` (`TestFancyLightingAndWarmupFixes`).
+- **Root cause:** `InstallBlurAhead` never called `IlConflictGuard.Inspect(...)`. `OnStartBlur` bypasses `orig(self)` on `LightingEngine.ProcessBlur` (skipping `FancyLighting`'s `SetLightMapArea` and `Main.renderCount = 2`) and executes `LightMap.Blur()` on a ThreadPool worker, running `FancyLighting`'s `SmoothLighting.GetAndBlurLightMap` off-thread without locking against `Main.DoDraw`.
+- **Fix:** Skip `InstallBlurAhead` when `IlConflictGuard.Inspect` detects external IL hooks or detours on `LightingEngine.ProcessBlur`, `LightMap.Blur`, `LightingEngine.ProcessArea`, or `LightingEngine.Present` (deliberately NOT gating on `LightingEngine.UpdateLightDecay`, which `CalamityMod` hooks and `OnStartBlur` runs on the main thread).
+
+#### `[x]` PF-22. Disable `RenderTargetCachePatch` round-robin parking on external `RenderTiles`/`RenderTiles2` hooks — `[P1 · Visual Desync]`
+- **Gate:** Default-on in all presets (`RenderTargetCadence = 2..3`).
+- **Files:** `Game/Performance/RenderTargetCachePatch.cs` (`_allowRoundRobinParking`, `DetectExternalTargetDrawHooks`, `OnMainDoDraw`, `ResetState`), `Tests/Program.cs` (`TestFancyLightingAndWarmupFixes`).
+- **Root cause:** `DetectExternalTargetDrawHooks` disabled `emptySkip` for hooked `RenderWater`/`RenderBackground`/`RenderWalls`/`RenderBlack`, but never checked `Main.RenderTiles`/`Main.RenderTiles2` and kept parking `Main.renderCount = -1`, fighting `FancyLighting`'s `Main.renderCount = 2` sync.
+- **Fix:** Set `_allowRoundRobinParking = false` only when `Main.RenderTiles` or `Main.RenderTiles2` has external hooks (keeping `rtCadence` active for wall-only hooks such as `SpiritReforged`, keeping `IsRoundRobinManaged` true so `LightingBudgetPatch` does not park behind its back, and keeping `EnsureBackBufferBound` / PF-2 active). Log `parking=on|mod` in `[MobilePerfRenderTarget] Active:`.
+
+#### `[x]` PF-23. Skip open generic methods/types in `LazyTexturesPatch` load-time request hook loop — `[P1 · MonoMod Detour Corruption]`
+- **Gate:** Default-on in all presets (`LazyTextures = true`).
+- **Files:** `Game/Performance/PerfFixes/LazyTexturesPatch.cs` (`CanHookLoadTimeRequestMethod`, `HookLoadedModPixelAccess`), `Tests/Program.cs` (`TestFancyLightingAndWarmupFixes`).
+- **Root cause:** Line 382 (`FindLoadTimeTextureRequestMethods`) lacked the `target.ContainsGenericParameters` guard present on line 359 (`FindPixelAccessMethods`). Creating `new ILHook(target, RewriteOwnRequests)` on an open generic method threw `ArgumentException: Invalid type owner for DynamicMethod` followed by `MonoMod.Utils.AssertionFailedException: SourceClone is not null` in `ManagedDetourState.UpdateEndOfChain()`.
+- **Fix:** Gate load-time request hooking via `CanHookLoadTimeRequestMethod` (`!target.ContainsGenericParameters && ShouldJitMethod(...)`).
+
+#### `[x]` PF-24. Switch and `finally`-restore `Effect.CurrentTechnique` in `ShaderWarmupPatch.WarmTechnique` — `[P1 · Missed Shader Warmup]`
+- **Gate:** Default-on on cold warmup stamp (`ShaderWarmupPatch`).
+- **Files:** `Game/Performance/ShaderWarmupPatch.cs` (`StepWarmup`, `WarmTechnique`), `Tests/Program.cs` (`TestFancyLightingAndWarmupFixes`).
+- **Root cause:** `StepWarmup` iterated all `effect.Techniques` and called `pass.Apply()` without setting `effect.CurrentTechnique = technique`, causing FNA to throw `InvalidOperationException: Applied a pass not in the current technique!` on every non-default technique (`94` skipped passes in Report #1).
+- **Fix:** Pass `effect` into `WarmTechnique`, check budget before switching, save `prevTechnique = effect.CurrentTechnique`, set `effect.CurrentTechnique = technique` only when different, and always restore `prevTechnique` in a `finally` block so frame-budget yields never leave a live shader on the wrong technique.
