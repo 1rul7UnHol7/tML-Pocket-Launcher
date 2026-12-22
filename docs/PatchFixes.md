@@ -288,3 +288,20 @@ Full read-only audit of `external/tML-Pocket-Patches/Game/Performance/` (+ `Game
 - **Files:** `Game/Performance/ShaderWarmupPatch.cs` (`StepWarmup`, `WarmTechnique`), `Tests/Program.cs` (`TestFancyLightingAndWarmupFixes`).
 - **Root cause:** `StepWarmup` iterated all `effect.Techniques` and called `pass.Apply()` without setting `effect.CurrentTechnique = technique`, causing FNA to throw `InvalidOperationException: Applied a pass not in the current technique!` on every non-default technique (`94` skipped passes in Report #1).
 - **Fix:** Pass `effect` into `WarmTechnique`, check budget before switching, save `prevTechnique = effect.CurrentTechnique`, set `effect.CurrentTechnique = technique` only when different, and always restore `prevTechnique` in a `finally` block so frame-budget yields never leave a live shader on the wrong technique.
+
+---
+
+## 2026-12-23 Preview `0.2.1.44` Regressions (`PF-20` & `PF-21` Follow-Ups)
+
+> Evidence: Xiaomi `2406APNFAG` (`MT6897` / Mali-G615 MC6) game-log comparison (`0.2.0` vs `0.2.1.42-preview`) with `NoxusBoss` v1.2.31 (`Wrath of the Gods`) and `InnoVault` (`TileOverride` + `TileRebuildLoader`).
+> **Verification (`0.2.1.44-preview`):** `MobileLauncher.slnx` Release build (`0` warnings / `0` errors), `MobileLauncher.Patches.Tests` (`930/930` checks passed, `+20` new checks), `ModCompatibility` (`2,549/2,549` passed), and `:app:compileDebugKotlin`.
+
+#### `[x]` PF-21a. Allowlist `NoxusBoss.TileDisablingSystem.IgnorePointLights` detour in `BlurAhead` with live bypass — `[P1 · Perf Regression]`
+- **Files:** `Game/Performance/PerfFixes/HighFpsFramePatch.cs` (`NoxusIgnorePointLightsSource`, `TryBindNoxusTilesDisabled`, `HasExternalLightingHooks`, `InstallBlurAhead`, `OnStartBlur`, `ResetAll`), `Tests/Program.cs` (`TestFancyLightingAndWarmupFixes`).
+- **Root cause:** `PF-21` disabled `BlurAhead` whenever any external detour touched `LightingEngine.ProcessBlur`. `NoxusBoss` hooks `ProcessBlur` with `TileDisablingSystem.IgnorePointLights` even during normal gameplay, forcing synchronous lighting blur on every frame.
+- **Fix:** Allowlist only the exact `NoxusBoss:NoxusBoss.Core.World.TileDisabling.TileDisablingSystem.IgnorePointLights` detour on `LightingEngine.ProcessBlur` when static `TileDisablingSystem.TilesAreUninteractable` binds cleanly; settle any in-flight blur and run `orig(self)` synchronously whenever `TilesAreUninteractable` is `true`, and fail closed on missing property, any ILHook, or any coexisting external lighting hook (e.g. `FancyLighting`).
+
+#### `[x]` PF-20a. Make `UniversalInstances` optional for `InnoVault` `TileOverride` fast-reject — `[P1 · Perf Regression]`
+- **Files:** `Game/Performance/PerfFixes/ModPackFixes.InnoVault.cs` (`OverrideTypes`, `ApplyTileOverrideLookup`), `Tests/Program.cs` (`TestOverrideDispatch`).
+- **Root cause:** `PF-20` required static `UniversalInstances` on all `OverrideTypes.Of(...)` lookups, which broke `TileOverrideLookup` because `InnoVault.GameSystem.TileOverride` expands `TargetID == -2` into `ByID` directly and has no `UniversalInstances` property.
+- **Fix:** Add `requireUniversal = true` (passing `false` only for `TileOverride`, still binding `UniversalInstances` if present and failing closed on non-`ICollection` types), and install `TileRebuildLoader.PreDraw` through `IlConflictGuard.TryInstallILHook`.
