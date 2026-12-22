@@ -188,10 +188,17 @@ object AndroidBridge {
     private var lastAppliedMode: Int? = null
 
     @Volatile private var performanceProfile = "balanced"
+    @Volatile private var thermalProfile = "balanced"
     @Volatile private var adpfEnabled = true
 
     fun setPerformanceProfile(profile: String) {
-        performanceProfile = profile.ifBlank { "balanced" }
+        val normalized = profile.ifBlank { "balanced" }
+        performanceProfile = normalized
+        thermalProfile = normalized
+    }
+
+    fun setThermalProfile(profile: String) {
+        thermalProfile = profile.ifBlank { "balanced" }
     }
 
     fun setAdpfEnabled(enabled: Boolean) {
@@ -349,8 +356,15 @@ object AndroidBridge {
     internal fun classifyThermalPressure(
         headroom: Float,
         thermalStatus: Int,
-        profile: String = performanceProfile,
+        profile: String = thermalProfile,
     ): Int {
+        if (profile == "ultra") {
+            return if (thermalStatus >= PowerManager.THERMAL_STATUS_EMERGENCY) {
+                THERMAL_PRESSURE_THROTTLING
+            } else {
+                THERMAL_PRESSURE_NORMAL
+            }
+        }
         if (profile == "max") {
             return when {
                 thermalStatus >= PowerManager.THERMAL_STATUS_EMERGENCY -> THERMAL_PRESSURE_THROTTLING

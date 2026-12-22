@@ -8,7 +8,8 @@ import org.junit.Test
 import org.junit.rules.TemporaryFolder
 
 class LegacySaveRecoveryTest {
-    @get:Rule val tmp = TemporaryFolder()
+    // Use the real temp root so Windows short names do not look like redirected save paths.
+    @get:Rule val tmp = TemporaryFolder(File(requireNotNull(System.getProperty("java.io.tmpdir"))).canonicalFile)
     private val files get() = LegacySaveRecovery(tmp.root)
 
     @Test fun interruptedMapImportCanRetryAtEveryPublicationStep() {

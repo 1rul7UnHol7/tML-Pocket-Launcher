@@ -21,7 +21,7 @@ object EngineEffectsConfig {
     private const val DEVICE_CACHE_PREFS = "launcher-device-cache"
     private const val GPU_RENDERER_KEY = "gpu_renderer"
 
-    val TIERS = listOf("low", "mid", "high", "flagship")
+    val TIERS = listOf("low", "mid", "high", "flagship", "ultra")
     val THERMAL_MODES = setOf("on", "light", "off")
 
     @Volatile
@@ -167,6 +167,7 @@ object EngineEffectsConfig {
         "mid" -> 1
         "high" -> 2
         "flagship" -> 3
+        "ultra" -> 4
         else -> -1
     }
 
@@ -283,6 +284,17 @@ object EngineEffectsConfig {
             "SmoothOtherPlayers" to true,
             "WeakPcMode" to false,
             "HideOtherPlayersAttacks" to false,
+        )
+
+        "ultra" -> presetValues("flagship") + mapOf(
+            "MaxActiveDustBudget" to 250,
+            "LightingUpdateBudget" to 3,
+            "RenderTargetCadence" to 4,
+            "LowEndCullMargins" to true,
+            "ThermalAutoStepDown" to false,
+            "ThermalStepDownMode" to "off",
+            "WeakPcMode" to true,
+            "HideOtherPlayersAttacks" to true,
         )
 
         else -> linkedMapOf( // "mid" (recommended)

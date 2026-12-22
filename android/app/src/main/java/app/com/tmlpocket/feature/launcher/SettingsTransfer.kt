@@ -11,7 +11,7 @@ import org.json.JSONObject
 /**
  * Versioned JSON import/export for Performance, Game Rendering, Advanced, and Game Effects presets.
  *
- * Built-in effect tiers (low / mid / high / flagship) never export or modify CPU core usage
+ * Built-in effect tiers (low / mid / high / flagship / ultra) never export or modify CPU core usage
  * settings (gameCores, steadyCores). Only custom presets export and apply CPU core settings
  * alongside custom PerfConfig.json overrides.
  *
@@ -30,6 +30,9 @@ internal object SettingsTransfer {
         "steadyCores",
     )
 
+    private val customProfiles = listOf(
+        PerfCustomConfig.KEY_CPU, PerfCustomConfig.KEY_ADPF, PerfCustomConfig.KEY_THERMAL, PerfCustomConfig.KEY_GC,
+    )
     private val FRAME_RATE_CAPS = setOf(60, 120, 0)
     private val UPSCALE_FILTERS = setOf("smooth", "crisp", "cas")
     private val MEMORY_MODES = setOf("default", "balanced", "aggressive")
@@ -66,6 +69,7 @@ internal object SettingsTransfer {
         val installedDotnetRuntimes: Set<String>,
         val downloadableDotnetRuntimes: Set<String>,
         val recommendedEngineTier: String,
+        val bundledTurnipSupported: Boolean = customVulkanSupported,
     )
 
     data class ExportResult(
@@ -122,6 +126,12 @@ internal object SettingsTransfer {
                 "launchArguments",
                 preferences.optJSONArray("launchArguments")?.let { JSONArray(it.toString()) } ?: JSONArray(),
             )
+        if (performance.optString("performanceProfile") == PerfCustomConfig.PROFILE_CUSTOM) {
+            for (key in customProfiles) {
+                val value = preferences.opt(key)
+                if (PerfCustomConfig.isValidPref(key, value)) performance.put(key, value)
+            }
+        }
         if (preferences.has("dotnetRuntime")) {
             performance.put("dotnetRuntime", preferences.optString("dotnetRuntime"))
         }
@@ -148,6 +158,9 @@ internal object SettingsTransfer {
             )
             .put("keepAspectRatio", preferences.optBoolean("keepAspectRatio", false))
             .put("worldUpscaleFilter", preferences.optString("worldUpscaleFilter", "smooth"))
+            .put("decoupledWorldScale", preferences.optBoolean("decoupledWorldScale", false))
+            .put("dynamicResolutionScale", preferences.optBoolean("dynamicResolutionScale", false))
+            .put("uiResolutionPercent", preferences.optInt("uiResolutionPercent", 100))
             .put("gameFrameRateCap", preferences.optInt("gameFrameRateCap", 60))
             .put("highRefreshRate", preferences.optBoolean("highRefreshRate", true))
             .put("rendererPlugin", preferences.optString("rendererPlugin", "native"))
@@ -348,6 +361,12 @@ internal object SettingsTransfer {
         val profile = perfIn.optString("performanceProfile")
         if (profile in LauncherSettings.PERFORMANCE_PROFILES) {
             prefPatch.put("performanceProfile", profile)
+            if (profile == PerfCustomConfig.PROFILE_CUSTOM) {
+                for (key in customProfiles) {
+                    val value = perfIn.opt(key)
+                    if (PerfCustomConfig.isValidPref(key, value)) prefPatch.put(key, value)
+                }
+            }
         } else {
             val sched = perfIn.optString("cpuScheduling")
             if (sched == "system" || sched == "performance") {
@@ -514,6 +533,16 @@ internal object SettingsTransfer {
             }
         }
 
+        (renderIn.opt("uiResolutionPercent") as? Number)?.let { value ->
+            prefPatch.put(
+                "uiResolutionPercent",
+                value.toInt().coerceIn(
+                    LauncherSettings.MIN_UI_RESOLUTION_PERCENT,
+                    LauncherSettings.MAX_UI_RESOLUTION_PERCENT,
+                ),
+            )
+        }
+
         val filter = renderIn.optString("worldUpscaleFilter")
         if (filter in UPSCALE_FILTERS) prefPatch.put("worldUpscaleFilter", filter)
 
@@ -542,12 +571,13 @@ internal object SettingsTransfer {
 
         if (renderIn.has("vulkanDriver") && renderIn.opt("vulkanDriver") is String) {
             val drv = renderIn.optString("vulkanDriver")
+            val allowTurnip = device.customVulkanSupported && device.bundledTurnipSupported
             when {
                 drv == "system" -> prefPatch.put("vulkanDriver", "system")
-                drv == "turnip" && device.customVulkanSupported -> prefPatch.put("vulkanDriver", "turnip")
+                drv == "turnip" && allowTurnip -> prefPatch.put("vulkanDriver", "turnip")
                 device.customVulkanSupported && drv in device.installedVulkanDrivers -> prefPatch.put("vulkanDriver", drv)
                 else -> {
-                    prefPatch.put("vulkanDriver", if (device.customVulkanSupported) "turnip" else "system")
+                    prefPatch.put("vulkanDriver", if (allowTurnip) "turnip" else "system")
                     notes.add("vulkan-driver-fallback")
                 }
             }
@@ -556,6 +586,8 @@ internal object SettingsTransfer {
         for (key in listOf(
             "keepAspectRatio",
             "highRefreshRate",
+            "decoupledWorldScale",
+            "dynamicResolutionScale",
             "turnipSysmem",
             "vulkanDiagnostics",
             "textureMemorySaving",

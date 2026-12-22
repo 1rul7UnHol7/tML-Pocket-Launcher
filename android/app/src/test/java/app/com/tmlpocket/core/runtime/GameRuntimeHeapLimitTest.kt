@@ -43,7 +43,7 @@ class GameRuntimeHeapLimitTest {
     @Test
     fun gen0SizeFloorProtectsSub3328MiBDevicesAcrossProfiles() {
         val ram3Gb = 2800L * mib
-        for (profile in listOf("balanced", "high", "max")) {
+        for (profile in listOf("balanced", "high", "max", "ultra")) {
             val gen0 = GameRuntime.resolveGcGen0SizeHex(ram3Gb, "0", profile)
             assertNotNull("Expected non-null Gen0 floor on 3 GB device ($profile)", gen0)
             assertEquals("400000", gen0)
@@ -54,10 +54,13 @@ class GameRuntimeHeapLimitTest {
         assertEquals("400000", GameRuntime.resolveGcGen0SizeHex(5717L * mib, "7", "power-saving"))
         assertEquals("400000", GameRuntime.resolveGcGen0SizeHex(11139L * mib, "7", "power-saving"))
 
-        // Existing higher-RAM tiers keep their tuned Gen0 floors.
+        // Existing higher-RAM tiers keep their tuned Gen0 floors, and Ultra scales above Max.
         assertEquals("600000", GameRuntime.resolveGcGen0SizeHex(3600L * mib, "0", "high"))
         assertEquals("c00000", GameRuntime.resolveGcGen0SizeHex(5717L * mib, "0", "high"))
         assertEquals("1400000", GameRuntime.resolveGcGen0SizeHex(11139L * mib, "0", "high"))
+        assertEquals("a00000", GameRuntime.resolveGcGen0SizeHex(3600L * mib, "0", "ultra"))
+        assertEquals("1400000", GameRuntime.resolveGcGen0SizeHex(5717L * mib, "0", "ultra"))
+        assertEquals("2000000", GameRuntime.resolveGcGen0SizeHex(11139L * mib, "0", "ultra"))
     }
 
     @Test

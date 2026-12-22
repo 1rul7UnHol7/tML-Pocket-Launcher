@@ -74,6 +74,14 @@ private val effectTierOptions = listOf(
         guide = "适合旗舰游戏手机，保留完整原版粒子，同时享有世界图层缓存提速。",
         pairChips = listOf("60–120 FPS", "高 / 极限性能", "100% 分辨率"),
     ),
+    EffectTierOption(
+        id = "ultra",
+        name = "超极限",
+        tag = "极限",
+        summary = "粒子 250 · 4x 极限缓存 · 温控关 · 全开提速",
+        guide = "面向极限帧率与大型模组压测：粒子降至 250、光照更快、4x 极限图层缓存、关闭温控降负载并启用全部 24 项提速开关。",
+        pairChips = listOf("无限制 FPS", "超极限性能", "全开提速"),
+    ),
 )
 
 private fun tierTitle(id: String): String =
@@ -196,7 +204,7 @@ internal fun EngineEffectsSettings(ui: LauncherUi) {
             (recommendedTier != "flagship" && thermalMode == "off")
         )
 
-    val columns = if (LocalConfiguration.current.screenWidthDp <= 840) 2 else 4
+    val columns = if (LocalConfiguration.current.screenWidthDp <= 840) 2 else effectTierOptions.size
     val boxStyle = Modifier
         .fillMaxWidth()
         .background(colors.surfaceVariant.copy(alpha = 0.35f), shape)
@@ -598,6 +606,7 @@ internal fun EngineEffectsSettings(ui: LauncherUi) {
                             verticalArrangement = Arrangement.spacedBy(6.dp),
                         ) {
                             listOf(
+                                250 to "250",
                                 600 to "${ui.t("低")} · 600",
                                 1500 to "1500",
                                 2000 to "${ui.t("中")} · 2000",

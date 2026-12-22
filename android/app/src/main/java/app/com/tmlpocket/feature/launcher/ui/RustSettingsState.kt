@@ -42,6 +42,7 @@ internal class RustSettingsState(
     // ---- Settings Workspace local state ----
     var settingsQuery by mutableStateOf("")
     var perfDetailsExpanded by mutableStateOf(false)
+    var perfCustomExpanded by mutableStateOf(false)
     var engineEffectsExpanded by mutableStateOf(false)
     var engineEffectsCustomOpen by mutableStateOf(false)
     var liquidControlsExpanded by mutableStateOf(false)

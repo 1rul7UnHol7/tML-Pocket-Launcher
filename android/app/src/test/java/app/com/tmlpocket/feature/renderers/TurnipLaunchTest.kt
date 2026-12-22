@@ -38,4 +38,13 @@ class TurnipLaunchTest {
             TurnipDriver.prepareWithMarker(marker, "token") { false }
         }
     }
+
+    @Test fun nonAdrenoAllowsImportedVulkanDriversButNotBundledTurnip() {
+        val installed = setOf("panvk-custom-1")
+        assertTrue(TurnipDriver.isDriverSelectable("system", customVulkanSupported = true, adrenoSupported = false, installed))
+        assertTrue(TurnipDriver.isDriverSelectable("panvk-custom-1", customVulkanSupported = true, adrenoSupported = false, installed))
+        assertFalse(TurnipDriver.isDriverSelectable("turnip", customVulkanSupported = true, adrenoSupported = false, installed))
+        assertTrue(TurnipDriver.isDriverSelectable("turnip", customVulkanSupported = true, adrenoSupported = true, installed))
+        assertFalse(TurnipDriver.isDriverSelectable("panvk-custom-1", customVulkanSupported = false, adrenoSupported = false, installed))
+    }
 }

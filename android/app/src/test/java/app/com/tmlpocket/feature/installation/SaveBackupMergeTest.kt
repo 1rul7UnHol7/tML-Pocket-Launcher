@@ -13,7 +13,8 @@ import org.junit.Test
 import org.junit.rules.TemporaryFolder
 
 class SaveBackupMergeTest {
-    @get:Rule val temp = TemporaryFolder()
+    // Use the real temp root so Windows short names do not look like redirected save paths.
+    @get:Rule val temp = TemporaryFolder(File(requireNotNull(System.getProperty("java.io.tmpdir"))).canonicalFile)
     private val data by lazy { temp.newFolder("game") }
     private val backups by lazy { temp.newFolder("backups") }
     private val repo by lazy { SaveBackupRepository(data, backups) { } }

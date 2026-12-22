@@ -134,6 +134,7 @@ pub fn profile_target_scale_pct(profile: Option<&str>) -> i32 {
         Some("power-saving") => 115,
         Some("high") => 92,
         Some("max") => 85,
+        Some("ultra") => 78,
         _ => 100,
     }
 }
@@ -516,6 +517,7 @@ mod tests {
         assert_eq!(profile_target_scale_pct(Some("power-saving")), 115);
         assert_eq!(profile_target_scale_pct(Some("high")), 92);
         assert_eq!(profile_target_scale_pct(Some("max")), 85);
+        assert_eq!(profile_target_scale_pct(Some("ultra")), 78);
         assert_eq!(profile_target_scale_pct(Some("balanced")), 100);
         assert_eq!(profile_target_scale_pct(None), 100);
     }

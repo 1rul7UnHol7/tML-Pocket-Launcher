@@ -20,6 +20,8 @@ internal class ControlLayoutPacks(private val directory: File, private val asset
     private val defaultPackId = bundledId("svg-dual-stick.zip").toString()
     private val styledPacks = setOf("calamity-mobile.zip", "player-mobile.zip")
     private val styledPackIds = styledPacks.map { bundledId(it).toString() }.toSet()
+    private val extraBundledPacks = setOf("compact-small-screen.zip", "low-end-boss-combat.zip")
+    private val extraBundledPackIds = extraBundledPacks.map { bundledId(it).toString() }.toSet()
     private val defaultLayoutName = "默认布局"
     private val previousDefaultNames = setOf("SVG 双摇杆", "科技风布局")
 
@@ -32,7 +34,7 @@ internal class ControlLayoutPacks(private val directory: File, private val asset
             val metadata = ZipFile(file).use(ControlLayoutArchive::manifest)
             val id = file.nameWithoutExtension
             packs.put(metadata.json().put("id", id).put("createdAt", file.lastModified())
-                .put("bundled", id == defaultPackId || id in styledPackIds)
+                .put("bundled", id == defaultPackId || id in styledPackIds || id in extraBundledPackIds)
                 .put("sizeBytes", instanceArchive(settings, file).length()))
         }
         return JSONObject().put("packs", packs).put("activeId", active)

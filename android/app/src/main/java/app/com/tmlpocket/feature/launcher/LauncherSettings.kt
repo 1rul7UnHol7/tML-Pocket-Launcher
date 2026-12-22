@@ -136,6 +136,10 @@ class LauncherSettings(private val context: Context) {
                     (value.length <= 512 && value.split(',').all { it.toIntOrNull() in 0..1023 })))
                 "steadyCores", "gpuHighClock", "turnipSysmem" -> require(value is Boolean)
                 "performanceProfile" -> require(value in PERFORMANCE_PROFILES)
+                PerfCustomConfig.KEY_CPU,
+                PerfCustomConfig.KEY_ADPF,
+                PerfCustomConfig.KEY_THERMAL,
+                PerfCustomConfig.KEY_GC -> require(PerfCustomConfig.isValidPref(key, value))
                 "gameFrameRateCap" -> require(value in FRAME_RATE_CAPS)
                 "language" -> require(value in listOf("system", "zh-CN", "en", "ru", "es", "pt"))
                 "theme" -> require(value in listOf("dark", "light", "system", "tml"))
@@ -236,12 +240,15 @@ class LauncherSettings(private val context: Context) {
             }
             val normalized = when (key) {
                 "fna3dSdl" -> "sdl3"
-                "renderResolutionPercent", "customResolutionWidth", "customResolutionHeight", "managedHeapLimitMiB" -> (value as Number).toInt()
+                "renderResolutionPercent", "uiResolutionPercent", "customResolutionWidth", "customResolutionHeight", "managedHeapLimitMiB" -> (value as Number).toInt()
                 else -> value
             }
             result.put(key, normalized)
             if (key == "performanceProfile") {
-                result.put("cpuScheduling", if (normalized == "high" || normalized == "max") "performance" else "system")
+                val prof = normalized as String
+                result.put("cpuScheduling", PerfCustomConfig.resolveEffectiveCpuScheduling(result, prof))
+            } else if (key == PerfCustomConfig.KEY_CPU && result.optString("performanceProfile") == PerfCustomConfig.PROFILE_CUSTOM) {
+                result.put("cpuScheduling", PerfCustomConfig.resolveEffectiveCpuScheduling(result, PerfCustomConfig.PROFILE_CUSTOM))
             } else if (key == "cpuScheduling" && !patch.has("performanceProfile")) {
                 result.put("performanceProfile", if (normalized == "performance") "high" else "balanced")
             }
@@ -283,7 +290,7 @@ class LauncherSettings(private val context: Context) {
                 if (result.has("customResolutionWidth")) scoped.put("customResolutionWidth", result.optInt("customResolutionWidth"))
                 if (result.has("customResolutionHeight")) scoped.put("customResolutionHeight", result.optInt("customResolutionHeight"))
             }
-            if (patch.has("performanceProfile")) {
+            if (patch.has("performanceProfile") || patch.has(PerfCustomConfig.KEY_CPU)) {
                 scoped.put("cpuScheduling", result.getString("cpuScheduling"))
             } else if (patch.has("cpuScheduling")) {
                 scoped.put("performanceProfile", result.getString("performanceProfile"))
@@ -325,7 +332,7 @@ class LauncherSettings(private val context: Context) {
         const val MAX_UI_RESOLUTION_PERCENT = 100
         const val MIN_MANAGED_HEAP_LIMIT_MIB = 512
         const val MAX_MANAGED_HEAP_LIMIT_MIB = 12288
-        val PERFORMANCE_PROFILES = listOf("power-saving", "balanced", "high", "max")
+        val PERFORMANCE_PROFILES = listOf("power-saving", "balanced", "high", "max", "ultra", "custom")
         private val FRAME_RATE_CAPS = setOf(60, 120, 0)
 
         private fun legacyPerformanceProfile(preferences: JSONObject) =
@@ -344,7 +351,7 @@ class LauncherSettings(private val context: Context) {
             "gameFrameRateCap", "highRefreshRate", "vulkanDiagnostics",
             "glesDiscardTargets", "textureMemorySaving", "textureOriginalsOnDisk", "worldUpscaleFilter", "keepAspectRatio", "decoupledWorldScale", "dynamicResolutionScale", "uiResolutionPercent", "shaderLowPrecision", "managedMemoryMode", "managedHeapLimitMiB",
             "gameCores", "steadyCores", "gpuHighClock", "turnipSysmem",
-            "dotnetRuntime", "cpuScheduling", "performanceProfile", "adpfEnabled", "swappyEnabled", "fastModLoad", "modLoadFastPath", "backgroundModLoading",
+            "dotnetRuntime", "cpuScheduling", "performanceProfile", "perfCustomCpu", "perfCustomAdpf", "perfCustomThermal", "perfCustomGc", "adpfEnabled", "swappyEnabled", "fastModLoad", "modLoadFastPath", "backgroundModLoading",
             "launchArguments", "autoBackup", "controlTextureSource",
         )
     }

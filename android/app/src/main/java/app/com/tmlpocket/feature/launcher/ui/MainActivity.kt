@@ -888,6 +888,7 @@ class MainActivity : ComponentActivity() {
                     "mid" -> ui.t("中配")
                     "high" -> ui.t("高配")
                     "flagship" -> ui.t("旗舰")
+                    "ultra" -> ui.t("超极限")
                     else -> ui.t("自定义配置")
                 }
                 val pendingRenderer = res.optString("pendingRendererPlugin").trim()
@@ -1703,6 +1704,34 @@ class MainActivity : ComponentActivity() {
                 if (eq > 0) ui.save(rest.substring(0, eq), rest.substring(eq + 1) == "1")
             }
             action == "settings.togglePerfDetails" -> rustCfg.perfDetailsExpanded = !rustCfg.perfDetailsExpanded
+            action == "settings.togglePerfCustom" -> rustCfg.perfCustomExpanded = !rustCfg.perfCustomExpanded
+            action.startsWith("perf.custom:") -> {
+                val rest = action.removePrefix("perf.custom:")
+                val eq = rest.indexOf('=')
+                if (eq > 0) {
+                    val dim = rest.substring(0, eq)
+                    val value = rest.substring(eq + 1)
+                    val prefs = ui.preferences
+                    val curProfile = prefs.optString("performanceProfile", "balanced")
+                    val nextCpu = if (dim == "cpu") app.com.tmlpocket.feature.launcher.PerfCustomConfig.normalizeCpu(value)
+                        else app.com.tmlpocket.feature.launcher.PerfCustomConfig.effectiveCpu(prefs, curProfile)
+                    val nextAdpf = if (dim == "adpf") app.com.tmlpocket.feature.launcher.PerfCustomConfig.normalizeAdpf(value)
+                        else app.com.tmlpocket.feature.launcher.PerfCustomConfig.effectiveAdpf(prefs, curProfile)
+                    val nextThermal = if (dim == "thermal") app.com.tmlpocket.feature.launcher.PerfCustomConfig.normalizeBase(value)
+                        else app.com.tmlpocket.feature.launcher.PerfCustomConfig.effectiveThermal(prefs, curProfile)
+                    val nextGc = if (dim == "gc") app.com.tmlpocket.feature.launcher.PerfCustomConfig.normalizeBase(value)
+                        else app.com.tmlpocket.feature.launcher.PerfCustomConfig.effectiveGc(prefs, curProfile)
+                    val patch = params(
+                        "performanceProfile" to app.com.tmlpocket.feature.launcher.PerfCustomConfig.PROFILE_CUSTOM,
+                        app.com.tmlpocket.feature.launcher.PerfCustomConfig.KEY_CPU to nextCpu,
+                        app.com.tmlpocket.feature.launcher.PerfCustomConfig.KEY_ADPF to nextAdpf,
+                        app.com.tmlpocket.feature.launcher.PerfCustomConfig.KEY_THERMAL to nextThermal,
+                        app.com.tmlpocket.feature.launcher.PerfCustomConfig.KEY_GC to nextGc,
+                        "adpfEnabled" to (nextAdpf != "off"),
+                    )
+                    ui.run { ui.request("settings.save", params("preferences" to patch)) }
+                }
+            }
             action == "settings.toggleEffectsExpand" -> rustCfg.engineEffectsExpanded = !rustCfg.engineEffectsExpanded
             action == "settings.toggleEffectsCustom" -> rustCfg.engineEffectsCustomOpen = !rustCfg.engineEffectsCustomOpen
             action == "settings.toggleLiquidControls" -> rustCfg.liquidControlsExpanded = !rustCfg.liquidControlsExpanded

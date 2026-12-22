@@ -55,21 +55,37 @@ object TurnipDriver {
 
     private val pageSizeBytes: Long by lazy { Os.sysconf(OsConstants._SC_PAGESIZE) }
 
-    // Allow 4 KiB devices and 16 KiB Android 15/16+ devices (imported 16 KiB-aligned Turnip .so drivers
-    // are validated by ELF PT_LOAD alignment in enable()).
+    // Allow custom Vulkan driver ZIP imports on all ARM64 4 KiB / 16 KiB devices (e.g. Turnip on Adreno,
+    // PanVK/wrappers on Mali/Xclipse). Imported 16 KiB-aligned .so drivers are validated by ELF PT_LOAD alignment.
     val compatible: Boolean by lazy {
         Process.is64Bit() && Build.SUPPORTED_64_BIT_ABIS.firstOrNull() == "arm64-v8a" &&
-            (pageSizeBytes == 4096L || pageSizeBytes == 16384L) && runCatching {
-                val knownRenderer = EngineEffectsConfig.cachedGpuRenderer
-                if (knownRenderer.isNotEmpty()) {
-                    knownRenderer.contains("Adreno", ignoreCase = true)
-                } else {
-                    // Leave SDL's render thread and Compose's EGL context untouched.
-                    val probe = FutureTask { isAdreno() }
-                    Thread(probe, "Turnip GPU check").start()
-                    probe.get()
-                }
-            }.getOrDefault(false)
+            (pageSizeBytes == 4096L || pageSizeBytes == 16384L)
+    }
+
+    // Bundled Freedreno Turnip, TU_DEBUG options, and KGSL GPU turbo are strictly Adreno-only.
+    val isAdrenoDevice: Boolean by lazy {
+        compatible && runCatching {
+            val knownRenderer = EngineEffectsConfig.cachedGpuRenderer
+            if (knownRenderer.isNotEmpty()) {
+                knownRenderer.contains("Adreno", ignoreCase = true)
+            } else {
+                // Leave SDL's render thread and Compose's EGL context untouched.
+                val probe = FutureTask { isAdreno() }
+                Thread(probe, "Turnip GPU check").start()
+                probe.get()
+            }
+        }.getOrDefault(false)
+    }
+
+    internal fun isDriverSelectable(
+        id: String,
+        customVulkanSupported: Boolean,
+        adrenoSupported: Boolean,
+        installedDrivers: Set<String>,
+    ): Boolean = when {
+        id == "system" -> true
+        id == "turnip" -> customVulkanSupported && adrenoSupported
+        else -> customVulkanSupported && id in installedDrivers
     }
 
     private fun isAdreno(): Boolean {
@@ -237,6 +253,11 @@ object TurnipDriver {
     fun enable(context: Context, id: String): Boolean {
         lastFallbackReason = null
         if (!compatible || id == "system") return false
+        if (id == "turnip" && !isAdrenoDevice) {
+            Log.w(TAG, "Bundled Turnip driver requires an Adreno GPU; falling back to system Vulkan")
+            lastFallbackReason = "Bundled Turnip driver requires an Adreno GPU; using system Vulkan."
+            return false
+        }
         val imported = if (id == "turnip") null else ImportedVulkanDrivers(context).find(id)
         if (id != "turnip" && imported == null) {
             lastFallbackReason = "Selected custom Vulkan driver was not found; using system Vulkan."
