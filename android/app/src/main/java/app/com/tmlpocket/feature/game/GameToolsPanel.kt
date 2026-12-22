@@ -14,6 +14,7 @@ import android.widget.Button
 import android.widget.FrameLayout
 import android.widget.ImageView
 import android.widget.LinearLayout
+import android.widget.Switch
 import android.widget.TextView
 import app.com.tmlpocket.R
 import kotlin.math.roundToInt
@@ -23,6 +24,8 @@ internal class GameToolsPanel(
     context: Context,
     onClose: () -> Unit,
     onAction: (Action) -> Unit,
+    private val readVirtualMouse: () -> Boolean,
+    private val writeVirtualMouse: (Boolean) -> Unit,
 ) : LinearLayout(context) {
     enum class Action(internal val label: Int, internal val icon: Int) {
         CONTROLS(R.string.game_tools_edit_controls, R.drawable.game_tools_controls),
@@ -40,6 +43,27 @@ internal class GameToolsPanel(
         val tileStrokeColor = 0xff435a6b.toInt()
         val textColor = 0xfff3f7fa.toInt()
         val hintColor = 0xffc1d1da.toInt()
+    }
+
+    private var syncingVirtualMouse = false
+    private val virtualMouseSwitch = Switch(context).apply {
+        isFocusable = false
+        importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO
+        trackTintList = ColorStateList(
+            arrayOf(intArrayOf(android.R.attr.state_checked), intArrayOf()),
+            intArrayOf(0xff87d8bd.toInt(), tileStrokeColor),
+        )
+        thumbTintList = ColorStateList(
+            arrayOf(intArrayOf(android.R.attr.state_checked), intArrayOf()),
+            intArrayOf(textColor, hintColor),
+        )
+        setOnCheckedChangeListener { _, checked -> if (!syncingVirtualMouse) writeVirtualMouse(checked) }
+    }
+
+    fun syncVirtualMouse() {
+        syncingVirtualMouse = true
+        virtualMouseSwitch.isChecked = readVirtualMouse()
+        syncingVirtualMouse = false
     }
 
     init {
@@ -83,6 +107,22 @@ internal class GameToolsPanel(
                 if (rowIndex != 0) topMargin = dp(4)
             })
         }
+
+        val virtualMouseRow = object : LinearLayout(context) {
+            override fun getAccessibilityClassName(): CharSequence = Switch::class.java.name
+        }.apply {
+            orientation = HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            background = ripple(rounded(tileColor, 6, tileStrokeColor))
+            setPadding(dp(8), 0, dp(4), 0)
+            contentDescription = context.getString(R.string.game_tools_virtual_mouse)
+            isClickable = true
+            isFocusable = true
+            setOnClickListener { virtualMouseSwitch.toggle() }
+        }
+        virtualMouseRow.addView(label(R.string.game_tools_virtual_mouse, 12f), LayoutParams(0, WRAP_CONTENT, 1f))
+        virtualMouseRow.addView(virtualMouseSwitch, LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply { marginEnd = dp(4) })
+        addView(virtualMouseRow, LayoutParams(MATCH_PARENT, dp(44)).apply { topMargin = dp(4) })
 
         addView(View(context).apply { setBackgroundColor(tileStrokeColor) },
             LayoutParams(MATCH_PARENT, dp(0.6f).coerceAtLeast(1)).apply { topMargin = dp(6) })
@@ -155,7 +195,7 @@ internal class GameToolsPanel(
         // and tighter landscape bounds from the host still take precedence.
         val fontScale = resources.configuration.fontScale.coerceAtLeast(1f)
         val width = View.resolveSize(dp(288), widthMeasureSpec)
-        val height = View.resolveSize(dp(196 + (fontScale - 1) * 56), heightMeasureSpec)
+        val height = View.resolveSize(dp(244 + (fontScale - 1) * 56), heightMeasureSpec)
         super.onMeasure(
             MeasureSpec.makeMeasureSpec(width, MeasureSpec.EXACTLY),
             MeasureSpec.makeMeasureSpec(height, MeasureSpec.EXACTLY),

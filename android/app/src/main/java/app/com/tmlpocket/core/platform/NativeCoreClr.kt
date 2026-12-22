@@ -24,6 +24,12 @@ object NativeCoreClr {
     @JvmStatic
     external fun nativeRequestControlEditor(editor: Int, waitForScene: Boolean): Boolean
 
+    @JvmStatic
+    external fun nativeVirtualMouseState(): Boolean
+
+    @JvmStatic
+    external fun nativeSetVirtualMouse(enabled: Boolean): Boolean
+
     fun nativeEditorCommand(command: String): Boolean =
         nativePostEditorCommand(command.toByteArray(Charsets.UTF_8))
 

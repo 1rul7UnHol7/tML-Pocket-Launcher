@@ -33,6 +33,7 @@
     <string name="mobile_art_unavailable">触控资源缺失或不完整。请在“游戏”页重新选择 Android 版。</string>
     <string name="game_tools">游戏工具</string>
     <string name="game_tools_back_hint">手机返回键切换悬浮球显隐</string>
+    <string name="game_tools_virtual_mouse">虚拟鼠标</string>
     <string name="game_tools_keyboard">弹出键盘</string>
     <string name="game_tools_edit_controls">编辑当前页面</string>
     <string name="game_tools_edit_inventory">编辑背包界面</string>

@@ -35,6 +35,7 @@
     <string name="share">Share</string>
     <string name="game_tools">Game tools</string>
     <string name="game_tools_back_hint">Press Back to show or hide the floating button</string>
+    <string name="game_tools_virtual_mouse">Virtual Mouse</string>
     <string name="game_tools_keyboard">Open keyboard</string>
     <string name="game_tools_edit_controls">Edit current page</string>
     <string name="game_tools_edit_inventory">Edit inventory UI</string>
