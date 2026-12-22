@@ -202,6 +202,7 @@ abstract class GameHostActivity : Activity(), InputManager.InputDeviceListener {
     private var modReloadOverlay: ModReloadOverlay? = null
     private var bootMusicPlayer: LoadingMusicPlayer? = null
     private var toolsOverlay: GameToolsOverlay? = null
+    private var alwaysShowGameTools = false
     private var startupView: View? = null
     private var startupStatusText: TextView? = null
     private var startupProgressBar: ProgressBar? = null
@@ -295,6 +296,7 @@ abstract class GameHostActivity : Activity(), InputManager.InputDeviceListener {
         gameSurface.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> updateGameWindowVisibility() }
         val launcherSettings = LauncherSettings(this)
         val preferences = launcherSettings.read()
+        alwaysShowGameTools = preferences.optBoolean("alwaysShowGameTools", false)
         val strings = launcherSettings.localizedContext(preferences)
         startupStringsContext = strings
         val loadingAnimationEnabled = preferences.optBoolean("loadingAnimationEnabled", true)
@@ -311,7 +313,7 @@ abstract class GameHostActivity : Activity(), InputManager.InputDeviceListener {
         }
         // Existing installations can still have the two retired switches.
         gameToolsPreferences.edit().remove("autoShowKeyboard").remove("hideFpsInInventory").apply()
-        toolsOverlay = GameToolsOverlay(this).also { addContentView(it, ViewGroup.LayoutParams(-1, -1)) }
+        toolsOverlay = GameToolsOverlay(this, alwaysShowGameTools).also { addContentView(it, ViewGroup.LayoutParams(-1, -1)) }
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) {
             val density = resources.displayMetrics.density
             val padH = (24 * density).roundToInt()
@@ -957,11 +959,16 @@ abstract class GameHostActivity : Activity(), InputManager.InputDeviceListener {
             return
         }
         if (!bridgeAttached || startupVisible || failed) return
+        if (alwaysShowGameTools && toolsOverlay?.closeMenu() == true) return
         if (gameImeRequested) {
             observeGameIme(false, back = true)
             return
         }
-        toolsOverlay?.toggleVisibility()
+        if (alwaysShowGameTools) {
+            AndroidBridge.postBack()
+        } else {
+            toolsOverlay?.toggleVisibility()
+        }
     }
 
     override fun onTrimMemory(level: Int) {

@@ -18,11 +18,17 @@ import kotlin.math.hypot
 import kotlin.math.roundToInt
 
 /** Only the ball and its open panel receive touches. The surrounding game stays interactive. */
-internal class GameToolsOverlay(private val activity: GameHostActivity) : FrameLayout(activity) {
+internal class GameToolsOverlay(
+    private val activity: GameHostActivity,
+    private val alwaysShow: Boolean = false,
+) : FrameLayout(activity) {
     private val strings = LauncherSettings(activity).localizedContext()
     private val preferences = activity.gameToolsPreferences
-    private var horizontal = preferences.getFloat("x", 1f).coerceIn(0f, 1f)
+    private var horizontal = preferences.getFloat("x", 1f).coerceIn(0f, 1f).let {
+        if (alwaysShow) (if (it < 0.5f) 0f else 1f) else it
+    }
     private var vertical = preferences.getFloat("y", .25f).coerceIn(0f, 1f)
+    private var tucked = alwaysShow
     private var sharing = false
     private val control = ImageButton(context)
     private val panel = GameToolsPanel(
@@ -31,6 +37,8 @@ internal class GameToolsOverlay(private val activity: GameHostActivity) : FrameL
         ::runAction,
         { NativeCoreClr.nativeVirtualMouseState() },
         { NativeCoreClr.nativeSetVirtualMouse(it) },
+        alwaysShow,
+        { tuckToEdge() },
     )
     private val openPanel get() = panel.takeIf { it.visibility == VISIBLE }
     private val pointer = Path()
@@ -61,12 +69,24 @@ internal class GameToolsOverlay(private val activity: GameHostActivity) : FrameL
                 setPadding(dp(4), dp(4), dp(4), dp(4))
             }
             visibility = GONE
-            setOnClickListener { if (!closeMenu()) showTools() }
+            setOnClickListener {
+                if (!closeMenu()) {
+                    if (alwaysShow && tucked) {
+                        tucked = false
+                        applyTuckVisual(animate = true)
+                    }
+                    showTools()
+                }
+            }
         }
         installDragGesture()
         addView(control, LayoutParams(dp(44), dp(44)))
         panel.visibility = GONE
         addView(panel, LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT))
+        if (alwaysShow) {
+            control.visibility = VISIBLE
+            applyTuckVisual(animate = false)
+        }
     }
 
     private fun showTools() {
@@ -74,7 +94,34 @@ internal class GameToolsOverlay(private val activity: GameHostActivity) : FrameL
         panel.visibility = VISIBLE
     }
 
+    private fun tuckToEdge() {
+        closeMenu()
+        horizontal = if (horizontal < 0.5f) 0f else 1f
+        tucked = true
+        preferences.edit().putFloat("x", horizontal).putFloat("y", vertical).apply()
+        requestLayout()
+        applyTuckVisual(animate = true)
+    }
+
+    private fun applyTuckVisual(animate: Boolean) {
+        val targetX = if (alwaysShow && tucked) {
+            val offset = dp(24).toFloat()
+            if (horizontal < 0.5f) -offset else offset
+        } else {
+            0f
+        }
+        val targetAlpha = if (alwaysShow && tucked) 0.55f else 1f
+        if (animate) {
+            control.animate().translationX(targetX).alpha(targetAlpha).setDuration(180L).start()
+        } else {
+            control.animate().cancel()
+            control.translationX = targetX
+            control.alpha = targetAlpha
+        }
+    }
+
     fun toggleVisibility() {
+        if (alwaysShow) return
         closeMenu()
         control.visibility = if (control.visibility == VISIBLE) GONE else VISIBLE
     }
@@ -98,6 +145,7 @@ internal class GameToolsOverlay(private val activity: GameHostActivity) : FrameL
         var originX = 0
         var originY = 0
         var dragging = false
+        var tuckedBeforeDrag = false
         control.setOnTouchListener { view, event ->
             when (event.actionMasked) {
                 MotionEvent.ACTION_DOWN -> {
@@ -106,11 +154,18 @@ internal class GameToolsOverlay(private val activity: GameHostActivity) : FrameL
                     originX = view.left
                     originY = view.top
                     dragging = false
+                    tuckedBeforeDrag = tucked
                 }
                 MotionEvent.ACTION_MOVE, MotionEvent.ACTION_UP -> {
                     val dx = event.rawX - downX
                     val dy = event.rawY - downY
-                    if (hypot(dx, dy) > slop) dragging = true
+                    if (!dragging && hypot(dx, dy) > slop) {
+                        dragging = true
+                        if (alwaysShow && tucked) {
+                            tucked = false
+                            applyTuckVisual(animate = false)
+                        }
+                    }
                     if (dragging) {
                         closeMenu()
                         horizontal = ((originX + dx - leftLimit) / travelX.coerceAtLeast(1)).coerceIn(0f, 1f)
@@ -119,13 +174,26 @@ internal class GameToolsOverlay(private val activity: GameHostActivity) : FrameL
                     }
                     if (event.actionMasked == MotionEvent.ACTION_UP) {
                         if (dragging) {
+                            if (alwaysShow) {
+                                horizontal = if (horizontal < 0.5f) 0f else 1f
+                                tucked = true
+                            }
                             preferences.edit().putFloat("x", horizontal).putFloat("y", vertical).apply()
+                            if (alwaysShow) {
+                                requestLayout()
+                                applyTuckVisual(animate = true)
+                            }
                         } else view.performClick()
                     }
                 }
                 MotionEvent.ACTION_CANCEL -> if (dragging) {
-                    horizontal = preferences.getFloat("x", 1f)
+                    val savedX = preferences.getFloat("x", 1f).coerceIn(0f, 1f)
+                    horizontal = if (alwaysShow) (if (savedX < 0.5f) 0f else 1f) else savedX
                     vertical = preferences.getFloat("y", .25f)
+                    if (alwaysShow) {
+                        tucked = tuckedBeforeDrag
+                        applyTuckVisual(animate = false)
+                    }
                     requestLayout()
                 }
             }

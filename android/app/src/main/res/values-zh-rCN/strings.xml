@@ -34,6 +34,7 @@
     <string name="game_tools">游戏工具</string>
     <string name="game_tools_back_hint">手机返回键切换悬浮球显隐</string>
     <string name="game_tools_virtual_mouse">虚拟鼠标</string>
+    <string name="game_tools_tuck">收起到屏幕边缘</string>
     <string name="game_tools_keyboard">弹出键盘</string>
     <string name="game_tools_edit_controls">编辑当前页面</string>
     <string name="game_tools_edit_inventory">编辑背包界面</string>

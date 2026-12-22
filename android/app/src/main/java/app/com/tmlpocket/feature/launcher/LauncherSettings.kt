@@ -61,6 +61,9 @@ class LauncherSettings(private val context: Context) {
                 if (!result.has("fastModLoad")) {
                     result.put("fastModLoad", false)
                 }
+                if (!result.has("alwaysShowGameTools")) {
+                    result.put("alwaysShowGameTools", false)
+                }
                 result.remove("threadStackMiB")
                 result.remove("renderScale")
                 result.remove("decoupledWorldScale")
@@ -147,6 +150,7 @@ class LauncherSettings(private val context: Context) {
                 "loadingArtworkScale" -> require(value is Number && value.toInt() in 50..160)
                 "loadingMusicVolume" -> require(value is Number && value.toInt() in 0..100)
                 "loadingAnimationEnabled",
+                "alwaysShowGameTools",
                 "loadingRingGlow",
                 "loadingShowStages",
                 "loadingShowTimer",

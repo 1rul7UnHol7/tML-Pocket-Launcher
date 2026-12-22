@@ -63,6 +63,7 @@ internal object RustSettingsPacker {
         SearchHit("外观", "自定义背景", "纯色、自定义色调、图片或本地视频背景", "wallpaper background tint video image"),
         SearchHit("外观", "游戏加载动画", "自定义启动动画（GIF / WebP / PNG / MP4 / ZIP 帧序列）", "loading animation gif webp mp4 zip frame sequence"),
         SearchHit("外观", "游戏加载背景", "PNG / JPEG / GIF / WebP / MP4", "loading background wallpaper"),
+        SearchHit("控制", "常驻显示悬浮菜单", "悬浮球始终显示并默认收起到屏幕边缘，返回键关闭面板或暂停游戏", "floating menu always show tuck back pause game tools"),
         SearchHit("控制", "单指点按映射为鼠标左键", "直接触控单指轻点映射为左键点击", "tap click touch mouse"),
         SearchHit("控制", "键鼠自动隐藏触控", "使用实体键盘鼠标时自动隐藏触控并切换桌面快捷栏", "kbm keyboard mouse auto hide hotbar"),
         SearchHit("控制", "模组快捷键轮盘", "4 向模组快捷轮盘（怒气、肾上腺素、冲刺等）", "hotkey wheel calamity rage adrenaline dash"),
@@ -996,6 +997,15 @@ internal object RustSettingsPacker {
                 ui.t("控制布局包"),
                 ui.t("按键与输入"),
                 buttons = listOf(BtnOut(ui.t("管理"), "nav:controls", style = 2)),
+            ),
+        )
+        val alwaysShowTools = ui.preferences.optBoolean("alwaysShowGameTools", false)
+        panel.blocks.add(
+            BlockOut.ToggleRow(
+                ui.t("常驻显示悬浮菜单"),
+                ui.t("开启后悬浮球始终显示，返回键用于关闭面板或暂停游戏，并在面板底部恢复“收起到屏幕边缘”按钮。每次启动游戏时悬浮球默认收起到屏幕边缘。下次启动游戏时生效。"),
+                alwaysShowTools,
+                action = "pref.bool:alwaysShowGameTools=${if (alwaysShowTools) 0 else 1}",
             ),
         )
         for ((field, title, desc) in listOf(

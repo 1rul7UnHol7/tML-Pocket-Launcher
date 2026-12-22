@@ -26,6 +26,8 @@ internal class GameToolsPanel(
     onAction: (Action) -> Unit,
     private val readVirtualMouse: () -> Boolean,
     private val writeVirtualMouse: (Boolean) -> Unit,
+    private val tuckEnabled: Boolean = false,
+    private val onTuck: () -> Unit = {},
 ) : LinearLayout(context) {
     enum class Action(internal val label: Int, internal val icon: Int) {
         CONTROLS(R.string.game_tools_edit_controls, R.drawable.game_tools_controls),
@@ -126,17 +128,27 @@ internal class GameToolsPanel(
 
         addView(View(context).apply { setBackgroundColor(tileStrokeColor) },
             LayoutParams(MATCH_PARENT, dp(0.6f).coerceAtLeast(1)).apply { topMargin = dp(6) })
-        val footer = LinearLayout(context).apply {
+        val footer = object : LinearLayout(context) {
+            override fun getAccessibilityClassName(): CharSequence = Button::class.java.name
+        }.apply {
             gravity = Gravity.CENTER_VERTICAL
-            minimumHeight = dp(22)
-            setPadding(dp(2), dp(2), dp(2), 0)
+            minimumHeight = dp(24)
+            setPadding(dp(4), dp(2), dp(4), dp(2))
+            if (tuckEnabled) {
+                background = ripple(rounded(tileColor, 6, tileStrokeColor))
+                isClickable = true
+                isFocusable = true
+                contentDescription = context.getString(R.string.game_tools_tuck)
+                setOnClickListener { onTuck() }
+            }
         }
         footer.addView(icon(R.drawable.launcher_arrow).apply {
             rotation = 180f
-            setColorFilter(hintColor)
+            setColorFilter(if (tuckEnabled) textColor else hintColor)
         }, LayoutParams(dp(15), dp(15)))
-        footer.addView(label(R.string.game_tools_back_hint, 10f).apply {
-            setTextColor(hintColor)
+        val footerLabel = if (tuckEnabled) R.string.game_tools_tuck else R.string.game_tools_back_hint
+        footer.addView(label(footerLabel, 10f).apply {
+            setTextColor(if (tuckEnabled) textColor else hintColor)
         }, LayoutParams(0, WRAP_CONTENT, 1f).apply { marginStart = dp(5) })
         addView(footer, LayoutParams(MATCH_PARENT, WRAP_CONTENT))
     }
