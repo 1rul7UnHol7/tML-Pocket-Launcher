@@ -508,7 +508,7 @@ index 56d8f33..df11369 100644
 +	SDLGPU_INTERNAL_MarkBoundVertexBuffersUsed(renderer);
  
  	SDL_DrawGPUPrimitives(
-@@ -3360,57 +3251,4 @@ static void SDLGPU_INTERNAL_FreeTextureHandle(
+@@ -3360,61 +3251,4 @@ static void SDLGPU_INTERNAL_FreeTextureHandle(
  ) {
  	uint32_t i;
 -	if (handle->isRawSwapTombstone)
@@ -559,6 +559,10 @@ index 56d8f33..df11369 100644
 -		if (handle->astcBusy > 0)
 -		{
 -			handle->pendingFree = 1;
+-			if (renderer->astcCond != NULL)
+-			{
+-				SDL_BroadcastCondition(renderer->astcCond);
+-			}
 -			SDL_UnlockMutex(renderer->astcMutex);
 -			return;
 -		}
@@ -708,7 +712,7 @@ index 56d8f33..df11369 100644
 +	textureHandle->astcOriginal = NULL;
  	SDL_SetAtomicInt(&renderer->pendingTextureCycleRebind, 1);
  	SDLGPU_INTERNAL_QueueRawTextureDisposal(renderer, oldTexture);
-@@ -4351,74 +4140,36 @@ static void SDLGPU_SetTextureData2D(
+@@ -4351,82 +4140,36 @@ static void SDLGPU_SetTextureData2D(
  	SDLGPU_TextureHandle *textureHandle = (SDLGPU_TextureHandle*) texture;
  
 -	if (renderer->astcMutex != NULL)
@@ -716,6 +720,10 @@ index 56d8f33..df11369 100644
 -		uint8_t hasOriginal;
 -		uint8_t shouldTryAstc;
 -		SDL_LockMutex(renderer->astcMutex);
+-		while (!textureHandle->pendingFree && textureHandle->astcBusy > 0 && renderer->astcCond != NULL)
+-		{
+-			SDL_WaitCondition(renderer->astcCond, renderer->astcMutex);
+-		}
 -		if (textureHandle->pendingFree)
 -		{
 -			SDL_UnlockMutex(renderer->astcMutex);
@@ -774,6 +782,10 @@ index 56d8f33..df11369 100644
 -			SDL_LockMutex(renderer->astcMutex);
 -			textureHandle->astcBusy -= 1;
 -			deferFree = (textureHandle->astcBusy == 0 && textureHandle->pendingFree);
+-			if (renderer->astcCond != NULL)
+-			{
+-				SDL_BroadcastCondition(renderer->astcCond);
+-			}
 -			SDL_UnlockMutex(renderer->astcMutex);
 -			if (deferFree)
 -			{
@@ -861,13 +873,17 @@ index 56d8f33..df11369 100644
 +			SDLGPU_INTERNAL_FlushCommands(renderer);
  		}
  		cycle = false;
-@@ -5139,35 +4909,31 @@ static void SDLGPU_GetTextureData2D(
+@@ -5139,39 +4909,31 @@ static void SDLGPU_GetTextureData2D(
  	SDLGPU_TextureHandle *textureHandle = (SDLGPU_TextureHandle*) texture;
  
 -	if (renderer->astcMutex != NULL)
 +	if (textureHandle->astcOriginal != NULL)
  	{
 -		SDL_LockMutex(renderer->astcMutex);
+-		while (!textureHandle->pendingFree && textureHandle->astcBusy > 0 && renderer->astcCond != NULL)
+-		{
+-			SDL_WaitCondition(renderer->astcCond, renderer->astcMutex);
+-		}
 -		if (textureHandle->astcOriginal != NULL)
 +		int readOk = 0;
 +		if (level == 0 && data != NULL && dataLength > 0)
