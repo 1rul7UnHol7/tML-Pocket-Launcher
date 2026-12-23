@@ -10,11 +10,11 @@ private data class ResolutionStage(
 )
 
 private val RESOLUTION_STAGES = listOf(
-    ResolutionStage(1, 25),
-    ResolutionStage(2, 40),
-    ResolutionStage(3, 55),
-    ResolutionStage(4, 70),
-    ResolutionStage(5, 85),
+    ResolutionStage(1, 30),
+    ResolutionStage(2, 45),
+    ResolutionStage(3, 60),
+    ResolutionStage(4, 75),
+    ResolutionStage(5, 90),
     ResolutionStage(6, 100),
 )
 

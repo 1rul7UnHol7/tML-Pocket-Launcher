@@ -326,9 +326,9 @@ class LauncherSettings(private val context: Context) {
         const val MAX_CUSTOM_RESOLUTION_WIDTH = 3840
         const val MIN_CUSTOM_RESOLUTION_HEIGHT = 100
         const val MAX_CUSTOM_RESOLUTION_HEIGHT = 2160
-        const val MIN_RENDER_RESOLUTION_PERCENT = 25
+        const val MIN_RENDER_RESOLUTION_PERCENT = 30
         const val MAX_RENDER_RESOLUTION_PERCENT = 100
-        const val MIN_UI_RESOLUTION_PERCENT = 25
+        const val MIN_UI_RESOLUTION_PERCENT = 30
         const val MAX_UI_RESOLUTION_PERCENT = 100
         const val MIN_MANAGED_HEAP_LIMIT_MIB = 512
         const val MAX_MANAGED_HEAP_LIMIT_MIB = 12288

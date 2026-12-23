@@ -4,7 +4,7 @@ public static class AndroidDisplayResolution
 {
     public const int DefaultMinWidth = 800;
     public const int DefaultMinHeight = 720;
-    public const int MinRenderResolutionPercent = 25;
+    public const int MinRenderResolutionPercent = 30;
     public const int MinScaledWidth = 480;
     public const int MinScaledHeight = 270;
     public const int MinCustomWidth = 640;
