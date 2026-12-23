@@ -221,18 +221,23 @@ object GameRuntime {
         setEnvironment("DOTNET_TieredPGO", tiering)
         val frameRateCap = preferences.getInt("gameFrameRateCap")
         val hyperOs = isHyperOs()
-        val useVulkanMailbox = frameRateCap == 0 || hyperOs || !swappyEnabled || extremePerf
-        val forceVulkanMailboxVsync = shouldForceVulkanMailboxVsync(
+        val vulkanMode = preferences.optString("vulkanMode", "fast")
+        val vulkanCompatible = vulkanMode == "compatible"
+        val useVulkanMailbox = !vulkanCompatible && (frameRateCap == 0 || hyperOs || !swappyEnabled || extremePerf)
+        val forceVulkanMailboxVsync = !vulkanCompatible && shouldForceVulkanMailboxVsync(
             frameRateCap = frameRateCap,
             swappyEnabled = swappyEnabled,
             hyperOs = hyperOs,
             customVulkanDriver = false,
         )
-        setEnvironment("TML_HYPEROS_VULKAN_MAILBOX", if (hyperOs) "1" else "0")
+        setEnvironment("TML_HYPEROS_VULKAN_MAILBOX", if (!vulkanCompatible && hyperOs) "1" else "0")
+        vulkanModeEnvironment(vulkanMode).forEach { (name, value) -> setEnvironment(name, value) }
         setEnvironment("TML_VULKAN_MAILBOX", if (useVulkanMailbox) "1" else "0")
         setEnvironment("FNA3D_VULKAN_FORCE_MAILBOX_VSYNC", if (forceVulkanMailboxVsync) "1" else "0")
         if (useVulkanMailbox || forceVulkanMailboxVsync) {
             Log.i(TAG, "Vulkan MAILBOX enabled (frameRateCap=$frameRateCap, swappy=$swappyEnabled, vsyncMailbox=$forceVulkanMailboxVsync, hyperOs=$hyperOs, model=${Build.MODEL}, SDK=${Build.VERSION.SDK_INT})")
+        } else if (vulkanCompatible) {
+            Log.i(TAG, "Vulkan Compatible mode enabled (strict FIFO, staging buffers, prerotate/single-submit/batch-init off)")
         }
         setEnvironment("TML_RENDER_RESOLUTION_PATH", GameInstances.renderResolutionFile(File(prepared.userDataDirectory)).absolutePath)
         val renderResolution = preferences.optInt("renderResolutionPercent", 100)
@@ -282,7 +287,8 @@ object GameRuntime {
         // A renderer can fall back to GLES after selection. The driver checks ES3 support.
         setEnvironment("TML_RENDER_DIAGNOSTICS", if (diagnose) "1" else "0")
         val rendererPerfProfile = if (extremePerf) PerfCustomConfig.PROFILE_ULTRA else effectiveCpuProfile
-        val supportsAstc = applyRendererSelection(context, preferences, rendererPerfProfile, diagnose, engine)
+        val selectedRenderer = applyRendererSelection(context, preferences, rendererPerfProfile, diagnose, engine)
+        val supportsAstc = selectedRenderer.supportsAstc
         val supportsCas = engine == Fna3dVersion.CURRENT && supportsAstc
         val worldUpscaleFilter = if (requestedUpscaleFilter == "cas" && !supportsCas) "smooth" else requestedUpscaleFilter
         val backbufferCasEnabled = shouldEnableBackbufferCas(
@@ -301,9 +307,13 @@ object GameRuntime {
             "FNA3D_SHADER_LOW_PRECISION",
             if (engine == Fna3dVersion.CURRENT && supportsAstc && !isVulkanDirect && preferences.optBoolean("shaderLowPrecision", false)) "1" else "0",
         )
-        val glesDiscardTargets = supportsAstc && preferences.optBoolean("glesDiscardTargets", true)
-        setEnvironment("TML_GLES_DISCARD_TARGETS", if (glesDiscardTargets) "1" else "0")
-        setEnvironment("TML_GLES_DISCARD_DEPTH", if (supportsAstc) "1" else "0")
+        val glesMode = preferences.optString("glesMode", "fast")
+        glesModeEnvironment(
+            glesMode = glesMode,
+            isAngle = selectedRenderer.angleActive,
+            supportsAstc = supportsAstc,
+            glesDiscardTargetsPref = preferences.optBoolean("glesDiscardTargets", true),
+        ).forEach { (name, value) -> setEnvironment(name, value) }
         val astcResolution = resolveTextureMemorySaving(
             preferences = preferences,
             supportsAstc = supportsAstc,
@@ -611,6 +621,7 @@ object GameRuntime {
             "TML_EGL_BLOB_CACHE_DIR",
             "SDL_GPU_DRIVER",
             "SDL_VIDEO_GL_DRIVER",
+            "SDL_VULKAN_LIBRARY",
             "LD_PRELOAD",
             "FNA3D_OPENGL_DRIVER",
             "FNA3D_OPENGL_LIBRARY",
@@ -625,6 +636,51 @@ object GameRuntime {
         )) {
             unsetEnvironment(name)
         }
+    }
+
+    internal fun glesModeEnvironment(
+        glesMode: String,
+        isAngle: Boolean,
+        supportsAstc: Boolean,
+        glesDiscardTargetsPref: Boolean,
+    ): Map<String, String> = if (glesMode == "compatible") {
+        mapOf(
+            "TML_GLES_NO_ERROR" to "0",
+            "FNA3D_OPENGL_USE_MAP_BUFFER_RANGE" to "0",
+            "TML_GLES_TEXTURE_STORAGE" to "0",
+            "TML_GLES_SAMPLER_OBJECTS" to "0",
+            "TML_GLES_FORCE_30" to "1",
+            "TML_GLES_DISCARD_TARGETS" to "0",
+            "TML_GLES_DISCARD_DEPTH" to "0",
+        )
+    } else {
+        mapOf(
+            "TML_GLES_NO_ERROR" to "1",
+            "FNA3D_OPENGL_USE_MAP_BUFFER_RANGE" to if (isAngle) "0" else "1",
+            "TML_GLES_TEXTURE_STORAGE" to "1",
+            "TML_GLES_SAMPLER_OBJECTS" to "1",
+            "TML_GLES_FORCE_30" to "0",
+            "TML_GLES_DISCARD_TARGETS" to if (supportsAstc && glesDiscardTargetsPref) "1" else "0",
+            "TML_GLES_DISCARD_DEPTH" to if (supportsAstc) "1" else "0",
+        )
+    }
+
+    internal fun vulkanModeEnvironment(vulkanMode: String): Map<String, String> = if (vulkanMode == "compatible") {
+        mapOf(
+            "TML_VULKAN_UMA_BUFFERS" to "0",
+            "TML_VULKAN_BATCH_INIT_BARRIERS" to "0",
+            "TML_VULKAN_SINGLE_SUBMIT" to "0",
+            "TML_VULKAN_PREROTATE" to "0",
+            "TML_VULKAN_MAILBOX" to "0",
+            "FNA3D_VULKAN_FORCE_MAILBOX_VSYNC" to "0",
+        )
+    } else {
+        mapOf(
+            "TML_VULKAN_UMA_BUFFERS" to "1",
+            "TML_VULKAN_BATCH_INIT_BARRIERS" to "1",
+            "TML_VULKAN_SINGLE_SUBMIT" to "1",
+            "TML_VULKAN_PREROTATE" to "1",
+        )
     }
 
     internal fun shouldForceVulkanMailboxVsync(
@@ -714,7 +770,7 @@ object GameRuntime {
         dxvk: Boolean,
     ): Boolean {
         configureTurnipEnvironment(context, selectedDriver)
-        if (TurnipDriver.isAdrenoDevice) {
+        if (TurnipDriver.isAdrenoDevice(context)) {
             val ubwcPolicy = resolveTurnipUbwcPolicy(
                 dxvk = dxvk,
                 sdkInt = Build.VERSION.SDK_INT,
@@ -744,13 +800,18 @@ object GameRuntime {
         return enabled
     }
 
+    private data class SelectedRendererCapabilities(
+        val supportsAstc: Boolean,
+        val angleActive: Boolean,
+    )
+
     private fun applyRendererSelection(
         context: Context,
         preferences: org.json.JSONObject,
         performanceProfile: String,
         diagnose: Boolean,
         engine: Fna3dVersion,
-    ): Boolean {
+    ): SelectedRendererCapabilities {
         unsetEnvironment("DXVK_CONFIG")
         val identity = preferences.optString("rendererPlugin", "native")
         setEnvironment("TML_VULKAN_DRIVER_ID", "system")
@@ -759,35 +820,40 @@ object GameRuntime {
             if (nativeBlobDir.isDirectory || nativeBlobDir.mkdirs()) {
                 setEnvironment("TML_EGL_BLOB_CACHE_DIR", nativeBlobDir.absolutePath)
             }
-            return true
+            return SelectedRendererCapabilities(supportsAstc = true, angleActive = false)
         }
         val selectedDriver = preferences.optString("vulkanDriver", "system")
         val safeDriverId = selectedDriver.ifBlank { "system" }.replace(Regex("[^A-Za-z0-9._-]"), "_")
         // adrenotools_set_turbo uses KGSL_PROP_PWRCTRL (distinct from gpu_clock_pin's PWR_CONSTRAINT) and is Adreno-only.
-        val wantTurbo = TurnipDriver.isAdrenoDevice && (
+        val wantTurbo = TurnipDriver.isAdrenoDevice(context) && (
             preferences.optBoolean("gpuHighClock") ||
                 PerfCustomConfig.isHighPerformance(performanceProfile)
             )
         if (identity == RendererSelection.VULKAN) {
+            var effectiveDriver = "system"
             if (selectedDriver != "system") {
                 if (enableTurnip(context, preferences, selectedDriver, dxvk = false)) {
-                    setEnvironment("TML_VULKAN_DRIVER_ID", safeDriverId)
+                    effectiveDriver = safeDriverId
+                    setEnvironment("TML_VULKAN_DRIVER_ID", effectiveDriver)
                     // SwappyVk resolves device functions from Android's system Vulkan loader.
                     // Disable SwappyVk only so a runtime fallback to GLES3 still preserves SwappyGL,
                     // and prefer triple-buffered MAILBOX presentation to avoid hard-FIFO 16.8ms->33.3ms drop cliffs.
                     setEnvironment("TML_PERF_SWAPPY_VK", "0")
-                    setEnvironment("TML_VULKAN_MAILBOX", "1")
-                    setEnvironment("FNA3D_VULKAN_FORCE_MAILBOX_VSYNC", "1")
+                    if (preferences.optString("vulkanMode", "fast") != "compatible") {
+                        setEnvironment("TML_VULKAN_MAILBOX", "1")
+                        setEnvironment("FNA3D_VULKAN_FORCE_MAILBOX_VSYNC", "1")
+                    }
                     if (wantTurbo) TurnipDriver.setGpuTurbo(true)
                     Log.i(TAG, "Vulkan driver: $selectedDriver (shaderCache=foz, gpuTurbo=$wantTurbo, SDL presentation)")
                 } else Log.w(TAG, "Vulkan driver '$selectedDriver' unavailable; requesting system Vulkan")
             }
+            Log.i(TAG, "Effective Vulkan driver: $effectiveDriver")
             setEnvironment("FNA3D_FORCE_DRIVER", "Vulkan")
             setEnvironment("SDL_GPU_DRIVER", "vulkan")
             setEnvironment("TML_VULKAN_GLES_FALLBACK", "1")
             setEnvironment("TML_VULKAN_DIAGNOSTICS", if (diagnose || preferences.optBoolean("vulkanDiagnostics")) "1" else "0")
             Log.i(TAG, "Requesting SDL_GPU Vulkan with driver capability checks and GLES fallback")
-            return engine.supportsVulkanAstc
+            return SelectedRendererCapabilities(supportsAstc = engine.supportsVulkanAstc, angleActive = false)
         }
         try {
             val repository = RendererPluginRepository(
@@ -800,7 +866,12 @@ object GameRuntime {
             check(staged.backend != RendererBackend.DXVK || engine == Fna3dVersion.CURRENT) {
                 "DXVK requires the current FNA3D version"
             }
-            RendererLaunchEnvironment.forRenderer(staged, cacheRoot = context.cacheDir, diagnostics = diagnose).forEach { (name, value) ->
+            RendererLaunchEnvironment.forRenderer(
+                staged,
+                cacheRoot = context.cacheDir,
+                diagnostics = diagnose,
+                driverId = null,
+            ).forEach { (name, value) ->
                 setEnvironment(name, value)
             }
             if (staged.backend == RendererBackend.ANGLE) {
@@ -813,6 +884,7 @@ object GameRuntime {
                     } else Log.w(TAG, "ANGLE Vulkan driver '$selectedDriver' unavailable; using system Vulkan")
                 }
                 setEnvironment("TML_VULKAN_DRIVER_ID", effectiveDriver)
+                Log.i(TAG, "Effective Vulkan driver: $effectiveDriver")
                 val blobCacheDir = File(File(context.cacheDir, "angle-blob-cache"), effectiveDriver)
                 if (blobCacheDir.isDirectory || blobCacheDir.mkdirs()) {
                     setEnvironment("TML_EGL_BLOB_CACHE_DIR", blobCacheDir.absolutePath)
@@ -823,12 +895,14 @@ object GameRuntime {
                     if (enableTurnip(context, preferences, selectedDriver, dxvk = true)) {
                         effectiveDriver = safeDriverId
                         setEnvironment("TML_PERF_SWAPPY_VK", "0")
-                        setEnvironment("DXVK_CONFIG", RendererLaunchEnvironment.dxvkTurnipConfig())
                         if (wantTurbo) TurnipDriver.setGpuTurbo(true)
                         Log.i(TAG, "DXVK Vulkan driver: $selectedDriver (tilerMode=false, shaderCache=foz, gpuTurbo=$wantTurbo)")
                     } else Log.w(TAG, "DXVK Vulkan driver '$selectedDriver' unavailable; requesting system Vulkan")
                 }
+                val dxvkConfig = RendererLaunchEnvironment.dxvkConfig(useTurnip = effectiveDriver != "system")
+                setEnvironment("DXVK_CONFIG", dxvkConfig)
                 setEnvironment("TML_VULKAN_DRIVER_ID", effectiveDriver)
+                Log.i(TAG, "Effective Vulkan driver: $effectiveDriver (DXVK_CONFIG=$dxvkConfig)")
                 check(!shouldBlockSystemDxvk(effectiveDriver, supportsSystemVulkan13(context))) {
                     "DXVK requires Vulkan 1.3+ (system driver is older); use OpenGL/ANGLE or Turnip on Adreno"
                 }
@@ -843,10 +917,16 @@ object GameRuntime {
                 }
             }
             Log.i(TAG, "Using renderer plugin $identity from ${staged.libraryDirectory.absolutePath}")
-            return staged.backend == RendererBackend.ANGLE
+            val isAngle = staged.backend == RendererBackend.ANGLE
+            return SelectedRendererCapabilities(supportsAstc = isAngle, angleActive = isAngle)
         } catch (failure: Throwable) {
             Log.e(TAG, "Renderer plugin $identity unavailable; using native OpenGL ES 3", failure)
+            TurnipDriver.clearPendingLaunch()
+            TurnipDriver.setGpuTurbo(false)
+            TurnipDriver.clearVulkanLibraryHint()
             clearPluginFallbackEnvironment()
+            setEnvironment("TML_VULKAN_DRIVER_ID", "system")
+            Log.i(TAG, "Effective Vulkan driver: system")
             setEnvironment("FNA3D_FORCE_DRIVER", "OpenGL")
             setEnvironment("FNA3D_OPENGL_FORCE_ES3", "1")
             setEnvironment("FNA3D_MOJOSHADER_PROFILE", "glsles3")
@@ -860,7 +940,7 @@ object GameRuntime {
                 "所选渲染器不可用，已回退到 OpenGL ES 3：${failure.message ?: "未知错误"}",
                 -1,
             )
-            return true
+            return SelectedRendererCapabilities(supportsAstc = true, angleActive = false)
         }
     }
 }

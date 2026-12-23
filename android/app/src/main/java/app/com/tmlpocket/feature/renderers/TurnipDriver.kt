@@ -63,18 +63,34 @@ object TurnipDriver {
     }
 
     // Bundled Freedreno Turnip, TU_DEBUG options, and KGSL GPU turbo are strictly Adreno-only.
-    val isAdrenoDevice: Boolean by lazy {
-        compatible && runCatching {
-            val knownRenderer = EngineEffectsConfig.cachedGpuRenderer
-            if (knownRenderer.isNotEmpty()) {
-                knownRenderer.contains("Adreno", ignoreCase = true)
-            } else {
-                // Leave SDL's render thread and Compose's EGL context untouched.
-                val probe = FutureTask { isAdreno() }
-                Thread(probe, "Turnip GPU check").start()
-                probe.get()
-            }
-        }.getOrDefault(false)
+    @Volatile private var adrenoCached: Boolean? = null
+
+    val isAdrenoDevice: Boolean
+        get() = isAdrenoDevice(null)
+
+    fun isAdrenoDevice(context: Context?): Boolean {
+        if (!compatible) return false
+        adrenoCached?.let { return it }
+        val knownRenderer = if (context != null) {
+            EngineEffectsConfig.readCachedGpuRenderer(context)
+        } else {
+            EngineEffectsConfig.cachedGpuRenderer
+        }
+        if (knownRenderer.isNotEmpty()) {
+            val result = knownRenderer.contains("Adreno", ignoreCase = true)
+            adrenoCached = result
+            return result
+        }
+        // Leave SDL's render thread and Compose's EGL context untouched.
+        val probed = runCatching {
+            val probe = FutureTask { probeRendererString() }
+            Thread(probe, "Turnip GPU check").start()
+            probe.get()
+        }.getOrDefault("")
+        if (probed.isEmpty()) return false
+        val result = probed.contains("Adreno", ignoreCase = true)
+        adrenoCached = result
+        return result
     }
 
     internal fun isDriverSelectable(
@@ -88,10 +104,10 @@ object TurnipDriver {
         else -> customVulkanSupported && id in installedDrivers
     }
 
-    private fun isAdreno(): Boolean {
+    private fun probeRendererString(): String {
         val display = EGL14.eglGetDisplay(EGL14.EGL_DEFAULT_DISPLAY)
         val version = IntArray(2)
-        if (display == EGL14.EGL_NO_DISPLAY || !EGL14.eglInitialize(display, version, 0, version, 1)) return false
+        if (display == EGL14.EGL_NO_DISPLAY || !EGL14.eglInitialize(display, version, 0, version, 1)) return ""
         var surface = EGL14.EGL_NO_SURFACE
         var context = EGL14.EGL_NO_CONTEXT
         try {
@@ -99,14 +115,14 @@ object TurnipDriver {
             val count = IntArray(1)
             val filter = intArrayOf(EGL14.EGL_RENDERABLE_TYPE, EGL14.EGL_OPENGL_ES2_BIT,
                 EGL14.EGL_SURFACE_TYPE, EGL14.EGL_PBUFFER_BIT, EGL14.EGL_NONE)
-            if (!EGL14.eglChooseConfig(display, filter, 0, configs, 0, 1, count, 0) || count[0] == 0) return false
+            if (!EGL14.eglChooseConfig(display, filter, 0, configs, 0, 1, count, 0) || count[0] == 0) return ""
             context = EGL14.eglCreateContext(display, configs[0], EGL14.EGL_NO_CONTEXT,
                 intArrayOf(EGL14.EGL_CONTEXT_CLIENT_VERSION, 2, EGL14.EGL_NONE), 0)
-            if (context == EGL14.EGL_NO_CONTEXT) return false
+            if (context == EGL14.EGL_NO_CONTEXT) return ""
             surface = EGL14.eglCreatePbufferSurface(display, configs[0],
                 intArrayOf(EGL14.EGL_WIDTH, 1, EGL14.EGL_HEIGHT, 1, EGL14.EGL_NONE), 0)
-            if (surface == EGL14.EGL_NO_SURFACE || !EGL14.eglMakeCurrent(display, surface, surface, context)) return false
-            return GLES20.glGetString(GLES20.GL_RENDERER)?.contains("Adreno", ignoreCase = true) == true
+            if (surface == EGL14.EGL_NO_SURFACE || !EGL14.eglMakeCurrent(display, surface, surface, context)) return ""
+            return GLES20.glGetString(GLES20.GL_RENDERER).orEmpty().trim()
         } finally {
             EGL14.eglMakeCurrent(display, EGL14.EGL_NO_SURFACE, EGL14.EGL_NO_SURFACE, EGL14.EGL_NO_CONTEXT)
             if (surface != EGL14.EGL_NO_SURFACE) EGL14.eglDestroySurface(display, surface)
@@ -119,6 +135,16 @@ object TurnipDriver {
     private external fun prepare(nativeDir: String, driverDir: String, libraryName: String): Boolean
 
     private external fun setTurbo(enabled: Boolean): Boolean
+
+    private external fun clearHint()
+
+    fun clearVulkanLibraryHint() {
+        synchronized(turboLock) {
+            if (libraryLoaded) {
+                runCatching { clearHint() }
+            }
+        }
+    }
 
     private fun pendingMarker(context: Context, id: String): File =
         if (id == "turnip") File(File(context.codeCacheDir, DRIVER_TAG), ".launch-pending")
@@ -253,7 +279,7 @@ object TurnipDriver {
     fun enable(context: Context, id: String): Boolean {
         lastFallbackReason = null
         if (!compatible || id == "system") return false
-        if (id == "turnip" && !isAdrenoDevice) {
+        if (id == "turnip" && !isAdrenoDevice(context)) {
             Log.w(TAG, "Bundled Turnip driver requires an Adreno GPU; falling back to system Vulkan")
             lastFallbackReason = "Bundled Turnip driver requires an Adreno GPU; using system Vulkan."
             return false

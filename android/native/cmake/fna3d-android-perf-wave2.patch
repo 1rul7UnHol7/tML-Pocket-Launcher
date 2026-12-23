@@ -55,7 +55,7 @@ index 57ce10c..bab6470 100644
  
      // interface for profile-specific things.
      int (*profileMaxUniforms)(MOJOSHADER_shaderType shader_type);
-@@ -780,6 +819,362 @@ static GLint impl_GLSL_GetAttribLocation(MOJOSHADER_glProgram *program, int idx)
+@@ -780,6 +819,366 @@ static GLint impl_GLSL_GetAttribLocation(MOJOSHADER_glProgram *program, int idx)
  } // impl_GLSL_GetAttribLocation
  
  
@@ -143,8 +143,12 @@ index 57ce10c..bab6470 100644
 +        if (nameLen >= 4 && strcmp(name + nameLen - 4, ".tmp") == 0)
 +        {
 +            n = snprintf(fullPath, sizeof (fullPath), "%s/%s", dirPath, name);
-+            if (n > 0 && (size_t) n < sizeof (fullPath))
++            if (n > 0 && (size_t) n < sizeof (fullPath) &&
++                stat(fullPath, &st) == 0 &&
++                time(NULL) - st.st_mtime > 60)
++            {
 +                unlink(fullPath);
++            }
 +            continue;
 +        }
 +        if (nameLen < 6 || nameLen >= sizeof (entries[0].name) ||
@@ -677,20 +681,24 @@ index d46d467..44b994c 100644
  				}
  			}
  		}
-@@ -4302,11 +4370,14 @@ static uint8_t TryUploadAstc(
- 	);
- 	if (!original) return 0;
+@@ -4302,18 +4370,18 @@ static uint8_t TryUploadAstc(
+ 	if (!blocks || blockSize != expectedBlockSize || blockSize == 0 || blockSize > (size_t) INT32_MAX)
+ 	{
+ 		TmlAstc_FreeBlocks(blocks);
+ 		TmlAstc_FreeOriginal(original);
+ 		return 0;
+ 	}
  
--	for (int i = 0; i < 8 && renderer->astcGetError() != 0; ++i) {}
-+	if (!renderer->loggedAstcUpload)
-+	{
-+		for (int i = 0; i < 8 && renderer->astcGetError() != 0; ++i) {}
-+	}
+-	if (!renderer->astcNoErrorContext)
++	if (!renderer->astcNoErrorContext && !renderer->loggedAstcUpload)
+ 	{
+ 		for (int i = 0; i < 8 && renderer->astcGetError() != 0; ++i) {}
+ 	}
  	renderer->glCompressedTexImage2D(GL_TEXTURE_2D, 0, TML_GL_COMPRESSED_RGBA_ASTC_6x6,
- 		texture->twod.width, texture->twod.height, 0, (GLsizei) blockSize, blocks);
+ 		width, height, 0, (GLsizei) blockSize, blocks);
  	TmlAstc_FreeBlocks(blocks);
--	if (renderer->astcGetError() != 0)
-+	if (!renderer->loggedAstcUpload && renderer->astcGetError() != 0)
+-	if (!renderer->astcNoErrorContext && renderer->astcGetError() != 0)
++	if (!renderer->astcNoErrorContext && !renderer->loggedAstcUpload && renderer->astcGetError() != 0)
  	{
  		TmlAstc_FreeOriginal(original);
  		return 0;

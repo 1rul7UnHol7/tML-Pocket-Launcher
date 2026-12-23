@@ -127,4 +127,24 @@ class EngineEffectsConfigTest {
         assertEquals(true, flagship["ThermalAutoStepDown"])
         assertEquals("light", flagship["ThermalStepDownMode"])
     }
+
+    @Test
+    fun formatVulkanVersionDecodesPackedAndroidFeatureVersion() {
+        assertEquals("Vulkan 1.3", EngineEffectsConfig.formatVulkanVersion(0x00403000))
+        assertEquals("Vulkan 1.1", EngineEffectsConfig.formatVulkanVersion(0x00401000))
+        assertEquals("Vulkan 1.4", EngineEffectsConfig.formatVulkanVersion(0x00404000))
+        assertEquals("", EngineEffectsConfig.formatVulkanVersion(0))
+    }
+
+    @Test
+    fun recommendRendererSelectsVulkanTurnipFor64BitAdreno6xx7xx8xxAndGles3Otherwise() {
+        assertEquals("vulkan_turnip", EngineEffectsConfig.recommendRenderer("Adreno (TM) 650", is64Bit = true))
+        assertEquals("vulkan_turnip", EngineEffectsConfig.recommendRenderer("Adreno (TM) 740", is64Bit = true))
+        assertEquals("vulkan_turnip", EngineEffectsConfig.recommendRenderer("Adreno (TM) 830", is64Bit = true))
+        assertEquals("native_gles3", EngineEffectsConfig.recommendRenderer("Adreno (TM) 740", is64Bit = false))
+        assertEquals("native_gles3", EngineEffectsConfig.recommendRenderer("Adreno (TM) 530", is64Bit = true))
+        assertEquals("native_gles3", EngineEffectsConfig.recommendRenderer("Mali-G715-Immortalis MC11", is64Bit = true))
+        assertEquals("native_gles3", EngineEffectsConfig.recommendRenderer("PowerVR Rogue GE8320", is64Bit = true))
+        assertEquals("native_gles3", EngineEffectsConfig.recommendRenderer("", is64Bit = true))
+    }
 }

@@ -1,60 +1,470 @@
 diff --git a/src/FNA3D_Driver_D3D11.c b/src/FNA3D_Driver_D3D11.c
 --- a/src/FNA3D_Driver_D3D11.c
 +++ b/src/FNA3D_Driver_D3D11.c
-@@ -65,6 +65,59 @@
+@@ -65,6 +65,469 @@
  #endif
  
  #include <dxgi.h>
 +#ifdef __ANDROID__
 +#include <dlfcn.h>
++#include <stdatomic.h>
 +#include <stdint.h>
 +
 +/* Desktop DXVK creates swapchains with preTransform=IDENTITY; Android landscape WSI
 + * returns VK_SUBOPTIMAL_KHR (1000001003) on every frame, causing DXVK to recreate
-+ * the swapchain every present (~5ms/frame). Real resize/loss returns OUT_OF_DATE. */
++ * the swapchain every present (~5ms/frame). Suppress SUBOPTIMAL only when the surface's
++ * currentTransform and currentExtent match what the swapchain was created with, so real
++ * orientation, foldable, split-screen, and window resizes still recreate cleanly. */
++#define TML_VK_SUBOPTIMAL_KHR 1000001003
++#define TML_VK_SURFACE_TRANSFORM_IDENTITY_BIT 1u
++#define TML_DXVK_MAX_INSTANCES 4
++#define TML_DXVK_MAX_DEVICES 8
++#define TML_DXVK_MAX_QUEUES 16
++#define TML_DXVK_MAX_SWAPCHAINS 16
++
++typedef struct {
++	uint32_t width;
++	uint32_t height;
++} tml_vk_extent2d_t;
++
++typedef struct {
++	uint32_t minImageCount;
++	uint32_t maxImageCount;
++	tml_vk_extent2d_t currentExtent;
++	tml_vk_extent2d_t minImageExtent;
++	tml_vk_extent2d_t maxImageExtent;
++	uint32_t maxImageArrayLayers;
++	uint32_t supportedTransforms;
++	uint32_t currentTransform;
++	uint32_t supportedCompositeAlpha;
++	uint32_t supportedUsageFlags;
++} tml_vk_surface_caps_t;
++
++typedef struct {
++	int32_t sType;
++	const void *pNext;
++	uint32_t flags;
++	uint64_t surface;
++	uint32_t minImageCount;
++	int32_t imageFormat;
++	int32_t imageColorSpace;
++	tml_vk_extent2d_t imageExtent;
++	uint32_t imageArrayLayers;
++	uint32_t imageUsage;
++	int32_t imageSharingMode;
++	uint32_t queueFamilyIndexCount;
++	const uint32_t *pQueueFamilyIndices;
++	uint32_t preTransform;
++	uint32_t compositeAlpha;
++	int32_t presentMode;
++	uint32_t clipped;
++	uint64_t oldSwapchain;
++} tml_vk_swapchain_ci_t;
++
++typedef struct {
++	int32_t sType;
++	const void *pNext;
++	uint64_t swapchain;
++	uint64_t timeout;
++	uint64_t semaphore;
++	uint64_t fence;
++	uint32_t deviceMask;
++} tml_vk_acquire2_info_t;
++
++typedef struct {
++	int32_t sType;
++	const void *pNext;
++	uint32_t waitSemaphoreCount;
++	const uint64_t *pWaitSemaphores;
++	uint32_t swapchainCount;
++	const uint64_t *pSwapchains;
++	const uint32_t *pImageIndices;
++	int32_t *pResults;
++} tml_vk_present_info_t;
++
 +typedef void (*tml_vk_fn_t)(void);
 +typedef tml_vk_fn_t (*tml_vk_gipa_t)(void *, const char *);
 +typedef tml_vk_fn_t (*tml_vk_gdpa_t)(void *, const char *);
++typedef int32_t (*tml_vk_create_device_t)(void *, const void *, const void *, void **);
++typedef void (*tml_vk_destroy_device_t)(void *, const void *);
++typedef void (*tml_vk_get_queue_t)(void *, uint32_t, uint32_t, void **);
++typedef void (*tml_vk_get_queue2_t)(void *, const void *, void **);
++typedef int32_t (*tml_vk_get_caps_t)(void *, uint64_t, tml_vk_surface_caps_t *);
++typedef int32_t (*tml_vk_create_sc_t)(void *, const tml_vk_swapchain_ci_t *, const void *, uint64_t *);
++typedef void (*tml_vk_destroy_sc_t)(void *, uint64_t, const void *);
 +typedef int32_t (*tml_vk_acquire_t)(void *, uint64_t, uint64_t, uint64_t, uint64_t, uint32_t *);
 +typedef int32_t (*tml_vk_acquire2_t)(void *, const void *, uint32_t *);
 +typedef int32_t (*tml_vk_present_t)(void *, const void *);
 +
-+static tml_vk_gipa_t tml_dxvk_real_gipa = NULL;
-+static tml_vk_gdpa_t tml_dxvk_real_gdpa = NULL;
-+static tml_vk_acquire_t tml_dxvk_real_acquire = NULL;
-+static tml_vk_acquire2_t tml_dxvk_real_acquire2 = NULL;
-+static tml_vk_present_t tml_dxvk_real_present = NULL;
++typedef struct {
++	void *inst;
++	tml_vk_gdpa_t gdpa;
++	tml_vk_create_device_t create_device;
++	tml_vk_get_caps_t get_caps;
++} tml_dxvk_inst_entry_t;
++
++typedef struct {
++	void *dev;
++	void *phys_dev;
++	tml_vk_gdpa_t gdpa;
++	tml_vk_get_caps_t get_caps;
++	tml_vk_destroy_device_t destroy_device;
++	tml_vk_get_queue_t get_queue;
++	tml_vk_get_queue2_t get_queue2;
++	tml_vk_create_sc_t create_sc;
++	tml_vk_destroy_sc_t destroy_sc;
++	tml_vk_acquire_t acquire;
++	tml_vk_acquire2_t acquire2;
++	tml_vk_present_t present;
++} tml_dxvk_dev_entry_t;
++
++typedef struct {
++	void *queue;
++	void *dev;
++} tml_dxvk_queue_entry_t;
++
++typedef struct {
++	uint64_t swapchain;
++	void *dev;
++	void *phys_dev;
++	uint64_t surface;
++	tml_vk_get_caps_t get_caps;
++	uint32_t created_transform;
++	uint32_t created_w;
++	uint32_t created_h;
++	uint32_t pre_transform;
++} tml_dxvk_sc_entry_t;
++
++static atomic_flag tml_dxvk_lock = ATOMIC_FLAG_INIT;
++static _Atomic(tml_vk_gipa_t) tml_dxvk_real_gipa = NULL;
++static tml_dxvk_inst_entry_t tml_dxvk_insts[TML_DXVK_MAX_INSTANCES];
++static tml_dxvk_dev_entry_t tml_dxvk_devs[TML_DXVK_MAX_DEVICES];
++static tml_dxvk_queue_entry_t tml_dxvk_queues[TML_DXVK_MAX_QUEUES];
++static tml_dxvk_sc_entry_t tml_dxvk_scs[TML_DXVK_MAX_SWAPCHAINS];
++
++static inline void tml_dxvk_spin_lock(void) {
++	while (atomic_flag_test_and_set_explicit(&tml_dxvk_lock, memory_order_acquire)) {}
++}
++static inline void tml_dxvk_spin_unlock(void) {
++	atomic_flag_clear_explicit(&tml_dxvk_lock, memory_order_release);
++}
++
++static tml_dxvk_inst_entry_t *tml_dxvk_find_or_alloc_inst(void *inst) {
++	int free_idx = -1;
++	for (int i = 0; i < TML_DXVK_MAX_INSTANCES; i++) {
++		if (tml_dxvk_insts[i].inst == inst) return &tml_dxvk_insts[i];
++		if (free_idx < 0 && tml_dxvk_insts[i].inst == NULL) free_idx = i;
++	}
++	int slot = free_idx >= 0 ? free_idx : 0;
++	SDL_memset(&tml_dxvk_insts[slot], 0, sizeof(tml_dxvk_insts[slot]));
++	tml_dxvk_insts[slot].inst = inst;
++	return &tml_dxvk_insts[slot];
++}
++
++static tml_dxvk_dev_entry_t *tml_dxvk_find_dev(void *dev) {
++	for (int i = 0; i < TML_DXVK_MAX_DEVICES; i++) {
++		if (tml_dxvk_devs[i].dev == dev && dev != NULL) return &tml_dxvk_devs[i];
++	}
++	return NULL;
++}
++
++static tml_dxvk_dev_entry_t *tml_dxvk_find_or_alloc_dev(void *dev) {
++	int free_idx = -1;
++	for (int i = 0; i < TML_DXVK_MAX_DEVICES; i++) {
++		if (tml_dxvk_devs[i].dev == dev) return &tml_dxvk_devs[i];
++		if (free_idx < 0 && tml_dxvk_devs[i].dev == NULL) free_idx = i;
++	}
++	int slot = free_idx >= 0 ? free_idx : 0;
++	SDL_memset(&tml_dxvk_devs[slot], 0, sizeof(tml_dxvk_devs[slot]));
++	tml_dxvk_devs[slot].dev = dev;
++	return &tml_dxvk_devs[slot];
++}
++
++static int tml_dxvk_should_suppress_suboptimal(uint64_t sc) {
++	void *phys_dev = NULL;
++	uint64_t surface = 0;
++	tml_vk_get_caps_t get_caps = NULL;
++	uint32_t created_transform = 0, created_w = 0, created_h = 0, pre_transform = 0;
++	tml_dxvk_spin_lock();
++	for (int i = 0; i < TML_DXVK_MAX_SWAPCHAINS; i++) {
++		if (tml_dxvk_scs[i].swapchain == sc && sc != 0) {
++			phys_dev = tml_dxvk_scs[i].phys_dev;
++			surface = tml_dxvk_scs[i].surface;
++			get_caps = tml_dxvk_scs[i].get_caps;
++			created_transform = tml_dxvk_scs[i].created_transform;
++			created_w = tml_dxvk_scs[i].created_w;
++			created_h = tml_dxvk_scs[i].created_h;
++			pre_transform = tml_dxvk_scs[i].pre_transform;
++			break;
++		}
++	}
++	tml_dxvk_spin_unlock();
++	if (!phys_dev || !surface || !get_caps || pre_transform != TML_VK_SURFACE_TRANSFORM_IDENTITY_BIT) {
++		return 0;
++	}
++	tml_vk_surface_caps_t caps;
++	SDL_memset(&caps, 0, sizeof(caps));
++	if (get_caps(phys_dev, surface, &caps) != 0) {
++		return 0;
++	}
++	return caps.currentTransform == created_transform &&
++		caps.currentExtent.width == created_w &&
++		caps.currentExtent.height == created_h;
++}
++
++static int32_t tml_dxvk_create_device_wrap(void *phys_dev, const void *ci, const void *alloc, void **dev_out) {
++	tml_vk_create_device_t real_fn = NULL;
++	tml_vk_gdpa_t gdpa = NULL;
++	tml_vk_get_caps_t get_caps = NULL;
++	tml_dxvk_spin_lock();
++	for (int i = TML_DXVK_MAX_INSTANCES - 1; i >= 0; i--) {
++		if (tml_dxvk_insts[i].create_device != NULL) {
++			real_fn = tml_dxvk_insts[i].create_device;
++			gdpa = tml_dxvk_insts[i].gdpa;
++			get_caps = tml_dxvk_insts[i].get_caps;
++			break;
++		}
++	}
++	tml_dxvk_spin_unlock();
++	if (!real_fn) return -3;
++	int32_t res = real_fn(phys_dev, ci, alloc, dev_out);
++	if (res == 0 && dev_out && *dev_out) {
++		tml_dxvk_spin_lock();
++		tml_dxvk_dev_entry_t *e = tml_dxvk_find_or_alloc_dev(*dev_out);
++		e->phys_dev = phys_dev;
++		if (gdpa) e->gdpa = gdpa;
++		if (get_caps) e->get_caps = get_caps;
++		tml_dxvk_spin_unlock();
++	}
++	return res;
++}
++
++static void tml_dxvk_destroy_device_wrap(void *dev, const void *alloc) {
++	tml_vk_destroy_device_t real_fn = NULL;
++	tml_dxvk_spin_lock();
++	tml_dxvk_dev_entry_t *e = tml_dxvk_find_dev(dev);
++	if (e) {
++		real_fn = e->destroy_device;
++		SDL_memset(e, 0, sizeof(*e));
++	}
++	for (int i = 0; i < TML_DXVK_MAX_QUEUES; i++) {
++		if (tml_dxvk_queues[i].dev == dev) SDL_memset(&tml_dxvk_queues[i], 0, sizeof(tml_dxvk_queues[i]));
++	}
++	for (int i = 0; i < TML_DXVK_MAX_SWAPCHAINS; i++) {
++		if (tml_dxvk_scs[i].dev == dev) SDL_memset(&tml_dxvk_scs[i], 0, sizeof(tml_dxvk_scs[i]));
++	}
++	tml_dxvk_spin_unlock();
++	if (real_fn) real_fn(dev, alloc);
++}
++
++static void tml_dxvk_record_queue(void *dev, void *queue) {
++	if (!dev || !queue) return;
++	tml_dxvk_spin_lock();
++	int free_idx = -1;
++	for (int i = 0; i < TML_DXVK_MAX_QUEUES; i++) {
++		if (tml_dxvk_queues[i].queue == queue) { tml_dxvk_queues[i].dev = dev; tml_dxvk_spin_unlock(); return; }
++		if (free_idx < 0 && tml_dxvk_queues[i].queue == NULL) free_idx = i;
++	}
++	int slot = free_idx >= 0 ? free_idx : 0;
++	tml_dxvk_queues[slot].queue = queue;
++	tml_dxvk_queues[slot].dev = dev;
++	tml_dxvk_spin_unlock();
++}
++
++static void tml_dxvk_get_queue_wrap(void *dev, uint32_t family, uint32_t idx, void **queue_out) {
++	tml_vk_get_queue_t real_fn = NULL;
++	tml_dxvk_spin_lock();
++	tml_dxvk_dev_entry_t *e = tml_dxvk_find_dev(dev);
++	if (e) real_fn = e->get_queue;
++	tml_dxvk_spin_unlock();
++	if (!real_fn) return;
++	real_fn(dev, family, idx, queue_out);
++	if (queue_out && *queue_out) tml_dxvk_record_queue(dev, *queue_out);
++}
++
++static void tml_dxvk_get_queue2_wrap(void *dev, const void *info, void **queue_out) {
++	tml_vk_get_queue2_t real_fn = NULL;
++	tml_dxvk_spin_lock();
++	tml_dxvk_dev_entry_t *e = tml_dxvk_find_dev(dev);
++	if (e) real_fn = e->get_queue2;
++	tml_dxvk_spin_unlock();
++	if (!real_fn) return;
++	real_fn(dev, info, queue_out);
++	if (queue_out && *queue_out) tml_dxvk_record_queue(dev, *queue_out);
++}
++
++static int32_t tml_dxvk_create_sc_wrap(void *dev, const tml_vk_swapchain_ci_t *ci, const void *alloc, uint64_t *sc_out) {
++	tml_vk_create_sc_t real_fn = NULL;
++	void *phys_dev = NULL;
++	tml_vk_get_caps_t get_caps = NULL;
++	tml_dxvk_spin_lock();
++	tml_dxvk_dev_entry_t *e = tml_dxvk_find_dev(dev);
++	if (e) {
++		real_fn = e->create_sc;
++		phys_dev = e->phys_dev;
++		get_caps = e->get_caps;
++	}
++	tml_dxvk_spin_unlock();
++	if (!real_fn) return -3;
++	tml_vk_surface_caps_t caps;
++	SDL_memset(&caps, 0, sizeof(caps));
++	int have_caps = (ci && phys_dev && get_caps && get_caps(phys_dev, ci->surface, &caps) == 0);
++	int32_t res = real_fn(dev, ci, alloc, sc_out);
++	if (res == 0 && ci && sc_out && *sc_out) {
++		tml_dxvk_spin_lock();
++		int free_idx = -1;
++		for (int i = 0; i < TML_DXVK_MAX_SWAPCHAINS; i++) {
++			if (tml_dxvk_scs[i].swapchain == *sc_out) { free_idx = i; break; }
++			if (free_idx < 0 && tml_dxvk_scs[i].swapchain == 0) free_idx = i;
++		}
++		int slot = free_idx >= 0 ? free_idx : 0;
++		tml_dxvk_scs[slot].swapchain = *sc_out;
++		tml_dxvk_scs[slot].dev = dev;
++		tml_dxvk_scs[slot].phys_dev = phys_dev;
++		tml_dxvk_scs[slot].surface = ci->surface;
++		tml_dxvk_scs[slot].get_caps = get_caps;
++		tml_dxvk_scs[slot].created_transform = have_caps ? caps.currentTransform : ci->preTransform;
++		tml_dxvk_scs[slot].created_w = have_caps ? caps.currentExtent.width : ci->imageExtent.width;
++		tml_dxvk_scs[slot].created_h = have_caps ? caps.currentExtent.height : ci->imageExtent.height;
++		tml_dxvk_scs[slot].pre_transform = ci->preTransform;
++		tml_dxvk_spin_unlock();
++	}
++	return res;
++}
++
++static void tml_dxvk_destroy_sc_wrap(void *dev, uint64_t sc, const void *alloc) {
++	tml_vk_destroy_sc_t real_fn = NULL;
++	tml_dxvk_spin_lock();
++	tml_dxvk_dev_entry_t *e = tml_dxvk_find_dev(dev);
++	if (e) real_fn = e->destroy_sc;
++	for (int i = 0; i < TML_DXVK_MAX_SWAPCHAINS; i++) {
++		if (tml_dxvk_scs[i].swapchain == sc) SDL_memset(&tml_dxvk_scs[i], 0, sizeof(tml_dxvk_scs[i]));
++	}
++	tml_dxvk_spin_unlock();
++	if (real_fn) real_fn(dev, sc, alloc);
++}
 +
 +static int32_t tml_dxvk_acquire_wrap(void *dev, uint64_t sc, uint64_t timeout, uint64_t sem, uint64_t fence, uint32_t *idx) {
-+	if (!tml_dxvk_real_acquire) return -3;
-+	int32_t res = tml_dxvk_real_acquire(dev, sc, timeout, sem, fence, idx);
-+	return res == 1000001003 ? 0 : res;
++	tml_vk_acquire_t fn = NULL;
++	tml_dxvk_spin_lock();
++	tml_dxvk_dev_entry_t *e = tml_dxvk_find_dev(dev);
++	if (e) fn = e->acquire;
++	tml_dxvk_spin_unlock();
++	if (!fn) return -3;
++	int32_t res = fn(dev, sc, timeout, sem, fence, idx);
++	return (res == TML_VK_SUBOPTIMAL_KHR && tml_dxvk_should_suppress_suboptimal(sc)) ? 0 : res;
 +}
++
 +static int32_t tml_dxvk_acquire2_wrap(void *dev, const void *info, uint32_t *idx) {
-+	if (!tml_dxvk_real_acquire2) return -3;
-+	int32_t res = tml_dxvk_real_acquire2(dev, info, idx);
-+	return res == 1000001003 ? 0 : res;
++	tml_vk_acquire2_t fn = NULL;
++	tml_dxvk_spin_lock();
++	tml_dxvk_dev_entry_t *e = tml_dxvk_find_dev(dev);
++	if (e) fn = e->acquire2;
++	tml_dxvk_spin_unlock();
++	if (!fn) return -3;
++	int32_t res = fn(dev, info, idx);
++	uint64_t sc = info ? ((const tml_vk_acquire2_info_t *)info)->swapchain : 0;
++	return (res == TML_VK_SUBOPTIMAL_KHR && tml_dxvk_should_suppress_suboptimal(sc)) ? 0 : res;
 +}
++
 +static int32_t tml_dxvk_present_wrap(void *queue, const void *info) {
-+	if (!tml_dxvk_real_present) return -3;
-+	int32_t res = tml_dxvk_real_present(queue, info);
-+	return res == 1000001003 ? 0 : res;
++	tml_vk_present_t fn = NULL;
++	tml_dxvk_spin_lock();
++	for (int i = 0; i < TML_DXVK_MAX_QUEUES; i++) {
++		if (tml_dxvk_queues[i].queue == queue && queue != NULL) {
++			tml_dxvk_dev_entry_t *e = tml_dxvk_find_dev(tml_dxvk_queues[i].dev);
++			if (e) fn = e->present;
++			break;
++		}
++	}
++	if (!fn) {
++		for (int i = TML_DXVK_MAX_DEVICES - 1; i >= 0; i--) {
++			if (tml_dxvk_devs[i].present != NULL) { fn = tml_dxvk_devs[i].present; break; }
++		}
++	}
++	tml_dxvk_spin_unlock();
++	if (!fn) return -3;
++	int32_t res = fn(queue, info);
++	if (res == TML_VK_SUBOPTIMAL_KHR && info) {
++		const tml_vk_present_info_t *pi = (const tml_vk_present_info_t *)info;
++		int all_suppressible = (pi->swapchainCount > 0 && pi->pSwapchains != NULL);
++		for (uint32_t i = 0; i < pi->swapchainCount; i++) {
++			if (!tml_dxvk_should_suppress_suboptimal(pi->pSwapchains[i])) {
++				all_suppressible = 0;
++				break;
++			}
++		}
++		if (all_suppressible) {
++			if (pi->pResults) {
++				for (uint32_t i = 0; i < pi->swapchainCount; i++) {
++					if (pi->pResults[i] == TML_VK_SUBOPTIMAL_KHR) pi->pResults[i] = 0;
++				}
++			}
++			return 0;
++		}
++	}
++	return res;
 +}
++
 +static tml_vk_fn_t tml_dxvk_gdpa_wrap(void *dev, const char *name) {
-+	tml_vk_fn_t fn = tml_dxvk_real_gdpa ? tml_dxvk_real_gdpa(dev, name) : NULL;
-+	if (!fn || !name) return fn;
-+	if (SDL_strcmp(name, "vkAcquireNextImageKHR") == 0) { tml_dxvk_real_acquire = (tml_vk_acquire_t)fn; return (tml_vk_fn_t)tml_dxvk_acquire_wrap; }
-+	if (SDL_strcmp(name, "vkAcquireNextImage2KHR") == 0) { tml_dxvk_real_acquire2 = (tml_vk_acquire2_t)fn; return (tml_vk_fn_t)tml_dxvk_acquire2_wrap; }
-+	if (SDL_strcmp(name, "vkQueuePresentKHR") == 0) { tml_dxvk_real_present = (tml_vk_present_t)fn; return (tml_vk_fn_t)tml_dxvk_present_wrap; }
++	tml_vk_gdpa_t real_gdpa = NULL;
++	tml_dxvk_spin_lock();
++	tml_dxvk_dev_entry_t *e = tml_dxvk_find_dev(dev);
++	if (e) real_gdpa = e->gdpa;
++	if (!real_gdpa) {
++		for (int i = TML_DXVK_MAX_INSTANCES - 1; i >= 0; i--) {
++			if (tml_dxvk_insts[i].gdpa != NULL) { real_gdpa = tml_dxvk_insts[i].gdpa; break; }
++		}
++	}
++	tml_dxvk_spin_unlock();
++	tml_vk_fn_t fn = real_gdpa ? real_gdpa(dev, name) : NULL;
++	if (!fn || !name || !dev) return fn;
++	tml_dxvk_spin_lock();
++	e = tml_dxvk_find_or_alloc_dev(dev);
++	if (real_gdpa && !e->gdpa) e->gdpa = real_gdpa;
++	if (SDL_strcmp(name, "vkDestroyDevice") == 0) { e->destroy_device = (tml_vk_destroy_device_t)fn; tml_dxvk_spin_unlock(); return (tml_vk_fn_t)tml_dxvk_destroy_device_wrap; }
++	if (SDL_strcmp(name, "vkGetDeviceQueue") == 0) { e->get_queue = (tml_vk_get_queue_t)fn; tml_dxvk_spin_unlock(); return (tml_vk_fn_t)tml_dxvk_get_queue_wrap; }
++	if (SDL_strcmp(name, "vkGetDeviceQueue2") == 0) { e->get_queue2 = (tml_vk_get_queue2_t)fn; tml_dxvk_spin_unlock(); return (tml_vk_fn_t)tml_dxvk_get_queue2_wrap; }
++	if (SDL_strcmp(name, "vkCreateSwapchainKHR") == 0) { e->create_sc = (tml_vk_create_sc_t)fn; tml_dxvk_spin_unlock(); return (tml_vk_fn_t)tml_dxvk_create_sc_wrap; }
++	if (SDL_strcmp(name, "vkDestroySwapchainKHR") == 0) { e->destroy_sc = (tml_vk_destroy_sc_t)fn; tml_dxvk_spin_unlock(); return (tml_vk_fn_t)tml_dxvk_destroy_sc_wrap; }
++	if (SDL_strcmp(name, "vkAcquireNextImageKHR") == 0) { e->acquire = (tml_vk_acquire_t)fn; tml_dxvk_spin_unlock(); return (tml_vk_fn_t)tml_dxvk_acquire_wrap; }
++	if (SDL_strcmp(name, "vkAcquireNextImage2KHR") == 0) { e->acquire2 = (tml_vk_acquire2_t)fn; tml_dxvk_spin_unlock(); return (tml_vk_fn_t)tml_dxvk_acquire2_wrap; }
++	if (SDL_strcmp(name, "vkQueuePresentKHR") == 0) { e->present = (tml_vk_present_t)fn; tml_dxvk_spin_unlock(); return (tml_vk_fn_t)tml_dxvk_present_wrap; }
++	tml_dxvk_spin_unlock();
 +	return fn;
 +}
++
 +static tml_vk_fn_t tml_dxvk_gipa_wrap(void *inst, const char *name) {
-+	tml_vk_fn_t fn = tml_dxvk_real_gipa ? tml_dxvk_real_gipa(inst, name) : NULL;
++	tml_vk_gipa_t real_gipa = atomic_load_explicit(&tml_dxvk_real_gipa, memory_order_acquire);
++	tml_vk_fn_t fn = real_gipa ? real_gipa(inst, name) : NULL;
 +	if (!fn || !name) return fn;
-+	if (SDL_strcmp(name, "vkGetDeviceProcAddr") == 0) { tml_dxvk_real_gdpa = (tml_vk_gdpa_t)fn; return (tml_vk_fn_t)tml_dxvk_gdpa_wrap; }
-+	if (SDL_strcmp(name, "vkAcquireNextImageKHR") == 0) { tml_dxvk_real_acquire = (tml_vk_acquire_t)fn; return (tml_vk_fn_t)tml_dxvk_acquire_wrap; }
-+	if (SDL_strcmp(name, "vkAcquireNextImage2KHR") == 0) { tml_dxvk_real_acquire2 = (tml_vk_acquire2_t)fn; return (tml_vk_fn_t)tml_dxvk_acquire2_wrap; }
-+	if (SDL_strcmp(name, "vkQueuePresentKHR") == 0) { tml_dxvk_real_present = (tml_vk_present_t)fn; return (tml_vk_fn_t)tml_dxvk_present_wrap; }
++	if (inst != NULL) {
++		if (SDL_strcmp(name, "vkGetPhysicalDeviceSurfaceCapabilitiesKHR") == 0) {
++			tml_dxvk_spin_lock();
++			tml_dxvk_find_or_alloc_inst(inst)->get_caps = (tml_vk_get_caps_t)fn;
++			tml_dxvk_spin_unlock();
++			return fn;
++		}
++		if (SDL_strcmp(name, "vkCreateDevice") == 0) {
++			tml_dxvk_spin_lock();
++			tml_dxvk_inst_entry_t *ie = tml_dxvk_find_or_alloc_inst(inst);
++			ie->create_device = (tml_vk_create_device_t)fn;
++			if (!ie->get_caps) {
++				ie->get_caps = (tml_vk_get_caps_t)real_gipa(inst, "vkGetPhysicalDeviceSurfaceCapabilitiesKHR");
++			}
++			if (!ie->gdpa) {
++				ie->gdpa = (tml_vk_gdpa_t)real_gipa(inst, "vkGetDeviceProcAddr");
++			}
++			tml_dxvk_spin_unlock();
++			return (tml_vk_fn_t)tml_dxvk_create_device_wrap;
++		}
++		if (SDL_strcmp(name, "vkGetDeviceProcAddr") == 0) {
++			tml_dxvk_spin_lock();
++			tml_dxvk_find_or_alloc_inst(inst)->gdpa = (tml_vk_gdpa_t)fn;
++			tml_dxvk_spin_unlock();
++			return (tml_vk_fn_t)tml_dxvk_gdpa_wrap;
++		}
++	}
 +	return fn;
 +}
 +#endif
@@ -107,7 +517,7 @@ diff --git a/src/FNA3D_Driver_D3D11.c b/src/FNA3D_Driver_D3D11.c
  	ID3D11DeviceContext_OMSetRenderTargets(
  		renderer->context,
  		numRenderTargets,
-@@ -5235,7 +5313,37 @@
+@@ -5235,7 +5559,46 @@
  		return 0;
  	}
  #ifdef USE_SDL3
@@ -116,24 +526,33 @@ diff --git a/src/FNA3D_Driver_D3D11.c b/src/FNA3D_Driver_D3D11.c
 +     * Give DXVK the same Vulkan entry point used by SDL to create surfaces. */
 +#ifdef __ANDROID__
 +    const char *loaderName = SDL_GetHint(SDL_HINT_VULKAN_LIBRARY);
-+    static void *loader;
++    const char *requestedLib = (loaderName && *loaderName) ? loaderName : "libvulkan.so";
++    static void *loader = NULL;
++    static char loadedLib[512] = { 0 };
 +    void *proc = NULL;
-+    if (!loader && loaderName && *loaderName) {
-+        loader = dlopen(loaderName, RTLD_NOW | RTLD_LOCAL);
-+        proc = loader ? dlsym(loader, "vkGetInstanceProcAddr") : NULL;
-+        if (!proc && loader) {
-+            dlclose(loader);
-+            loader = NULL;
++    if (!loader || SDL_strcmp(loadedLib, requestedLib) != 0) {
++        void *candidate = NULL;
++        if (loaderName && *loaderName) {
++            candidate = dlopen(loaderName, RTLD_NOW | RTLD_LOCAL);
++            proc = candidate ? dlsym(candidate, "vkGetInstanceProcAddr") : NULL;
++            if (!proc && candidate) {
++                dlclose(candidate);
++                candidate = NULL;
++            }
 +        }
-+    }
-+    if (!loader) {
-+        loader = dlopen("libvulkan.so", RTLD_NOW | RTLD_LOCAL);
-+    }
-+    if (!proc && loader) {
++        if (!candidate) {
++            candidate = dlopen("libvulkan.so", RTLD_NOW | RTLD_LOCAL);
++            requestedLib = "libvulkan.so";
++            proc = candidate ? dlsym(candidate, "vkGetInstanceProcAddr") : NULL;
++        }
++        if (!proc) return 0;
++        loader = candidate;
++        SDL_strlcpy(loadedLib, requestedLib, sizeof(loadedLib));
++    } else {
 +        proc = dlsym(loader, "vkGetInstanceProcAddr");
++        if (!proc) return 0;
 +    }
-+    if (!proc) return 0;
-+    tml_dxvk_real_gipa = (tml_vk_gipa_t)proc;
++    atomic_store_explicit(&tml_dxvk_real_gipa, (tml_vk_gipa_t)proc, memory_order_release);
 +    char address[2 + sizeof(void *) * 2 + 1];
 +    SDL_snprintf(address, sizeof(address), "%p", loader);
 +    SDL_setenv_unsafe("VULKAN_PTR", address, 1);

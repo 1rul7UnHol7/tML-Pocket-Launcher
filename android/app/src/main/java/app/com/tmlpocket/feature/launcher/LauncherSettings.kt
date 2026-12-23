@@ -92,6 +92,12 @@ class LauncherSettings(private val context: Context) {
                 if (!result.has("glesDiscardTargets")) {
                     result.put("glesDiscardTargets", true)
                 }
+                if (result.optString("glesMode") !in RENDERER_MODES) {
+                    result.put("glesMode", "fast")
+                }
+                if (result.optString("vulkanMode") !in RENDERER_MODES) {
+                    result.put("vulkanMode", "fast")
+                }
                 if (result.opt("gameFrameRateCap") !in FRAME_RATE_CAPS) {
                     result.put("gameFrameRateCap", PatchRepository(context).legacyFrameRateCap())
                 }
@@ -159,6 +165,7 @@ class LauncherSettings(private val context: Context) {
                 "loadingOrbitStyle" -> require(value in listOf("classic", "ophanim2", "ophanim3", "off"))
                 "loadingOrbitSpeed" -> require(value in listOf("slow", "normal", "fast"))
                 "worldUpscaleFilter" -> require(value in listOf("smooth", "crisp", "cas"))
+                "glesMode", "vulkanMode" -> require(value in RENDERER_MODES)
                 "loadingOrbitIcons" -> require(value is Number && value.toInt() in 4..12)
                 "loadingOrbitScale" -> require(value is Number && value.toInt() in 75..135)
                 "loadingArtworkScale" -> require(value is Number && value.toInt() in 50..160)
@@ -333,6 +340,7 @@ class LauncherSettings(private val context: Context) {
         const val MIN_MANAGED_HEAP_LIMIT_MIB = 512
         const val MAX_MANAGED_HEAP_LIMIT_MIB = 12288
         val PERFORMANCE_PROFILES = listOf("power-saving", "balanced", "high", "max", "ultra", "custom")
+        val RENDERER_MODES = setOf("fast", "compatible")
         private val FRAME_RATE_CAPS = setOf(60, 120, 0)
 
         private fun legacyPerformanceProfile(preferences: JSONObject) =
@@ -348,6 +356,7 @@ class LauncherSettings(private val context: Context) {
         )
         val INSTANCE_FIELDS = RESOLUTION_FIELDS + setOf(
             "fna3dSdl", "fna3dVersion", "rendererPlugin", "vulkanDriver",
+            "glesMode", "vulkanMode",
             "gameFrameRateCap", "highRefreshRate", "vulkanDiagnostics",
             "glesDiscardTargets", "textureMemorySaving", "textureOriginalsOnDisk", "worldUpscaleFilter", "keepAspectRatio", "decoupledWorldScale", "dynamicResolutionScale", "uiResolutionPercent", "shaderLowPrecision", "managedMemoryMode", "managedHeapLimitMiB",
             "gameCores", "steadyCores", "gpuHighClock", "turnipSysmem",

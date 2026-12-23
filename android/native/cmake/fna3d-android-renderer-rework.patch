@@ -331,7 +331,7 @@ index 7486f61..1f4d169 100644
          ctx->glGetProgramBinary == NULL ||
          ctx->glProgramBinary == NULL ||
          ctx->glProgramParameteri == NULL)
-@@ -993,6 +995,42 @@ static int tml_try_load_program_binary(GLuint program, const char *path)
+@@ -993,6 +995,60 @@ static int tml_try_load_program_binary(GLuint program, const char *path)
      return 1;
  }
  
@@ -339,6 +339,7 @@ index 7486f61..1f4d169 100644
 +
 +typedef struct TmlGlBinWriteJob {
 +    TmlGlBinHeader header;
++    char dirPath[512];
 +    char path[600];
 +    char tmpPath[640];
 +    void *data;
@@ -346,6 +347,8 @@ index 7486f61..1f4d169 100644
 +} TmlGlBinWriteJob;
 +
 +static volatile int tml_glbin_inflight_count = 0, tml_glbin_tmp_seq = 0;
++static volatile int tml_glbin_async_saves = 0, tml_glbin_pruning = 0;
++static volatile size_t tml_glbin_async_bytes = 0;
 +
 +static void *tml_glbin_write_worker(void *arg)
 +{
@@ -358,7 +361,22 @@ index 7486f61..1f4d169 100644
 +        if (fclose(fp) == 0 && writeOk)
 +        {
 +            if (rename(job->tmpPath, job->path) != 0)
++            {
 +                remove(job->tmpPath);
++            }
++            else
++            {
++                size_t bytes = __sync_add_and_fetch(&tml_glbin_async_bytes, sizeof (job->header) + job->len);
++                int saves = __sync_add_and_fetch(&tml_glbin_async_saves, 1);
++                if ((bytes >= TML_GLBIN_PRUNE_TRIGGER_BYTES || saves >= TML_GLBIN_PRUNE_TRIGGER_SAVES) &&
++                    __sync_bool_compare_and_swap(&tml_glbin_pruning, 0, 1))
++                {
++                    __sync_lock_test_and_set(&tml_glbin_async_bytes, 0);
++                    __sync_lock_test_and_set(&tml_glbin_async_saves, 0);
++                    tml_prune_gl_program_cache(job->dirPath);
++                    __sync_lock_release(&tml_glbin_pruning);
++                }
++            }
 +        }
 +        else
 +        {
@@ -374,7 +392,7 @@ index 7486f61..1f4d169 100644
  static void tml_save_program_binary(GLuint program, const char *path)
  {
      GLint binLen = 0;
-@@ -1036,6 +1074,45 @@ static void tml_save_program_binary(GLuint program, const char *path)
+@@ -1036,6 +1094,46 @@ static void tml_save_program_binary(GLuint program, const char *path)
      header.payloadHash = tml_fnv1a_32(data, (size_t) actualLen);
      header.driverHash = ctx->program_cache_driver_hash;
  
@@ -390,6 +408,7 @@ index 7486f61..1f4d169 100644
 +            if (job && copy)
 +            {
 +                job->header = header;
++                memcpy(job->dirPath, ctx->program_cache_dir, sizeof (job->dirPath));
 +                memcpy(job->path, path, pathLen + 1);
 +                snprintf(job->tmpPath, sizeof(job->tmpPath), "%s.%u.tmp", path, (unsigned int) __sync_add_and_fetch(&tml_glbin_tmp_seq, 1));
 +                memcpy(copy, data, (size_t) actualLen);
@@ -601,82 +620,6 @@ diff --git a/src/FNA3D_Driver_D3D11.c b/src/FNA3D_Driver_D3D11.c
 index 6d08c18..ff10134 100644
 --- a/src/FNA3D_Driver_D3D11.c
 +++ b/src/FNA3D_Driver_D3D11.c
-@@ -67,6 +67,7 @@
- #include <dxgi.h>
- #ifdef __ANDROID__
- #include <dlfcn.h>
-+#include <stdatomic.h>
- #include <stdint.h>
- 
- /* Desktop DXVK creates swapchains with preTransform=IDENTITY; Android landscape WSI
-@@ -79,42 +80,47 @@ typedef int32_t (*tml_vk_acquire_t)(void *, uint64_t, uint64_t, uint64_t, uint64
- typedef int32_t (*tml_vk_acquire2_t)(void *, const void *, uint32_t *);
- typedef int32_t (*tml_vk_present_t)(void *, const void *);
- 
--static tml_vk_gipa_t tml_dxvk_real_gipa = NULL;
--static tml_vk_gdpa_t tml_dxvk_real_gdpa = NULL;
--static tml_vk_acquire_t tml_dxvk_real_acquire = NULL;
--static tml_vk_acquire2_t tml_dxvk_real_acquire2 = NULL;
--static tml_vk_present_t tml_dxvk_real_present = NULL;
-+static _Atomic(tml_vk_gipa_t) tml_dxvk_real_gipa = NULL;
-+static _Atomic(tml_vk_gdpa_t) tml_dxvk_real_gdpa = NULL;
-+static _Atomic(tml_vk_acquire_t) tml_dxvk_real_acquire = NULL;
-+static _Atomic(tml_vk_acquire2_t) tml_dxvk_real_acquire2 = NULL;
-+static _Atomic(tml_vk_present_t) tml_dxvk_real_present = NULL;
- 
- static int32_t tml_dxvk_acquire_wrap(void *dev, uint64_t sc, uint64_t timeout, uint64_t sem, uint64_t fence, uint32_t *idx) {
--	if (!tml_dxvk_real_acquire) return -3;
--	int32_t res = tml_dxvk_real_acquire(dev, sc, timeout, sem, fence, idx);
-+	tml_vk_acquire_t fn = atomic_load_explicit(&tml_dxvk_real_acquire, memory_order_acquire);
-+	if (!fn) return -3;
-+	int32_t res = fn(dev, sc, timeout, sem, fence, idx);
- 	return res == 1000001003 ? 0 : res;
- }
- static int32_t tml_dxvk_acquire2_wrap(void *dev, const void *info, uint32_t *idx) {
--	if (!tml_dxvk_real_acquire2) return -3;
--	int32_t res = tml_dxvk_real_acquire2(dev, info, idx);
-+	tml_vk_acquire2_t fn = atomic_load_explicit(&tml_dxvk_real_acquire2, memory_order_acquire);
-+	if (!fn) return -3;
-+	int32_t res = fn(dev, info, idx);
- 	return res == 1000001003 ? 0 : res;
- }
- static int32_t tml_dxvk_present_wrap(void *queue, const void *info) {
--	if (!tml_dxvk_real_present) return -3;
--	int32_t res = tml_dxvk_real_present(queue, info);
-+	tml_vk_present_t fn = atomic_load_explicit(&tml_dxvk_real_present, memory_order_acquire);
-+	if (!fn) return -3;
-+	int32_t res = fn(queue, info);
- 	return res == 1000001003 ? 0 : res;
- }
- static tml_vk_fn_t tml_dxvk_gdpa_wrap(void *dev, const char *name) {
--	tml_vk_fn_t fn = tml_dxvk_real_gdpa ? tml_dxvk_real_gdpa(dev, name) : NULL;
-+	tml_vk_gdpa_t real_gdpa = atomic_load_explicit(&tml_dxvk_real_gdpa, memory_order_acquire);
-+	tml_vk_fn_t fn = real_gdpa ? real_gdpa(dev, name) : NULL;
- 	if (!fn || !name) return fn;
--	if (SDL_strcmp(name, "vkAcquireNextImageKHR") == 0) { tml_dxvk_real_acquire = (tml_vk_acquire_t)fn; return (tml_vk_fn_t)tml_dxvk_acquire_wrap; }
--	if (SDL_strcmp(name, "vkAcquireNextImage2KHR") == 0) { tml_dxvk_real_acquire2 = (tml_vk_acquire2_t)fn; return (tml_vk_fn_t)tml_dxvk_acquire2_wrap; }
--	if (SDL_strcmp(name, "vkQueuePresentKHR") == 0) { tml_dxvk_real_present = (tml_vk_present_t)fn; return (tml_vk_fn_t)tml_dxvk_present_wrap; }
-+	if (SDL_strcmp(name, "vkAcquireNextImageKHR") == 0) { atomic_store_explicit(&tml_dxvk_real_acquire, (tml_vk_acquire_t)fn, memory_order_release); return (tml_vk_fn_t)tml_dxvk_acquire_wrap; }
-+	if (SDL_strcmp(name, "vkAcquireNextImage2KHR") == 0) { atomic_store_explicit(&tml_dxvk_real_acquire2, (tml_vk_acquire2_t)fn, memory_order_release); return (tml_vk_fn_t)tml_dxvk_acquire2_wrap; }
-+	if (SDL_strcmp(name, "vkQueuePresentKHR") == 0) { atomic_store_explicit(&tml_dxvk_real_present, (tml_vk_present_t)fn, memory_order_release); return (tml_vk_fn_t)tml_dxvk_present_wrap; }
- 	return fn;
- }
- static tml_vk_fn_t tml_dxvk_gipa_wrap(void *inst, const char *name) {
--	tml_vk_fn_t fn = tml_dxvk_real_gipa ? tml_dxvk_real_gipa(inst, name) : NULL;
-+	tml_vk_gipa_t real_gipa = atomic_load_explicit(&tml_dxvk_real_gipa, memory_order_acquire);
-+	tml_vk_fn_t fn = real_gipa ? real_gipa(inst, name) : NULL;
- 	if (!fn || !name) return fn;
--	if (SDL_strcmp(name, "vkGetDeviceProcAddr") == 0) { tml_dxvk_real_gdpa = (tml_vk_gdpa_t)fn; return (tml_vk_fn_t)tml_dxvk_gdpa_wrap; }
--	if (SDL_strcmp(name, "vkAcquireNextImageKHR") == 0) { tml_dxvk_real_acquire = (tml_vk_acquire_t)fn; return (tml_vk_fn_t)tml_dxvk_acquire_wrap; }
--	if (SDL_strcmp(name, "vkAcquireNextImage2KHR") == 0) { tml_dxvk_real_acquire2 = (tml_vk_acquire2_t)fn; return (tml_vk_fn_t)tml_dxvk_acquire2_wrap; }
--	if (SDL_strcmp(name, "vkQueuePresentKHR") == 0) { tml_dxvk_real_present = (tml_vk_present_t)fn; return (tml_vk_fn_t)tml_dxvk_present_wrap; }
-+	if (SDL_strcmp(name, "vkGetDeviceProcAddr") == 0) { atomic_store_explicit(&tml_dxvk_real_gdpa, (tml_vk_gdpa_t)fn, memory_order_release); return (tml_vk_fn_t)tml_dxvk_gdpa_wrap; }
-+	if (SDL_strcmp(name, "vkAcquireNextImageKHR") == 0) { atomic_store_explicit(&tml_dxvk_real_acquire, (tml_vk_acquire_t)fn, memory_order_release); return (tml_vk_fn_t)tml_dxvk_acquire_wrap; }
-+	if (SDL_strcmp(name, "vkAcquireNextImage2KHR") == 0) { atomic_store_explicit(&tml_dxvk_real_acquire2, (tml_vk_acquire2_t)fn, memory_order_release); return (tml_vk_fn_t)tml_dxvk_acquire2_wrap; }
-+	if (SDL_strcmp(name, "vkQueuePresentKHR") == 0) { atomic_store_explicit(&tml_dxvk_real_present, (tml_vk_present_t)fn, memory_order_release); return (tml_vk_fn_t)tml_dxvk_present_wrap; }
- 	return fn;
- }
- #endif
 @@ -1697,6 +1703,7 @@ static void D3D11_SwapBuffers(
  	);
  
@@ -699,15 +642,6 @@ index 6d08c18..ff10134 100644
  		renderer->currentDepthFormat = renderer->backbuffer->depthFormat;
  		renderer->depthStencilView = renderer->backbuffer->depthStencilView;
  
-@@ -5334,7 +5348,7 @@ static uint8_t D3D11_PrepareWindowAttributes(uint32_t *flags)
-         proc = dlsym(loader, "vkGetInstanceProcAddr");
-     }
-     if (!proc) return 0;
--    tml_dxvk_real_gipa = (tml_vk_gipa_t)proc;
-+    atomic_store_explicit(&tml_dxvk_real_gipa, (tml_vk_gipa_t)proc, memory_order_release);
-     char address[2 + sizeof(void *) * 2 + 1];
-     SDL_snprintf(address, sizeof(address), "%p", loader);
-     SDL_setenv_unsafe("VULKAN_PTR", address, 1);
 diff --git a/src/FNA3D_Driver_OpenGL.c b/src/FNA3D_Driver_OpenGL.c
 index cf815ce..58503e4 100644
 --- a/src/FNA3D_Driver_OpenGL.c
@@ -799,12 +733,15 @@ index cf815ce..58503e4 100644
  		{
              // when discarding, we don't care about the existing buffer contents, so we can invalidate the entire buffer
              mapFlags |= GL_MAP_INVALIDATE_BUFFER_BIT;
-@@ -7045,7 +7070,11 @@ static uint8_t OPENGL_PrepareWindowAttributes(uint32_t *flags)
+@@ -7045,7 +7070,14 @@ static uint8_t OPENGL_PrepareWindowAttributes(uint32_t *flags)
  		SDL_GL_SetAttribute(SDL_GL_RETAINED_BACKING, 0);
  		SDL_GL_SetAttribute(SDL_GL_ACCELERATED_VISUAL, 1);
  		SDL_GL_SetAttribute(SDL_GL_CONTEXT_MAJOR_VERSION, 3);
 +#ifdef __ANDROID__
-+		SDL_GL_SetAttribute(SDL_GL_CONTEXT_MINOR_VERSION, 2);
++		SDL_GL_SetAttribute(
++			SDL_GL_CONTEXT_MINOR_VERSION,
++			SDL_GetHintBoolean("TML_GLES_FORCE_30", 0) ? 0 : 2
++		);
 +#else
  		SDL_GL_SetAttribute(SDL_GL_CONTEXT_MINOR_VERSION, 0);
 +#endif

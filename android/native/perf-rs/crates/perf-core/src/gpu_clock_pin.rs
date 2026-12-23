@@ -151,7 +151,7 @@ struct KgslDeviceWaittimestampCtxtid {
     timeout: c_uint,
 }
 
-#[cfg(target_pointer_width = "64")]
+#[cfg(all(target_os = "android", target_pointer_width = "64"))]
 const _: () = {
     assert!(size_of::<KgslDevinfo>() == 40);
     assert!(size_of::<KgslDeviceGetproperty>() == 24);
@@ -167,6 +167,7 @@ const _: () = {
     assert!(size_of::<KgslDeviceWaittimestampCtxtid>() == 12);
 };
 
+#[cfg(target_os = "android")]
 extern "C" {
     fn open(path: *const std::os::raw::c_char, oflag: c_int, ...) -> c_int;
     fn close(fd: c_int) -> c_int;
@@ -182,6 +183,20 @@ extern "C" {
     ) -> *mut c_void;
     fn munmap(addr: *mut c_void, length: usize) -> c_int;
 }
+
+#[cfg(not(target_os = "android"))]
+#[allow(dead_code)]
+mod stubs {
+    use super::*;
+    pub unsafe fn open(_path: *const std::os::raw::c_char, _oflag: c_int) -> c_int { -1 }
+    pub unsafe fn close(_fd: c_int) -> c_int { 0 }
+    pub unsafe fn ioctl<T>(_fd: c_int, _request: c_ulong, _arg: *mut T) -> c_int { -1 }
+    pub unsafe fn sysconf(_name: c_int) -> c_long { 4096 }
+    pub unsafe fn mmap(_addr: *mut c_void, _length: usize, _prot: c_int, _flags: c_int, _fd: c_int, _offset: i64) -> *mut c_void { MAP_FAILED }
+    pub unsafe fn munmap(_addr: *mut c_void, _length: usize) -> c_int { 0 }
+}
+#[cfg(not(target_os = "android"))]
+use stubs::*;
 
 pub fn nop_opcode_for_gpu(chip_id: u32, gpu_id: u32) -> Option<u32> {
     let mut core = chip_id >> 24;

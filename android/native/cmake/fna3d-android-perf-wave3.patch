@@ -61,7 +61,7 @@ index 58503e4..7f4de58 100644
  	if (renderer->backbuffer->type == BACKBUFFER_TYPE_OPENGL)
  	{
  		OPENGL_INTERNAL_DisposeBackbuffer(renderer);
-@@ -1661,6 +1697,242 @@ static void OPENGL_PublishPerfDiagnostics(OpenGLRenderer *renderer)
+@@ -1661,6 +1697,243 @@ static void OPENGL_PublishPerfDiagnostics(OpenGLRenderer *renderer)
  	renderer->perfPublishTimestamp = now;
  }
  
@@ -262,6 +262,7 @@ index 58503e4..7f4de58 100644
 +			}
 +		}
 +	}
++	renderer->effectApplied = 1;
 +	renderer->glDrawArrays(GL_TRIANGLES, 0, 3);
 +
 +	/* Restore GL state cleanly so MojoShader and FNA state caches stay exact */

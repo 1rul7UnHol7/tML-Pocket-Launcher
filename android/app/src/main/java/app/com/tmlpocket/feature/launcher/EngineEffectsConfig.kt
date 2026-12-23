@@ -1,10 +1,13 @@
 package app.com.tmlpocket.feature.launcher
 
 import android.content.Context
+import android.content.pm.PackageManager
 import android.opengl.EGL14
 import android.opengl.EGLConfig
 import android.opengl.GLES20
 import android.os.Build
+import android.system.Os
+import android.system.OsConstants
 import java.io.File
 import java.util.Locale
 import org.json.JSONObject
@@ -20,12 +23,17 @@ object EngineEffectsConfig {
     const val MAX_RT_CADENCE = 4
     private const val DEVICE_CACHE_PREFS = "launcher-device-cache"
     private const val GPU_RENDERER_KEY = "gpu_renderer"
+    private const val GLES_VERSION_KEY = "gles_version"
 
     val TIERS = listOf("low", "mid", "high", "flagship", "ultra")
     val THERMAL_MODES = setOf("on", "light", "off")
 
     @Volatile
     var cachedGpuRenderer: String = ""
+        private set
+
+    @Volatile
+    var cachedGlesVersion: String = ""
         private set
 
     @Volatile
@@ -44,27 +52,79 @@ object EngineEffectsConfig {
         return persisted
     }
 
-    fun probeGpuRenderer(context: Context? = null): String {
-        if (gpuProbed) return cachedGpuRenderer
-        val detected = runCatching { queryEglRenderer() }.getOrDefault("").trim()
-        cachedGpuRenderer = detected
-        gpuProbed = true
-        if (detected.isNotEmpty() && context != null) {
-            runCatching {
-                context.getSharedPreferences(DEVICE_CACHE_PREFS, Context.MODE_PRIVATE)
-                    .edit()
-                    .putString(GPU_RENDERER_KEY, detected)
-                    .apply()
-            }
-        }
-        return detected
+    fun readCachedGlesVersion(context: Context): String {
+        val current = cachedGlesVersion
+        if (current.isNotEmpty()) return current
+        val persisted = runCatching {
+            context.getSharedPreferences(DEVICE_CACHE_PREFS, Context.MODE_PRIVATE)
+                .getString(GLES_VERSION_KEY, "")
+                .orEmpty()
+                .trim()
+        }.getOrDefault("")
+        if (persisted.isNotEmpty()) cachedGlesVersion = persisted
+        return persisted
     }
 
-    private fun queryEglRenderer(): String {
+    fun probeGpuRenderer(context: Context? = null): String {
+        if (gpuProbed && cachedGpuRenderer.isNotEmpty()) return cachedGpuRenderer
+        if (context != null) {
+            readCachedGpuRenderer(context)
+            readCachedGlesVersion(context)
+        }
+        val (detectedRenderer, detectedGles) = runCatching { queryEglStrings() }.getOrDefault("" to "")
+        val renderer = detectedRenderer.trim()
+        val gles = detectedGles.trim()
+        if (renderer.isNotEmpty()) {
+            cachedGpuRenderer = renderer
+            gpuProbed = true
+        }
+        if (gles.isNotEmpty()) {
+            cachedGlesVersion = gles
+        }
+        if ((renderer.isNotEmpty() || gles.isNotEmpty()) && context != null) {
+            runCatching {
+                val edit = context.getSharedPreferences(DEVICE_CACHE_PREFS, Context.MODE_PRIVATE).edit()
+                if (renderer.isNotEmpty()) edit.putString(GPU_RENDERER_KEY, renderer)
+                if (gles.isNotEmpty()) edit.putString(GLES_VERSION_KEY, gles)
+                edit.apply()
+            }
+        }
+        return cachedGpuRenderer
+    }
+
+    fun queryVulkanVersion(context: Context): String = runCatching {
+        val feature = context.packageManager.systemAvailableFeatures
+            .firstOrNull { it.name == PackageManager.FEATURE_VULKAN_HARDWARE_VERSION }
+            ?: return@runCatching ""
+        formatVulkanVersion(feature.version)
+    }.getOrDefault("")
+
+    internal fun formatVulkanVersion(rawVersion: Int): String {
+        if (rawVersion <= 0) return ""
+        val major = (rawVersion ushr 22) and 0x3FF
+        val minor = (rawVersion ushr 12) and 0x3FF
+        return if (major > 0) "Vulkan $major.$minor" else ""
+    }
+
+    fun pageSizeKiB(): Int = runCatching {
+        (Os.sysconf(OsConstants._SC_PAGESIZE) / 1024L).toInt().coerceAtLeast(4)
+    }.getOrDefault(4)
+
+    /** Returns `"vulkan_turnip"` for 64-bit Adreno 6xx/7xx/8xx, otherwise `"native_gles3"`. */
+    fun recommendRenderer(gpuRenderer: String, is64Bit: Boolean): String {
+        if (!is64Bit) return "native_gles3"
+        val normalized = gpuRenderer.trim()
+        if (Regex("adreno[^0-9]*([678]\\d\\d)", RegexOption.IGNORE_CASE).containsMatchIn(normalized)) {
+            return "vulkan_turnip"
+        }
+        return "native_gles3"
+    }
+
+    private fun queryEglStrings(): Pair<String, String> {
         val display = EGL14.eglGetDisplay(EGL14.EGL_DEFAULT_DISPLAY)
-        if (display == EGL14.EGL_NO_DISPLAY) return ""
+        if (display == EGL14.EGL_NO_DISPLAY) return "" to ""
         val version = IntArray(2)
-        if (!EGL14.eglInitialize(display, version, 0, version, 1)) return ""
+        if (!EGL14.eglInitialize(display, version, 0, version, 1)) return "" to ""
         var context = EGL14.EGL_NO_CONTEXT
         var surface = EGL14.EGL_NO_SURFACE
         try {
@@ -81,16 +141,18 @@ object EngineEffectsConfig {
             if (!EGL14.eglChooseConfig(display, configAttribs, 0, configs, 0, 1, numConfigs, 0) ||
                 numConfigs[0] <= 0 || configs[0] == null
             ) {
-                return ""
+                return "" to ""
             }
             val contextAttribs = intArrayOf(EGL14.EGL_CONTEXT_CLIENT_VERSION, 2, EGL14.EGL_NONE)
             context = EGL14.eglCreateContext(display, configs[0], EGL14.EGL_NO_CONTEXT, contextAttribs, 0)
-            if (context == EGL14.EGL_NO_CONTEXT) return ""
+            if (context == EGL14.EGL_NO_CONTEXT) return "" to ""
             val surfaceAttribs = intArrayOf(EGL14.EGL_WIDTH, 1, EGL14.EGL_HEIGHT, 1, EGL14.EGL_NONE)
             surface = EGL14.eglCreatePbufferSurface(display, configs[0], surfaceAttribs, 0)
-            if (surface == EGL14.EGL_NO_SURFACE) return ""
-            if (!EGL14.eglMakeCurrent(display, surface, surface, context)) return ""
-            return GLES20.glGetString(GLES20.GL_RENDERER).orEmpty()
+            if (surface == EGL14.EGL_NO_SURFACE) return "" to ""
+            if (!EGL14.eglMakeCurrent(display, surface, surface, context)) return "" to ""
+            val renderer = GLES20.glGetString(GLES20.GL_RENDERER).orEmpty()
+            val glVersion = GLES20.glGetString(GLES20.GL_VERSION).orEmpty()
+            return renderer to glVersion
         } finally {
             runCatching {
                 EGL14.eglMakeCurrent(display, EGL14.EGL_NO_SURFACE, EGL14.EGL_NO_SURFACE, EGL14.EGL_NO_CONTEXT)
@@ -98,6 +160,7 @@ object EngineEffectsConfig {
             if (surface != EGL14.EGL_NO_SURFACE) runCatching { EGL14.eglDestroySurface(display, surface) }
             if (context != EGL14.EGL_NO_CONTEXT) runCatching { EGL14.eglDestroyContext(display, context) }
             // Never call eglTerminate on EGL_DEFAULT_DISPLAY: it is process-wide shared with HWUI/Compose.
+            runCatching { EGL14.eglReleaseThread() }
         }
     }
 

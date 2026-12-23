@@ -1847,6 +1847,13 @@ class MainActivity : ComponentActivity() {
                 }
             }
             action == "settings.rendererPlugins" -> rustCfg.overlayRendererPlugins = true
+            action == "settings.turnipDrivers" -> rustCfg.overlayTurnipDrivers = true
+            action == "cache.clearShaders" -> ui.run {
+                val res = ui.request("cache.clearShaders") as? JSONObject
+                val freed = res?.optLong("freedBytes", 0L) ?: 0L
+                val suffix = if (freed > 0L) "（${librarySize(freed)}）" else ""
+                ui.notify(ui.t("着色器缓存已清理。") + suffix)
+            }
             action.startsWith("turnip.delete:") -> {
                 val key = action.removePrefix("turnip.delete:")
                 ui.run {

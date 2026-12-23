@@ -192,10 +192,46 @@ class SettingsTransferTest {
         assertEquals("smooth", rend.getString("worldUpscaleFilter"))
         assertEquals(60, rend.getInt("gameFrameRateCap"))
         assertEquals(true, rend.getBoolean("highRefreshRate"))
-        assertEquals(false, rend.getBoolean("textureMemorySaving"))
+        assertFalse("Unset textureMemorySaving must be omitted so receiver auto-ASTC stays intact", rend.has("textureMemorySaving"))
+        assertEquals("fast", rend.getString("glesMode"))
+        assertEquals("fast", rend.getString("vulkanMode"))
         assertEquals(true, rend.getBoolean("textureOriginalsOnDisk"))
         assertEquals(false, rend.getBoolean("shaderLowPrecision"))
         assertEquals(true, rend.getBoolean("glesDiscardTargets"))
+    }
+
+    @Test
+    fun missingCustomVulkanDriverFallsBackToSystemEvenWhenBundledTurnipSupported() {
+        val effects = EngineEffectsConfig.preset("mid").put("tier", "mid")
+        val exported = SettingsTransfer.exportPreset(
+            samplePreferences().put("vulkanDriver", "custom-missing-driver-hash"),
+            effects,
+            mobilePerfEnabled = true,
+        )
+        val plan = SettingsTransfer.parseImport(exported.json, sampleDevice)
+        assertEquals("system", plan.preferencesPatch.optString("vulkanDriver"))
+        assertTrue("vulkan-driver-fallback" in plan.notes)
+    }
+
+    @Test
+    fun glesModeAndVulkanModeRoundTripAndIgnoreInvalidValues() {
+        val effects = EngineEffectsConfig.preset("mid").put("tier", "mid")
+        val exported = SettingsTransfer.exportPreset(
+            samplePreferences().put("glesMode", "compatible").put("vulkanMode", "compatible"),
+            effects,
+            mobilePerfEnabled = true,
+        )
+        val plan = SettingsTransfer.parseImport(exported.json, sampleDevice)
+        assertEquals("compatible", plan.preferencesPatch.getString("glesMode"))
+        assertEquals("compatible", plan.preferencesPatch.getString("vulkanMode"))
+
+        val mutated = JSONObject(exported.json)
+        mutated.getJSONObject("rendering")
+            .put("glesMode", "bogus")
+            .put("vulkanMode", "bogus")
+        val badPlan = SettingsTransfer.parseImport(mutated.toString(), sampleDevice)
+        assertFalse(badPlan.preferencesPatch.has("glesMode"))
+        assertFalse(badPlan.preferencesPatch.has("vulkanMode"))
     }
 
     @Test

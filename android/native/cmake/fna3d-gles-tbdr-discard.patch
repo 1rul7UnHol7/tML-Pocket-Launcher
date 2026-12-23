@@ -35,18 +35,26 @@ index 33e041f..3491922 100644
  		/* Nothing left to do, just swap! */
  		if (renderer->perfDiagnosticsEnabled)
  		{
-@@ -3156,6 +3175,21 @@ static void OPENGL_INTERNAL_DiscardTarget(OpenGLRenderer *renderer, GLuint depth
+@@ -3156,6 +3175,29 @@ static void OPENGL_INTERNAL_DiscardTarget(OpenGLRenderer *renderer, GLuint depth
  	}
  }
  
-+static void OPENGL_INTERNAL_DiscardOutgoingDepth(OpenGLRenderer *renderer)
-+{
++static void OPENGL_INTERNAL_DiscardOutgoingDepth(
++	OpenGLRenderer *renderer,
++	int32_t numRenderTargets,
++	FNA3D_Renderbuffer *depthStencilBuffer,
++	uint8_t preserveTargetContents
++) {
++	GLuint incomingDepth = (numRenderTargets > 0 && depthStencilBuffer != NULL)
++		? ((OpenGLRenderbuffer*) depthStencilBuffer)->handle
++		: 0;
 +	if (renderer->discardTransientDepth &&
 +		renderer->renderTargetBound &&
 +		renderer->boundColorFramebuffer == 0 &&
 +		renderer->currentDrawFramebuffer == renderer->targetFramebuffer &&
 +		renderer->currentRenderbuffer != 0 &&
-+		!renderer->boundTargetPreservesContents)
++		!renderer->boundTargetPreservesContents &&
++		!(preserveTargetContents && incomingDepth == renderer->currentRenderbuffer))
 +	{
 +		GLenum discard[2] = { GL_DEPTH_ATTACHMENT, GL_STENCIL_ATTACHMENT };
 +		GLsizei count = renderer->currentDepthStencilFormat == FNA3D_DEPTHFORMAT_D24S8 ? 2 : 1;
@@ -57,11 +65,16 @@ index 33e041f..3491922 100644
  static void OPENGL_SetRenderTargets(
  	FNA3D_Renderer *driverData,
  	FNA3D_RenderTargetBinding *renderTargets,
-@@ -3177,6 +3211,8 @@ static void OPENGL_SetRenderTargets(
+@@ -3177,6 +3220,13 @@ static void OPENGL_SetRenderTargets(
  		renderer->perfTotalSetRenderTargetCalls += 1;
  	}
  
-+	OPENGL_INTERNAL_DiscardOutgoingDepth(renderer);
++	OPENGL_INTERNAL_DiscardOutgoingDepth(
++		renderer,
++		numRenderTargets,
++		depthStencilBuffer,
++		preserveTargetContents
++	);
 +
  	renderer->boundColorFramebuffer = 0;
  	/* Bind the right framebuffer, if needed */

@@ -130,7 +130,36 @@ index 076288a..713a235 100644
      Uint32 queueFamilyIndex;
      VkQueue unifiedQueue;
  
-@@ -2399,6 +2446,7 @@ static Uint8 VULKAN_INTERNAL_BindMemoryForBuffer(
+@@ -1405,6 +1452,8 @@ static bool VULKAN_Wait(SDL_GPURenderer *driverData);
+ static bool VULKAN_WaitForFences(SDL_GPURenderer *driverData, bool waitAll, SDL_GPUFence *const *fences, Uint32 numFences);
+ static bool VULKAN_Submit(SDL_GPUCommandBuffer *commandBuffer);
+ static SDL_GPUCommandBuffer *VULKAN_AcquireCommandBuffer(SDL_GPURenderer *driverData);
++static SDL_GPUCommandBuffer *VULKAN_INTERNAL_AcquireCommandBufferForThread(VulkanRenderer *renderer, SDL_ThreadID threadID);
++static bool VULKAN_INTERNAL_FlushPendingSubmitsLocked(VulkanRenderer *renderer);
+ 
+ // Error Handling
+ 
+@@ -2087,7 +2134,18 @@ static Uint8 VULKAN_INTERNAL_AllocateMemory(
+             VK_WHOLE_SIZE,
+             0,
+             (void **)&allocation->mapPointer);
+-        CHECK_VULKAN_ERROR_AND_RETURN(result, vkMapMemory, 0);
++        if (result != VK_SUCCESS) {
++            renderer->vkFreeMemory(renderer->logicalDevice, allocation->memory, NULL);
++            SDL_free(allocation->usedRegions);
++            SDL_free(allocation->freeRegions);
++            SDL_DestroyMutex(allocation->memoryLock);
++            allocator->allocationCount -= 1;
++            allocator->allocations = SDL_realloc(
++                allocator->allocations,
++                sizeof(VulkanMemoryAllocation *) * allocator->allocationCount);
++            SDL_free(allocation);
++            CHECK_VULKAN_ERROR_AND_RETURN(result, vkMapMemory, 0);
++        }
+     } else {
+         allocation->mapPointer = NULL;
+     }
+@@ -2399,6 +2457,7 @@ static Uint8 VULKAN_INTERNAL_BindMemoryForBuffer(
      VkBuffer buffer,
      VkDeviceSize size,
      VulkanBufferType type,
@@ -827,7 +856,7 @@ index 076288a..713a235 100644
  }
  
  static void VULKAN_DrawIndexedPrimitives(
-@@ -6897,17 +7117,53 @@ static VulkanTexture *VULKAN_INTERNAL_CreateTexture(
+@@ -6897,17 +7117,49 @@ static VulkanTexture *VULKAN_INTERNAL_CreateTexture(
      }
  
      if (transitionToDefaultLayout) {
@@ -842,13 +871,13 @@ index 076288a..713a235 100644
 -        if (!VULKAN_Submit((SDL_GPUCommandBuffer *)barrierCommandBuffer)) {
 -            VULKAN_INTERNAL_DestroyTexture(renderer, texture);
 -            return NULL;
-+        if (renderer->batchInitBarriersEnabled &&
-+            SDL_GetCurrentThreadID() == renderer->createDeviceThreadId) {
-+            VulkanCommandBuffer *flushCmd = NULL;
++        if (renderer->batchInitBarriersEnabled) {
++            bool flushOk = true;
 +            SDL_LockMutex(renderer->submitLock);
 +            if (renderer->pendingInitBarrierCmdBuf == NULL) {
++                // Dedicated synthetic pool (threadID 0) serialized by submitLock so any thread may flush safely.
 +                renderer->pendingInitBarrierCmdBuf =
-+                    (VulkanCommandBuffer *)VULKAN_AcquireCommandBuffer((SDL_GPURenderer *)renderer);
++                    (VulkanCommandBuffer *)VULKAN_INTERNAL_AcquireCommandBufferForThread(renderer, (SDL_ThreadID)0);
 +                renderer->pendingInitBarrierCount = 0;
 +            }
 +            if (renderer->pendingInitBarrierCmdBuf != NULL) {
@@ -860,16 +889,12 @@ index 076288a..713a235 100644
 +                VULKAN_INTERNAL_TrackTexture(renderer->pendingInitBarrierCmdBuf, texture);
 +                renderer->pendingInitBarrierCount += 1;
 +                if (renderer->pendingInitBarrierCount >= 64) {
-+                    flushCmd = renderer->pendingInitBarrierCmdBuf;
-+                    renderer->pendingInitBarrierCmdBuf = NULL;
-+                    renderer->pendingInitBarrierCount = 0;
++                    flushOk = VULKAN_INTERNAL_FlushPendingSubmitsLocked(renderer);
 +                }
 +                SDL_UnlockMutex(renderer->submitLock);
-+                if (flushCmd != NULL) {
-+                    if (!VULKAN_Submit((SDL_GPUCommandBuffer *)flushCmd)) {
-+                        VULKAN_INTERNAL_DestroyTexture(renderer, texture);
-+                        return NULL;
-+                    }
++                if (!flushOk) {
++                    VULKAN_INTERNAL_DestroyTexture(renderer, texture);
++                    return NULL;
 +                }
 +            } else {
 +                SDL_UnlockMutex(renderer->submitLock);
@@ -1139,14 +1164,22 @@ index 076288a..713a235 100644
  static void VULKAN_UploadToBuffer(
      SDL_GPUCommandBuffer *commandBuffer,
      const SDL_GPUTransferBufferLocation *source,
-@@ -9856,6 +10246,37 @@ static void VULKAN_UploadToBuffer(
+@@ -9856,6 +10246,49 @@ static void VULKAN_UploadToBuffer(
      VkBufferCopy bufferCopy;
  
      // Note that the transfer buffer does not need a barrier, as it is synced by the client
 +#ifdef SDL_PLATFORM_ANDROID
 +    if (renderer->umaBuffersEnabled &&
 +        renderer->hasUmaCoherentMemory &&
++        transferBufferContainer != NULL &&
++        transferBufferContainer->activeBuffer != NULL &&
++        transferBufferContainer->activeBuffer->usedRegion != NULL &&
++        transferBufferContainer->activeBuffer->usedRegion->allocation != NULL &&
 +        transferBufferContainer->activeBuffer->usedRegion->allocation->mapPointer != NULL &&
++        bufferContainer != NULL &&
++        bufferContainer->activeBuffer != NULL &&
++        (Uint64)source->offset + (Uint64)destination->size <= (Uint64)transferBufferContainer->activeBuffer->size &&
++        (Uint64)destination->offset + (Uint64)destination->size <= (Uint64)bufferContainer->activeBuffer->size &&
 +        (bufferContainer->activeBuffer->usage & (SDL_GPU_BUFFERUSAGE_VERTEX | SDL_GPU_BUFFERUSAGE_INDEX)) != 0 &&
 +        (bufferContainer->activeBuffer->usage & (SDL_GPU_BUFFERUSAGE_GRAPHICS_STORAGE_READ |
 +                                                 SDL_GPU_BUFFERUSAGE_COMPUTE_STORAGE_READ |
@@ -1155,7 +1188,11 @@ index 076288a..713a235 100644
 +            VULKAN_INTERNAL_CycleActiveBuffer(renderer, bufferContainer);
 +        }
 +        VulkanBuffer *dstBuf = bufferContainer->activeBuffer;
-+        if (dstBuf->usedRegion->allocation->mapPointer != NULL &&
++        if (dstBuf != NULL &&
++            dstBuf->usedRegion != NULL &&
++            dstBuf->usedRegion->allocation != NULL &&
++            dstBuf->usedRegion->allocation->mapPointer != NULL &&
++            (Uint64)destination->offset + (Uint64)destination->size <= (Uint64)dstBuf->size &&
 +            SDL_GetAtomicInt(&dstBuf->referenceCount) == 0) {
 +            const Uint32 memIdx = dstBuf->usedRegion->allocation->allocator->memoryTypeIndex;
 +            const VkMemoryPropertyFlags umaMask =
@@ -1185,7 +1222,27 @@ index 076288a..713a235 100644
  
      bufferCopy.srcOffset = source->offset;
      bufferCopy.dstOffset = destination->offset;
-@@ -10612,12 +11034,18 @@ static SDL_GPUCommandBuffer *VULKAN_AcquireCommandBuffer(
+@@ -10602,29 +11024,33 @@ static VulkanCommandBuffer *VULKAN_INTERNAL_GetInactiveCommandBufferFromPool(
+     return commandBuffer;
+ }
+ 
+-static SDL_GPUCommandBuffer *VULKAN_AcquireCommandBuffer(
+-    SDL_GPURenderer *driverData)
++static SDL_GPUCommandBuffer *VULKAN_INTERNAL_AcquireCommandBufferForThread(
++    VulkanRenderer *renderer,
++    SDL_ThreadID threadID)
+ {
+-    VulkanRenderer *renderer = (VulkanRenderer *)driverData;
+     VkResult result;
+     Uint32 i;
+ 
+-    SDL_ThreadID threadID = SDL_GetCurrentThreadID();
+-
+     SDL_LockMutex(renderer->acquireCommandBufferLock);
+ 
+     VulkanCommandBuffer *commandBuffer =
+         VULKAN_INTERNAL_GetInactiveCommandBufferFromPool(renderer, threadID);
+ 
      DescriptorSetCache *descriptorSetCache =
          VULKAN_INTERNAL_AcquireDescriptorSetCache(renderer);
  
@@ -1235,7 +1292,20 @@ index 076288a..713a235 100644
      commandBuffer->computeReadOnlyDescriptorSet = VK_NULL_HANDLE;
      commandBuffer->computeReadWriteDescriptorSet = VK_NULL_HANDLE;
      commandBuffer->computeUniformDescriptorSet = VK_NULL_HANDLE;
-@@ -11612,6 +12064,70 @@ static bool VULKAN_WaitForFences(
+@@ -10772,4 +11216,12 @@ static SDL_GPUCommandBuffer *VULKAN_AcquireCommandBuffer(
+     return (SDL_GPUCommandBuffer *)commandBuffer;
+ }
+ 
++static SDL_GPUCommandBuffer *VULKAN_AcquireCommandBuffer(
++    SDL_GPURenderer *driverData)
++{
++    return VULKAN_INTERNAL_AcquireCommandBufferForThread(
++        (VulkanRenderer *)driverData,
++        SDL_GetCurrentThreadID());
++}
++
+ static bool VULKAN_QueryFence(
+@@ -11612,6 +12064,69 @@ static bool VULKAN_WaitForFences(
      return true;
  }
  
@@ -1248,8 +1318,7 @@ index 076288a..713a235 100644
 +    Uint32 batchCount = 0;
 +    VulkanCommandBuffer *extraInitCmd = NULL;
 +
-+    if (renderer->pendingInitBarrierCmdBuf != NULL &&
-+        SDL_GetCurrentThreadID() == renderer->createDeviceThreadId) {
++    if (renderer->pendingInitBarrierCmdBuf != NULL) {
 +        VulkanCommandBuffer *initCmd = renderer->pendingInitBarrierCmdBuf;
 +        renderer->pendingInitBarrierCmdBuf = NULL;
 +        renderer->pendingInitBarrierCount = 0;
@@ -1333,13 +1402,12 @@ index 076288a..713a235 100644
          if (!VULKAN_INTERNAL_DefragmentMemory(renderer, vulkanCommandBuffer))
          {
              SDL_LogError(SDL_LOG_CATEGORY_GPU, "%s", "Failed to defragment memory, likely OOM!");
-@@ -11724,6 +12241,58 @@ static bool VULKAN_Submit(
+@@ -11724,6 +12241,57 @@ static bool VULKAN_Submit(
          return false;
      }
  
 +    VulkanCommandBuffer *initCmd = NULL;
-+    if (renderer->pendingInitBarrierCmdBuf != NULL &&
-+        SDL_GetCurrentThreadID() == renderer->createDeviceThreadId) {
++    if (renderer->pendingInitBarrierCmdBuf != NULL) {
 +        initCmd = renderer->pendingInitBarrierCmdBuf;
 +        renderer->pendingInitBarrierCmdBuf = NULL;
 +        renderer->pendingInitBarrierCount = 0;

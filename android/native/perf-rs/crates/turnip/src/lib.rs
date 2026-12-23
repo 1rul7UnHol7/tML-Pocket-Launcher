@@ -1,8 +1,9 @@
-use std::env;
 use std::ffi::{c_void, CStr, CString};
+#[cfg(unix)]
 use std::fs;
 use std::mem::size_of;
 use std::os::raw::{c_char, c_int};
+#[cfg(unix)]
 use std::os::unix::fs::MetadataExt;
 use std::ptr;
 use std::sync::atomic::{AtomicPtr, Ordering};
@@ -20,26 +21,21 @@ const SDL_HINT_OVERRIDE: c_int = 2;
 const O_RDWR: c_int = 2;
 
 const VK_SUCCESS: i32 = 0;
-const VK_SUBOPTIMAL_KHR: i32 = 1_000_001_003;
 const VK_ERROR_INITIALIZATION_FAILED: i32 = -3;
 const VK_STRUCTURE_TYPE_APPLICATION_INFO: i32 = 0;
 const VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO: i32 = 1;
+const VK_API_VERSION_1_0: u32 = 1 << 22;
 const VK_API_VERSION_1_1: u32 = (1 << 22) | (1 << 12);
 const QUALCOMM_VENDOR_ID: u32 = 0x5143;
 
 type VkResult = i32;
 type VkInstance = *mut c_void;
 type VkPhysicalDevice = *mut c_void;
-type VkDevice = *mut c_void;
-type VkQueue = *mut c_void;
-type VkSwapchainKHR = u64;
-type VkSemaphore = u64;
-type VkFence = u64;
 type PfnVkVoidFunction = Option<unsafe extern "C" fn()>;
 
 type PfnVkGetInstanceProcAddr =
     unsafe extern "C" fn(VkInstance, *const c_char) -> PfnVkVoidFunction;
-type PfnVkGetDeviceProcAddr = unsafe extern "C" fn(VkDevice, *const c_char) -> PfnVkVoidFunction;
+type PfnVkEnumerateInstanceVersion = unsafe extern "C" fn(*mut u32) -> VkResult;
 type PfnVkCreateInstance =
     unsafe extern "C" fn(*const VkInstanceCreateInfo, *const c_void, *mut VkInstance) -> VkResult;
 type PfnVkDestroyInstance = unsafe extern "C" fn(VkInstance, *const c_void);
@@ -47,17 +43,6 @@ type PfnVkEnumeratePhysicalDevices =
     unsafe extern "C" fn(VkInstance, *mut u32, *mut VkPhysicalDevice) -> VkResult;
 type PfnVkGetPhysicalDeviceProperties =
     unsafe extern "C" fn(VkPhysicalDevice, *mut VkPhysicalDeviceProperties);
-type PfnVkAcquireNextImageKHR = unsafe extern "C" fn(
-    VkDevice,
-    VkSwapchainKHR,
-    u64,
-    VkSemaphore,
-    VkFence,
-    *mut u32,
-) -> VkResult;
-type PfnVkAcquireNextImage2KHR =
-    unsafe extern "C" fn(VkDevice, *const c_void, *mut u32) -> VkResult;
-type PfnVkQueuePresentKHR = unsafe extern "C" fn(VkQueue, *const c_void) -> VkResult;
 
 #[repr(C)]
 #[derive(Clone, Copy)]
@@ -146,7 +131,7 @@ extern "C" {
 }
 
 #[cfg(not(target_os = "android"))]
-#[allow(non_snake_case)]
+#[allow(non_snake_case, dead_code)]
 mod stubs {
     use super::*;
     pub unsafe fn __android_log_write(_p: c_int, _t: *const c_char, _m: *const c_char) -> c_int { 0 }
@@ -181,98 +166,32 @@ static LOADER_LOCK: Mutex<LoaderState> = Mutex::new(LoaderState {
 });
 
 static TURNIP_PROC: AtomicPtr<c_void> = AtomicPtr::new(ptr::null_mut());
-static REAL_GET_DEVICE_PROC_ADDR: AtomicPtr<c_void> = AtomicPtr::new(ptr::null_mut());
-static REAL_ACQUIRE_NEXT_IMAGE: AtomicPtr<c_void> = AtomicPtr::new(ptr::null_mut());
-static REAL_ACQUIRE_NEXT_IMAGE2: AtomicPtr<c_void> = AtomicPtr::new(ptr::null_mut());
-static REAL_QUEUE_PRESENT: AtomicPtr<c_void> = AtomicPtr::new(ptr::null_mut());
-
-fn is_dxvk_active() -> bool {
-    env::var_os("DXVK_D3D11_PATH").map_or(false, |v| !v.is_empty())
-}
 
 pub fn is_valid_soname(soname: &str) -> bool {
     !soname.is_empty() && !soname.contains('/') && !soname.contains("..")
 }
 
-pub fn normalize_suboptimal(result: VkResult) -> VkResult {
-    if result == VK_SUBOPTIMAL_KHR {
-        VK_SUCCESS
+pub const fn select_instance_api_version(requested: u32, loader_version: u32) -> u32 {
+    if requested < VK_API_VERSION_1_1 && loader_version >= VK_API_VERSION_1_1 {
+        VK_API_VERSION_1_1
     } else {
-        result
+        requested
     }
 }
 
-unsafe extern "C" fn acquire_next_image_wrapper(
-    device: VkDevice,
-    swapchain: VkSwapchainKHR,
-    timeout: u64,
-    semaphore: VkSemaphore,
-    fence: VkFence,
-    image_index: *mut u32,
-) -> VkResult {
-    let raw = REAL_ACQUIRE_NEXT_IMAGE.load(Ordering::Acquire);
-    if raw.is_null() {
-        return VK_ERROR_INITIALIZATION_FAILED;
-    }
-    let func: PfnVkAcquireNextImageKHR = std::mem::transmute(raw);
-    normalize_suboptimal(func(device, swapchain, timeout, semaphore, fence, image_index))
-}
-
-unsafe extern "C" fn acquire_next_image2_wrapper(
-    device: VkDevice,
-    acquire_info: *const c_void,
-    image_index: *mut u32,
-) -> VkResult {
-    let raw = REAL_ACQUIRE_NEXT_IMAGE2.load(Ordering::Acquire);
-    if raw.is_null() {
-        return VK_ERROR_INITIALIZATION_FAILED;
-    }
-    let func: PfnVkAcquireNextImage2KHR = std::mem::transmute(raw);
-    normalize_suboptimal(func(device, acquire_info, image_index))
-}
-
-unsafe extern "C" fn queue_present_wrapper(
-    queue: VkQueue,
-    present_info: *const c_void,
-) -> VkResult {
-    let raw = REAL_QUEUE_PRESENT.load(Ordering::Acquire);
-    if raw.is_null() {
-        return VK_ERROR_INITIALIZATION_FAILED;
-    }
-    let func: PfnVkQueuePresentKHR = std::mem::transmute(raw);
-    normalize_suboptimal(func(queue, present_info))
-}
-
-unsafe extern "C" fn get_device_proc_addr_wrapper(
-    device: VkDevice,
-    name: *const c_char,
-) -> PfnVkVoidFunction {
-    let raw_gdpa = REAL_GET_DEVICE_PROC_ADDR.load(Ordering::Acquire);
-    if raw_gdpa.is_null() {
-        return None;
-    }
-    let real_gdpa: PfnVkGetDeviceProcAddr = std::mem::transmute(raw_gdpa);
-    let func = real_gdpa(device, name);
-    let Some(f) = func else {
-        return None;
+unsafe fn query_loader_instance_version(proc: PfnVkGetInstanceProcAddr) -> u32 {
+    let Some(raw) = proc(
+        ptr::null_mut(),
+        b"vkEnumerateInstanceVersion\0".as_ptr() as *const c_char,
+    ) else {
+        return VK_API_VERSION_1_0;
     };
-    if name.is_null() || !is_dxvk_active() {
-        return Some(f);
-    }
-    match CStr::from_ptr(name).to_bytes() {
-        b"vkAcquireNextImageKHR" => {
-            REAL_ACQUIRE_NEXT_IMAGE.store(f as *mut c_void, Ordering::Release);
-            Some(std::mem::transmute(acquire_next_image_wrapper as *const c_void))
-        }
-        b"vkAcquireNextImage2KHR" => {
-            REAL_ACQUIRE_NEXT_IMAGE2.store(f as *mut c_void, Ordering::Release);
-            Some(std::mem::transmute(acquire_next_image2_wrapper as *const c_void))
-        }
-        b"vkQueuePresentKHR" => {
-            REAL_QUEUE_PRESENT.store(f as *mut c_void, Ordering::Release);
-            Some(std::mem::transmute(queue_present_wrapper as *const c_void))
-        }
-        _ => Some(f),
+    let enumerate: PfnVkEnumerateInstanceVersion = std::mem::transmute(raw);
+    let mut version = VK_API_VERSION_1_0;
+    if enumerate(&mut version) == VK_SUCCESS {
+        version
+    } else {
+        VK_API_VERSION_1_0
     }
 }
 
@@ -312,7 +231,10 @@ unsafe extern "C" fn create_instance_wrapper(
 
     // SDL3 GPU requests Vulkan 1.0; Android 17 WSI calls Vulkan 1.1
     // vkGetPhysicalDeviceImageFormatProperties2 without a KHR fallback.
-    if patched_app.api_version < VK_API_VERSION_1_1 {
+    // Only upgrade when the loaded Vulkan ICD actually supports 1.1+.
+    let loader_version = query_loader_instance_version(proc);
+    let selected = select_instance_api_version(patched_app.api_version, loader_version);
+    if selected != patched_app.api_version {
         log_msg(
             ANDROID_LOG_INFO,
             &format!(
@@ -320,7 +242,7 @@ unsafe extern "C" fn create_instance_wrapper(
                 patched_app.api_version
             ),
         );
-        patched_app.api_version = VK_API_VERSION_1_1;
+        patched_app.api_version = selected;
         patched_info.p_application_info = &patched_app;
         return real_create(&patched_info, allocator, instance);
     }
@@ -341,39 +263,18 @@ pub unsafe extern "C" fn vkGetInstanceProcAddr(
     if instance.is_null() && !name.is_null() && CStr::from_ptr(name).to_bytes() == b"vkCreateInstance" {
         return Some(std::mem::transmute(create_instance_wrapper as *const c_void));
     }
-    let func = proc(instance, name);
-    let Some(f) = func else {
-        return None;
-    };
-    if name.is_null() || !is_dxvk_active() {
-        return Some(f);
-    }
-    match CStr::from_ptr(name).to_bytes() {
-        b"vkGetDeviceProcAddr" => {
-            REAL_GET_DEVICE_PROC_ADDR.store(f as *mut c_void, Ordering::Release);
-            Some(std::mem::transmute(get_device_proc_addr_wrapper as *const c_void))
-        }
-        b"vkAcquireNextImageKHR" => {
-            REAL_ACQUIRE_NEXT_IMAGE.store(f as *mut c_void, Ordering::Release);
-            Some(std::mem::transmute(acquire_next_image_wrapper as *const c_void))
-        }
-        b"vkAcquireNextImage2KHR" => {
-            REAL_ACQUIRE_NEXT_IMAGE2.store(f as *mut c_void, Ordering::Release);
-            Some(std::mem::transmute(acquire_next_image2_wrapper as *const c_void))
-        }
-        b"vkQueuePresentKHR" => {
-            REAL_QUEUE_PRESENT.store(f as *mut c_void, Ordering::Release);
-            Some(std::mem::transmute(queue_present_wrapper as *const c_void))
-        }
-        _ => Some(f),
-    }
+    // DXVK's VK_SUBOPTIMAL_KHR handling lives solely in FNA3D_Driver_D3D11.c
+    // so Turnip never double-wraps device dispatch functions.
+    proc(instance, name)
 }
 
+#[cfg(unix)]
 struct ExpectedFileId {
     dev: u64,
     ino: u64,
 }
 
+#[cfg(unix)]
 unsafe extern "C" fn check_phdr_cb(
     info: *mut DlPhdrInfo,
     _size: usize,
@@ -397,6 +298,7 @@ unsafe extern "C" fn check_phdr_cb(
     0
 }
 
+#[cfg(unix)]
 fn library_loaded(path: &str) -> bool {
     let Ok(meta) = fs::metadata(path) else {
         return false;
@@ -408,6 +310,11 @@ fn library_loaded(path: &str) -> bool {
     unsafe { dl_iterate_phdr(check_phdr_cb, (&mut expected as *mut ExpectedFileId).cast()) != 0 }
 }
 
+#[cfg(not(unix))]
+fn library_loaded(_path: &str) -> bool {
+    false
+}
+
 unsafe fn check_device(proc: PfnVkGetInstanceProcAddr, driver_path: &str) -> bool {
     let Some(create_raw) = proc(ptr::null_mut(), b"vkCreateInstance\0".as_ptr() as *const c_char)
     else {
@@ -416,6 +323,8 @@ unsafe fn check_device(proc: PfnVkGetInstanceProcAddr, driver_path: &str) -> boo
     let create: PfnVkCreateInstance = std::mem::transmute(create_raw);
 
     let app_name = b"tML Pocket\0";
+    let probe_api_version =
+        select_instance_api_version(VK_API_VERSION_1_0, query_loader_instance_version(proc));
     let app = VkApplicationInfo {
         s_type: VK_STRUCTURE_TYPE_APPLICATION_INFO,
         p_next: ptr::null(),
@@ -423,7 +332,7 @@ unsafe fn check_device(proc: PfnVkGetInstanceProcAddr, driver_path: &str) -> boo
         application_version: 0,
         p_engine_name: ptr::null(),
         engine_version: 0,
-        api_version: VK_API_VERSION_1_1,
+        api_version: probe_api_version,
     };
     let extensions = [
         b"VK_KHR_surface\0".as_ptr() as *const c_char,
@@ -553,6 +462,7 @@ pub unsafe extern "C" fn rs_turnip_prepare(
         }
     }
 
+    let lib_dir = lib_dir.trim_end_matches('/');
     let Ok(loader_so) = CString::new(format!("{lib_dir}/libtml_turnip.so")) else {
         return false;
     };
@@ -561,6 +471,15 @@ pub unsafe extern "C" fn rs_turnip_prepare(
         loader_so.as_ptr(),
         SDL_HINT_OVERRIDE,
     )
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn rs_turnip_clear_hint() {
+    SDL_SetHintWithPriority(
+        SDL_HINT_VULKAN_LIBRARY.as_ptr() as *const c_char,
+        b"\0".as_ptr() as *const c_char,
+        SDL_HINT_OVERRIDE,
+    );
 }
 
 #[no_mangle]
@@ -599,9 +518,17 @@ mod tests {
     }
 
     #[test]
-    fn normalizes_dxvk_suboptimal_result() {
-        assert_eq!(normalize_suboptimal(VK_SUBOPTIMAL_KHR), VK_SUCCESS);
-        assert_eq!(normalize_suboptimal(VK_SUCCESS), VK_SUCCESS);
-        assert_eq!(normalize_suboptimal(-1_000_001_004), -1_000_001_004);
+    fn selects_instance_api_version_based_on_loader_support() {
+        assert_eq!(
+            select_instance_api_version(VK_API_VERSION_1_0, VK_API_VERSION_1_0),
+            VK_API_VERSION_1_0
+        );
+        assert_eq!(
+            select_instance_api_version(VK_API_VERSION_1_0, VK_API_VERSION_1_1),
+            VK_API_VERSION_1_1
+        );
+        let vk_1_2 = (1 << 22) | (2 << 12);
+        assert_eq!(select_instance_api_version(0, vk_1_2), VK_API_VERSION_1_1);
+        assert_eq!(select_instance_api_version(vk_1_2, vk_1_2), vk_1_2);
     }
 }

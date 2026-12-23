@@ -148,6 +148,12 @@ pub const fn should_enable_gl_auto_pipeline_mode(target_fps: i32) -> bool {
     clamp_target_fps(target_fps) < 90
 }
 
+/// High-FPS Vulkan caps (>= 90 FPS) hit the same 22-27 ms Adreno stalls under
+/// SwappyVk auto pipeline switching; match SwappyGL and keep it for < 90 FPS only.
+pub const fn should_enable_vk_auto_pipeline_mode(target_fps: i32) -> bool {
+    clamp_target_fps(target_fps) < 90
+}
+
 pub fn is_disabled_env_value(value: Option<&str>) -> bool {
     match value {
         None | Some("") => false,
@@ -235,6 +241,7 @@ struct SwappyState {
     vk_refresh_ns: u64,
     vk_supported_refresh_ns: Vec<u64>,
     vk_applied_swap_ns: u64,
+    vk_auto_pipeline_mode: Option<bool>,
 
     gl_active: bool,
     gl_swap_failed: bool,
@@ -257,6 +264,7 @@ impl SwappyState {
             vk_refresh_ns: 0,
             vk_supported_refresh_ns: Vec::new(),
             vk_applied_swap_ns: 0,
+            vk_auto_pipeline_mode: None,
             gl_active: false,
             gl_swap_failed: false,
             gl_unavailable: false,
@@ -284,6 +292,11 @@ impl SwappyState {
             return;
         }
         let fps = TARGET_FPS.load(Ordering::Acquire);
+        let want_auto_pipeline = should_enable_vk_auto_pipeline_mode(fps);
+        if self.vk_auto_pipeline_mode != Some(want_auto_pipeline) {
+            unsafe { SwappyVk_setAutoPipelineMode(want_auto_pipeline) };
+            self.vk_auto_pipeline_mode = Some(want_auto_pipeline);
+        }
         let swap_ns = compute_clean_swap_interval_ns(
             fps,
             self.vk_refresh_ns,
@@ -304,7 +317,7 @@ impl SwappyState {
             }
             self.vk_applied_swap_ns = swap_ns;
             log::info(&format!(
-                "SwappyVk swap interval set: target={fps} fps, swap={swap_ns} ns (refresh={} ns, force={force_nudge})",
+                "SwappyVk swap interval set: target={fps} fps, swap={swap_ns} ns (refresh={} ns, autoPipeline={want_auto_pipeline}, force={force_nudge})",
                 self.vk_refresh_ns
             ));
         }
@@ -374,6 +387,7 @@ impl SwappyState {
             return !self.gl_swap_failed;
         }
         if self.gl_unavailable || SHUTTING_DOWN.load(Ordering::Acquire) || !is_enabled_by_env() {
+            GL_UNAVAILABLE_FAST.store(true, Ordering::Release);
             return false;
         }
 
@@ -395,6 +409,7 @@ impl SwappyState {
 
         if !ok || !unsafe { SwappyGL_isEnabled() } {
             self.gl_unavailable = true;
+            GL_UNAVAILABLE_FAST.store(true, Ordering::Release);
             log::info(
                 "SwappyGL unavailable on this device/context; falling back to standard EGL swap",
             );
@@ -447,6 +462,7 @@ static GL_RESET_REQUESTED: AtomicBool = AtomicBool::new(false);
 static GL_CONSECUTIVE_FAILURES: AtomicI32 = AtomicI32::new(0);
 static GL_BYPASSED: AtomicBool = AtomicBool::new(false);
 static GL_READY_FAST: AtomicBool = AtomicBool::new(false);
+static GL_UNAVAILABLE_FAST: AtomicBool = AtomicBool::new(false);
 static GL_WINDOW_FAST: AtomicPtr<c_void> = AtomicPtr::new(ptr::null_mut());
 
 #[no_mangle]
@@ -497,6 +513,7 @@ pub extern "C" fn rs_perf_swappy_reset_for_activity() {
     PAUSED.store(false, Ordering::Release);
     state.gl_unavailable = false;
     state.gl_swap_failed = false;
+    GL_UNAVAILABLE_FAST.store(false, Ordering::Release);
     GL_CONSECUTIVE_FAILURES.store(0, Ordering::Release);
     GL_BYPASSED.store(false, Ordering::Release);
     state.update_any_active();
@@ -613,9 +630,11 @@ pub extern "C" fn tml_swappy_vk_init_swapchain(
         return 0;
     }
 
+    let initial_auto_pipeline =
+        should_enable_vk_auto_pipeline_mode(TARGET_FPS.load(Ordering::Acquire));
     unsafe {
         SwappyVk_setAutoSwapInterval(false);
-        SwappyVk_setAutoPipelineMode(true);
+        SwappyVk_setAutoPipelineMode(initial_auto_pipeline);
         SwappyVk_setMaxAutoSwapIntervalNS(SWAPPY_MAX_AUTO_SWAP_INTERVAL_NS);
         if !native_window.is_null() {
             SwappyVk_setWindow(device, swapchain_raw, native_window);
@@ -646,6 +665,7 @@ pub extern "C" fn tml_swappy_vk_init_swapchain(
     state.vk_supported_refresh_ns = supported_periods;
     state.vk_active = true;
     state.vk_applied_swap_ns = 0;
+    state.vk_auto_pipeline_mode = Some(initial_auto_pipeline);
     VK_INTERVAL_DIRTY.store(false, Ordering::Release);
     VK_RESET_REQUESTED.store(false, Ordering::Release);
     state.apply_vk_swap_interval(false);
@@ -718,6 +738,7 @@ pub extern "C" fn tml_swappy_vk_destroy_swapchain(device: *mut c_void, swapchain
         state.vk_swapchain = 0;
         state.vk_active = false;
         state.vk_applied_swap_ns = 0;
+        state.vk_auto_pipeline_mode = None;
         state.update_any_active();
     }
     unsafe { SwappyVk_destroySwapchain(device, swapchain_raw) };
@@ -737,6 +758,7 @@ pub extern "C" fn tml_swappy_vk_destroy_device(device: *mut c_void) {
         state.vk_swapchain = 0;
         state.vk_active = false;
         state.vk_applied_swap_ns = 0;
+        state.vk_auto_pipeline_mode = None;
         state.update_any_active();
     }
     unsafe { SwappyVk_destroyDevice(device) };
@@ -749,6 +771,7 @@ pub extern "C" fn tml_swappy_gl_init(native_window: *mut c_void) -> c_int {
         Err(e) => e.into_inner(),
     };
     GL_BYPASSED.store(false, Ordering::Release);
+    GL_UNAVAILABLE_FAST.store(false, Ordering::Release);
     state.gl_swap_failed = false;
     GL_CONSECUTIVE_FAILURES.store(0, Ordering::Release);
     let ok = state.ensure_gl_initialized(native_window);
@@ -782,7 +805,10 @@ pub extern "C" fn tml_swappy_gl_swap(
     if egl_display.is_null() || egl_surface.is_null() {
         return 0;
     }
-    if SHUTTING_DOWN.load(Ordering::Acquire) || PAUSED.load(Ordering::Acquire) {
+    if SHUTTING_DOWN.load(Ordering::Acquire)
+        || PAUSED.load(Ordering::Acquire)
+        || GL_UNAVAILABLE_FAST.load(Ordering::Acquire)
+    {
         return 0;
     }
 
@@ -909,6 +935,16 @@ mod tests {
         assert!(!should_enable_gl_auto_pipeline_mode(90));
         assert!(!should_enable_gl_auto_pipeline_mode(120));
         assert!(!should_enable_gl_auto_pipeline_mode(240));
+    }
+
+    #[test]
+    fn disables_vk_auto_pipeline_for_high_fps_caps() {
+        assert!(should_enable_vk_auto_pipeline_mode(30));
+        assert!(should_enable_vk_auto_pipeline_mode(60));
+        assert!(should_enable_vk_auto_pipeline_mode(0));
+        assert!(!should_enable_vk_auto_pipeline_mode(90));
+        assert!(!should_enable_vk_auto_pipeline_mode(120));
+        assert!(!should_enable_vk_auto_pipeline_mode(240));
     }
 
     #[test]
