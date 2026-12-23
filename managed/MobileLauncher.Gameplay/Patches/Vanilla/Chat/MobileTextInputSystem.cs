@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.Reflection;
 using System.Runtime.InteropServices;
 using System.Text;
 using Microsoft.Xna.Framework;
@@ -19,6 +20,7 @@ public sealed class MobileTextInputSystem : MobileSystem
     private static object owner;
     private static bool started;
     private static bool manualKeyboard;
+    private static FieldInfo imeToggleField;
 
     [DllImport("main", EntryPoint = "tml_pocket_bridge_take_keyboard_request")]
     private static extern int TakeKeyboardRequest();
@@ -36,7 +38,34 @@ public sealed class MobileTextInputSystem : MobileSystem
     {
         if (!Main.dedServ) {
             On_Main.GetInputText += ReadText;
+            imeToggleField = typeof(Main).GetField("_imeToggle", BindingFlags.Instance | BindingFlags.NonPublic);
         }
+    }
+
+    private static void SyncImeToggle(bool enabled)
+    {
+        if (imeToggleField != null && Main.instance != null)
+            imeToggleField.SetValue(Main.instance, enabled);
+    }
+
+    private static void SetImeEnabled(bool enabled)
+    {
+        var service = Platform.Get<IImeService>();
+        if (enabled) {
+            if (!service.IsEnabled) service.Enable();
+        }
+        else if (service.IsEnabled) {
+            service.Disable();
+        }
+        // Direct Enable/Disable bypasses Terraria's HandleIME toggle. Keep it in
+        // sync so Main.HandleIME re-enables the service after a field closes.
+        SyncImeToggle(enabled);
+    }
+
+    private static void EnsureInputSession()
+    {
+        SetImeEnabled(true);
+        if (!TextInputEXT.IsTextInputActive()) TextInputEXT.StartTextInput();
     }
 
     private static string ReadText(On_Main.orig_GetInputText orig, string oldString, bool allowMultiLine)
@@ -47,7 +76,7 @@ public sealed class MobileTextInputSystem : MobileSystem
             && (owner != null || !Main.ingameOptionsWindow)) {
             lastReadFrame = inputFrame;
             readByField = true;
-            if (!started || !TextInputEXT.IsTextInputActive()) TextInputEXT.StartTextInput();
+            EnsureInputSession();
             started = true;
         }
         KeyboardState keyboard = Keyboard.GetState();
@@ -117,12 +146,9 @@ public sealed class MobileTextInputSystem : MobileSystem
     private static void RequestKeyboard(Rectangle bounds)
     {
         if (bounds.Width > 0) TextInputEXT.SetInputRectangle(bounds);
-        var ime = Platform.Get<IImeService>();
-        bool wasEnabled = ime.IsEnabled;
         Main.instance.HandleIME();
         // Re-arm ReLogic after a dismissal, even when Terraria's writing flag did not change.
-        if (wasEnabled || !ime.IsEnabled) ime.Enable();
-        if (!TextInputEXT.IsTextInputActive()) TextInputEXT.StartTextInput();
+        EnsureInputSession();
         started = true;
     }
 
@@ -152,8 +178,13 @@ public sealed class MobileTextInputSystem : MobileSystem
 
     private static void Stop()
     {
-        if (started) TextInputEXT.StopTextInput();
-        started = false;
+        var service = Platform.Get<IImeService>();
+        if (started || service.IsEnabled || TextInputEXT.IsTextInputActive()) {
+            started = false;
+            SetImeEnabled(false);
+            TextInputEXT.StopTextInput();
+        }
+        else SyncImeToggle(false);
         manualKeyboard = false;
     }
 
