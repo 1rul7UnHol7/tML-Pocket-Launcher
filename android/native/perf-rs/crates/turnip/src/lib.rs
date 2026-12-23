@@ -128,6 +128,7 @@ extern "C" {
         value: *const c_char,
         priority: c_int,
     ) -> bool;
+    fn SDL_ResetHint(name: *const c_char) -> bool;
 }
 
 #[cfg(not(target_os = "android"))]
@@ -143,6 +144,7 @@ mod stubs {
     pub unsafe fn adrenotools_open_libvulkan(_m: c_int, _f: c_int, _t: *const c_char, _h: *const c_char, _c: *const c_char, _n: *const c_char, _r: *const c_char, _u: *mut *mut c_void) -> *mut c_void { ptr::null_mut() }
     pub unsafe fn adrenotools_set_turbo(_t: bool) {}
     pub unsafe fn SDL_SetHintWithPriority(_n: *const c_char, _v: *const c_char, _p: c_int) -> bool { false }
+    pub unsafe fn SDL_ResetHint(_n: *const c_char) -> bool { false }
 }
 #[cfg(not(target_os = "android"))]
 use stubs::*;
@@ -475,11 +477,9 @@ pub unsafe extern "C" fn rs_turnip_prepare(
 
 #[no_mangle]
 pub unsafe extern "C" fn rs_turnip_clear_hint() {
-    SDL_SetHintWithPriority(
-        SDL_HINT_VULKAN_LIBRARY.as_ptr() as *const c_char,
-        b"\0".as_ptr() as *const c_char,
-        SDL_HINT_OVERRIDE,
-    );
+    // Reset to NULL rather than "" because SDL3 Android_Vulkan_LoadLibrary only falls back to
+    // "libvulkan.so" when SDL_GetHint(SDL_HINT_VULKAN_LIBRARY) is NULL.
+    SDL_ResetHint(SDL_HINT_VULKAN_LIBRARY.as_ptr() as *const c_char);
 }
 
 #[no_mangle]

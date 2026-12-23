@@ -834,14 +834,17 @@ internal class LauncherController(private val context: Context) {
                                     JSONObject().put("id", driver.id).put("name", driver.name)
                                 })
                                 preferencesVersion.incrementAndGet()
+                                var saveVersion = 0L
                                 val updatedPrefs = try {
                                     settings.save(JSONObject().put("vulkanDriver", installed.id))
                                 } finally {
-                                    preferencesVersion.incrementAndGet()
+                                    saveVersion = preferencesVersion.incrementAndGet()
                                 }
                                 main.post {
                                     if (!closed) {
-                                        cachedPreferences = updatedPrefs
+                                        if (preferencesVersion.get() == saveVersion) {
+                                            cachedPreferences = updatedPrefs
+                                        }
                                         data.put("customVulkanDrivers", allDrivers)
                                         emit()
                                     }

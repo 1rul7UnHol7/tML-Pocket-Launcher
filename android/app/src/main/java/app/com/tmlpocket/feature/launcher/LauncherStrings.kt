@@ -55,7 +55,11 @@ internal class LauncherStrings(private val resources: Resources) {
             for (template in nativeMessages) {
                 if (!source.startsWith(template.prefix)) continue
                 val match = template.pattern.matchEntire(source) ?: continue
-                val translated = catalog[template.key] ?: b.english[template.key] ?: extraEnglish[template.key] ?: continue
+                val translated = catalog[template.key]
+                    ?: (if (language == "ru") extraRussian[template.key] else null)
+                    ?: b.english[template.key]
+                    ?: extraEnglish[template.key]
+                    ?: continue
                 return fields.replace(translated) { match.groupValues[template.names.indexOf(it.value) + 1] }
             }
         }
@@ -410,6 +414,7 @@ internal class LauncherStrings(private val resources: Resources) {
             "游戏正在运行，请先关闭游戏再清理着色器缓存" to "Close the game before clearing shader cache",
             "需要" to "Requires",
             "此渲染器插件需要 Android API {detail}+" to "This renderer plugin requires Android API {detail}+",
+            "此 Vulkan 驱动需要 Android API {detail}+" to "This Vulkan driver requires Android API {detail}+",
         )
 
         private val extraRussian: Map<String, String> = mapOf(
@@ -459,6 +464,8 @@ internal class LauncherStrings(private val resources: Resources) {
             "着色器缓存已清理。" to "Кэш шейдеров очищен.",
             "游戏正在运行，请先关闭游戏再清理着色器缓存" to "Закройте игру перед очисткой кэша шейдеров",
             "需要" to "Требуется",
+            "此渲染器插件需要 Android API {detail}+" to "Для этого плагина рендерера требуется Android API {detail}+",
+            "此 Vulkan 驱动需要 Android API {detail}+" to "Для этого драйвера Vulkan требуется Android API {detail}+",
         )
 
         private fun loadBundle(resources: Resources): Bundle {

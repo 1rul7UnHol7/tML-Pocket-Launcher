@@ -30,7 +30,10 @@ internal object RenderDiagnosticReport {
         fun inspectLine(line: String) {
             if ("[MobilePerfStats] state=" in line) frames.add(line.substringAfter("[MobilePerfStats] "))
             if ("Effective Vulkan driver:" in line) {
-                effectiveDriver = line.substringAfter("Effective Vulkan driver:").trim().takeIf { it.isNotEmpty() }
+                effectiveDriver = line.substringAfter("Effective Vulkan driver:")
+                    .substringBefore(" (")
+                    .trim()
+                    .takeIf { it.isNotEmpty() }
             }
         }
         evidence.forEach(::inspectLine)

@@ -130,12 +130,13 @@ index 076288a..713a235 100644
      Uint32 queueFamilyIndex;
      VkQueue unifiedQueue;
  
-@@ -1405,6 +1452,8 @@ static bool VULKAN_Wait(SDL_GPURenderer *driverData);
+@@ -1405,6 +1452,9 @@ static bool VULKAN_Wait(SDL_GPURenderer *driverData);
  static bool VULKAN_WaitForFences(SDL_GPURenderer *driverData, bool waitAll, SDL_GPUFence *const *fences, Uint32 numFences);
  static bool VULKAN_Submit(SDL_GPUCommandBuffer *commandBuffer);
  static SDL_GPUCommandBuffer *VULKAN_AcquireCommandBuffer(SDL_GPURenderer *driverData);
 +static SDL_GPUCommandBuffer *VULKAN_INTERNAL_AcquireCommandBufferForThread(VulkanRenderer *renderer, SDL_ThreadID threadID);
 +static bool VULKAN_INTERNAL_FlushPendingSubmitsLocked(VulkanRenderer *renderer);
++static void VULKAN_INTERNAL_ReleaseTexture(VulkanRenderer *renderer, VulkanTexture *vulkanTexture);
  
  // Error Handling
  
@@ -893,7 +894,7 @@ index 076288a..713a235 100644
 +                }
 +                SDL_UnlockMutex(renderer->submitLock);
 +                if (!flushOk) {
-+                    VULKAN_INTERNAL_DestroyTexture(renderer, texture);
++                    VULKAN_INTERNAL_ReleaseTexture(renderer, texture);
 +                    return NULL;
 +                }
 +            } else {

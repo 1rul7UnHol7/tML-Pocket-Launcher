@@ -121,10 +121,72 @@ class RendererPluginDownloaderTest {
         assertEquals("dxvk", RendererPluginDownloader.parseRendererId("tml-dxvk-3.2.1-arm64.apk"))
         assertEquals("dxvk", RendererPluginDownloader.parseRendererId("tml-dxvk-3.2.1-1-arm64-v8a.apk"))
         assertEquals("dxvk", RendererPluginDownloader.parseRendererId("tml-dxvk-v3.2.1-rc1-arm64.apk"))
+        assertEquals("dxvk", RendererPluginDownloader.parseRendererId("tml-dxvk-v1.2.0-preview-1-arm64.apk"))
+        assertEquals("dxvk", RendererPluginDownloader.parseRendererId("tml-dxvk-arm64-v2.6.1.apk"))
         assertEquals("dxvk", RendererPluginDownloader.parseRendererId("tml-dxvk-arm64.apk"))
         assertEquals("angle", RendererPluginDownloader.parseRendererId("tml-angle-arm64.apk"))
         assertEquals("angle", RendererPluginDownloader.parseRendererId("tml-angle-2.1.1-arm64.apk"))
         assertNull(RendererPluginDownloader.parseRendererId("SHA256SUMS"))
+    }
+
+    @Test
+    fun parseReleaseObjectSkipsAssetsWithoutValidSha256AndCacheIgnoresUnverifiedEntries() {
+        val cache = temp.newFile("cache-unverified.json")
+        cache.writeText(
+            """
+            {
+              "savedAt": ${System.currentTimeMillis()},
+              "items": [
+                {
+                  "id": "dxvk",
+                  "name": "DXVK",
+                  "packageName": "dev.tml.renderer.dxvk",
+                  "assetName": "tml-dxvk-3.2.1-arm64.apk",
+                  "tag": "v1.2.0-preview",
+                  "sizeBytes": 14362777,
+                  "downloadUrl": "https://example.invalid/tml-dxvk-3.2.1-arm64.apk",
+                  "sha256": "",
+                  "note": ""
+                }
+              ]
+            }
+            """.trimIndent(),
+        )
+        val downloader = RendererPluginDownloader(
+            packagesDirectory = temp.newFolder("pkgs-unverified"),
+            cacheFile = cache,
+            sdkInt = 34,
+            supportedAbisProvider = { listOf("arm64-v8a") },
+        )
+        val unverifiedRelease = org.json.JSONObject(
+            """
+            {
+              "tag_name": "v1.2.0-preview",
+              "assets": [
+                {
+                  "name": "tml-dxvk-3.2.1-arm64.apk",
+                  "size": 14362777,
+                  "browser_download_url": "https://example.invalid/tml-dxvk-3.2.1-arm64.apk"
+                }
+              ]
+            }
+            """.trimIndent(),
+        )
+        assertTrue(downloader.parseReleaseObject(unverifiedRelease, cancelled = { false }, checksumsOverride = emptyMap()).isEmpty())
+
+        val validSha = "a".repeat(64)
+        val verified = downloader.parseReleaseObject(
+            unverifiedRelease,
+            cancelled = { false },
+            checksumsOverride = mapOf("tml-dxvk-3.2.1-arm64.apk" to validSha),
+        )
+        assertEquals(listOf("dxvk"), verified.map { it.id })
+        assertEquals(validSha, verified.single().sha256)
+
+        // Cached entry with empty sha256 must be ignored so fallback catalog is used instead.
+        val cachedOrFallback = downloader.cachedOrDefaultCatalog()
+        assertEquals(listOf("dxvk", "angle"), cachedOrFallback.map { it.id })
+        assertTrue(cachedOrFallback.all { !it.sha256.isNullOrBlank() })
     }
 
     @Test

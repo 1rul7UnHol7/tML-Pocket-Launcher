@@ -1,7 +1,7 @@
 diff --git a/src/FNA3D_Driver_D3D11.c b/src/FNA3D_Driver_D3D11.c
 --- a/src/FNA3D_Driver_D3D11.c
 +++ b/src/FNA3D_Driver_D3D11.c
-@@ -65,6 +65,469 @@
+@@ -65,6 +65,516 @@
  #endif
  
  #include <dxgi.h>
@@ -17,10 +17,10 @@ diff --git a/src/FNA3D_Driver_D3D11.c b/src/FNA3D_Driver_D3D11.c
 + * orientation, foldable, split-screen, and window resizes still recreate cleanly. */
 +#define TML_VK_SUBOPTIMAL_KHR 1000001003
 +#define TML_VK_SURFACE_TRANSFORM_IDENTITY_BIT 1u
-+#define TML_DXVK_MAX_INSTANCES 4
-+#define TML_DXVK_MAX_DEVICES 8
-+#define TML_DXVK_MAX_QUEUES 16
-+#define TML_DXVK_MAX_SWAPCHAINS 16
++#define TML_DXVK_MAX_INSTANCES 8
++#define TML_DXVK_MAX_DEVICES 16
++#define TML_DXVK_MAX_QUEUES 32
++#define TML_DXVK_MAX_SWAPCHAINS 32
 +
 +typedef struct {
 +	uint32_t width;
@@ -85,6 +85,7 @@ diff --git a/src/FNA3D_Driver_D3D11.c b/src/FNA3D_Driver_D3D11.c
 +typedef void (*tml_vk_fn_t)(void);
 +typedef tml_vk_fn_t (*tml_vk_gipa_t)(void *, const char *);
 +typedef tml_vk_fn_t (*tml_vk_gdpa_t)(void *, const char *);
++typedef void (*tml_vk_destroy_instance_t)(void *, const void *);
 +typedef int32_t (*tml_vk_create_device_t)(void *, const void *, const void *, void **);
 +typedef void (*tml_vk_destroy_device_t)(void *, const void *);
 +typedef void (*tml_vk_get_queue_t)(void *, uint32_t, uint32_t, void **);
@@ -99,6 +100,7 @@ diff --git a/src/FNA3D_Driver_D3D11.c b/src/FNA3D_Driver_D3D11.c
 +typedef struct {
 +	void *inst;
 +	tml_vk_gdpa_t gdpa;
++	tml_vk_destroy_instance_t destroy_instance;
 +	tml_vk_create_device_t create_device;
 +	tml_vk_get_caps_t get_caps;
 +} tml_dxvk_inst_entry_t;
@@ -149,16 +151,35 @@ diff --git a/src/FNA3D_Driver_D3D11.c b/src/FNA3D_Driver_D3D11.c
 +	atomic_flag_clear_explicit(&tml_dxvk_lock, memory_order_release);
 +}
 +
++static tml_dxvk_inst_entry_t *tml_dxvk_find_inst(void *inst) {
++	for (int i = 0; i < TML_DXVK_MAX_INSTANCES; i++) {
++		if (tml_dxvk_insts[i].inst == inst && inst != NULL) return &tml_dxvk_insts[i];
++	}
++	return NULL;
++}
++
 +static tml_dxvk_inst_entry_t *tml_dxvk_find_or_alloc_inst(void *inst) {
 +	int free_idx = -1;
 +	for (int i = 0; i < TML_DXVK_MAX_INSTANCES; i++) {
 +		if (tml_dxvk_insts[i].inst == inst) return &tml_dxvk_insts[i];
 +		if (free_idx < 0 && tml_dxvk_insts[i].inst == NULL) free_idx = i;
 +	}
-+	int slot = free_idx >= 0 ? free_idx : 0;
-+	SDL_memset(&tml_dxvk_insts[slot], 0, sizeof(tml_dxvk_insts[slot]));
-+	tml_dxvk_insts[slot].inst = inst;
-+	return &tml_dxvk_insts[slot];
++	if (free_idx < 0) return NULL;
++	SDL_memset(&tml_dxvk_insts[free_idx], 0, sizeof(tml_dxvk_insts[free_idx]));
++	tml_dxvk_insts[free_idx].inst = inst;
++	return &tml_dxvk_insts[free_idx];
++}
++
++static void tml_dxvk_destroy_instance_wrap(void *inst, const void *alloc) {
++	tml_vk_destroy_instance_t real_fn = NULL;
++	tml_dxvk_spin_lock();
++	tml_dxvk_inst_entry_t *e = tml_dxvk_find_inst(inst);
++	if (e) {
++		real_fn = e->destroy_instance;
++		SDL_memset(e, 0, sizeof(*e));
++	}
++	tml_dxvk_spin_unlock();
++	if (real_fn) real_fn(inst, alloc);
 +}
 +
 +static tml_dxvk_dev_entry_t *tml_dxvk_find_dev(void *dev) {
@@ -174,10 +195,10 @@ diff --git a/src/FNA3D_Driver_D3D11.c b/src/FNA3D_Driver_D3D11.c
 +		if (tml_dxvk_devs[i].dev == dev) return &tml_dxvk_devs[i];
 +		if (free_idx < 0 && tml_dxvk_devs[i].dev == NULL) free_idx = i;
 +	}
-+	int slot = free_idx >= 0 ? free_idx : 0;
-+	SDL_memset(&tml_dxvk_devs[slot], 0, sizeof(tml_dxvk_devs[slot]));
-+	tml_dxvk_devs[slot].dev = dev;
-+	return &tml_dxvk_devs[slot];
++	if (free_idx < 0) return NULL;
++	SDL_memset(&tml_dxvk_devs[free_idx], 0, sizeof(tml_dxvk_devs[free_idx]));
++	tml_dxvk_devs[free_idx].dev = dev;
++	return &tml_dxvk_devs[free_idx];
 +}
 +
 +static int tml_dxvk_should_suppress_suboptimal(uint64_t sc) {
@@ -231,9 +252,11 @@ diff --git a/src/FNA3D_Driver_D3D11.c b/src/FNA3D_Driver_D3D11.c
 +	if (res == 0 && dev_out && *dev_out) {
 +		tml_dxvk_spin_lock();
 +		tml_dxvk_dev_entry_t *e = tml_dxvk_find_or_alloc_dev(*dev_out);
-+		e->phys_dev = phys_dev;
-+		if (gdpa) e->gdpa = gdpa;
-+		if (get_caps) e->get_caps = get_caps;
++		if (e) {
++			e->phys_dev = phys_dev;
++			if (gdpa) e->gdpa = gdpa;
++			if (get_caps) e->get_caps = get_caps;
++		}
 +		tml_dxvk_spin_unlock();
 +	}
 +	return res;
@@ -421,6 +444,10 @@ diff --git a/src/FNA3D_Driver_D3D11.c b/src/FNA3D_Driver_D3D11.c
 +	if (!fn || !name || !dev) return fn;
 +	tml_dxvk_spin_lock();
 +	e = tml_dxvk_find_or_alloc_dev(dev);
++	if (!e) {
++		tml_dxvk_spin_unlock();
++		return fn;
++	}
 +	if (real_gdpa && !e->gdpa) e->gdpa = real_gdpa;
 +	if (SDL_strcmp(name, "vkDestroyDevice") == 0) { e->destroy_device = (tml_vk_destroy_device_t)fn; tml_dxvk_spin_unlock(); return (tml_vk_fn_t)tml_dxvk_destroy_device_wrap; }
 +	if (SDL_strcmp(name, "vkGetDeviceQueue") == 0) { e->get_queue = (tml_vk_get_queue_t)fn; tml_dxvk_spin_unlock(); return (tml_vk_fn_t)tml_dxvk_get_queue_wrap; }
@@ -439,28 +466,48 @@ diff --git a/src/FNA3D_Driver_D3D11.c b/src/FNA3D_Driver_D3D11.c
 +	tml_vk_fn_t fn = real_gipa ? real_gipa(inst, name) : NULL;
 +	if (!fn || !name) return fn;
 +	if (inst != NULL) {
++		if (SDL_strcmp(name, "vkDestroyInstance") == 0) {
++			tml_dxvk_spin_lock();
++			tml_dxvk_inst_entry_t *ie = tml_dxvk_find_or_alloc_inst(inst);
++			if (!ie) {
++				tml_dxvk_spin_unlock();
++				return fn;
++			}
++			ie->destroy_instance = (tml_vk_destroy_instance_t)fn;
++			tml_dxvk_spin_unlock();
++			return (tml_vk_fn_t)tml_dxvk_destroy_instance_wrap;
++		}
 +		if (SDL_strcmp(name, "vkGetPhysicalDeviceSurfaceCapabilitiesKHR") == 0) {
 +			tml_dxvk_spin_lock();
-+			tml_dxvk_find_or_alloc_inst(inst)->get_caps = (tml_vk_get_caps_t)fn;
++			tml_dxvk_inst_entry_t *ie = tml_dxvk_find_or_alloc_inst(inst);
++			if (ie) ie->get_caps = (tml_vk_get_caps_t)fn;
 +			tml_dxvk_spin_unlock();
 +			return fn;
 +		}
 +		if (SDL_strcmp(name, "vkCreateDevice") == 0) {
++			// Query secondary instance procs outside the spinlock to avoid re-entrancy deadlocks.
++			tml_vk_get_caps_t caps_fn = (tml_vk_get_caps_t)real_gipa(inst, "vkGetPhysicalDeviceSurfaceCapabilitiesKHR");
++			tml_vk_gdpa_t gdpa_fn = (tml_vk_gdpa_t)real_gipa(inst, "vkGetDeviceProcAddr");
 +			tml_dxvk_spin_lock();
 +			tml_dxvk_inst_entry_t *ie = tml_dxvk_find_or_alloc_inst(inst);
++			if (!ie) {
++				tml_dxvk_spin_unlock();
++				return fn;
++			}
 +			ie->create_device = (tml_vk_create_device_t)fn;
-+			if (!ie->get_caps) {
-+				ie->get_caps = (tml_vk_get_caps_t)real_gipa(inst, "vkGetPhysicalDeviceSurfaceCapabilitiesKHR");
-+			}
-+			if (!ie->gdpa) {
-+				ie->gdpa = (tml_vk_gdpa_t)real_gipa(inst, "vkGetDeviceProcAddr");
-+			}
++			if (!ie->get_caps && caps_fn) ie->get_caps = caps_fn;
++			if (!ie->gdpa && gdpa_fn) ie->gdpa = gdpa_fn;
 +			tml_dxvk_spin_unlock();
 +			return (tml_vk_fn_t)tml_dxvk_create_device_wrap;
 +		}
 +		if (SDL_strcmp(name, "vkGetDeviceProcAddr") == 0) {
 +			tml_dxvk_spin_lock();
-+			tml_dxvk_find_or_alloc_inst(inst)->gdpa = (tml_vk_gdpa_t)fn;
++			tml_dxvk_inst_entry_t *ie = tml_dxvk_find_or_alloc_inst(inst);
++			if (!ie) {
++				tml_dxvk_spin_unlock();
++				return fn;
++			}
++			ie->gdpa = (tml_vk_gdpa_t)fn;
 +			tml_dxvk_spin_unlock();
 +			return (tml_vk_fn_t)tml_dxvk_gdpa_wrap;
 +		}

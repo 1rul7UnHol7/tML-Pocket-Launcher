@@ -249,7 +249,7 @@ object TurnipDriver {
                         val pOffset = phBuf.getLong(8)
                         val pVaddr = phBuf.getLong(16)
                         val pAlign = phBuf.getLong(48)
-                        if (pAlign < pageSize) return false
+                        if (pAlign < pageSize || (pAlign and (pAlign - 1L)) != 0L) return false
                         if ((pOffset and (pageSize - 1L)) != (pVaddr and (pageSize - 1L))) return false
                     }
                 }

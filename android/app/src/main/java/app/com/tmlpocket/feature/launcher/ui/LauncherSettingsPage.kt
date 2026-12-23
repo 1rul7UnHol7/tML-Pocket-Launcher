@@ -666,7 +666,13 @@ internal fun TurnipDriversSheet(
             val minApi = driver.optInt("minApi", 28)
             val compatible = driver.optBoolean("compatible", true)
             val sizeBytes = driver.optLong("sizeBytes", 0L)
+            val tier = driver.optString("tier")
             val note = driver.optString("note")
+            val translatedNote = if (note.isNotEmpty()) ui.t(note) else ""
+            val subtitle = when {
+                translatedNote.isNotEmpty() && (translatedNote != note || ui.t("需要") == "需要" || tier.isEmpty()) -> translatedNote
+                else -> tier
+            }
             val installed = driver.optBoolean("installed")
             val active = driver.optBoolean("active")
             val downloading = driver.optBoolean("downloading")
@@ -708,8 +714,8 @@ internal fun TurnipDriversSheet(
                         if (active) SettingsBadge(ui.t("使用中"))
                         else if (installed) SettingsBadge(ui.t("已安装"))
                     }
-                    if (note.isNotEmpty()) {
-                        Text(ui.t(note), fontSize = 11.sp, color = colors.onSurfaceVariant)
+                    if (subtitle.isNotEmpty()) {
+                        Text(subtitle, fontSize = 11.sp, color = colors.onSurfaceVariant)
                     }
                     if (!compatible) {
                         Text(

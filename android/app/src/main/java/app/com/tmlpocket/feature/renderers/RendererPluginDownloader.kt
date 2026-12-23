@@ -211,13 +211,12 @@ class RendererPluginDownloader(
         val byId = linkedMapOf<String, RemoteRendererPlugin>()
         primaryItems.forEach { byId.putIfAbsent(it.id, it) }
 
-        // Fall back to FireworkSky only for ANGLE if Khuraie has not published an ANGLE asset yet.
-        if ("angle" !in byId) {
-            val angleFallback = runCatching { fetchReleaseItemsFromRepo(ANGLE_FALLBACK_REPO, cancelled) }
+        // Fall back to FireworkSky for any allowed plugin missing a verified release on Khuraie.
+        if (ALLOWED_IDS.any { it !in byId }) {
+            val fallbackItems = runCatching { fetchReleaseItemsFromRepo(ANGLE_FALLBACK_REPO, cancelled) }
                 .getOrDefault(emptyList())
-                .firstOrNull { it.id == "angle" }
-            if (angleFallback != null) {
-                byId["angle"] = angleFallback
+            for (item in fallbackItems) {
+                byId.putIfAbsent(item.id, item)
             }
         }
         return sortAndFilterAllowed(byId.values.toList())
@@ -245,9 +244,10 @@ class RendererPluginDownloader(
         return emptyList()
     }
 
-    private fun parseReleaseObject(
+    internal fun parseReleaseObject(
         release: JSONObject,
         cancelled: () -> Boolean,
+        checksumsOverride: Map<String, String>? = null,
     ): List<RemoteRendererPlugin> {
         val tag = release.optString("tag_name", FALLBACK_TAG).ifBlank { FALLBACK_TAG }
         val assets = release.optJSONArray("assets") ?: return emptyList()
@@ -265,7 +265,7 @@ class RendererPluginDownloader(
             }
         }
 
-        val checksums = if (sumsUrl != null) {
+        val checksums = checksumsOverride ?: if (sumsUrl != null) {
             runCatching { parseSha256Sums(readText(sumsUrl, "*/*", cancelled)) }.getOrDefault(emptyMap())
         } else {
             emptyMap()
@@ -279,6 +279,11 @@ class RendererPluginDownloader(
             if (isArm32Asset(assetName)) return@mapNotNull null
             val id = parseRendererId(assetName) ?: return@mapNotNull null
             if (id !in ALLOWED_IDS) return@mapNotNull null
+            val sha256 = (checksums[assetName] ?: fallbackSha256(assetName, tag))
+                ?.trim()
+                ?.lowercase(Locale.ROOT)
+                ?.takeIf { SHA256_REGEX.matches(it) }
+                ?: return@mapNotNull null
             val meta = KNOWN_METADATA[id]
             RemoteRendererPlugin(
                 id = id,
@@ -288,7 +293,7 @@ class RendererPluginDownloader(
                 tag = tag,
                 sizeBytes = size,
                 downloadUrl = url,
-                sha256 = checksums[assetName] ?: fallbackSha256(assetName, tag),
+                sha256 = sha256,
                 note = meta?.note ?: "",
             )
         }
@@ -411,6 +416,8 @@ class RendererPluginDownloader(
             val id = o.getString("id").lowercase(Locale.ROOT)
             val assetName = o.getString("assetName")
             if (id !in ALLOWED_IDS || isArm32Asset(assetName)) continue
+            val sha256 = o.optString("sha256").trim().lowercase(Locale.ROOT)
+                .takeIf { SHA256_REGEX.matches(it) } ?: continue
             list += RemoteRendererPlugin(
                 id = id,
                 name = o.getString("name"),
@@ -419,7 +426,7 @@ class RendererPluginDownloader(
                 tag = o.optString("tag", FALLBACK_TAG),
                 sizeBytes = o.optLong("sizeBytes", 0L),
                 downloadUrl = o.getString("downloadUrl"),
-                sha256 = o.optString("sha256").takeIf { it.isNotBlank() },
+                sha256 = sha256,
                 note = o.optString("note", ""),
             )
         }
@@ -496,7 +503,7 @@ class RendererPluginDownloader(
             "https://github.com/$ANGLE_FALLBACK_REPO/releases/download/$FALLBACK_TAG"
         private const val CACHE_TTL_MS = 15L * 60L * 1000L
         private val SHA256_REGEX = Regex("^[0-9a-f]{64}$")
-        private val VERSION_SUFFIX_REGEX = Regex("-v?\\d+(?:\\.\\d+)*(?:-[0-9a-z.]+)?$")
+        private val VERSION_SUFFIX_REGEX = Regex("-v?\\d+(?:\\.\\d+)*(?:-[0-9a-z.]+)*$")
 
         internal val KNOWN_ORDER = listOf("dxvk", "angle")
         internal val ALLOWED_IDS = setOf("dxvk", "angle")
@@ -511,18 +518,21 @@ class RendererPluginDownloader(
             return "armeabi" in lower || "armv7" in lower
         }
 
+        private fun stripAbiSuffix(name: String): String = name
+            .removeSuffix("-arm64-v8a")
+            .removeSuffix("-arm64")
+            .removeSuffix("-armeabi-v7a")
+            .removeSuffix("-armv7")
+            .removeSuffix("-universal")
+
         internal fun parseRendererId(assetName: String): String? {
             val lower = assetName.lowercase(Locale.ROOT)
             if (!lower.endsWith(".apk")) return null
             val trimmed = lower.removeSuffix(".apk").removePrefix("tml-")
-            val withoutAbi = trimmed
-                .removeSuffix("-arm64-v8a")
-                .removeSuffix("-arm64")
-                .removeSuffix("-armeabi-v7a")
-                .removeSuffix("-armv7")
-                .removeSuffix("-universal")
+            val withoutAbi = stripAbiSuffix(trimmed)
             val withoutVersion = withoutAbi.replace(VERSION_SUFFIX_REGEX, "")
-            return withoutVersion.takeIf { it.isNotBlank() && it.all { ch -> ch in 'a'..'z' || ch in '0'..'9' } }
+            val normalized = stripAbiSuffix(withoutVersion)
+            return normalized.takeIf { it.isNotBlank() && it.all { ch -> ch in 'a'..'z' || ch in '0'..'9' } }
         }
 
         fun fallbackCatalog(): List<RemoteRendererPlugin> = listOf(

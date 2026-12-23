@@ -415,7 +415,7 @@ internal object RustSettingsPacker {
 
         val plugins = ui.state.optJSONArray("rendererPlugins").objects()
         val deviceInfo = ui.state.optJSONObject("deviceInfo")
-        val gpuRenderer = deviceInfo?.optString("gpuRenderer").orEmpty().trim()
+        val gpuRenderer = deviceInfo?.optString("gpu").orEmpty().trim()
         val rawGles = deviceInfo?.optString("glesVersion").orEmpty().trim()
         val shortGles = Regex("OpenGL ES(?:\\s+[0-9.]+)?").find(rawGles)?.value ?: rawGles.take(24)
         val vulkanVer = deviceInfo?.optString("vulkanVersion").orEmpty().trim()
