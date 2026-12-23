@@ -1,6 +1,7 @@
 package app.com.tmlpocket.feature.releases
 
 import android.os.Build
+import app.com.tmlpocket.BuildConfig
 import java.io.File
 import java.io.FileOutputStream
 import java.io.InterruptedIOException
@@ -10,11 +11,37 @@ import org.json.JSONArray
 import org.json.JSONObject
 
 internal object LauncherRelease {
-    const val REPOSITORY = "FireworkSky/tML-Pocket-Launcher"
-    const val RELEASES_PAGE = "https://github.com/$REPOSITORY/releases/latest"
+    const val STABLE_REPOSITORY = "FireworkSky/tML-Pocket-Launcher"
+    const val PREVIEW_REPOSITORY = "Khuraie/tML-Pocket-Launcher"
+    const val STABLE_RELEASES_PAGE = "https://github.com/$STABLE_REPOSITORY/releases/latest"
+    const val PREVIEW_RELEASES_PAGE = "https://github.com/$PREVIEW_REPOSITORY/releases"
 
-    fun latest(packageName: String = ""): JSONObject {
-        val url = URL("https://api.github.com/repos/$REPOSITORY/releases/latest")
+    val REPOSITORY: String
+        get() = repositoryFor(BuildConfig.IS_PREVIEW)
+
+    val RELEASES_PAGE: String
+        get() = releasesPageFor(BuildConfig.IS_PREVIEW)
+
+    internal fun repositoryFor(isPreview: Boolean): String =
+        if (isPreview) PREVIEW_REPOSITORY else STABLE_REPOSITORY
+
+    internal fun releasesPageFor(isPreview: Boolean): String =
+        if (isPreview) PREVIEW_RELEASES_PAGE else STABLE_RELEASES_PAGE
+
+    internal fun releaseApiUrl(isPreview: Boolean): String {
+        val repo = repositoryFor(isPreview)
+        return if (isPreview) {
+            "https://api.github.com/repos/$repo/releases?per_page=25"
+        } else {
+            "https://api.github.com/repos/$repo/releases/latest"
+        }
+    }
+
+    fun latest(
+        packageName: String = "",
+        isPreview: Boolean = BuildConfig.IS_PREVIEW,
+    ): JSONObject {
+        val url = URL(releaseApiUrl(isPreview))
         val connection = url.openConnection() as HttpURLConnection
         connection.connectTimeout = 8000
         connection.readTimeout = 12000
@@ -23,28 +50,80 @@ internal object LauncherRelease {
         try {
             val status = connection.responseCode
             check(status == 200) { "GitHub HTTP $status" }
-            val release = JSONObject(connection.inputStream.bufferedReader().use { it.readText() })
-            check(!release.optBoolean("draft") && !release.optBoolean("prerelease"))
-            val tag = release.getString("tag_name")
-            val htmlUrl = release.optString("html_url").ifBlank { "https://github.com/$REPOSITORY/releases/tag/$tag" }
+            val body = connection.inputStream.bufferedReader().use { it.readText() }
             val abis = runCatching { Build.SUPPORTED_ABIS?.toList().orEmpty() }.getOrDefault(emptyList())
             val isInferFlavor = packageName.endsWith(".infer")
-            val asset = selectApkAsset(release.optJSONArray("assets"), abis, isInferFlavor)
-            return JSONObject()
-                .put("tag", tag)
-                .put("title", release.optString("name", tag))
-                .put("notes", release.optString("body"))
-                .put("publishedAt", release.optString("published_at"))
-                .put("htmlUrl", htmlUrl)
-                .put("apkUrl", asset?.optString("browser_download_url").orEmpty())
-                .put("apkName", asset?.optString("name").orEmpty())
-                .put("apkSize", asset?.optLong("size", -1L) ?: -1L)
+            val isAntutuFlavor = packageName == "com.antutu.ABenchMark" || BuildConfig.ANTUTU_COMPAT
+            return parseReleaseResponse(body, isPreview, abis, isInferFlavor, isAntutuFlavor)
         } finally {
             connection.disconnect()
         }
     }
 
-    internal fun selectApkAsset(assets: JSONArray?, abis: List<String>, isInferFlavor: Boolean): JSONObject? {
+    internal fun parseReleaseResponse(
+        body: String,
+        isPreview: Boolean,
+        abis: List<String>,
+        isInferFlavor: Boolean,
+        isAntutuFlavor: Boolean = false,
+    ): JSONObject {
+        val repo = repositoryFor(isPreview)
+        val release = if (isPreview) {
+            selectLatestPrerelease(JSONArray(body)) ?: error("未找到可用的预览版发布")
+        } else {
+            JSONObject(body).also {
+                check(!it.optBoolean("draft") && !it.optBoolean("prerelease"))
+            }
+        }
+        val tag = release.stringOrEmpty("tag_name").trim()
+        check(tag.isNotEmpty()) { "Missing release tag" }
+        val htmlUrl = release.stringOrEmpty("html_url").ifBlank { "https://github.com/$repo/releases/tag/$tag" }
+        val asset = selectApkAsset(release.optJSONArray("assets"), abis, isInferFlavor, isAntutuFlavor)
+        return JSONObject()
+            .put("tag", tag)
+            .put("title", release.stringOrEmpty("name").ifBlank { tag })
+            .put("notes", release.stringOrEmpty("body"))
+            .put("publishedAt", release.stringOrEmpty("published_at"))
+            .put("htmlUrl", htmlUrl)
+            .put("prerelease", release.optBoolean("prerelease"))
+            .put("apkUrl", asset?.stringOrEmpty("browser_download_url").orEmpty())
+            .put("apkName", asset?.stringOrEmpty("name").orEmpty())
+            .put("apkSize", asset?.optLong("size", -1L) ?: -1L)
+    }
+
+    internal fun selectLatestPrerelease(releases: JSONArray): JSONObject? {
+        for (i in 0 until releases.length()) {
+            val item = releases.optJSONObject(i) ?: continue
+            if (item.optBoolean("draft")) continue
+            if (!item.optBoolean("prerelease")) continue
+            if (item.stringOrEmpty("tag_name").trim().isEmpty()) continue
+            return item
+        }
+        return null
+    }
+
+    private fun JSONObject.stringOrEmpty(key: String): String =
+        if (isNull(key)) "" else optString(key)
+
+    internal fun isNewerRelease(
+        remoteTag: String,
+        currentVersion: String,
+        isPrerelease: Boolean = BuildConfig.IS_PREVIEW,
+        installedIsPreview: Boolean = BuildConfig.IS_PREVIEW,
+    ): Boolean =
+        ChannelReleaseRepository.relationToInstalled(
+            releaseTag = remoteTag.trim().substringBefore('+'),
+            isPrerelease = isPrerelease,
+            installedVersion = currentVersion.trim().substringBefore('+'),
+            installedIsPreview = installedIsPreview,
+        ) == ReleaseRelation.NEWER
+
+    internal fun selectApkAsset(
+        assets: JSONArray?,
+        abis: List<String>,
+        isInferFlavor: Boolean,
+        isAntutuFlavor: Boolean = false,
+    ): JSONObject? {
         if (assets == null || assets.length() == 0) return null
         val primaryAbi = abis.firstOrNull().orEmpty().lowercase()
         val wantsArm64 = primaryAbi.contains("arm64") || abis.any { it.equals("arm64-v8a", ignoreCase = true) }
@@ -77,6 +156,8 @@ internal object LauncherRelease {
 
             val isInferAsset = "infer" in lower || "tester" in lower
             score += if (isInferFlavor == isInferAsset) 40 else -15
+            val isAntutuAsset = "antutu" in lower
+            score += if (isAntutuFlavor == isAntutuAsset) 40 else -15
             if ("release" in lower) score += 10
             if ("debug" in lower) score -= 25
 
