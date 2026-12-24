@@ -23,17 +23,30 @@ internal static class MobileTouchInput
     private static readonly SingleTouchMouse tapMouse = new();
     private static bool tapMouseEnabled;
     private static Terraria.UI.UIState sampledPage;
+    private static bool rawPageDown;
     private static MobileModPopupTouch.Sample? pagePointer;
 
     internal static MobileModPopupTouch.Sample? PointerForPage(Terraria.UI.UIState page) =>
         page != null && ReferenceEquals(sampledPage, page) ? pagePointer : null;
-    private readonly record struct PriorRelease(int RawId, Vector2 Position, bool WasInvalid);
-    private static readonly Dictionary<int, Vector2> presses = new(), releases = new(), deferredReleases = new();
-    private static readonly HashSet<int> invalidEdges = new(), deferredInvalidEdges = new();
-    private static readonly List<PriorRelease> priorReleases = new(), scratchPriorReleases = new();
-    private static readonly List<TouchLocation> scratchPriorLogicalReleases = new();
-    private static readonly HashSet<int> scratchEmittedPriorLogicalIds = new();
+    private static readonly TouchEdgeBuffer edges = new();
     private static readonly Dictionary<int, Vector2> latestMotion = new();
+    // Cover one missing state poll for a finger whose SDL event stream is still down.
+    // Never revive released fingers, or keep missing contacts alive indefinitely.
+    private static readonly HashSet<int> missedPoll = new();
+    private static void BridgeMissingContacts()
+    {
+        if (!Main.hasFocus || Main.gameMenu || Main.playerInventory || Main.inFancyUI || contactIds.Count == 0) { missedPoll.Clear(); return; }
+        lock (Sync) {
+            foreach (int id in contactIds.Keys) {
+                if (scratchContacts.ContainsKey(id) || edges.Contains(id)
+                    || !latestMotion.TryGetValue(id, out var position)) { missedPoll.Remove(id); continue; }
+                if (missedPoll.Add(id)) scratchContacts[id] = new(id, TouchLocationState.Moved, position);
+            }
+        }
+    }
+    // The world may aim at the latest motion, but a button must see the original press.
+    private static readonly Dictionary<int, Vector2> uiPresses = new();
+    internal static Vector2 UiPress(TouchLocation touch) => uiPresses.TryGetValue(touch.Id, out var start) ? start : touch.Position;
 
     // The update thread assigns logical IDs. Read movement for an existing owner
     // without consuming the next input edge or assigning a reused SDL finger to it.
@@ -41,7 +54,7 @@ internal static class MobileTouchInput
     {
         lock (Sync) {
             foreach (var contact in contactIds) {
-                if (contact.Value == logicalId && !presses.ContainsKey(contact.Key)
+                if (contact.Value == logicalId && !edges.Contains(contact.Key)
                     && latestMotion.TryGetValue(contact.Key, out var raw)) {
                     position = MobileJoystickInput.ScaleTouchPosition(raw);
                     return true;
@@ -51,8 +64,8 @@ internal static class MobileTouchInput
         position = default;
         return false;
     }
-    private static readonly Dictionary<int, Vector2> scratchPresses = new(), scratchReleases = new();
-    private static readonly HashSet<int> scratchInvalidEdges = new();
+    private static readonly Dictionary<int, TouchLocation> scratchEdges = new();
+    private static readonly HashSet<int> queuedIds = new();
     private static readonly Dictionary<int, TouchLocation> scratchContacts = new();
     private static readonly List<TouchLocation> scratchResult = new(8);
     private static readonly HashSet<int> scratchPresent = new();
@@ -110,18 +123,17 @@ internal static class MobileTouchInput
     internal static void Reset(bool preserveContactIdentities = false)
     {
         lock (Sync) {
-            tapMouseEnabled = false;
+            tapMouseEnabled = rawPageDown = false;
+            MobileExternalUiSystem.ClearPageGesture();
             sampledPage = null;
             pagePointer = null;
             tapMouse.Reset();
-            presses.Clear(); releases.Clear(); invalidEdges.Clear(); priorReleases.Clear(); latestMotion.Clear();
+            edges.Clear(); latestMotion.Clear();
             Volatile.Write(ref pendingEdges, 0);
         }
-        deferredReleases.Clear();
-        deferredInvalidEdges.Clear();
-        scratchPresses.Clear(); scratchReleases.Clear(); scratchInvalidEdges.Clear();
-        scratchPriorReleases.Clear(); scratchPriorLogicalReleases.Clear(); scratchEmittedPriorLogicalIds.Clear();
-        scratchContacts.Clear(); scratchResult.Clear(); scratchPresent.Clear(); scratchStaleIds.Clear();
+        uiPresses.Clear();
+        scratchEdges.Clear(); queuedIds.Clear();
+        scratchContacts.Clear(); scratchResult.Clear(); scratchPresent.Clear(); scratchStaleIds.Clear(); missedPoll.Clear();
         // The joystick keeps its previous contact sample across focus loss.
         // Keep held contacts stable and do not recycle their IDs for new presses.
         if (!preserveContactIdentities) {
@@ -150,9 +162,11 @@ internal static class MobileTouchInput
     {
         orig(id, state, x, y, dx, dy);
         lock (Sync) {
-            var position = new Vector2(MathF.Round(x * TouchPanel.DisplayWidth), MathF.Round(y * TouchPanel.DisplayHeight));
-            if (state == TouchLocationState.Moved) latestMotion[id] = position;
+            // Keep raw subpixel motion separate from UI hit tests and the emulated mouse.
+            var raw = new Vector2(x * TouchPanel.DisplayWidth, y * TouchPanel.DisplayHeight);
+            if (state is TouchLocationState.Pressed or TouchLocationState.Moved) latestMotion[id] = raw;
             else latestMotion.Remove(id);
+            var position = new Vector2(MathF.Round(raw.X), MathF.Round(raw.Y));
             // The first DOWN after closing an Android dialog can precede the
             // next PlayerInput poll. Arm the same menu route before recording it.
             if ((Main.gameMenu || Main.inFancyUI) && Main.hasFocus && state == TouchLocationState.Pressed) {
@@ -166,23 +180,10 @@ internal static class MobileTouchInput
                      MobileJoystickInput.StartsOnDirectControl(new TouchLocation(-1, state, position), checkExistingOwners: false));
                 tapMouse.Record(id, state, position, reserved);
             }
-            if (state == TouchLocationState.Pressed) {
-                // Keep a bounded buffer even when mobile controls are disabled.
-                if (presses.Count >= 32) { presses.Clear(); releases.Clear(); invalidEdges.Clear(); priorReleases.Clear(); }
-                if (releases.TryGetValue(id, out var priorEnd)) {
-                    if (priorReleases.Count < 32) {
-                        priorReleases.Add(new PriorRelease(id, priorEnd, invalidEdges.Contains(id)));
-                    }
-                    releases.Remove(id);
-                    invalidEdges.Remove(id);
-                }
-                presses[id] = position;
+            if (state != TouchLocationState.Moved) {
+                edges.Record(new TouchLocation(id, state, position));
+                Volatile.Write(ref pendingEdges, 1);
             }
-            else if (state is TouchLocationState.Released or TouchLocationState.Invalid) {
-                releases[id] = position;
-                if (state == TouchLocationState.Invalid) invalidEdges.Add(id);
-            }
-            Volatile.Write(ref pendingEdges, 1);
         }
     }
 
@@ -213,14 +214,33 @@ internal static class MobileTouchInput
             bool retainMenuPointer = (Main.gameMenu || Main.inFancyUI) && !PlayerInput.UsingGamepad && HardwareInputActive() == 0;
             bool nativeTitle = retainMenuPointer && Main.gameMenu && Main.menuMode == 0
                 && !MobileTitleSettingsSystem.Active && !MobileTitleEditor.Active;
+            var ui = Main.gameMenu ? Main.MenuUI : Main.InGameUI;
+            bool directPage = retainMenuPointer && MobileJoystickConfig.Instance?.EnableMobileControls == true
+                && MobileExternalUiSystem.IsFullScreenModPage(ui);
+            if (!directPage || previous == null || !ReferenceEquals(previous.Value.Target, ui.CurrentState)) {
+                MobileExternalUiSystem.ClearPageGesture();
+                rawPageDown = false;
+            } else if (MobileExternalUiSystem.TakePageUp(ui.CurrentState, out var up)) {
+                sampledPage = ui.CurrentState;
+                pagePointer = up;
+                var factor = MobileJoystickInput.ScaleTouchPosition(Vector2.One);
+                return (up.Point / Vector2.Max(factor, new Vector2(.001f)), false);
+            }
             var sample = tapMouse.Sample(retainMenuPointer, nativeTitle ? MobileTitleSystem.CompletedDraws : null);
             if (retainMenuPointer && sample is { } touch) {
                 sampledPage = Main.gameMenu ? Main.MenuUI?.CurrentState : Main.InGameUI?.CurrentState;
                 bool wasDown = previous is { } last && ReferenceEquals(last.Target, sampledPage)
                     && last.Phase is MobileModPopupTouch.Phase.Down or MobileModPopupTouch.Phase.Hold;
+                if (directPage) { wasDown = rawPageDown; rawPageDown = touch.Pressed; }
                 var phase = touch.Pressed ? (wasDown ? MobileModPopupTouch.Phase.Hold : MobileModPopupTouch.Phase.Down)
                     : (wasDown ? MobileModPopupTouch.Phase.Up : MobileModPopupTouch.Phase.Hover);
                 pagePointer = new(MobileJoystickInput.ScaleTouchPosition(touch.Position), phase, sampledPage);
+                if (directPage) {
+                    var filtered = MobileExternalUiSystem.FilterPage(pagePointer.Value);
+                    pagePointer = filtered;
+                    var factor = MobileJoystickInput.ScaleTouchPosition(Vector2.One);
+                    return (filtered.Point / Vector2.Max(factor, new Vector2(.001f)), filtered.Phase is MobileModPopupTouch.Phase.Down or MobileModPopupTouch.Phase.Hold);
+                }
             }
             return sample;
         }
@@ -228,30 +248,21 @@ internal static class MobileTouchInput
 
     internal static TouchCollection GetState()
     {
-        if (eventHook == null) return NormalizeContacts(TouchPanel.GetState());
+        if (eventHook == null) { uiPresses.Clear(); return NormalizeContacts(TouchPanel.GetState()); }
         if (sampled) return cached;
+        uiPresses.Clear();
 
-        bool hasPending = Volatile.Read(ref pendingEdges) != 0;
-        scratchPresses.Clear();
-        scratchReleases.Clear();
-        scratchInvalidEdges.Clear();
-        scratchPriorReleases.Clear();
-        scratchPriorLogicalReleases.Clear();
-        scratchEmittedPriorLogicalIds.Clear();
-        if (hasPending) {
+        scratchEdges.Clear();
+        queuedIds.Clear();
+        if (Volatile.Read(ref pendingEdges) != 0) {
             lock (Sync) {
-                foreach (var kv in presses) scratchPresses[kv.Key] = kv.Value;
-                foreach (var kv in releases) scratchReleases[kv.Key] = kv.Value;
-                foreach (int id in invalidEdges) scratchInvalidEdges.Add(id);
-                for (int i = 0; i < priorReleases.Count; i++) scratchPriorReleases.Add(priorReleases[i]);
-                presses.Clear(); releases.Clear(); invalidEdges.Clear(); priorReleases.Clear();
-                Volatile.Write(ref pendingEdges, 0);
+                edges.Sample(scratchEdges, queuedIds);
+                Volatile.Write(ref pendingEdges, edges.Count);
             }
         }
 
         TouchCollection raw = TouchPanel.GetState();
-        if (raw.Count == 0 && scratchPresses.Count == 0 && scratchReleases.Count == 0 &&
-            deferredReleases.Count == 0 && scratchPriorReleases.Count == 0) {
+        if (raw.Count == 0 && contactIds.Count == 0 && scratchEdges.Count == 0) {
             cached = NormalizeContacts(emptyTouches);
             sampled = true;
             return cached;
@@ -259,50 +270,35 @@ internal static class MobileTouchInput
 
         scratchContacts.Clear();
         foreach (var touch in raw) scratchContacts[touch.Id] = touch;
-        foreach (var release in deferredReleases) {
-            if (!scratchPresses.ContainsKey(release.Key)) {
-                scratchContacts[release.Key] = new(release.Key, deferredInvalidEdges.Contains(release.Key) ? TouchLocationState.Invalid : TouchLocationState.Released, release.Value);
-            } else if (!deferredInvalidEdges.Contains(release.Key) && contactIds.TryGetValue(release.Key, out int prevLogicalId) && scratchEmittedPriorLogicalIds.Add(prevLogicalId)) {
-                scratchPriorLogicalReleases.Add(new TouchLocation(prevLogicalId, TouchLocationState.Released, release.Value));
+        foreach (var edge in scratchEdges.Values) {
+            if (edge.State != TouchLocationState.Pressed) {
+                scratchContacts[edge.Id] = edge;
+                continue;
             }
-        }
-        deferredReleases.Clear();
-        deferredInvalidEdges.Clear();
-        for (int i = 0; i < scratchPriorReleases.Count; i++) {
-            var prior = scratchPriorReleases[i];
-            if (!prior.WasInvalid && contactIds.TryGetValue(prior.RawId, out int priorLogicalId) && scratchEmittedPriorLogicalIds.Add(priorLogicalId)) {
-                scratchPriorLogicalReleases.Add(new TouchLocation(priorLogicalId, TouchLocationState.Released, prior.Position));
-            }
-        }
-        foreach (var release in scratchReleases)
-            if (!scratchPresses.ContainsKey(release.Key)) scratchContacts[release.Key] = new(release.Key, scratchInvalidEdges.Contains(release.Key) ? TouchLocationState.Invalid : TouchLocationState.Released, release.Value);
-        foreach (var press in scratchPresses) {
             // SDL can reuse the same finger ID immediately after a short tap. Give each
             // real down edge a distinct logical contact even on adjacent state samples.
-            contactIds.Remove(press.Key);
+            contactIds.Remove(edge.Id);
             if (Main.playerInventory) {
-                scratchContacts[press.Key] = new(press.Key, TouchLocationState.Pressed, press.Value);
+                scratchContacts[edge.Id] = new(edge.Id, TouchLocationState.Pressed, edge.Position);
             } else {
                 // Controls need the original hit-test position, and telescope
                 // gestures measure drag slop from that same down edge.
-                bool startsOnHud = InputDeviceHud.Hit(Normalized(press.Value)) || MobilePerformanceHud.CanGrab && MobilePerformanceHud.Drag.Hit(Normalized(press.Value));
-                var position = press.Value;
-                if (!startsOnHud && !MobileTrackpad.Enabled && !StargazingTouch.Active && !MobileJoystickInput.AimRightClickMode && !MobileJoystickInput.AimOnlyWorld
-                    && scratchContacts.TryGetValue(press.Key, out var touch)
+                bool startsOnHud = InputDeviceHud.Hit(Normalized(edge.Position)) || MobilePerformanceHud.CanGrab && MobilePerformanceHud.Drag.Hit(Normalized(edge.Position));
+                var position = edge.Position;
+                // A newer finger can already own this raw ID in the FNA poll.
+                if (!queuedIds.Contains(edge.Id) && !startsOnHud && !MobileTrackpad.Enabled && !StargazingTouch.Active && !MobileJoystickInput.AimRightClickMode && !MobileJoystickInput.AimOnlyWorld
+                    && scratchContacts.TryGetValue(edge.Id, out var touch)
                     && touch.State is TouchLocationState.Pressed or TouchLocationState.Moved
-                    && touch.Position != press.Value
-                    && !MobileExternalUiSystem.HitsModPopup(MobileJoystickInput.ScaleTouchPosition(press.Value))
-                    && !MobileJoystickInput.StartsOnDirectControl(new TouchLocation(-1, TouchLocationState.Pressed, press.Value), checkExistingOwners: false)) {
+                    && touch.Position != edge.Position
+                    && !MobileExternalUiSystem.HitsModPopup(MobileJoystickInput.ScaleTouchPosition(edge.Position))
+                    && !MobileJoystickInput.StartsOnDirectControl(new TouchLocation(-1, TouchLocationState.Pressed, edge.Position), checkExistingOwners: false)) {
                     position = touch.Position;
                 }
-                scratchContacts[press.Key] = new(press.Key, TouchLocationState.Pressed, position);
-            }
-            if (scratchReleases.TryGetValue(press.Key, out var end)) {
-                deferredReleases[press.Key] = end;
-                if (scratchInvalidEdges.Contains(press.Key)) deferredInvalidEdges.Add(press.Key);
+                scratchContacts[edge.Id] = new(edge.Id, TouchLocationState.Pressed, position);
             }
         }
 
+        BridgeMissingContacts();
         cached = NormalizeContactsFromDictionary(scratchContacts);
         sampled = true;
         return cached;
@@ -359,6 +355,8 @@ internal static class MobileTouchInput
             id = nextContactId = nextContactId == int.MaxValue ? 1 : nextContactId + 1;
             contactIds[touch.Id] = id;
         }
+        if (touch.State == TouchLocationState.Pressed && scratchEdges.TryGetValue(touch.Id, out var start))
+            uiPresses[id] = start.Position;
         scratchResult.Add(new TouchLocation(id, touch.State, touch.Position));
     }
 
@@ -438,10 +436,6 @@ internal static class MobileTouchInput
 
     private static TouchCollection FinalizeNormalizedContacts()
     {
-        for (int i = 0; i < scratchPriorLogicalReleases.Count; i++) {
-            scratchResult.Add(scratchPriorLogicalReleases[i]);
-        }
-        scratchPriorLogicalReleases.Clear();
         HasRawContacts = scratchPresent.Count > 0;
         InputDeviceHud.FinishSample(scratchPresent);
         if (MobilePerformanceHud.Drag.Finger is int owner && !scratchPresent.Contains(owner)) MobilePerformanceHud.Drag.End();
@@ -450,7 +444,7 @@ internal static class MobileTouchInput
             scratchStaleIds.Clear();
             foreach (int id in contactIds.Keys)
                 if (!scratchPresent.Contains(id)) scratchStaleIds.Add(id);
-            for (int i = 0; i < scratchStaleIds.Count; i++) contactIds.Remove(scratchStaleIds[i]);
+            foreach (int id in scratchStaleIds) { contactIds.Remove(id); missedPoll.Remove(id); }
         }
         bool nativeHwActive = TryReadHardwareInputActive();
         bool keyboardMouse = !PlayerInput.UsingGamepad && Main.hasFocus && (nativeHwActive || ReadFallbackKeyboardMouse(nativeHwActive));
@@ -475,7 +469,8 @@ internal static class MobileTouchInput
 
     internal static void SyncCursorSwitch()
     {
-        bool show = UsingKeyboardMouse || InputDeviceHud.MouseVisible || MobileJoystickConfig.Instance?.ShowMouseCursor == true;
+        bool forceCursor = MobileJoystickConfig.Instance is { ControlMode: not MobileControlMode.Mobile };
+        bool show = forceCursor || UsingKeyboardMouse || InputDeviceHud.MouseVisible || MobileJoystickConfig.Instance?.ShowMouseCursor == true;
         AppContext.SetSwitch("MobileLauncher.ShowMouseCursor", show);
         setShowMouseCursorCallback ??= AppContext.GetData("MobileLauncher.SetShowMouseCursor") as Action<bool>;
         setShowMouseCursorCallback?.Invoke(show);

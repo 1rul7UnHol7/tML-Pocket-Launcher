@@ -11,7 +11,7 @@ import org.json.JSONArray
 import org.json.JSONObject
 
 internal object MobileControlArtPreview {
-    fun read(context: Context, root: File?): JSONObject {
+    fun read(context: Context, root: File?, source: String): JSONObject {
         val result = JSONObject()
         val manifest = context.assets.open("mobile-controls/control-textures.json").bufferedReader().use {
             JSONObject(it.readText())
@@ -35,7 +35,12 @@ internal object MobileControlArtPreview {
             paths[path] = "$path.rawimg"
         }
         for (id in listOf(28, 110, 2349)) paths["Items/Item_$id"] = "Items/Item_$id.rawimg"
-        val drawings by lazy { TouchDrawings.load(context) }
+        if (pe == null) for (name in listOf("ZoomPair", "QuickPotions"))
+            paths["ControlInsets/$name"] = "ControlInsets/$name.rawimg"
+        if (pe == null) for (name in listOf("Hub", "Dial", "Divider"))
+            paths["Radial/$name"] = "Radial/$name.rawimg"
+        val drawings by lazy { if (source == "calamity") TouchDrawings.calamity(context) else TouchDrawings.load(context) }
+        if (pe == null) result.put("theme", source)
         val images = paths.values.toSet().associateWith { path ->
             val name = path.removeSuffix(".rawimg")
             if (pe != null) pe[name]?.let { runCatching { encodePng(it) }.getOrNull() }

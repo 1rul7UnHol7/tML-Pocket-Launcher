@@ -33,14 +33,21 @@ internal readonly record struct LegacyUiTransform(float Scale, Vector2 Offset, b
 
 	internal readonly struct PointerScope : IDisposable
 	{
-		private readonly int x, y;
+		private readonly int x, y, lastX, lastY;
 		internal PointerScope(LegacyUiTransform transform)
 		{
 			x = Main.mouseX; y = Main.mouseY;
+			lastX = Main.lastMouseX; lastY = Main.lastMouseY;
+			if (!float.IsFinite(transform.Scale) || transform.Scale <= 0) return;
 			Vector2 local = (new Vector2(x, y) - transform.Offset) / transform.Scale;
+			Vector2 previous = (new Vector2(lastX, lastY) - transform.Offset) / transform.Scale;
 			Main.mouseX = (int)MathF.Round(local.X); Main.mouseY = (int)MathF.Round(local.Y);
+			Main.lastMouseX = (int)MathF.Round(previous.X); Main.lastMouseY = (int)MathF.Round(previous.Y);
 		}
-		public void Dispose() { Main.mouseX = x; Main.mouseY = y; }
+		public void Dispose() {
+			Main.mouseX = x; Main.mouseY = y;
+			Main.lastMouseX = lastX; Main.lastMouseY = lastY;
+		}
 	}
 
 	internal readonly struct DrawScope : IDisposable

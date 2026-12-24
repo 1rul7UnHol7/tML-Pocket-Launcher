@@ -28,7 +28,7 @@ internal static class MobileKeyboardButton
     internal static void Draw(SpriteBatch batch) {
         buttons.Clear();
         var config = MobileJoystickConfig.Instance;
-        if (config?.EnableMobileControls != true || !config.EnableTouchInput || config.HideGameControls ||
+        if (config?.VirtualControlsEnabled != true || !config.EnableTouchInput || config.HideGameControls ||
             MobileJoystickInput.AutoHiddenForKeyboardMouse ||
             PlayerInput.UsingGamepad || !Main.hasFocus || MobileMenuSystem.UsesDirectEditorTouch) return;
         var preset = MobileJoystickLayout.GetCustomPreset(config);

@@ -12,6 +12,7 @@ import android.os.Message
 import android.os.Messenger
 import android.os.Process
 import app.com.tmlpocket.core.platform.NativeCoreClr
+import app.com.tmlpocket.core.platform.loadNativeLibrary
 import app.com.tmlpocket.core.runtime.AssetBootstrap
 import app.com.tmlpocket.core.runtime.GameRuntime
 import app.com.tmlpocket.feature.installation.GamePackageInstaller
@@ -63,7 +64,7 @@ class ModBuildService : Service() {
         check(pack.installed) { "缺少 .NET 10 开发包" }
         val runtime = AssetBootstrap.requireComponentRuntime(this)
         val (dotnet, host) = AssetBootstrap.prepareLauncher(this, runtime)
-        System.loadLibrary("main")
+        loadNativeLibrary("main")
         GameRuntime.loadAndroidCryptoProvider(dotnet.absolutePath, runtime)
         val env = mapOf("TML_STUDIO_BUILD" to "1", "DOTNET_ROOT" to dotnet.absolutePath,
             "HOME" to save.absolutePath, "TMPDIR" to cacheDir.absolutePath, "DOTNET_EnableDiagnostics" to "0",

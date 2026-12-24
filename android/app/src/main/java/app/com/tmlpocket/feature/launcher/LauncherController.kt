@@ -65,7 +65,7 @@ internal class LauncherController(private val context: Context) {
     private val worker = Executors.newSingleThreadExecutor()
     private val gameStorage = GameStorage(context)
     private val modDevelopment = ModDevelopmentPack(context.filesDir)
-    private val installer get() = GamePackageInstaller(gameStorage.packageRoot)
+    private val installer = GamePackageInstaller(gameStorage.packageRoot)
     private var activeModRepository: ModRepository? = null
     private val mods: ModRepository
         @Synchronized get() {
@@ -524,8 +524,8 @@ internal class LauncherController(private val context: Context) {
                                 "logs" -> JSONObject().put("text", GameCrashReports.readLogs(context))
                                 "storage" -> storage()
                                 "controls.art" -> {
-                                    val art = installer.layoutControlArt(settings.read().optString("controlTextureSource"))
-                                    MobileControlArtPreview.read(context, art)
+                                    val source = settings.read().optString("controlTextureSource")
+                                    MobileControlArtPreview.read(context, installer.layoutControlArt(source), source)
                                 }
                                 "terraria.mobile.inspect" -> MobileTerrariaPackage.inspect(context, installer)
                                     .put("targetTml", MobileTerrariaPackage.TARGET_TML)
@@ -586,28 +586,37 @@ internal class LauncherController(private val context: Context) {
                 return
             }
             "settings.save" -> {
-                reply(runCatching {
-                    val patch = params.getJSONObject("preferences")
-                    check(!busy || LauncherSettings.INSTANCE_FIELDS.none { patch.has(it) }) {
-                        "已有任务正在执行，请等待或取消"
-                    }
-                    if (patch.has("rendererPlugin")) {
-                        val identity = patch.getString("rendererPlugin")
-                        require(RendererSelection.isAvailable(identity, rendererOptions.map { it.identity }.toSet())) {
-                            "所选渲染器不可用，请刷新渲染器列表"
+                if (!closed) worker.execute {
+                    val result = runCatching {
+                        val patch = params.getJSONObject("preferences")
+                        check(!busy || LauncherSettings.INSTANCE_FIELDS.none { patch.has(it) }) {
+                            "已有任务正在执行，请等待或取消"
                         }
-                    }
-                    preferencesVersion.incrementAndGet()
-                    try {
-                        settings.save(patch).also {
-                            cachedPreferences = it
-                            if (patch.has("vulkanDriver")) TurnipDriver.clearCrashFallback(context, patch.getString("vulkanDriver"))
+                        if (patch.has("rendererPlugin")) {
+                            val identity = patch.getString("rendererPlugin")
+                            require(RendererSelection.isAvailable(identity, rendererOptions.map { it.identity }.toSet())) {
+                                "所选渲染器不可用，请刷新渲染器列表"
+                            }
                         }
-                    } finally {
                         preferencesVersion.incrementAndGet()
+                        try {
+                            settings.save(patch).also {
+                                if (patch.has("vulkanDriver")) {
+                                    TurnipDriver.clearCrashFallback(context, patch.getString("vulkanDriver"))
+                                }
+                            }
+                        } finally {
+                            preferencesVersion.incrementAndGet()
+                        }
                     }
-                })
-                emit()
+                    main.post {
+                        if (!closed) {
+                            result.getOrNull()?.let { cachedPreferences = it }
+                            reply(result)
+                            emit()
+                        }
+                    }
+                }
                 return
             }
             "engineEffects.save" -> {
@@ -664,6 +673,94 @@ internal class LauncherController(private val context: Context) {
                 emit()
                 return
             }
+            "settings.exportPreset" -> {
+                reply(runCatching {
+                    val prefs = currentPreferences()
+                    val recommended = recommendedEngineTier()
+                    val effects = EngineEffectsConfig.read(gameStorage.userData(), recommended)
+                    val mobilePerfOn = "mobile-perf" in patches.enabledBuiltinIds()
+                    val exported = SettingsTransfer.exportPreset(prefs, effects, mobilePerfOn)
+                    JSONObject()
+                        .put("json", exported.json)
+                        .put("fileName", exported.fileName)
+                        .put("tier", exported.tier)
+                })
+                return
+            }
+            "settings.importPreset" -> {
+                reply(runCatching {
+                    check(!busy) { "已有任务正在执行，请等待或取消" }
+                    check(!gameRunning()) { "游戏正在运行，请返回并关闭游戏后修改安装或模组" }
+                    val rawJson = params.getString("json")
+                    val memInfo = readMemoryInfo()
+                    val totalBytes = memInfo.totalMem.coerceAtLeast(0L)
+                    val recommended = recommendedEngineTier(memInfo)
+                    val supportedRuntimes = DotnetRuntime.supported.map { it.major }.toSet()
+                    val installedRuntimes = DotnetRuntime.supported.filter { rt ->
+                        when (rt) {
+                            DotnetRuntime.NET10 -> AssetBootstrap.net10Installed(context)
+                            DotnetRuntime.NET11_ARM64 -> AssetBootstrap.net11Installed(context)
+                            else -> AssetBootstrap.isRuntimeAvailable(context, rt)
+                        }
+                    }.map { it.major }.toSet()
+                    val downloadableRuntimes = DotnetRuntime.supported.filter { it.downloadable }.map { it.major }.toSet()
+                    val capabilities = SettingsTransfer.DeviceCapabilities(
+                        is64Bit = android.os.Process.is64Bit(),
+                        safeMaxHeapLimitMiB = GameRuntime.safeMaxManagedHeapLimitMiB(totalBytes),
+                        availableCpuIds = cpuIds.toSet(),
+                        kgslAvailable = hasKgsl,
+                        availableRenderers = rendererOptions.map { it.identity }.toSet(),
+                        customVulkanSupported = TurnipDriver.compatible,
+                        installedVulkanDrivers = ImportedVulkanDrivers(context).list().map { it.id }.toSet(),
+                        supportedDotnetRuntimes = supportedRuntimes,
+                        installedDotnetRuntimes = installedRuntimes,
+                        downloadableDotnetRuntimes = downloadableRuntimes,
+                        recommendedEngineTier = recommended,
+                        bundledTurnipSupported = TurnipDriver.isAdrenoDevice,
+                    )
+                    val plan = SettingsTransfer.parseImport(rawJson, capabilities)
+                    if (plan.preferencesPatch.length() > 0) {
+                        preferencesVersion.incrementAndGet()
+                        try {
+                            settings.save(plan.preferencesPatch).also {
+                                cachedPreferences = it
+                                if (plan.preferencesPatch.has("vulkanDriver")) {
+                                    TurnipDriver.clearCrashFallback(context, plan.preferencesPatch.getString("vulkanDriver"))
+                                }
+                            }
+                        } finally {
+                            preferencesVersion.incrementAndGet()
+                        }
+                    }
+                    if (plan.engineEffectsPatch != null) {
+                        val savedEffects = EngineEffectsConfig.save(gameStorage.userData(), plan.engineEffectsPatch, recommended)
+                        data.put("engineEffects", savedEffects)
+                    }
+                    val wantMobilePerf = plan.mobilePerfEnabled
+                    if (wantMobilePerf != null) {
+                        val currentlyEnabled = "mobile-perf" in patches.enabledBuiltinIds()
+                        if (currentlyEnabled != wantMobilePerf) {
+                            patches.toggle("mobile-perf", wantMobilePerf, null)
+                            data.put("patches", patches.list())
+                        }
+                    }
+                    val pendingRenderer = plan.pendingRendererPlugin.orEmpty()
+                    val pendingRendererPackage = if (":" in pendingRenderer) pendingRenderer.substringBefore(":") else ""
+                    val pendingRendererId = if (":" in pendingRenderer) pendingRenderer.substringAfter(":") else pendingRenderer
+                    JSONObject()
+                        .put("tier", plan.tier)
+                        .put("cpuUsageApplied", plan.cpuUsageApplied)
+                        .put("pendingRendererPlugin", pendingRenderer)
+                        .put("pendingRendererPackage", pendingRendererPackage)
+                        .put("pendingRendererId", pendingRendererId)
+                        .put("pendingDotnetRuntime", plan.pendingDotnetRuntime.orEmpty())
+                        .put("pendingComponentRuntime", plan.pendingComponentRuntime.orEmpty())
+                        .put("missingDotnetRuntimes", JSONArray(plan.missingDotnetRuntimes))
+                        .put("notes", JSONArray(plan.notes))
+                })
+                emit()
+                return
+            }
             "turnip.delete" -> {
                 reply(runCatching {
                     check(!busy) { "已有任务正在执行，请等待或取消" }
@@ -708,20 +805,33 @@ internal class LauncherController(private val context: Context) {
             }
             "renderers.download" -> {
                 val targetId = params.optString("id").trim()
+                val targetPackage = params.optString("packageName").trim()
+                val selectIdentity = params.optString("selectIdentity").trim()
                 val downloadAll = params.optBoolean("all", false)
                 if (!closed) {
                     rendererDownloadWorker.execute {
                         val result = runCatching {
-                            val catalog = rendererDownloader.fetchCatalog(forceRefresh = false) { closed }
+                            var catalog = rendererDownloader.fetchCatalog(forceRefresh = false) { closed }
                             remoteRendererCatalog = catalog
                             val installedIds = rendererOptions.map { it.rendererId.lowercase() }.toSet()
-                            val queue = if (downloadAll) {
+                            fun findPlugin(list: List<RemoteRendererPlugin>): RemoteRendererPlugin? =
+                                list.firstOrNull {
+                                    (targetId.isNotEmpty() && it.id.equals(targetId, ignoreCase = true)) ||
+                                        (targetPackage.isNotEmpty() && it.packageName.equals(targetPackage, ignoreCase = true))
+                                }
+                            var queue = if (downloadAll) {
                                 catalog.filter { it.id.lowercase() !in installedIds }
                             } else {
-                                listOfNotNull(catalog.firstOrNull { it.id.equals(targetId, ignoreCase = true) })
+                                listOfNotNull(findPlugin(catalog))
+                            }
+                            if (!downloadAll && queue.isEmpty()) {
+                                catalog = rendererDownloader.fetchCatalog(forceRefresh = true) { closed }
+                                remoteRendererCatalog = catalog
+                                queue = listOfNotNull(findPlugin(catalog))
                             }
                             check(queue.isNotEmpty()) { if (downloadAll) "所有渲染器插件均已下载" else "未找到对应的渲染器插件" }
                             val installed = mutableListOf<String>()
+                            var selectedIdentity = ""
                             for (plugin in queue) {
                                 if (closed) throw InterruptedIOException("已取消")
                                 rendererDownloadProgress[plugin.id] = 0
@@ -742,12 +852,32 @@ internal class LauncherController(private val context: Context) {
                                     }
                                     installed += option.displayName
                                     refreshDiscoveredRenderers()
+                                    if (selectIdentity.isNotEmpty()) {
+                                        val matched = rendererOptions.firstOrNull { it.identity.equals(selectIdentity, ignoreCase = true) }
+                                            ?: rendererOptions.firstOrNull { it.identity.equals(option.identity, ignoreCase = true) }
+                                            ?: rendererOptions.firstOrNull {
+                                                it.rendererId.equals(plugin.id, ignoreCase = true) ||
+                                                    it.packageName.equals(plugin.packageName, ignoreCase = true)
+                                            }
+                                        if (matched != null) {
+                                            preferencesVersion.incrementAndGet()
+                                            try {
+                                                settings.save(JSONObject().put("rendererPlugin", matched.identity))
+                                                    .also { cachedPreferences = it }
+                                                selectedIdentity = matched.identity
+                                            } finally {
+                                                preferencesVersion.incrementAndGet()
+                                            }
+                                        }
+                                    }
                                 } finally {
                                     rendererDownloadProgress.remove(plugin.id)
                                     main.post { if (!closed) emit() }
                                 }
                             }
-                            JSONObject().put("installed", JSONArray(installed))
+                            JSONObject()
+                                .put("installed", JSONArray(installed))
+                                .put("selectedIdentity", selectedIdentity)
                         }
                         main.post {
                             if (!closed) {
@@ -844,6 +974,7 @@ internal class LauncherController(private val context: Context) {
                     "instances.rename",
                     "instances.archive",
                     "instances.delete",
+                    "saves.manage",
                     "backups.create",
                     "backups.list",
                     "backups.restore",
@@ -910,6 +1041,43 @@ internal class LauncherController(private val context: Context) {
                 "instances.archive" -> { instances.archive(params.getString("id"), params.getBoolean("archived")); true }
                 "instances.delete" -> { instances.delete(params.getString("id")); true }
                 "backups.list" -> backups.list()
+                "saves.manage" -> {
+                    check(instances.activeId() == params.getString("instance")) { "当前实例已更改，请刷新后重试。" }
+                    val game = installer.compilerRoot(instances.versionId()) ?: error("请先安装 tModLoader。")
+                    val dataRoot = gameStorage.userData()
+                    val player = params.getBoolean("player")
+                    val args = JSONObject(params.toString()).put("game", game.absolutePath).put("root", dataRoot.absolutePath)
+                    val legacy = context.getSharedPreferences(if (player) "favorite_players" else "favorite_worlds", Context.MODE_PRIVATE)
+                    val oldStars = if (params.getString("action") == "list") legacy.all.filterValues { it == true }.keys else emptySet()
+                    args.remove("legacyStars")
+                    if (oldStars.isNotEmpty()) args.put("legacyStars", JSONArray(oldStars))
+                    args.put("language", settings.localizedContext().resources.configuration.locales[0].language)
+                    if (args.has("artStage")) {
+                        val art = File(args.getString("artStage")).canonicalFile
+                        require(art.parentFile == context.cacheDir.canonicalFile && art.name.startsWith("save-art-") && art.isDirectory)
+                        args.put("artStage", art.absolutePath)
+                    }
+                    val isMap = !player && args.getString("action") == "details"
+                    if (args.getString("action") == "import" || isMap) {
+                        val stage = File(args.getString("stage")).canonicalFile
+                        require(stage.parentFile == context.cacheDir.canonicalFile && stage.name.startsWith(if (isMap) "save-map-" else "save-import-") && stage.isDirectory)
+                    }
+                    backups.withSaveAccess { root ->
+                        runCatching {
+                            check(gameAndServerStopped()) { "请先关闭游戏和服务器，再管理存档。" }
+                            check(root.toFile().canonicalFile == dataRoot.canonicalFile && instances.activeId() == params.getString("instance"))
+                            val result = stores.request("saves.manage", args) as JSONObject
+                            result.optJSONArray("migratedStars")?.let { keys ->
+                                val edit = legacy.edit()
+                                for (i in 0 until keys.length()) edit.remove(keys.getString(i))
+                                edit.apply()
+                            }
+                            if (result.has("groups")) result.put("horizontal", mobileControls.snapshot().optString("HotbarOrientation") in listOf("Horizontal", "1"))
+                            result.put("artRoot", currentInstallation()?.contentRoot?.absolutePath)
+                            result
+                        }
+                    }.getOrThrow()
+                }
                 "backups.create" -> backups.create(cancelled)
                 "backups.delete" -> { backups.delete(params.getString("id")); true }
                 "backups.restore" -> backups.restore(params.getString("id"), cancelled)
@@ -1084,6 +1252,10 @@ internal class LauncherController(private val context: Context) {
                     gameStorage.enableShared(cancelled)
                     gameStorage.preparePackages(cancelled, ::progress)
                     storage()
+                }
+                "gameConfig.reset" -> {
+                    check(gameAndServerStopped()) { "请先关闭游戏和服务器，再重置游戏配置。" }
+                    instances.resetGameConfig(params.getString("instance"), params.getBoolean("includeSettings"))
                 }
                 "cache.clear" -> {
                     // Only launcher-owned temporary files; never WebView data, saves or mods.
@@ -1265,12 +1437,12 @@ internal class LauncherController(private val context: Context) {
             val matchesItem = if (params.has("id")) result.getString("id") == params.getString("id")
                 else params.getInt("appId") == 1281930 && params.optString("expectedMod").isNotBlank()
             require(result.getInt("appId") == params.getInt("appId") && matchesItem) { "下载的工坊项目与请求不一致" }
-            val modId = WorkshopContentInstaller(gameStorage.userData(), mods).install(
+            val modId = WorkshopContentInstaller(gameStorage.userData(), { mods }, { backups }).install(
                 result.getInt("appId"), result.getString("id"), params.optString("title", result.optString("fileName")), file,
                 instances.versionId()?.let { id -> installer.installedVersions().find { it.id == id }?.version }
                     ?: installer.packageStatus(PackageKind.TMODLOADER),
                 params.optString("expectedMod").ifEmpty { null }, params.optString("expectedVersion").ifEmpty { null },
-                params.optString("minimumVersion").ifEmpty { null },
+                params.optString("minimumVersion").ifEmpty { null }, params.optJSONObject("localRevision"),
             )
             directory.deleteRecursively()
             JSONObject().put("modId", modId ?: JSONObject.NULL).put("downloadedBytes", result.optLong("downloadedBytes", -1))
@@ -1288,7 +1460,7 @@ internal class LauncherController(private val context: Context) {
             try { saves.migrateFavorites(gameStorage.userData(), kind) }
             catch (e: Exception) { Log.w("tMLPocketLauncher", "Deferred favorite migration for $kind", e) }
         }
-        val available = packageStatus()
+        val available = packageStatus(useCache = false)
         if (available.isNull("terraria")) {
             if (installer.terrariaSource() == TerrariaSource.ANDROID) return JSONObject().put("missingTerrariaPe", true)
             error("请检查当前实例选择的 Terraria 资源与 tModLoader 版本")
@@ -1561,6 +1733,8 @@ internal class LauncherController(private val context: Context) {
             var result = runCatching {
                 val cancelled = { token.get() || Thread.currentThread().isInterrupted }
                 if (cancelled()) throw InterruptedIOException("操作已取消")
+                // A repair must work even if game package migration or validation is failing.
+                if (name == "gameConfig.reset") return@runCatching action(cancelled)
                 if (!gameRunning() && !gameStorage.sharedEnabled && gameStorage.granted && name != "storage.enable") {
                     progress("正在准备共享游戏目录…", -1)
                     refreshModsOnly = false
@@ -1571,7 +1745,7 @@ internal class LauncherController(private val context: Context) {
             }
             val refreshed = runCatching {
                 when {
-                    concurrentLaunch != null || handedOff -> null
+                    name == "saves.manage" || name == "gameConfig.reset" || concurrentLaunch != null || handedOff -> null
                     refreshModsOnly -> JSONObject().put("mods", mods.list()) to null
                     else -> readState()
                 }
@@ -1612,7 +1786,7 @@ internal class LauncherController(private val context: Context) {
                 retry =
                     if (
                         error != null &&
-                            name != "launch.check" &&
+                            name != "launch.check" && name != "saves.manage" && name != "gameConfig.reset" &&
                             !name.startsWith("store.")
                     )
                         again
@@ -1665,8 +1839,8 @@ internal class LauncherController(private val context: Context) {
         }
     }
 
-    private fun packageStatus() =
-        installer.launcherStatus(instances.versionId(), MobileTerrariaPackage.installedPackages(context))
+    private fun packageStatus(useCache: Boolean = true) =
+        installer.launcherStatus(instances.versionId(), MobileTerrariaPackage.installedPackages(context), useCache)
 
     private fun readState(): Pair<JSONObject, Pair<Long, JSONObject>> {
         val userData = gameStorage.userData()
@@ -1704,6 +1878,7 @@ internal class LauncherController(private val context: Context) {
             .put("anyRuntimeInstalled", anyRuntimeInstalled)
             .put("modDevelopmentInstalled", modDevelopment.installed)
             .put("customVulkanSupported", TurnipDriver.compatible)
+            .put("bundledTurnipSupported", TurnipDriver.isAdrenoDevice)
             .put("customVulkanDrivers", JSONArray(ImportedVulkanDrivers(context).list().map { driver ->
                 JSONObject().put("id", driver.id).put("name", driver.name)
             }))
@@ -1876,71 +2051,37 @@ internal class LauncherController(private val context: Context) {
     }
 
     private fun importSteamCloudFiles(files: JSONArray, cancelled: () -> Boolean): JSONObject {
-        val userData = gameStorage.userData()
-        val stagingRoot = File(context.cacheDir, "steam-cloud-import").apply { mkdirs() }
-        val stamp = java.text.SimpleDateFormat("yyyyMMdd-HHmmss", java.util.Locale.US).format(java.util.Date())
-        val backupRoot = File(userData, "CloudBackups/$stamp")
-        var imported = 0
-        var backedUp = 0
-        val errors = JSONArray()
-        for (i in 0 until files.length()) {
-            if (cancelled()) throw java.io.InterruptedIOException("已取消")
-            val entry = files.optJSONObject(i) ?: continue
-            val appId = entry.optInt("appId")
-            val filename = entry.optString("filename")
-            val kind = entry.optString("kind")
-            val leaf = File(filename.replace('\\', '/')).name
-            val lower = leaf.lowercase(java.util.Locale.ROOT)
-            val validExt = lower.endsWith(".wld") || lower.endsWith(".twld") || lower.endsWith(".plr") || lower.endsWith(".tplr")
-            if (leaf.isBlank() || leaf == "." || leaf == ".." || !validExt) {
-                errors.put("跳过无效文件名：$filename")
-                continue
-            }
-            val subDir = if (kind == "world" || lower.endsWith(".wld") || lower.endsWith(".twld")) "Worlds" else "Players"
-            val staged = File(stagingRoot, "${System.nanoTime()}-$leaf")
-            try {
-                progress("正在导入云存档 (${i + 1}/${files.length()})：$leaf", ((i * 100) / files.length().coerceAtLeast(1)))
-                stores.request(
-                    "steam.cloud.download",
-                    JSONObject()
-                        .put("appId", appId)
-                        .put("filename", filename)
-                        .put("destination", staged.absolutePath)
-                        .put("url", entry.optString("url")),
-                    cancelled,
-                )
-                val destDir = File(userData, subDir).apply { mkdirs() }
-                val dest = File(destDir, leaf)
-                if (dest.isFile) {
-                    val backupDir = File(backupRoot, subDir).apply { mkdirs() }
-                    dest.copyTo(File(backupDir, leaf), overwrite = true)
-                    backedUp++
-                }
-                val tmpDest = File(destDir, ".cloud-${System.nanoTime()}-$leaf.tmp")
-                try {
-                    staged.copyTo(tmpDest, overwrite = true)
-                    if (!tmpDest.renameTo(dest)) {
-                        java.nio.file.Files.move(
-                            tmpDest.toPath(),
-                            dest.toPath(),
-                            java.nio.file.StandardCopyOption.REPLACE_EXISTING,
-                        )
-                    }
-                } finally {
-                    if (tmpDest.exists()) tmpDest.delete()
-                }
-                imported++
-            } catch (err: Throwable) {
-                errors.put("$leaf: ${err.message ?: "导入失败"}")
-            } finally {
-                if (staged.exists()) staged.delete()
-            }
+        val instance = instances.activeId()
+        // Re-evaluate on each import, including after a change of mobile network.
+        val mainland = app.com.tmlpocket.feature.releases.isMainlandChina(
+            runCatching { context.getSystemService(TelephonyManager::class.java)?.networkCountryIso }.getOrNull(),
+            Resources.getSystem().configuration.locales[0].country,
+        )
+        return backups.importCloud(files, context.cacheDir, cancelled) { index, entry, staged ->
+            val filename = entry.getString("filename")
+            val leaf = filename.replace('\\', '/').substringAfterLast('/')
+            progress("正在导入云存档 (${index + 1}/${files.length()})：$leaf", index * 100 / files.length())
+            stores.request(
+                "steam.cloud.download",
+                JSONObject()
+                    .put("appId", entry.getInt("appId"))
+                    .put("filename", filename)
+                    .put("destination", staged.absolutePath)
+                    .put("preferCloudProxy", mainland)
+                    .put("sha", entry.optString("sha"))
+                    .put("url", entry.optString("url")),
+                cancelled,
+            )
+            check(!gameRunning()) { "游戏正在运行，请先关闭游戏再导入 Steam 云存档" }
+            check(instance == instances.activeId()) { "实例已切换，请刷新列表" }
         }
-        return JSONObject()
-            .put("imported", imported)
-            .put("backedUp", backedUp)
-            .put("backupDir", if (backedUp > 0) backupRoot.absolutePath else "")
-            .put("errors", errors)
+    }
+
+    private fun gameAndServerStopped(): Boolean {
+        val processes = context.getSystemService(ActivityManager::class.java)?.runningAppProcesses ?: return false
+        return !handedOff && concurrentLaunch == null && processes.none {
+            it.processName == "${context.packageName}:game" || it.processName == "${context.packageName}:server"
+        }
     }
 
     private fun gameRunning(): Boolean =

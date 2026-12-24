@@ -15,7 +15,7 @@ internal static class MobileFlameCross
 	private const float FaceWidth = 40f;
 	private static Asset<Texture2D> atlas;
 
-	internal static void Draw(SpriteBatch batch, Vector2 center, float diameter, float opacity = 1f)
+	internal static void Draw(SpriteBatch batch, Vector2 center, float diameter, float opacity = 1f, float brightness = 1f)
 	{
 		if (diameter <= 0f || opacity <= 0f) return;
 		if (atlas == null || atlas.Value.IsDisposed || atlas.Value.GraphicsDevice != batch.GraphicsDevice) {
@@ -25,7 +25,7 @@ internal static class MobileFlameCross
 		}
 		int frame = (int)((Environment.TickCount64 / FrameMilliseconds) % FrameCount);
 		var cell = new Rectangle((frame % Columns) * FrameSize, (frame / Columns) * FrameSize, FrameSize, FrameSize);
-		batch.Draw(atlas.Value, center, cell, Color.White * Math.Clamp(opacity, 0f, 1f), 0f,
+		batch.Draw(atlas.Value, center, cell, new Color(brightness, brightness, brightness, 1f) * Math.Clamp(opacity, 0f, 1f), 0f,
 			new Vector2(FrameSize / 2f), diameter / FaceWidth, SpriteEffects.None, 0f);
 	}
 

@@ -12,6 +12,7 @@ Directory.CreateDirectory(root);
 var steam = new SteamSession();
 var gog = new GogSession();
 var gate = new SemaphoreSlim(1);
+var saveGate = new SemaphoreSlim(1);
 var transfers = new Dictionary<string, (CancellationTokenSource Source, bool LocalImport)>();
 using var listener = new Socket(AddressFamily.Unix, SocketType.Stream, ProtocolType.Unspecified);
 File.Delete(endpoint); // A stopped Android process can leave its filesystem socket behind.
@@ -54,15 +55,42 @@ async Task HandleAsync(Socket socket)
                 return;
             }
             var isTransfer = method is "steam.download" or "workshop.download" or "gog.download" or "gog.import";
-            // Each transfer owns a socket, cancellation source and staging directory.
-            if (!isTransfer && method is not ("steam.verify" or "steam.cloud.list" or "steam.cloud.download" or "workshop.query" or "workshop.details" or "workshop.checkMods" or "workshop.changeHistory" or "workshop.comments.get" or "workshop.comments.post" or "workshop.vote" or "mods.configSchema" or "gog.installers"))
+            // The caller's timeout includes queueing. A probe uses its own connection, independent of account state.
+            var budget = TimeSpan.FromSeconds(method == "steam.probe" ? 120 : 90);
+            var deadline = Environment.TickCount64 + (long)budget.TotalMilliseconds;
+            using var timeout = new CancellationTokenSource(budget);
+            var ct = timeout.Token;
+            void CheckRequest()
             {
-                await gate.WaitAsync();
+                // One request per socket. Recheck after each wait, even if the timeout callback is delayed.
+                ct.ThrowIfCancellationRequested();
+                if (Environment.TickCount64 >= deadline || (socket.Poll(0, SelectMode.SelectRead) && socket.Available == 0))
+                    throw new OperationCanceledException();
+            }
+
+            if (method == "saves.manage")
+            {
+                JsonObject saved;
+                await saveGate.WaitAsync(ct);
+                try
+                {
+                    // A buffered request can reach synchronous save work on the socket accept loop.
+                    await Task.Yield();
+                    CheckRequest();
+                    saved = SaveService.Run(data);
+                }
+                finally { saveGate.Release(); }
+                await ReplyAsync(saved);
+                return;
+            }
+
+            if (!isTransfer && method is not ("steam.probe" or "steam.verify" or "steam.cloud.list" or "steam.cloud.download" or "workshop.query" or "workshop.details" or "workshop.checkMods" or "workshop.changeHistory" or "workshop.comments.get" or "workshop.comments.post" or "workshop.vote" or "mods.configSchema" or "gog.installers"))
+            {
+                await gate.WaitAsync(ct);
                 entered = true;
+                CheckRequest();
             }
             object? result;
-            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(method == "steam.probe" ? 120 : 90));
-            var ct = timeout.Token;
             switch (method)
             {
                 case "tml.resources": result = TmlResources.Read(data["assembly"]!.GetValue<string>()); break;
@@ -76,16 +104,17 @@ async Task HandleAsync(Socket socket)
                     static object Profile(JsonObject snapshot, string idKey, string nameKey)
                     {
                         var phase = snapshot["phase"]?.ToString();
-                        return new {
+                        return new
+                        {
                             phase,
                             id = phase == "ready" ? snapshot[idKey]?.ToString() ?? "" : "",
                             name = phase == "ready" ? snapshot[nameKey]?.ToString() ?? "" : "",
                             avatarUrl = phase == "ready" ? snapshot["avatarUrl"]?.ToString() ?? "" : ""
                         };
                     }
-                    result = new { steam = Profile(steam.Snapshot(), "steamId", "displayName"), gog = Profile(gog.Snapshot(), "userId", "account") };
+                    result = new { steam = Profile(steam.Snapshot(), "steamId", "displayName"), gog = Profile(await gog.SnapshotAsync(false, ct), "userId", "account") };
                     break;
-                case "status": result = new { steam = steam.Snapshot(true), gog = gog.Snapshot(true) }; break;
+                case "status": result = new { steam = steam.Snapshot(true), gog = await gog.SnapshotAsync(true, ct) }; break;
                 case "steam.login": steam.Begin(data); result = steam.Snapshot(); break;
                 case "steam.guard": steam.SubmitCode(data["code"]!.GetValue<string>()); result = steam.Snapshot(); break;
                 case "steam.reconnect": steam.Reconnect(); result = steam.Snapshot(); break;
@@ -162,12 +191,14 @@ async Task HandleAsync(Socket socket)
                             data["filename"]!.GetValue<string>(),
                             data["destination"]!.GetValue<string>(),
                             data["url"]?.GetValue<string>(),
+                            data["sha"]?.GetValue<string>(),
+                            data["preferCloudProxy"]?.GetValue<bool>() == true,
                             token), ct);
                     break;
                 case "gog.auth": result = new { url = gog.AuthorizationUrl(data["state"]!.GetValue<string>()) }; break;
-                case "gog.login": await gog.LoginAsync(data["code"]!.GetValue<string>(), false, ct); result = gog.Snapshot(true); break;
-                case "gog.restore": await gog.LoginAsync(data["refreshToken"]!.GetValue<string>(), true, ct); result = gog.Snapshot(true); break;
-                case "gog.logout": gog.Logout(); result = true; break;
+                case "gog.login": result = await gog.LoginAsync(data["code"]!.GetValue<string>(), false, CheckRequest, ct); break;
+                case "gog.restore": result = await gog.LoginAsync(data["refreshToken"]!.GetValue<string>(), true, CheckRequest, ct); break;
+                case "gog.logout": await gog.LogoutAsync(CheckRequest, ct); result = true; break;
                 case "gog.installers": result = await gog.InstallersAsync(ct); break;
                 case "steam.download":
                 case "workshop.download":
@@ -240,7 +271,15 @@ async Task<JsonObject> DownloadWorkshopAsync(JsonObject data, Action<string, int
     {
         var appId = data["appId"]!.GetValue<uint>();
         ulong id;
-        if (appId == 1281930 && data["id"] == null && data["expectedMod"] is JsonValue dependency)
+        if (data["localRevision"] is JsonObject)
+        {
+            if (appId != 1281930 || data["expectedVersion"] == null || data["expectedMod"] is not JsonValue expected ||
+                !ulong.TryParse(data["id"]?.GetValue<string>(), out id) || id == 0)
+                throw new ArgumentException("无效的本地模组更新请求");
+            var match = await WorkshopService.FindModAsync(connection.Client, expected.GetValue<string>(), token);
+            if (match?.publishedfileid != id) throw new IOException("工坊匹配已更改，请重新检查更新");
+        }
+        else if (appId == 1281930 && data["id"] == null && data["expectedMod"] is JsonValue dependency)
         {
             var name = dependency.GetValue<string>();
             var item = await WorkshopService.FindModAsync(connection.Client, name, token)

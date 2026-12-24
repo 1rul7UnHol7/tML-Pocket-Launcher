@@ -111,7 +111,7 @@ internal static class MobileMouseButtons
 			(Func<Func<MouseState>, MouseState>)ReadMouse, new DetourConfig("app.com.tmlpocket.ui.mouse"));
 
 	internal static void BeginFrame() { previous = active; active = Buttons.None; controlPointer = null; maskTouchLeft = rightSnapshot = false; }
-	internal static void Reset() { active = previous = heldControlButtons = Buttons.None; controlPointer = lastPointer = null; maskTouchLeft = rightSnapshot = lastWorldLeft = false; worldLeft = null; }
+	internal static void Reset() { active = previous = heldControlButtons = Buttons.None; controlPointer = lastPointer = null; maskTouchLeft = rightSnapshot = lastWorldLeft = lastWorldRight = false; worldLeft = null; }
 
 	[ThreadStatic] internal static MouseState? ScopedUiMouse;
 
@@ -121,31 +121,53 @@ internal static class MobileMouseButtons
 
 	private static Buttons SnapshotButtons => active | (rightSnapshot ? Buttons.Right : Buttons.None);
 
-	// Some weapon mods cache the primary button in PostUpdateInput, before DoUpdateInWorld.
+	// Some weapon mods cache both buttons in PostUpdateInput, before DoUpdateInWorld.
 	// Give those callbacks the same press, hold and release as the later projectile update.
 	internal static void PollModInput(Action poll)
 	{
 		bool down = WorldLeftDown;
-		if (!WorldLeftEligible || !down && !lastWorldLeft) { poll(); return; }
-		using var mouse = new WorldMouseScope(down, lastWorldLeft);
-		poll();
+		bool right = MobileWorldInteraction.CombatRight;
+		if (!WorldInputEligible || !down && !lastWorldLeft && !right && !lastWorldRight) { poll(); return; }
+		var player = Main.LocalPlayer;
+		bool hud = player.mouseInterface, blocked = Main.blockMouse;
+		try {
+			if (down || right) player.mouseInterface = Main.blockMouse = false;
+			using var mouse = new WorldMouseScope(down, lastWorldLeft, right, lastWorldRight);
+			poll();
+		} finally {
+			if (down || right) { player.mouseInterface = hud; Main.blockMouse = blocked; }
+		}
 	}
 
 	private readonly struct WorldMouseScope : IDisposable
 	{
-		private readonly bool left, release;
+		private readonly bool left, release, right, rightRelease, overrideRight;
 		private readonly bool? outer;
 		private readonly MouseState current, previousMouse;
 
-		internal WorldMouseScope(bool down, bool wasDown)
+		private static MouseState WithRight(MouseState s, bool down) => new(s.X, s.Y, s.ScrollWheelValue,
+			s.LeftButton, s.MiddleButton, down ? ButtonState.Pressed : ButtonState.Released, s.XButton1, s.XButton2);
+
+		internal WorldMouseScope(bool down, bool wasDown, bool alt, bool wasAlt)
 		{
 			left = Main.mouseLeft; release = Main.mouseLeftRelease; outer = worldLeft;
 			current = PlayerInput.MouseInfo; previousMouse = PlayerInput.MouseInfoOld;
 			bool effective = down || (active & Buttons.Left) != 0 || MobileTouchInput.UsingKeyboardMouse && left;
 			worldLeft = Main.mouseLeft = effective;
-			Main.mouseLeftRelease = !effective || !wasDown;
+			bool oldLeft = wasDown && !MobileJoystickInput.FreshPrimary;
+			Main.mouseLeftRelease = !effective || !oldLeft;
 			PlayerInput.MouseInfo = WithUiPointer(current, new Vector2(current.X, current.Y), effective);
-			PlayerInput.MouseInfoOld = WithUiPointer(previousMouse, new Vector2(previousMouse.X, previousMouse.Y), wasDown);
+			PlayerInput.MouseInfoOld = WithUiPointer(previousMouse, new Vector2(previousMouse.X, previousMouse.Y), oldLeft);
+			right = Main.mouseRight;
+			rightRelease = Main.mouseRightRelease;
+			overrideRight = alt || wasAlt && !right && !MobileTouchInput.UsingKeyboardMouse;
+			if (overrideRight) {
+				bool oldRight = wasAlt && !MobileWorldInteraction.RightJustPressed;
+				Main.mouseRight = alt;
+				Main.mouseRightRelease = !alt || !oldRight;
+				PlayerInput.MouseInfo = WithRight(PlayerInput.MouseInfo, alt);
+				PlayerInput.MouseInfoOld = WithRight(PlayerInput.MouseInfoOld, oldRight);
+			}
 		}
 
 		public void Dispose()
@@ -153,15 +175,17 @@ internal static class MobileMouseButtons
 			worldLeft = outer;
 			PlayerInput.MouseInfo = current; PlayerInput.MouseInfoOld = previousMouse;
 			Main.mouseLeft = left; Main.mouseLeftRelease = release;
+			if (overrideRight) { Main.mouseRight = right; Main.mouseRightRelease = rightRelease; }
 		}
 	}
 
-	private static bool WorldLeftEligible => Main.hasFocus && !Main.gameMenu && !Main.playerInventory && Main.LocalPlayer.talkNPC < 0
+	private static bool WorldInputEligible => MobileJoystickConfig.Instance?.EnableMobileControls == true
+		&& Main.hasFocus && !Main.gameMenu && !Main.playerInventory && Main.LocalPlayer.talkNPC < 0
 		&& MobileJoystickInput.CanUseWorldItem && !MobileExternalUiSystem.BlocksWorldClickThrough;
 	private static bool WorldLeftDown => (MobileWorldInteraction.DirectUseHeld || MobileWorldInteraction.LeftControlHeld)
 		&& (!MobileWorldInteraction.UsesRightTrigger || MobileWorldInteraction.ControlMouseChord);
 	[ThreadStatic] private static bool? worldLeft;
-	private static bool lastWorldLeft;
+	private static bool lastWorldLeft, lastWorldRight;
 	private static MouseState ReadMouse(Func<MouseState> original)
 	{
 		if (ScopedUiMouse is { } ui) return ui;
@@ -174,21 +198,32 @@ internal static class MobileMouseButtons
 	// must reach those readers even if the two contacts never formed a chord.
 	internal static void UpdateWorld(On_Main.orig_DoUpdateInWorld next, Main main, System.Diagnostics.Stopwatch timer)
 	{
-		bool eligible = WorldLeftEligible;
+		bool eligible = WorldInputEligible;
 		bool down = eligible && WorldLeftDown;
 		bool wasDown = lastWorldLeft;
 		lastWorldLeft = down;
-		if (!eligible || !down && !wasDown) { next(main, timer); return; }
+		bool right = eligible && MobileWorldInteraction.CombatRight;
+		bool wasRight = lastWorldRight;
+		lastWorldRight = right;
+		bool skill = eligible && MobileModKeybinds.OverhaulWorldInput
+			&& !MobileJoystickInput.HasExternalUiTouch && !MobileTouchInput.UsingKeyboardMouse
+			&& !Main.drawingPlayerChat && !Main.editChest && !Main.editSign && !Main.blockInput
+			&& !Main.gamePaused && !MobileCalamityUiSystem.Dragging;
+		if (!eligible || !down && !wasDown && !right && !wasRight && !skill) { next(main, timer); return; }
 
 		var player = Main.LocalPlayer;
-		// CopyInto and mod ProcessTriggers precede SetControls. A captured weapon HUD finger
-		// is marked mouseInterface by the HUD pass, but is a world attack for this update.
-		if (down) {
-			player.mouseInterface = false;
-			Main.blockMouse = false;
+		// ProcessTriggers runs before SetControls, while Onikiri also reads the
+		// same key in PostUpdate. Scope the HUD exemption to this world update.
+		bool restoreHud = skill && !down && !right && player.mouseInterface;
+		if (down || right || skill) player.mouseInterface = false;
+		if (down || right) Main.blockMouse = false;
+		try {
+			// The SDL finger on a skill alone must never become an attack.
+			using var mouse = new WorldMouseScope(down, wasDown, right, wasRight);
+			next(main, timer);
+		} finally {
+			if (restoreHud) player.mouseInterface = true;
 		}
-		using var mouse = new WorldMouseScope(down, wasDown);
-		next(main, timer);
 	}
 
 	private static MouseState Merge(MouseState state, Buttons buttons)
@@ -207,7 +242,7 @@ internal static class MobileMouseButtons
 		// Once the two fingers form a chord, keep each mouse button down until its own finger lifts.
 		if (MobileWorldInteraction.ControlMouseChord) heldControlButtons = Buttons.Left | Buttons.Right;
 		else if (heldControlButtons != Buttons.None) {
-			bool left = MobileWorldInteraction.LeftControlHeld && PlayerInput.Triggers.Current.MouseLeft;
+			bool left = WorldLeftDown && PlayerInput.Triggers.Current.MouseLeft;
 			heldControlButtons = (left ? Buttons.Left : Buttons.None)
 				| (MobileWorldInteraction.RightControlHeld ? Buttons.Right : Buttons.None);
 		}
@@ -218,10 +253,15 @@ internal static class MobileMouseButtons
 		bool trackpadRight = MobileTrackpad.ConsumeRightPulse();
 		if (trackpadRight) PositionPointer(MobileTrackpad.ScreenPosition);
 		active = heldControlButtons | InputDeviceHud.ApplyMouse() | (trackpadRight ? Buttons.Right : Buttons.None) | (middle ? Buttons.Middle : Buttons.None) | (both ? Buttons.Left | Buttons.Right : Buttons.None);
-		maskTouchLeft = MobileWorldInteraction.MaskAimTouchMouse;
+		if (MobileJoystickInput.TouchpadLeft || MobileJoystickInput.LauncherMouseLeft) active |= Buttons.Left;
+		if (MobileJoystickInput.LauncherMouseRight) active |= Buttons.Right;
+		// SDL can keep emulating left while another HUD finger remains down.
+		// A deliberate chord still supplies Buttons.Left, which wins in Merge.
+		maskTouchLeft = MobileWorldInteraction.MaskAimTouchMouse
+			|| MobileTouchInput.UsingTouch && MobileWorldInteraction.RightControlHeld && !PlayerInput.Triggers.Current.MouseLeft;
 		// World interaction already publishes the logical right-click edges, including repeats.
 		// Mirror the hold only in the mouse snapshots so those edges are not recomputed.
-		rightSnapshot = MobileWorldInteraction.RightControlHeld || selectionPoint.HasValue;
+		rightSnapshot = MobileWorldInteraction.RightControlHeld || MobileWorldInteraction.CombatRight || selectionPoint.HasValue;
 		if (selectionPoint.HasValue) Main.mouseRight = Main.mouseRightRelease = true;
 		if ((SnapshotButtons | previous) == Buttons.None && !maskTouchLeft) return;
 		PlayerInput.MouseInfo = Merge(PlayerInput.MouseInfo, SnapshotButtons);
@@ -239,6 +279,8 @@ internal static class MobileMouseButtons
 		bool synthetic = (active & button) != 0;
 		bool down = synthetic || triggers.Current.KeyStatus[key];
 		bool wasDown = (previous & button) != 0 || triggers.Old.KeyStatus[key];
+		if (button == Buttons.Left && WorldLeftDown && MobileJoystickInput.FreshPrimary
+			|| button == Buttons.Right && MobileWorldInteraction.RightJustPressed) wasDown = false;
 		triggers.Current.KeyStatus[key] = mouseDown = down;
 		triggers.JustPressed.KeyStatus[key] = down && !wasDown;
 		triggers.JustReleased.KeyStatus[key] = !down && wasDown;

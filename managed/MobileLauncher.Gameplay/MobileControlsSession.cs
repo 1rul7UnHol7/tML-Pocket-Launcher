@@ -45,7 +45,8 @@ public sealed class MobileControlsSession : IDisposable
         !string.IsNullOrEmpty(Environment.GetEnvironmentVariable("ANDROID_ROOT"));
     private bool inventoryWorldActive;
     private bool publishedInventoryOpen;
-    internal static readonly ILog Logger = LogManager.GetLogger("MobileControls");
+    private static ILog logger;
+    internal static ILog Logger => logger ??= LogManager.GetLogger("MobileControls");
 
     internal static T Get<T>() where T : MobileSystem => (T)current.instances[typeof(T)];
     private static bool TryGet<T>(out T system) where T : MobileSystem
@@ -147,6 +148,7 @@ public sealed class MobileControlsSession : IDisposable
                 }
                 foreach (var system in loaded) system.PostSetupContent();
                 foreach (var system in loaded) system.PostAddRecipes();
+                if (MobileJoystickConfig.Instance?.EnableMobileControls == true) MobileInteractionHighlight.PrepareEffect();
                 ready = true;
                 Console.WriteLine($"[MobileControls] Embedded patch active ({loaded.Count} systems).");
             }
@@ -175,8 +177,8 @@ public sealed class MobileControlsSession : IDisposable
             MobileTouchInput.RefreshInputMode();
             if (TryGet<MobileNpcDialogSystem>(out var npcDialog)) npcDialog.PostUpdateInput();
             if (TryGet<MobileExternalUiSystem>(out var externalUi)) externalUi.PostUpdateInput();
-            Get<MobileJoystickSystem>().PostUpdateInput();
-            Get<MobileAssignedKeybinds>().PostUpdateInput();
+            if (TryGet<MobileJoystickSystem>(out var joystick)) joystick.PostUpdateInput();
+            if (TryGet<MobileAssignedKeybinds>(out var keybinds)) keybinds.PostUpdateInput();
         }
         if (ready) MobileMouseButtons.PollModInput(next);
         else next();
@@ -190,18 +192,20 @@ public sealed class MobileControlsSession : IDisposable
     {
         if (!ready) { next(time); return; }
         MobileJoystickInput.ClearSynthesizedWorldMouseLeft();
-        using var scale = new MobileUiScale.ModScope(true);
+        using var input = new MobileUiScale.ModScope(true);
         using var pointer = new MobileModPopupTouch.PointerScope(true, Main.UIScale, customPanel: true);
-        next(time);
+        using (new MobileMenuSystem.EditorSceneScope(Main.ingameOptionsWindow && MobileMenuSystem.EditingInterfaceLayout))
+            next(time);
         MobileModPopupTouch.CompleteWithdrawal(null);
     }
 
     private void ModifyLayers(Action<List<GameInterfaceLayer>> next, List<GameInterfaceLayer> layers)
     {
         if (!ready) { next(layers); return; }
-        MobileUiScale.RememberBaseLayers(layers);
-        next(layers);
-        MobileUiScale.IdentifyModLayers(layers);
+        MobileExternalUiSystem.RememberBaseLayers(layers);
+        using (new MobileMenuSystem.EditorSceneScope(Main.ingameOptionsWindow && MobileMenuSystem.EditingInterfaceLayout))
+            next(layers);
+        MobileExternalUiSystem.IdentifyModLayers(layers);
         foreach (var system in loaded) system.ModifyInterfaceLayers(layers);
         MobileExternalUiSystem.CaptureLayerOrder(layers);
         PublishInventoryOpen(inventoryWorldActive && !Main.gameMenu && Main.playerInventory);
@@ -277,7 +281,7 @@ public sealed class MobileControlsSession : IDisposable
         loaded.Clear();
         instances.Clear();
         ExternalUiLayoutRegistry.Clear();
-        MobileInteractionHighlight.Clear();
+        MobileInteractionHighlight.Unload();
     }
 
     private void Stop()

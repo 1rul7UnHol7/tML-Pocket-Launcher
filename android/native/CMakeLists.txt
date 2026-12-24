@@ -44,6 +44,17 @@ set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_POSITION_INDEPENDENT_CODE ON)
 
+if(ANDROID_ABI STREQUAL "armeabi-v7a")
+    # Must load independently of libc++_shared, which itself imports the missing symbol.
+    add_library(tml_arm_unwind SHARED src/arm_unwind.c)
+    target_link_libraries(tml_arm_unwind PRIVATE dl)
+    target_link_options(tml_arm_unwind PRIVATE
+        "-Wl,-z,global"
+        "-Wl,--version-script=${CMAKE_CURRENT_SOURCE_DIR}/libtml_arm_unwind.map"
+    )
+    set_property(TARGET tml_arm_unwind APPEND PROPERTY LINK_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/libtml_arm_unwind.map")
+endif()
+
 set(LIBS_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../../external")
 set(DOTNETHOST_DIR "${CMAKE_CURRENT_SOURCE_DIR}/dotnethost")
 
@@ -69,6 +80,7 @@ set(SDL_VULKAN_PERF_WAVE4_PATCH "${CMAKE_CURRENT_SOURCE_DIR}/cmake/sdl-vulkan-pe
 set(SDL_AAUDIO_RECOVERY_FIX_PATCH "${CMAKE_CURRENT_SOURCE_DIR}/cmake/sdl-aaudio-recovery-fix.patch")
 set(SDL_ANDROID_EGL_BLOB_CACHE_PATCH "${CMAKE_CURRENT_SOURCE_DIR}/cmake/sdl-android-egl-blob-cache.patch")
 set(SDL_VULKAN_PRESENT_CAS_PATCH "${CMAKE_CURRENT_SOURCE_DIR}/cmake/sdl-vulkan-present-cas.patch")
+set(SDL_RENDERER_RECOVERY_PATCH "${CMAKE_CURRENT_SOURCE_DIR}/cmake/sdl-android-renderer-recovery.patch")
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
     "${SDL_MOBILEGL_PATCH}"
     "${SDL_PATCH_SCRIPT}"
@@ -87,6 +99,7 @@ set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
     "${SDL_AAUDIO_RECOVERY_FIX_PATCH}"
     "${SDL_ANDROID_EGL_BLOB_CACHE_PATCH}"
     "${SDL_VULKAN_PRESENT_CAS_PATCH}"
+    "${SDL_RENDERER_RECOVERY_PATCH}"
 )
 FetchContent_Declare(
     SDL3
@@ -201,6 +214,12 @@ execute_process(
 
 execute_process(
     COMMAND "${CMAKE_COMMAND}" "-DGIT_EXECUTABLE=${GIT_EXECUTABLE}" "-DPATCH_FILE=${SDL_VULKAN_PRESENT_CAS_PATCH}" -P "${SDL_PATCH_SCRIPT}"
+    WORKING_DIRECTORY "${SDL3_SOURCE_DIR}"
+    COMMAND_ERROR_IS_FATAL ANY
+)
+
+execute_process(
+    COMMAND "${CMAKE_COMMAND}" "-DGIT_EXECUTABLE=${GIT_EXECUTABLE}" "-DPATCH_FILE=${SDL_RENDERER_RECOVERY_PATCH}" -P "${SDL_PATCH_SCRIPT}"
     WORKING_DIRECTORY "${SDL3_SOURCE_DIR}"
     COMMAND_ERROR_IS_FATAL ANY
 )

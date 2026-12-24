@@ -1,6 +1,9 @@
 package app.com.tmlpocket.feature.game
 
 import java.io.File
+import java.io.IOException
+import org.json.JSONException
+import org.json.JSONObject
 
 internal object CrashDiagnostics {
     private val processHeader = Regex("""^-{3,} pid (\d+) at .*""")
@@ -38,10 +41,31 @@ internal object CrashDiagnostics {
             .ifBlank { "系统 trace 中未找到该进程的主线程或渲染线程栈。" }
     }
 
+    fun metadata(text: String): JSONObject = try {
+        if (text.isBlank()) JSONObject() else JSONObject(text)
+    } catch (_: JSONException) {
+        JSONObject()
+    }
+
+    fun startTime(session: JSONObject, process: JSONObject, now: Long): Long? =
+        session.optLong("started").takeIf { it in 1L..now }
+            ?: process.optLong("started").takeIf { it in 1L..now }
+
+    // A log can rotate between checking its path and opening or reading it.
+    fun readLog(file: File, consume: (Sequence<String>) -> Unit) {
+        try {
+            if (file.isFile) file.useLines(block = consume)
+        } catch (_: IOException) {
+            // Keep the lines already collected and continue with the next file.
+        } catch (_: SecurityException) {
+            // Optional evidence may be inaccessible.
+        }
+    }
+
     fun processLog(files: List<File>): String {
         val errors = ArrayDeque<String>()
         val recent = ArrayDeque<String>()
-        for (file in files) file.useLines { lines ->
+        for (file in files) readLog(file) { lines ->
             for (line in lines) {
                 val entry = line.take(1200)
                 if ("error]" in entry || "[stderr]" in entry || important.containsMatchIn(entry)) {
@@ -59,7 +83,7 @@ internal object CrashDiagnostics {
     fun gameLog(files: List<File>, pid: Int): String {
         val latest = ArrayDeque<String>()
         val failures = ArrayDeque<String>()
-        for (file in files.filter { it.isFile }) file.useLines { lines ->
+        for (file in files) readLog(file) { lines ->
             for (line in lines) {
                 val match = threadtime.matchEntire(line) ?: continue
                 val (_, process, level, tag, message) = match.groupValues

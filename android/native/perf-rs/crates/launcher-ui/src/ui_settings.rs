@@ -965,7 +965,7 @@ fn draw_setting_block(
                 let row = i / cols;
                 let cr_raw = Rect::new(r.x + (col as f32) * (cw + gap), r.y + (row as f32) * (ch + gap), cw, ch);
                 let hid = next_id(hit_id);
-                let (p, cr) = ctrl.push_hit_bounced(hid, cr_raw, card.action.as_str(), true);
+                let (p, cr) = ctrl.push_hit_bounced(hid, cr_raw, card.action.as_str(), !card.action.is_empty());
                 let fill = if card.selected {
                     palette.primary.with_alpha(if state.dark { 0.22 } else { 0.13 })
                 } else {
@@ -1346,14 +1346,14 @@ pub fn build_controls(
         let meta_w = (body_rect.w * 0.36).clamp(220.0 * dp, 310.0 * dp);
         let cw = body_rect.w - meta_w - gap;
         let canvas_h = (cw * 9.0 / 16.0).clamp(180.0 * dp, 360.0 * dp);
-        let h = canvas_h.max(310.0 * dp) + 52.0 * dp;
+        let h = canvas_h.max(368.0 * dp) + 52.0 * dp;
         (
             Rect::new(body_rect.x, y, meta_w, h),
             Rect::new(body_rect.x + meta_w + gap, y, cw, h),
         )
     } else {
         let canvas_h = (body_rect.w * 9.0 / 16.0).clamp(160.0 * dp, 300.0 * dp) + 56.0 * dp;
-        let meta_h = 264.0 * dp;
+        let meta_h = 388.0 * dp;
         (
             Rect::new(body_rect.x, y + canvas_h + gap, body_rect.w, meta_h),
             Rect::new(body_rect.x, y, body_rect.w, canvas_h),
@@ -1422,16 +1422,36 @@ pub fn build_controls(
     let (_, mh) = list.text(atlas, &co.selected_meta, mx, my, 11.5 * dp, false, mw, 2, 0, palette.on_surface_variant);
     my += mh + 10.0 * dp;
 
-    // Control texture selector
-    list.text(atlas, &co.s_tex_label, mx, my, 12.0 * dp, true, mw, 1, 0, palette.on_surface);
+    // Control mode selector (Mobile / RAL / PC)
+    list.text(atlas, &co.s_mode_label, mx, my, 12.0 * dp, true, mw, 1, 0, palette.on_surface);
+    my += 20.0 * dp;
+    let mut mflow = FlowLayout::new(mx, mx + mw, my, 30.0 * dp, 6.0 * dp, 6.0 * dp);
+    let r_mm = mflow.place(measure_pill_w(atlas, &co.s_mode_mobile, 11.5 * dp, false, dp));
+    let r_mr = mflow.place(measure_pill_w(atlas, &co.s_mode_ral, 11.5 * dp, false, dp));
+    let r_mp = mflow.place(measure_pill_w(atlas, &co.s_mode_pc, 11.5 * dp, false, dp));
+    let p = ctrl.push_hit(5225, r_mm, "input.mode:Mobile", !co.busy);
+    draw_pill_button(state, palette, r_mm, &co.s_mode_mobile, None, if co.control_mode == 0 { PillStyle::Selected } else { PillStyle::Normal }, !co.busy, p, dp, atlas, list);
+    let p = ctrl.push_hit(5226, r_mr, "input.mode:Ral", !co.busy);
+    draw_pill_button(state, palette, r_mr, &co.s_mode_ral, None, if co.control_mode == 1 { PillStyle::Selected } else { PillStyle::Normal }, !co.busy, p, dp, atlas, list);
+    let p = ctrl.push_hit(5227, r_mp, "input.mode:Pc", !co.busy);
+    draw_pill_button(state, palette, r_mp, &co.s_mode_pc, None, if co.control_mode == 2 { PillStyle::Selected } else { PillStyle::Normal }, !co.busy, p, dp, atlas, list);
+    my = mflow.bottom() + 10.0 * dp;
+
+    // Control texture selector (Mobile mode only)
+    let tex_enabled = !co.busy && co.control_mode == 0;
+    let tex_title_col = if co.control_mode == 0 { palette.on_surface } else { palette.on_surface.with_alpha(0.42) };
+    list.text(atlas, &co.s_tex_label, mx, my, 12.0 * dp, true, mw, 1, 0, tex_title_col);
     my += 20.0 * dp;
     let mut tflow = FlowLayout::new(mx, mx + mw, my, 30.0 * dp, 6.0 * dp, 6.0 * dp);
     let r_td = tflow.place(measure_pill_w(atlas, &co.s_tex_drawn, 11.5 * dp, false, dp));
-    let r_tp = tflow.place(measure_pill_w(atlas, &co.s_tex_pe, 11.5 * dp, false, dp));
-    let p = ctrl.push_hit(5220, r_td, "controls.texture:drawn", !co.busy);
-    draw_pill_button(state, palette, r_td, &co.s_tex_drawn, None, if !co.texture_is_pe { PillStyle::Selected } else { PillStyle::Normal }, !co.busy, p, dp, atlas, list);
-    let p = ctrl.push_hit(5221, r_tp, "controls.texture:pe", !co.busy && co.can_pe);
-    draw_pill_button(state, palette, r_tp, &co.s_tex_pe, None, if co.texture_is_pe && co.can_pe { PillStyle::Selected } else { PillStyle::Normal }, !co.busy && co.can_pe, p, dp, atlas, list);
+    let r_tc = tflow.place(measure_pill_w(atlas, &co.s_tex_calamity, 11.5 * dp, false, dp));
+    let r_tp = tflow.place(measure_pill_w(atlas, &co.s_tex_pe, 11.5 * dp, false, dp).min(mw));
+    let p = ctrl.push_hit(5220, r_td, "controls.texture:drawn", tex_enabled);
+    draw_pill_button(state, palette, r_td, &co.s_tex_drawn, None, if co.texture_source == 0 { PillStyle::Selected } else { PillStyle::Normal }, tex_enabled, p, dp, atlas, list);
+    let p = ctrl.push_hit(5224, r_tc, "controls.texture:calamity", tex_enabled);
+    draw_pill_button(state, palette, r_tc, &co.s_tex_calamity, None, if co.texture_source == 2 { PillStyle::Selected } else { PillStyle::Normal }, tex_enabled, p, dp, atlas, list);
+    let p = ctrl.push_hit(5221, r_tp, "controls.texture:pe", tex_enabled && co.can_pe);
+    draw_pill_button(state, palette, r_tp, &co.s_tex_pe, None, if co.texture_source == 1 && co.can_pe { PillStyle::Selected } else { PillStyle::Normal }, tex_enabled && co.can_pe, p, dp, atlas, list);
     my = tflow.bottom() + 12.0 * dp;
 
     // Show game background switch
@@ -1479,6 +1499,27 @@ fn draw_control_canvas(
             list.rect_rounded(Rect::new(canvas_r.x + canvas_r.w * fx, canvas_r.y, 1.0, canvas_r.h), 0.0, 2.0, gcol);
             list.rect_rounded(Rect::new(canvas_r.x, canvas_r.y + canvas_r.h * fx, canvas_r.w, 1.0), 0.0, 2.0, gcol);
         }
+    }
+
+    if co.control_mode == 2 {
+        if !co.s_pc_canvas_hint.is_empty() {
+            let max_w = (canvas_r.w - 32.0 * dp).max(80.0 * dp);
+            let (_, th) = measure_text_multiline(atlas, &co.s_pc_canvas_hint, 12.0 * dp, false, max_w, 2);
+            list.text(
+                atlas,
+                &co.s_pc_canvas_hint,
+                canvas_r.x + 16.0 * dp,
+                canvas_r.y + (canvas_r.h - th) * 0.5,
+                12.0 * dp,
+                false,
+                max_w,
+                2,
+                1,
+                palette.on_surface_variant.with_alpha(0.8),
+            );
+        }
+        list.pop_scissor();
+        return;
     }
 
     for node in &co.nodes {

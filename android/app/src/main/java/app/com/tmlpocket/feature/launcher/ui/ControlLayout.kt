@@ -1,6 +1,7 @@
 package app.com.tmlpocket.feature.launcher.ui
 
 import androidx.compose.runtime.*
+import app.com.tmlpocket.feature.launcher.activeInterfaceLayout
 import java.util.UUID
 import kotlin.math.abs
 import kotlin.math.cos
@@ -208,7 +209,7 @@ internal fun visibleControls(profile: JSONObject, aspect: Float = 16f / 9, uiSca
     val barWidth = side + (if (horizontal) 10 else 2) * (slot + gap)
     val barHeight = if (horizontal) settingsY - top + side else 5 * slot + 4 * gap
     val savedBar =
-        profile.optJSONObject("InterfaceLayout")?.optJSONObject("Regions")?.optJSONObject("Hotbar")
+        profile.activeInterfaceLayout()?.optJSONObject("Regions")?.optJSONObject("Hotbar")
     val barScale = savedBar?.num("Scale", 1f)?.coerceIn(.5f, 2f) ?: 1f
     val bx =
         savedBar?.let { it.num("CenterX", .1f) * width - barWidth * barScale / 2 }

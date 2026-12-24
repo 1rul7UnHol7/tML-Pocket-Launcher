@@ -28,11 +28,6 @@ import androidx.compose.material3.ColorScheme
 import androidx.compose.ui.graphics.toArgb
 import app.com.tmlpocket.feature.launcher.launcherThemeStyle
 import app.com.tmlpocket.feature.launcher.ui.launcherColors
-import androidx.compose.foundation.layout.*
-import androidx.compose.material3.LinearProgressIndicator
-import androidx.compose.runtime.*
-import androidx.compose.ui.Modifier
-import androidx.compose.ui.viewinterop.AndroidView
 import kotlin.math.roundToInt
 
 class GogLoginActivity : ComponentActivity() {
@@ -105,11 +100,23 @@ class GogLoginActivity : ComponentActivity() {
             header.visibility = View.VISIBLE
             retry.visibility = View.VISIBLE
         }
+        fun newCallback(url: Uri) = GogLoginCallback(url.encodedQuery, ::failed) { code ->
+            setResult(RESULT_OK, Intent().putExtra("code", code))
+            finish()
+        }
+        var callback = newCallback(address)
         retry.setOnClickListener {
+            // A late redirect from the previous page must not complete the retry.
+            val next = address.buildUpon().clearQuery()
+            for (name in address.queryParameterNames) {
+                if (name != "state") next.appendQueryParameter(name, address.getQueryParameter(name))
+            }
+            val url = next.appendQueryParameter("state", java.util.UUID.randomUUID().toString()).build()
+            callback = newCallback(url)
             retry.visibility = View.GONE
             browser.visibility = View.VISIBLE
             loading.visibility = View.VISIBLE
-            browser.loadUrl(address.toString())
+            browser.loadUrl(url.toString())
         }
         browser.settings.apply {
             javaScriptEnabled = true
@@ -144,13 +151,8 @@ class GogLoginActivity : ComponentActivity() {
                     return true
                 }
                 if (uri.scheme != "https") return true
-                if (uri.encodedAuthority != "embed.gog.com" || uri.encodedPath != "/on_login_success") return false
-                val code = gogCallbackCode(uri, address)
-                if (code == null) failed() else {
-                    setResult(RESULT_OK, Intent().putExtra("code", code))
-                    finish()
-                }
-                return true
+                if (isFinishing || browser.visibility != View.VISIBLE) return true
+                return callback.handle(uri)
             }
             override fun onReceivedError(view: WebView, request: WebResourceRequest, error: WebResourceError) {
                 if (request.isForMainFrame) failed()
@@ -194,109 +196,77 @@ class GogLoginActivity : ComponentActivity() {
     }
 }
 
-@Composable
-internal fun InlineGogLogin(address: Uri, colors: ColorScheme, language: String, onCancel: () -> Unit,
-                            onFailure: () -> Unit, onCode: (String) -> Unit) {
-    val cancel by rememberUpdatedState(onCancel)
-    val fail by rememberUpdatedState(onFailure)
-    val complete by rememberUpdatedState(onCode)
-    val theme by rememberUpdatedState(colors)
-    var loading by remember(address) { mutableStateOf(true) }
-    var navigation by remember(address) { mutableIntStateOf(0) }
-    LaunchedEffect(address, navigation, loading) {
-        if (loading) {
-            kotlinx.coroutines.delay(60000)
-            fail()
+// Android only hosts GOG's official document. Rust owns the surrounding UI and viewport.
+internal fun createGogWebView(
+    ctx: android.content.Context, address: Uri, theme: ColorScheme, language: String,
+    cancel: () -> Unit, fail: () -> Unit, complete: (String) -> Unit,
+    started: (String) -> Unit, loaded: () -> Unit,
+): WebView = WebView(ctx).apply {
+    isSaveEnabled = false
+    setBackgroundColor(android.graphics.Color.TRANSPARENT)
+    settings.apply {
+        javaScriptEnabled = true
+        domStorageEnabled = true
+        useWideViewPort = true
+        allowFileAccess = false
+        allowContentAccess = false
+        mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
+    }
+    addOnLayoutChangeListener { view, l, t, r, b, oldL, oldT, oldR, oldB ->
+        if (r - l != oldR - oldL || b - t != oldB - oldT) {
+            (view as WebView).syncGogPanelSize()
         }
     }
-    var domain by remember(address) { mutableStateOf(address.host.orEmpty()) }
-    Column(Modifier.fillMaxSize()) {
-        if (domain !in setOf("auth.gog.com", "login.gog.com")) androidx.compose.material3.Text(domain)
-        Box(Modifier.fillMaxSize()) {
-            key(address, language) {
-                AndroidView(modifier = Modifier.fillMaxSize(), factory = { ctx -> WebView(ctx).apply {
-                    setBackgroundColor(android.graphics.Color.TRANSPARENT)
-                    settings.apply {
-                        javaScriptEnabled = true
-                        domStorageEnabled = true
-                        useWideViewPort = true
-                        allowFileAccess = false
-                        allowContentAccess = false
-                        mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
-                    }
-                    addOnLayoutChangeListener { view, l, t, r, b, oldL, oldT, oldR, oldB ->
-                        if (r - l != oldR - oldL || b - t != oldB - oldT) {
-                            (view as WebView).syncGogPanelSize()
-                        }
-                    }
-                    webViewClient = object : WebViewClient() {
-                        private var delivered = false
+    val callback = GogLoginCallback(address.encodedQuery, fail, complete)
+    webViewClient = object : WebViewClient() {
+        override fun onPageCommitVisible(view: WebView, url: String) {
+            if (callback.handle(Uri.parse(url))) return
+            if (view.url == url) applyPageStyle(view, url)
+        }
 
-                        private fun handleCallback(uri: Uri): Boolean {
-                            if (uri.scheme != "https" || uri.encodedAuthority != "embed.gog.com" || uri.encodedPath != "/on_login_success") return false
-                            if (!delivered) {
-                                delivered = true
-                                val code = gogCallbackCode(uri, address)
-                                if (code == null) fail() else complete(code)
-                            }
-                            return true
-                        }
-
-                        override fun onPageCommitVisible(view: WebView, url: String) {
-                            if (handleCallback(Uri.parse(url))) return
-                            if (view.url == url) applyPageStyle(view, url)
-                        }
-
-                        override fun onPageStarted(view: WebView, url: String, favicon: android.graphics.Bitmap?) {
-                            val uri = Uri.parse(url)
-                            if (handleCallback(uri)) return
-                            navigation++
-                            domain = uri.host.orEmpty()
-                            loading = true
-                        }
-                        override fun onPageFinished(view: WebView, url: String) {
-                            if (handleCallback(Uri.parse(url)) || view.url != url) return
-                            applyPageStyle(view, url)
-                        }
-                        private fun applyPageStyle(view: WebView, url: String) {
-                            if (Uri.parse(url).host in setOf("login.gog.com", "auth.gog.com")) view.evaluateJavascript(loginLayout(theme, inline = true, english = language == "en")) {
-                                if (view.url == url) {
-                                    view.syncGogPanelSize()
-                                    loading = false
-                                }
-                            } else loading = false
-                        }
-                        override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
-                            if (!request.isForMainFrame) return false
-                            val uri = request.url
-                            if (uri.toString() == LOGIN_CANCEL_URI) { cancel(); return true }
-                            if (uri.scheme != "https") return true
-                            return handleCallback(uri)
-                        }
-                        override fun onReceivedError(view: WebView, request: WebResourceRequest, error: WebResourceError) {
-                            if (request.isForMainFrame) fail()
-                        }
-                        override fun onReceivedHttpError(view: WebView, request: WebResourceRequest, response: WebResourceResponse) {
-                            if (!request.isForMainFrame || response.statusCode < 400) return
-                            // The identity provider can return an actionable HTML form with a 4xx status.
-                            // Keep it in this WebView so its session, validation messages and next step survive.
-                            val officialForm = request.url.scheme == "https" && request.url.host == "login.gog.com" &&
-                                response.mimeType?.substringBefore(';')?.trim()?.equals("text/html", ignoreCase = true) == true
-                            if (!officialForm) fail()
-                        }
-                    }
-                    val languageTag = when (language) {
-                        "en" -> "en-US,en;q=0.9"
-                        "zh" -> "zh-CN,zh;q=0.9"
-                        else -> null
-                    }
-                    if (languageTag == null) loadUrl(address.toString())
-                    else loadUrl(address.toString(), mapOf("Accept-Language" to languageTag))
-                } }, onRelease = { it.stopLoading(); it.destroy() }, update = {})
-            }
-            if (loading) LinearProgressIndicator(Modifier.fillMaxWidth(), color = colors.primary)
+        override fun onPageStarted(view: WebView, url: String, favicon: android.graphics.Bitmap?) {
+            val uri = Uri.parse(url)
+            if (callback.handle(uri)) return
+            started(uri.host.orEmpty())
+        }
+        override fun onPageFinished(view: WebView, url: String) {
+            if (callback.handle(Uri.parse(url)) || view.url != url) return
+            applyPageStyle(view, url)
+        }
+        private fun applyPageStyle(view: WebView, url: String) {
+            if (Uri.parse(url).host in setOf("login.gog.com", "auth.gog.com")) view.evaluateJavascript(loginLayout(theme, inline = true, english = language == "en")) {
+                if (view.url == url) {
+                    view.syncGogPanelSize()
+                    loaded()
+                }
+            } else loaded()
+        }
+        override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
+            if (!request.isForMainFrame) return false
+            val uri = request.url
+            if (uri.toString() == LOGIN_CANCEL_URI) { cancel(); return true }
+            if (uri.scheme != "https") return true
+            return callback.handle(uri)
+        }
+        override fun onReceivedError(view: WebView, request: WebResourceRequest, error: WebResourceError) {
+            if (request.isForMainFrame) fail()
+        }
+        override fun onReceivedHttpError(view: WebView, request: WebResourceRequest, response: WebResourceResponse) {
+            if (!request.isForMainFrame || response.statusCode < 400) return
+            // The identity provider can return an actionable HTML form with a 4xx status.
+            // Keep it in this WebView so its session, validation messages and next step survive.
+            val officialForm = request.url.scheme == "https" && request.url.host == "login.gog.com" &&
+                response.mimeType?.substringBefore(';')?.trim()?.equals("text/html", ignoreCase = true) == true
+            if (!officialForm) fail()
         }
     }
+    val languageTag = when (language) {
+        "en" -> "en-US,en;q=0.9"
+        "zh" -> "zh-CN,zh;q=0.9"
+        else -> null
+    }
+    if (languageTag == null) loadUrl(address.toString())
+    else loadUrl(address.toString(), mapOf("Accept-Language" to languageTag))
 }
 
 // Android can report a smaller CSS viewport than the actual inline panel after rotation.
@@ -489,9 +459,8 @@ private fun loginLayout(colors: ColorScheme, inline: Boolean = false, english: B
 })();
 """
 
-internal fun gogCallbackCode(uri: Uri, initial: Uri): String? {
-    if (uri.scheme != "https" || uri.encodedAuthority != "embed.gog.com" || uri.encodedPath != "/on_login_success") return null
-    val state = uri.getQueryParameter("state")
-    if (state != null && state != initial.getQueryParameter("state")) return null
-    return uri.getQueryParameter("code")?.takeIf { it.isNotBlank() && it.length <= 8192 }
+private fun GogLoginCallback.handle(uri: Uri): Boolean {
+    if (uri.scheme != "https" || uri.encodedAuthority != "embed.gog.com" || uri.encodedPath != "/on_login_success") return false
+    receive(uri.encodedQuery)
+    return true
 }

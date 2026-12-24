@@ -36,39 +36,6 @@ internal val panel: Color @Composable get() = MaterialTheme.colorScheme.surface
 internal val edge: Color @Composable get() = MaterialTheme.colorScheme.outlineVariant
 internal val typeColor: Color @Composable get() =
     if (canvas.luminance() < .45f) Color(0xff8ed8c0) else Color(0xff196455)
-private val keywords = "abstract as async await base bool break byte case catch char class const continue decimal default delegate do double else enum event explicit extern false finally float for foreach get global if implicit in init int interface internal is long namespace new null object operator out override params partial private protected public readonly record ref required return sealed set short static string struct switch this throw true try typeof uint ulong unchecked unsafe using var virtual void while with yield".split(' ').toSet()
-private val tokens = Regex("""//[^\n]*|/\*[\s\S]*?(?:\*/|$)|"(?:\\.|[^"\\\n])*"?|'(?:\\.|[^'\\\n])*'?|\b\d[\d._a-zA-Z]*|\b[A-Za-z_]\w*""")
-
-private class CSharpColor(private val types: Set<String>, private val keyword: Color, private val type: Color,
-    private val comment: Color, private val dark: Boolean) : VisualTransformation {
-    private var previous: AnnotatedString? = null
-    private var highlighted: TransformedText? = null
-
-    override fun filter(text: AnnotatedString): TransformedText {
-        if (text.length > 140_000) return TransformedText(text, OffsetMapping.Identity)
-        if (text == previous) highlighted?.let { return it }
-        val result = buildAnnotatedString {
-            append(text)
-            for (match in tokens.findAll(text)) {
-                val s = match.value
-                val color = when {
-                    s.startsWith("/") -> comment
-                    s.first() == '"' || s.first() == '\'' -> if (dark) Color(0xffdda887) else Color(0xff914823)
-                    s.first().isDigit() -> if (dark) Color(0xffbec79a) else Color(0xff546527)
-                    s in keywords -> keyword
-                    s in types -> type
-                    s.first().isUpperCase() -> if (dark) Color(0xffd5c396) else Color(0xff795a16)
-                    else -> continue
-                }
-                addStyle(SpanStyle(color = color), match.range.first, match.range.last + 1)
-            }
-        }
-        return TransformedText(result, OffsetMapping.Identity).also {
-            previous = text
-            highlighted = it
-        }
-    }
-}
 
 @Composable
 internal fun CodeEditor(

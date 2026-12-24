@@ -80,24 +80,30 @@ public partial class MobileMenuSystem
 		return Array.IndexOf(inventoryTextureKeys, element.Material) >= 0 ? T("InvArt" + element.Material) : id;
 	}
 
-	private bool DrawInventoryEditorTools(SpriteBatch batch, int left, int y, float scale)
+	private bool DrawInventoryEditorTools(SpriteBatch batch, InterfaceToolbarLayout bar)
 	{
-		bool Button(int offset, int width, string text, bool enabled = true) {
-			var rect = new Rectangle(left + (int)(offset * scale), y, (int)(width * scale), (int)(40 * scale));
+		bool Button(Rectangle rect, string text, bool enabled = true) {
 			DrawEditorSurface(batch, rect, false, enabled);
-			Label(batch, text, rect, .62f, true, enabled ? Color.White : Color.Gray);
+			Label(batch, text, rect, .74f, true, enabled ? Color.White : Color.Gray);
 			return enabled && Hit(rect);
 		}
-		if (Button(0, 98, T(inventoryGroupMode ? "InventoryEditGroups" : "InventoryEditElements") + " ⇄")) {
+		void Mode(Rectangle target, string key, bool active) {
+			batch.Draw(Terraria.GameContent.TextureAssets.MagicPixel.Value, target,
+				active || EditorPressed(target) ? InterfaceAccent * .17f : Color.Black * .24f);
+			Label(batch, T(key), target, .74f, true, active ? InterfaceAccent : InterfaceMuted);
+		}
+		Mode(bar.Group, "InventoryEditGroups", inventoryGroupMode);
+		Mode(bar.Element, "InventoryEditElements", !inventoryGroupMode);
+		if ((!inventoryGroupMode && Hit(bar.Group)) || (inventoryGroupMode && Hit(bar.Element))) {
 			inventoryGroupMode = !inventoryGroupMode;
 			interfaceRegionDragging = interfaceRegionSizing = false;
 			return true;
 		}
-		if (Button(104, 143, InventoryPageLabel(elementPageIndex) + " ›")) {
+		if (Button(bar.Page, InventoryPageLabel(elementPageIndex) + " ›")) {
 			inventoryPagePickerOpen = true;
 			return true;
 		}
-		if (Button(253, 140, T(EditingElements ? "InventoryElementTexture" : "InventoryArtwork"), !EditingElements || selectedElementId != null)) {
+		if (Button(bar.Artwork, T(EditingElements ? "InventoryElementTexture" : "InventoryArtwork"), !EditingElements || selectedElementId != null)) {
 			textureElementId = EditingElements ? selectedElementId : null;
 			inventoryTextureError = false;
 			inventoryTexturesOpen = true;
@@ -180,8 +186,7 @@ public partial class MobileMenuSystem
 			int i = (current + step) % inventoryPreviewElements.Count;
 			if (inventoryPreviewElements[i].Bounds.Contains(center)) { next = i; break; }
 		}
-		if (next >= 0) DrawEditorSurface(batch, bounds);
-		Label(batch, ElementName(selectedElement) + (next >= 0 ? " ›" : ""), bounds, .62f, true);
+		Label(batch, ElementName(selectedElement) + (next >= 0 ? "  ›" : ""), bounds, .78f, true, InterfaceAccent);
 		if (next >= 0 && Hit(bounds)) selectedElementId = inventoryPreviewElements[next].Id;
 	}
 
@@ -193,7 +198,7 @@ public partial class MobileMenuSystem
 
 	private void UpdateInventoryElementGesture(int width, int height)
 	{
-		if (pressed && !consumed && !interfaceHeaderArea.Contains(pressPosition.ToPoint()) && !interfaceFooterArea.Contains(pressPosition.ToPoint())) {
+		if (pressed && !consumed && !interfaceToolbarArea.Contains(pressPosition.ToPoint())) {
 			for (int i = inventoryPreviewElements.Count - 1; i >= 0; i--) {
 				var element = selectedElement.Id != null && selectedElement.Bounds.Contains(pressPosition.ToPoint())
 					? selectedElement : inventoryPreviewElements[i];

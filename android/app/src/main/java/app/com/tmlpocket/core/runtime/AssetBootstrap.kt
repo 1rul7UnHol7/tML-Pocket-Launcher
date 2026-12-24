@@ -9,11 +9,13 @@ import app.com.tmlpocket.feature.installation.GamePackageInstaller
 import app.com.tmlpocket.feature.installation.MobileTerrariaPackage
 import app.com.tmlpocket.feature.installation.MobileTerrariaConverter
 import app.com.tmlpocket.feature.installation.GameStorage
+import app.com.tmlpocket.feature.installation.deleteTree
 import app.com.tmlpocket.feature.mods.LegacyTouchMod
 import java.io.BufferedInputStream
 import java.io.BufferedOutputStream
 import java.io.File
 import java.io.FileOutputStream
+import java.io.InputStream
 import java.nio.file.Files
 import java.nio.file.StandardCopyOption
 import java.security.MessageDigest
@@ -30,6 +32,9 @@ object AssetBootstrap {
     private const val TAG = "tMLPocketCoreClr"
     private const val LAUNCHER_ASSET = "launcher"
     private const val VERIFIED_STAMP_FILE = ".verified-stamp.json"
+    // The APK stores the .NET 10 patch flat, while the installed file keeps its full manifest path.
+    private val net10CryptoPath = DotnetRuntime.NET10.cryptoLibrary
+    private val net10CryptoAsset = "${DotnetRuntime.NET10.assets}/${net10CryptoPath.substringAfterLast('/')}"
     internal val cryptoLibraryMode = OsConstants.S_IRUSR or OsConstants.S_IXUSR
 
     private const val DOWNLOAD_REQUIRED_ANY = "请先下载 .NET 10 或 .NET 11 运行时"
@@ -41,19 +46,19 @@ object AssetBootstrap {
 
     fun isRuntimeInstalledOnDisk(context: Context, runtime: DotnetRuntime): Boolean {
         val root = File(context.filesDir, runtime.assets)
-        val stamp = readVerifiedStamp(root) ?: return false
-        val sizes = stamp.optJSONObject("sizes") ?: return false
-        if (sizes.length() == 0 || !sizes.has(runtime.cryptoLibrary)) return false
+        val directory = AssetDirectory(root)
+        // Discovery runs before prepareLauncher and must see an interrupted install after restart.
+        if (directory.hasPrevious()) withLauncherLock(context) { directory.recover() }
         val manifest = runCatching {
             JSONObject(context.assets.open("${runtime.assets}/file-sha256.json").bufferedReader().use { it.readText() })
         }.getOrNull()
-        if (manifest != null && manifest.length() > 0) {
-            return manifest.keys().asSequence().all { relative ->
-                val expected = sizes.optLong(relative, -1L)
-                expected >= 0L && File(root, relative).let { it.isFile && it.length() == expected }
-            }
-        }
-        return filesMatchSizes(root, sizes, sizes)
+        if (manifest == null || manifest.length() == 0) return false
+        return runtimeIsReady(root, manifest, packagedCryptoDigest(runtime, context.assets::open))
+    }
+
+    internal fun packagedCryptoDigest(runtime: DotnetRuntime, openAsset: (String) -> InputStream): String? {
+        if (runtime != DotnetRuntime.NET10) return null
+        return runCatching { openAsset(net10CryptoAsset).use(::sha256) }.getOrNull()
     }
 
     fun isRuntimeAvailable(context: Context, runtime: DotnetRuntime): Boolean =
@@ -133,6 +138,8 @@ object AssetBootstrap {
         try {
             progress("正在安装 .NET ${runtime.major} 运行时", 100)
             withLauncherLock(context) {
+                val directory = AssetDirectory(File(context.filesDir, runtime.assets))
+                directory.recover()
                 val text = context.assets.open("${runtime.assets}/file-sha256.json").bufferedReader().use { it.readText() }
                 val manifest = JSONObject(text)
                 val staging = createStagingDirectory(context.filesDir, "net${runtime.major}.staging", "无法创建运行时暂存目录")
@@ -168,7 +175,7 @@ object AssetBootstrap {
                     writeVerifiedStamp(staging, manifest, currentApkStamp(context), sha256(text.toByteArray()), stagingCrypto)
                     check(File(staging, VERIFIED_STAMP_FILE).isFile)
                     if (cancelled()) throw InterruptedIOException("已取消")
-                    replaceDirectory(staging, File(context.filesDir, runtime.assets))
+                    directory.publish(staging)
                 } finally {
                     deleteTreeBestEffort(staging)
                 }
@@ -195,21 +202,28 @@ object AssetBootstrap {
     private fun prepareLauncherAssets(context: Context, runtime: DotnetRuntime): Pair<File, File> {
         val runtimeRoot = File(context.filesDir, runtime.assets)
         val launcherRoot = File(context.filesDir, "launcher")
+        val runtimeDirectory = AssetDirectory(runtimeRoot)
+        val launcherDirectory = AssetDirectory(launcherRoot)
+        runtimeDirectory.recover()
+        launcherDirectory.recover()
         val apkStamp = currentApkStamp(context)
         val runtimeManifestText = context.assets.open("${runtime.assets}/file-sha256.json").bufferedReader().use { it.readText() }
         val runtimeManifest = JSONObject(runtimeManifestText)
         val runtimeManifestDigest = sha256(runtimeManifestText.toByteArray(Charsets.UTF_8))
         val cryptoTarget = File(runtimeRoot, runtime.cryptoLibrary)
+        val packagedCryptoDigest = packagedCryptoDigest(runtime, context.assets::open)
 
-        if (runtimeMatchesStamp(runtimeRoot, runtimeManifest, apkStamp, runtimeManifestDigest, cryptoTarget)) {
+        if (runtimeMatchesStamp(
+                runtimeRoot,
+                runtimeManifest,
+                apkStamp,
+                runtimeManifestDigest,
+                cryptoTarget,
+                packagedCryptoDigest,
+            )) {
             android.util.Log.i(TAG, "Runtime verified via stamp (${runtimeManifest.length()} files)")
         } else {
-            val packagedCryptoDigest = if (runtime == DotnetRuntime.NET10) {
-                runCatching { context.assets.open("runtime/${cryptoTarget.name}").use(::sha256) }.getOrNull()
-            } else {
-                null
-            }
-            if (!runtimeIsReady(runtimeRoot, runtimeManifest, runtime.cryptoLibrary, packagedCryptoDigest)) {
+            if (!runtimeIsReady(runtimeRoot, runtimeManifest, packagedCryptoDigest)) {
                 check(hasBundledArchive(context, runtime)) {
                     when (runtime) {
                         DotnetRuntime.NET10 -> DOWNLOAD_REQUIRED_NET10
@@ -223,7 +237,7 @@ object AssetBootstrap {
                     check(runtimeManifestMatchesDigests(runtimeManifest, extractedDigests)) {
                         "解压后的 .NET 运行时校验失败"
                     }
-                    replaceDirectory(staging, runtimeRoot)
+                    runtimeDirectory.publish(staging)
                 } catch (failure: Throwable) {
                     deleteTreeBestEffort(staging)
                     throw failure
@@ -255,7 +269,7 @@ object AssetBootstrap {
                         copyAssetTree(context, LAUNCHER_ASSET, staging)
                         check(launcherAssetsAreReady(staging, packagedManifest)) { "启动器文件校验失败" }
                     }
-                    replaceDirectory(staging, launcherRoot)
+                    launcherDirectory.publish(staging)
                 } catch (failure: Throwable) {
                     deleteTreeBestEffort(staging)
                     throw failure
@@ -308,36 +322,42 @@ object AssetBootstrap {
     private fun runtimeIsReady(
         root: File,
         manifest: JSONObject,
-        alternatePath: String? = null,
-        alternateDigest: String? = null,
+        packagedCryptoDigest: String? = null,
+        requirePatchedCrypto: Boolean = false,
     ): Boolean {
         if (!root.isDirectory || manifest.length() == 0) return false
         return manifest.keys().asSequence().all { relative ->
-            val file = File(root, relative)
-            val actual = if (file.isFile) sha256(file) else null
-            val expected = manifest.getString(relative)
-            // NET10 replaces the shipped Android crypto library with a patched asset; accept either digest.
-            val valid = actual != null && (
-                actual.equals(expected, ignoreCase = true) ||
-                    (alternatePath != null &&
-                        alternateDigest != null &&
-                        relative == alternatePath &&
-                        actual.equals(alternateDigest, ignoreCase = true))
-            )
+            val valid = runtimeFileMatches(root, relative, manifest.getString(relative), packagedCryptoDigest, requirePatchedCrypto)
             if (!valid) android.util.Log.w(TAG, "Runtime file missing or changed: $relative")
             valid
         }
     }
 
+    internal fun runtimeFileMatches(
+        root: File,
+        relative: String,
+        expected: String,
+        packagedCryptoDigest: String? = null,
+        requirePatchedCrypto: Boolean = false,
+    ): Boolean {
+        val file = File(root, relative)
+        if (!file.isFile) return false
+        val actual = sha256(file)
+        if (packagedCryptoDigest != null && relative == net10CryptoPath) {
+            if (actual.equals(packagedCryptoDigest, ignoreCase = true)) return true
+            if (requirePatchedCrypto) return false
+        }
+        return actual.equals(expected, ignoreCase = true)
+    }
+
     private fun installAndroidCrypto(context: Context, target: File, precomputedDigest: String? = null) {
-        val asset = "runtime/${target.name}"
-        val packagedDigest = precomputedDigest ?: context.assets.open(asset).use(::sha256)
+        val packagedDigest = precomputedDigest ?: context.assets.open(net10CryptoAsset).use(::sha256)
         if (target.isFile && sha256(target) == packagedDigest) return
         val pending = File.createTempFile(".android-crypto-", ".tmp", target.parentFile)
         try {
             pending.outputStream().use { output ->
                 Os.fchmod(output.fd, cryptoLibraryMode)
-                context.assets.open(asset).use { it.copyTo(output) }
+                context.assets.open(net10CryptoAsset).use { it.copyTo(output) }
             }
             Files.move(pending.toPath(), target.toPath(), StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
         } finally {
@@ -363,13 +383,13 @@ object AssetBootstrap {
         apkStamp: String,
         manifestDigest: String,
         cryptoTarget: File,
+        packagedCryptoDigest: String?,
     ): Boolean {
         if (!root.isDirectory || manifest.length() == 0 || !cryptoTarget.isFile) return false
         val stamp = readVerifiedStamp(root) ?: return false
         if (stamp.optString("apkStamp") != apkStamp || stamp.optString("manifestSha256") != manifestDigest) return false
-        val cryptoSize = stamp.optLong("cryptoSize", -1L)
-        if (cryptoSize <= 0L || cryptoTarget.length() != cryptoSize) return false
-        return filesMatchSizes(root, manifest, stamp.optJSONObject("sizes") ?: return false)
+        // An original library is valid for discovery but must still go through patch installation.
+        return runtimeIsReady(root, manifest, packagedCryptoDigest, requirePatchedCrypto = true)
     }
 
     private fun launcherMatchesStamp(
@@ -382,7 +402,10 @@ object AssetBootstrap {
         if (manifest.optInt("formatVersion") != 3 || !root.isDirectory || files.length() == 0) return false
         val stamp = readVerifiedStamp(root) ?: return false
         if (stamp.optString("apkStamp") != apkStamp || stamp.optString("manifestSha256") != manifestDigest) return false
-        return filesMatchSizes(root, files, stamp.optJSONObject("sizes") ?: return false)
+        return files.keys().asSequence().all { relative ->
+            val file = File(root, relative)
+            file.isFile && sha256(file).equals(files.getString(relative), ignoreCase = true)
+        }
     }
 
     private fun filesMatchSizes(root: File, manifest: JSONObject, sizes: JSONObject): Boolean {
@@ -445,7 +468,7 @@ object AssetBootstrap {
 
     private fun sha256(file: File): String = file.inputStream().use(::sha256)
 
-    private fun sha256(input: java.io.InputStream): String {
+    private fun sha256(input: InputStream): String {
         val digest = MessageDigest.getInstance("SHA-256")
         val buffer = ByteArray(DEFAULT_BUFFER_SIZE)
         while (true) {
@@ -571,17 +594,6 @@ object AssetBootstrap {
     }
 
     private fun deleteTreeBestEffort(root: File) {
-        runCatching {
-            if (!root.exists()) return
-            root.walkBottomUp().forEach { entry ->
-                if (!entry.canWrite()) entry.setWritable(true, false)
-                entry.delete()
-            }
-        }
-    }
-
-    private fun replaceDirectory(staging: File, target: File) {
-        if (target.exists()) deleteTreeBestEffort(target)
-        Files.move(staging.toPath(), target.toPath(), StandardCopyOption.ATOMIC_MOVE)
+        runCatching { deleteTree(root) }
     }
 }

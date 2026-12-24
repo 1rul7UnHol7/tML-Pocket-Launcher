@@ -415,6 +415,7 @@ internal sealed class MobileInterfaceLayoutEditor
 		if (!MobileMenuPanelGeometry.Design(region).IsEmpty) return MobileMenuPanelGeometry.DefaultBounds(region, width, height);
 		if (Array.IndexOf(MobileTitleLayout.Regions, region) >= 0) return MobileTitleLayout.DefaultBounds(region, width, height);
 		if (region == MobileInterfaceRegion.PerformanceHud) return MobilePerformanceHud.DefaultBounds(width, height);
+		if (region == MobileInterfaceRegion.BossBar) return MobileBossBarSystem.DefaultEditorBounds(width, height);
 		if (region == MobileInterfaceRegion.Hotbar) {
 			MobileHotbarLayout hotbar = MobileJoystickLayout.CreateHotbarLayout(MobileJoystickConfig.Instance, width, height, false);
 			return hotbar.Bounds;

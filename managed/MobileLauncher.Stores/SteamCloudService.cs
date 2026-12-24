@@ -27,7 +27,7 @@ internal static class SteamCloudService
 
         foreach (var appId in CloudApps)
         {
-            var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            var seen = new Dictionary<string, JsonObject>(StringComparer.OrdinalIgnoreCase);
             var appName = appId == 1281930 ? "tModLoader" : "Terraria";
 
             void TryAddFile(string filename, long size, ulong timestamp, string sha, string url)
@@ -38,7 +38,12 @@ internal static class SteamCloudService
                 var isWorld = WorldExts.Any(ext => lower.EndsWith(ext, StringComparison.Ordinal));
                 var isPlayer = PlayerExts.Any(ext => lower.EndsWith(ext, StringComparison.Ordinal));
                 if (!isWorld && !isPlayer) return;
-                if (!seen.Add(normalized)) return;
+                if (seen.TryGetValue(normalized, out var previous))
+                {
+                    if (!string.IsNullOrEmpty(url)) previous["url"] = url;
+                    if (string.IsNullOrEmpty(previous["sha"]?.ToString())) previous["sha"] = sha;
+                    return;
+                }
 
                 var entry = new JsonObject
                 {
@@ -51,6 +56,7 @@ internal static class SteamCloudService
                     ["url"] = url,
                     ["kind"] = isWorld ? "world" : "player",
                 };
+                seen[normalized] = entry;
                 if (isWorld) worlds.Add(entry); else players.Add(entry);
             }
 
@@ -194,6 +200,8 @@ internal static class SteamCloudService
         string filename,
         string destination,
         string? fallbackUrl,
+        string? listedSha,
+        bool preferCloudProxy,
         CancellationToken ct)
     {
         if (appId is not (105600 or 1281930))
@@ -205,68 +213,81 @@ internal static class SteamCloudService
             ?? throw new IOException("Steam Unified 服务不可用");
         var cloud = unified.CreateService<Cloud>();
 
-        Uri? uri = null;
-        var headers = new List<(string Name, string Value)>();
-        uint expectedFileSize = 0;
-        uint expectedRawSize = 0;
-        byte[]? expectedSha = null;
-        string? primaryError = null;
-
-        var resp = await cloud.ClientFileDownload(new CCloud_ClientFileDownload_Request
+        return await DownloadWithRoutesAsync(async (proxy, token) =>
         {
-            appid = appId,
-            filename = filename,
-            realm = 1, // k_ESteamRealmGlobal
-        }).ToTask().WaitAsync(ct);
-
-        if (resp.Result == EResult.OK)
-        {
-            var body = resp.Body;
-            if (body.is_explicit_delete)
-                throw new FileNotFoundException("该 Steam Cloud 文件已被删除");
-            if (body.encrypted)
-                throw new IOException("该 Steam Cloud 文件已启用客户端加密，暂不支持直接导入");
-            if (!string.IsNullOrWhiteSpace(body.url_host) && !string.IsNullOrWhiteSpace(body.url_path))
+            // Stay in the global account realm. Steam issues a new URL and headers
+            // for each route, so a signed storage URL is never rewritten or replayed.
+            var resp = await cloud.ClientFileDownload(new CCloud_ClientFileDownload_Request
             {
-                var scheme = body.use_https ? "https" : "http";
-                var urlPath = body.url_path.StartsWith('/') ? body.url_path : "/" + body.url_path;
-                uri = new Uri($"{scheme}://{body.url_host}{urlPath}");
-                expectedFileSize = body.file_size;
-                expectedRawSize = body.raw_file_size;
-                expectedSha = body.sha_file is { Length: 20 } ? body.sha_file : null;
-                foreach (var h in body.request_headers ?? [])
-                {
-                    if (!string.IsNullOrWhiteSpace(h.name))
-                        headers.Add((h.name, h.value ?? ""));
-                }
-            }
-            else
-            {
-                primaryError = "Steam Cloud 未返回有效下载地址";
-            }
-        }
-        else
-        {
-            primaryError = $"Steam Cloud 文件请求失败：{resp.Result}";
-        }
+                appid = appId, filename = filename, realm = 1, force_proxy = proxy,
+            }).ToTask().WaitAsync(token);
+            if (resp.Result != EResult.OK)
+                throw new HttpRequestException($"Steam Cloud 文件请求失败：{resp.Result}");
+            return resp.Body;
+        }, appId, filename, destination, fallbackUrl, listedSha, preferCloudProxy, ct);
+    }
 
-        if (uri == null && !string.IsNullOrWhiteSpace(fallbackUrl) && Uri.TryCreate(fallbackUrl, UriKind.Absolute, out var fb))
-            uri = fb;
-        if (uri == null)
-            throw new IOException(primaryError ?? "Steam Cloud 未返回有效下载地址");
-
-        using var handler = new SocketsHttpHandler
+    internal static async Task<JsonObject> DownloadWithRoutesAsync(
+        Func<bool, CancellationToken, Task<CCloud_ClientFileDownload_Response>> resolve,
+        uint appId, string filename, string destination, string? fallbackUrl, string? listedSha,
+        bool preferCloudProxy, CancellationToken ct, HttpMessageHandler? transport = null)
+    {
+        using var http = new HttpClient(transport ?? new SocketsHttpHandler
         {
             AutomaticDecompression = DecompressionMethods.All,
-            ConnectTimeout = TimeSpan.FromSeconds(20),
-        };
-        using var http = new HttpClient(handler) { Timeout = TimeSpan.FromMinutes(3) };
-        using var request = new HttpRequestMessage(HttpMethod.Get, uri);
-        foreach (var (name, value) in headers)
-            request.Headers.TryAddWithoutValidation(name, value);
+            ConnectTimeout = TimeSpan.FromSeconds(12),
+            AllowAutoRedirect = false,
+        }, disposeHandler: transport is null) { Timeout = Timeout.InfiniteTimeSpan };
+        byte[]? listingDigest = listedSha is { Length: 40 } && listedSha.All(Uri.IsHexDigit)
+            ? Convert.FromHexString(listedSha) : null;
+        foreach (bool proxy in preferCloudProxy ? new[] { true, false } : new[] { false })
+        {
+            ct.ThrowIfCancellationRequested();
+            try
+            {
+                using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
+                timeout.CancelAfter(TimeSpan.FromSeconds(20));
+                var body = await resolve(proxy, timeout.Token);
+                if (body.is_explicit_delete) throw new FileNotFoundException("该 Steam Cloud 文件已被删除");
+                if (body.encrypted) throw new NotSupportedException("该 Steam Cloud 文件已启用客户端加密，暂不支持直接导入");
+                var routeDigest = body.sha_file is { Length: 20 } ? body.sha_file : listingDigest;
+                var scheme = body.use_https ? "https" : "http";
+                if (string.IsNullOrWhiteSpace(body.url_host) || string.IsNullOrWhiteSpace(body.url_path) ||
+                    !Uri.TryCreate($"{scheme}://{body.url_host}{(body.url_path.StartsWith('/') ? "" : "/")}{body.url_path}", UriKind.Absolute, out var uri))
+                    throw new HttpRequestException("Steam Cloud 未返回有效下载地址");
+                using var request = new HttpRequestMessage(HttpMethod.Get, uri);
+                foreach (var h in body.request_headers)
+                    if (!string.IsNullOrWhiteSpace(h.name)) request.Headers.TryAddWithoutValidation(h.name, h.value);
+                return await DownloadAsync(http, request, appId, filename, destination,
+                    body.file_size, body.raw_file_size, routeDigest, ct);
+            }
+            catch (Exception ex) when (!ct.IsCancellationRequested &&
+                (ex is HttpRequestException or AsyncJobFailedException or OperationCanceledException or TimeoutException or InvalidDataException ||
+                 ex is IOException and not FileNotFoundException))
+            {
+                if (proxy) continue;
+                // Verify the listing URL with its own digest. Failed routes can describe a different revision.
+                if (listingDigest == null || !Uri.TryCreate(fallbackUrl, UriKind.Absolute, out var fallback) ||
+                    fallback.Scheme != Uri.UriSchemeHttps) throw;
+                using var request = new HttpRequestMessage(HttpMethod.Get, fallback);
+                return await DownloadAsync(http, request, appId, filename, destination, 0, 0, listingDigest, ct);
+            }
+        }
+        throw new IOException("Steam Cloud 未返回有效下载地址");
+    }
 
+    private static async Task<JsonObject> DownloadAsync(HttpClient http, HttpRequestMessage request,
+        uint appId, string filename, string destination, uint expectedFileSize, uint expectedRawSize,
+        byte[]? expectedSha, CancellationToken cancellation)
+    {
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellation);
+        timeout.CancelAfter(TimeSpan.FromSeconds(20));
+        var ct = timeout.Token;
         using var response = await http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, ct);
         response.EnsureSuccessStatusCode();
+        if (response.Content.Headers.ContentType?.MediaType?.Equals("text/html", StringComparison.OrdinalIgnoreCase) == true)
+            throw new InvalidDataException("Steam Cloud 节点没有返回存档");
+        timeout.CancelAfter(TimeSpan.FromMinutes(3));
 
         Directory.CreateDirectory(Path.GetDirectoryName(destination)!);
         var tmpRaw = destination + ".raw.tmp";
@@ -305,6 +326,10 @@ internal static class SteamCloudService
                 finalBytes = unwrappedBytes;
             }
 
+            ct.ThrowIfCancellationRequested();
+            if (finalBytes == 0 || (expectedRawSize > 0 && finalBytes != expectedRawSize) ||
+                (expectedSha != null && !rawMatchesSha && finalSource == tmpRaw))
+                throw new InvalidDataException("Steam Cloud 存档校验失败");
             File.Move(finalSource, destination, true);
             return new JsonObject
             {
@@ -342,62 +367,43 @@ internal static class SteamCloudService
             if (probe.Read(magic, 0, 4) < 4) return false;
         }
 
-        // Case 1: Single-entry ZIP (PK\x03\x04) — Steam Cloud's standard Auto-Cloud wrapper
-        if (magic[0] == 0x50 && magic[1] == 0x4B && magic[2] == 0x03 && magic[3] == 0x04)
+        // A native .twld/.tplr may itself be gzip. Accept a wrapper only when
+        // the inner file matches Steam's metadata, with the digest taking priority.
+        bool Extract(Stream source, out long size)
         {
-            try
+            size = 0;
+            using (var dst = File.Create(outputPath))
             {
-                using var zip = ZipFile.OpenRead(inputPath);
-                if (zip.Entries.Count == 1)
+                var buf = new byte[64 * 1024];
+                int n;
+                while ((n = source.Read(buf, 0, buf.Length)) > 0)
                 {
-                    var entry = zip.Entries[0];
-                    if (entry.Length <= 256L * 1024 * 1024)
-                    {
-                        using var es = entry.Open();
-                        using var dst = File.Create(outputPath);
-                        es.CopyTo(dst);
-                        dst.Flush();
-                        var len = dst.Length;
-                        if ((expectedSha != null && FileMatchesSha1(outputPath, expectedSha)) ||
-                            (expectedRawSize > 0 && len == expectedRawSize))
-                        {
-                            outBytes = len;
-                            return true;
-                        }
-                    }
+                    size += n;
+                    if (size > 256L * 1024 * 1024) return false;
+                    dst.Write(buf, 0, n);
                 }
             }
-            catch { }
+            return expectedSha != null ? FileMatchesSha1(outputPath, expectedSha) :
+                expectedRawSize > 0 && size == expectedRawSize;
         }
 
-        // Case 2: GZip (\x1F\x8B) — only accept if uncompressed output matches expected SHA-1 or expectedRawSize
-        if (magic[0] == 0x1F && magic[1] == 0x8B)
+        try
         {
-            try
+            if (magic is [0x50, 0x4B, 0x03, 0x04])
+            {
+                using var zip = ZipFile.OpenRead(inputPath);
+                if (zip.Entries.Count != 1 || zip.Entries[0].Length > 256L * 1024 * 1024) return false;
+                using var entry = zip.Entries[0].Open();
+                return Extract(entry, out outBytes);
+            }
+            if (magic is [0x1F, 0x8B, ..])
             {
                 using var src = File.OpenRead(inputPath);
                 using var gz = new GZipStream(src, CompressionMode.Decompress);
-                using var dst = File.Create(outputPath);
-                var buf = new byte[64 * 1024];
-                long total = 0;
-                int n;
-                while ((n = gz.Read(buf, 0, buf.Length)) > 0)
-                {
-                    total += n;
-                    if (total > 256L * 1024 * 1024) return false;
-                    dst.Write(buf, 0, n);
-                }
-                dst.Flush();
-                if ((expectedSha != null && FileMatchesSha1(outputPath, expectedSha)) ||
-                    (expectedRawSize > 0 && total == expectedRawSize))
-                {
-                    outBytes = total;
-                    return true;
-                }
+                return Extract(gz, out outBytes);
             }
-            catch { }
         }
-
+        catch (InvalidDataException) { return false; }
         return false;
     }
 }

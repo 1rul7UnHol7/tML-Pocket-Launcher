@@ -17,6 +17,7 @@ import android.os.ResultReceiver
 import android.system.Os
 import android.util.Log
 import app.com.tmlpocket.core.platform.NativeCoreClr
+import app.com.tmlpocket.core.platform.loadNativeLibrary
 import app.com.tmlpocket.feature.launcher.LauncherAppIcon
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
@@ -37,22 +38,23 @@ class DedicatedServerService : Service() {
         val owner = intent?.extras?.getBinder("owner")
         val args = intent?.getStringArrayExtra("args")
         val environment = intent?.getBundleExtra("environment")
-        if (running || owner == null || args == null || args.firstOrNull() != "-server" || environment == null) {
+        if (running || owner == null || args == null || args.firstOrNull() != "-server" ||
+            environment == null || !tryPromoteToForeground()
+        ) {
             reply?.send(-1, null)
             if (!running) stopSelf(startId)
             return START_NOT_STICKY
         }
         running = true
-        promoteToForeground()
         val thread = Thread(null, {
             val result = runCatching {
                 environment.keySet().forEach { key -> Os.setenv(key, environment.getString(key)!!, true) }
-                System.loadLibrary("SDL3")
-                System.loadLibrary("SDL2_compat")
-                System.loadLibrary("FAudio_sdl3")
-                System.loadLibrary("FNA3D_sdl3")
-                System.loadLibrary("theorafile")
-                System.loadLibrary("main")
+                loadNativeLibrary("SDL3")
+                loadNativeLibrary("SDL2_compat")
+                loadNativeLibrary("FAudio_sdl3")
+                loadNativeLibrary("FNA3D_sdl3")
+                loadNativeLibrary("theorafile")
+                loadNativeLibrary("main")
                 System.load(requireNotNull(Os.getenv("TML_SERVER_CRYPTO")))
                 check(NativeCoreClr.nativeChdir(requireNotNull(Os.getenv("TML_ANDROID_GAME_ROOT"))) == 0)
                 // Before a client joins there is no socket disconnect to trigger tML's autoshutdown.
@@ -86,12 +88,12 @@ class DedicatedServerService : Service() {
         return START_NOT_STICKY
     }
 
-    private fun promoteToForeground() {
-        runCatching {
+    private fun tryPromoteToForeground(): Boolean {
+        return runCatching {
             val channelId = "dedicated-server"
             val title = "tML-Pocket Dedicated Server"
-            val manager = getSystemService(NotificationManager::class.java)
-            if (Build.VERSION.SDK_INT >= 26 && manager != null) {
+            if (Build.VERSION.SDK_INT >= 26) {
+                val manager = checkNotNull(getSystemService(NotificationManager::class.java))
                 val channel = NotificationChannel(channelId, title, NotificationManager.IMPORTANCE_LOW)
                 manager.createNotificationChannel(channel)
             }
@@ -113,8 +115,8 @@ class DedicatedServerService : Service() {
                 startForeground(FOREGROUND_NOTIFICATION_ID, notification)
             }
         }.onFailure {
-            Log.w(TAG, "Dedicated server foreground promotion skipped; continuing as background service", it)
-        }
+            Log.e(TAG, "Cannot start dedicated server in the foreground", it)
+        }.isSuccess
     }
 
     companion object {

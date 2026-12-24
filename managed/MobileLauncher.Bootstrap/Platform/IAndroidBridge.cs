@@ -33,6 +33,8 @@ public interface IAndroidBridge
 
     bool TryGetDisplaySize(out int width, out int height);
 
+    void SetRenderAspect(int width, int height) { }
+
     void SetFullscreen(bool fullscreen);
 
     void SetImeVisible(bool visible);

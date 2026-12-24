@@ -179,13 +179,15 @@ internal static class MobilePerformanceHud
 
 	private static void DrawGraph(SpriteBatch batch, Rectangle box)
 	{
+		if (box.Width < 4 || box.Height < 8) return;
 		var pixel = TextureAssets.MagicPixel.Value;
 		batch.Draw(pixel, new Rectangle(box.X, box.Y, box.Width, 1), Color.White * .18f);
 		int padTop = Math.Max(2, box.Height / 10);
 		int padBottom = Math.Max(1, box.Height / 14);
 		int plotTop = box.Y + padTop;
 		int plotBottom = box.Bottom - padBottom;
-		int plotHeight = Math.Max(1, plotBottom - plotTop);
+		if (plotBottom <= plotTop) return;
+		int plotHeight = plotBottom - plotTop;
 		int guide30 = plotBottom - (int)MathF.Round((float)(1000.0 / 30.0) / GraphMaxMs * plotHeight);
 		if (guide30 >= plotTop && guide30 < plotBottom)
 			batch.Draw(pixel, new Rectangle(box.X, guide30, box.Width, 1), Warn * .14f);
@@ -220,6 +222,8 @@ internal static class MobilePerformanceHud
 			y = Math.Clamp(y, plotTop, plotBottom);
 			var color = FrameColor(worst);
 			int x = left + column;
+			int availWidth = box.Right - x;
+			if (availWidth <= 0) break;
 			int fillTop = (hasPrevious ? Math.Min(previousY, y) : y) + Math.Max(1, lineHeight / 2);
 			if (fillTop < plotBottom)
 				batch.Draw(pixel, new Rectangle(x, fillTop, 1, plotBottom - fillTop), color * .16f);
@@ -228,7 +232,7 @@ internal static class MobilePerformanceHud
 			top = Math.Max(plotTop, top);
 			bottom = Math.Min(plotBottom, bottom);
 			if (bottom > top)
-				batch.Draw(pixel, new Rectangle(x, top, lineWidth, bottom - top), color);
+				batch.Draw(pixel, new Rectangle(x, top, Math.Min(lineWidth, availWidth), bottom - top), color);
 			previousY = y;
 			hasPrevious = true;
 		}

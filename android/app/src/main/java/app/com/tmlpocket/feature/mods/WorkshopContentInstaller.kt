@@ -1,21 +1,26 @@
 package app.com.tmlpocket.feature.mods
 
+import app.com.tmlpocket.feature.installation.SaveBackupRepository
 import java.io.File
 import java.nio.file.Files
 import java.util.UUID
 import java.util.zip.ZipFile
 import org.json.JSONObject
 
-class WorkshopContentInstaller(
+internal class WorkshopContentInstaller(
     private val userData: File,
-    private val mods: ModRepository,
+    private val mods: () -> ModRepository,
+    private val saves: () -> SaveBackupRepository,
 ) {
     fun install(appId: Int, id: String, title: String, payload: File, loaderVersion: String? = null,
-                expectedMod: String? = null, expectedVersion: String? = null, minimumVersion: String? = null): String? {
+                expectedMod: String? = null, expectedVersion: String? = null, minimumVersion: String? = null,
+                localRevision: JSONObject? = null): String? {
         require(id.matches(Regex("[0-9]{1,20}"))) { "无效的工坊项目编号" }
         require(payload.isFile && payload.length() in 1..MAX_ARCHIVE_SIZE) { "工坊下载文件为空或超过大小限制" }
+        require(localRevision == null || (appId == TML_APP_ID && !expectedMod.isNullOrBlank() &&
+            !expectedVersion.isNullOrBlank() && minimumVersion == null)) { "无效的本地模组更新请求" }
         return when (appId) {
-            TML_APP_ID -> installMod(id, payload, loaderVersion, expectedMod, expectedVersion, minimumVersion)
+            TML_APP_ID -> installMod(id, payload, loaderVersion, expectedMod, expectedVersion, minimumVersion, localRevision)
             TERRARIA_APP_ID -> {
                 installTerraria(id, title, payload)
                 null
@@ -24,28 +29,31 @@ class WorkshopContentInstaller(
         }
     }
 
-    private fun installMod(id: String, payload: File, loaderVersion: String?, expectedMod: String?, expectedVersion: String?, minimumVersion: String?): String {
+    private fun installMod(id: String, payload: File, loaderVersion: String?, expectedMod: String?, expectedVersion: String?, minimumVersion: String?, localRevision: JSONObject?): String {
         val packageStage = File(userData, ".workshop-mod-${UUID.randomUUID()}")
         try {
             val modFile = if (isZip(payload)) {
                 extract(payload, packageStage)
                 selectMod(packageStage, loaderVersion, expectedVersion, minimumVersion)
             } else payload
-            val metadata = TmodReader.read(modFile, verifyHash = true)
-            if (expectedMod != null) {
-                require(metadata.name == expectedMod && (expectedVersion == null || metadata.version == expectedVersion)) { "下载的模组与请求不一致" }
-                require(minimumVersion == null || ModRepository.versionAtLeast(metadata.version, minimumVersion)) { "工坊模组版本低于依赖要求" }
-            }
-            require(
-                if (expectedVersion != null) sameLoaderBranch(metadata.loaderVersion, loaderVersion)
-                else loaderVersion == null || versionKey(metadata.loaderVersion) <= versionKey(loaderVersion)
-            ) { "模组与当前 tModLoader 版本不兼容" }
-            require(metadata.name != LegacyTouchMod.ID) { "MobileJoystick 已作为启动器游戏补丁提供" }
-            val staged = File(userData, ".${metadata.name}-${UUID.randomUUID()}.tmod")
+            val staged = File(userData, ".workshop-import-${UUID.randomUUID()}.tmp")
             try {
                 Files.copy(modFile.toPath(), staged.toPath())
-                mods.installWorkshopFile(staged, id, update = expectedVersion != null)
-                return metadata.name
+                return mods().installWorkshopFile(
+                    staged,
+                    id,
+                    update = expectedVersion != null,
+                    localRevision = localRevision,
+                ) { metadata ->
+                    if (expectedMod != null) {
+                        require(metadata.name == expectedMod && (expectedVersion == null || metadata.version == expectedVersion)) { "下载的模组与请求不一致" }
+                        require(minimumVersion == null || ModRepository.versionAtLeast(metadata.version, minimumVersion)) { "工坊模组版本低于依赖要求" }
+                    }
+                    require(
+                        if (expectedVersion != null) sameLoaderBranch(metadata.loaderVersion, loaderVersion)
+                        else loaderVersion == null || versionKey(metadata.loaderVersion) <= versionKey(loaderVersion)
+                    ) { "模组与当前 tModLoader 版本不兼容" }
+                }
             } finally {
                 staged.delete()
             }
@@ -117,21 +125,25 @@ class WorkshopContentInstaller(
             val manifest = File(staging, "workshop.json")
             require(manifest.isFile && manifest.length() <= 64 * 1024) { "工坊项目缺少有效的 workshop.json 类型清单" }
             val contentType = JSONObject(manifest.readText(Charsets.UTF_8)).optString("ContentType")
-            val (directoryName, destinationName) = when (contentType) {
-                "World" -> "Worlds" to "${safeName(title)} [$id]"
+            when (contentType) {
+                "World" -> {
+                    val entries = staging.listFiles().orEmpty()
+                    val world = entries.singleOrNull { it.isFile && it.extension.equals("wld", true) }
+                        ?: throw IllegalArgumentException("世界项目必须只包含一个 .wld 文件")
+                    val companions = entries.filter { it.extension.equals("twld", true) }
+                    val sidecar = companions.singleOrNull()
+                    require(companions.isEmpty() || (sidecar != null && sidecar.isFile &&
+                        sidecar.nameWithoutExtension.equals(world.nameWithoutExtension, true))) { "工坊世界的模组存档不匹配" }
+                    saves().importWorkshopWorld(safeName(title), id, world, sidecar)
+                }
                 "ResourcePack" -> {
                     require(File(staging, "pack.json").isFile) { "资源包缺少 pack.json" }
-                    "ResourcePacks" to "${safeName(title)} [$id]"
+                    val root = File(userData, "ResourcePacks")
+                    ensureSafeDirectory(root)
+                    commit(staging, File(root, "${safeName(title)} [$id]"))
                 }
                 else -> throw IllegalArgumentException("不支持的 Terraria 工坊内容类型：$contentType")
             }
-            if (contentType == "World") require(staging.listFiles().orEmpty().any { it.extension.equals("wld", true) }) {
-                "世界项目没有 .wld 文件"
-            }
-            val root = File(userData, directoryName)
-            ensureSafeDirectory(root)
-            if (contentType == "World") commitWorld(staging, root, destinationName)
-            else commit(staging, File(root, destinationName))
         } finally {
             staging.deleteRecursively()
         }
@@ -215,41 +227,6 @@ class WorkshopContentInstaller(
         } finally {
             incoming.deleteRecursively()
             if (backup.exists() && !target.exists()) backup.renameTo(target)
-        }
-    }
-
-    private fun commitWorld(staging: File, root: File, name: String) {
-        val world = staging.listFiles().orEmpty().singleOrNull { it.extension.equals("wld", true) }
-            ?: throw IllegalArgumentException("世界项目必须只包含一个 .wld 文件")
-        val sidecar = File(staging, world.nameWithoutExtension + ".twld").takeIf { it.isFile }
-        val sources = listOf(world, sidecar)
-        val targets = listOf(File(root, "$name.wld"), File(root, "$name.twld"))
-        require(targets.none { Files.isSymbolicLink(it.toPath()) }) { "世界安装目标不能是符号链接" }
-        val incoming = targets.map { File(root, ".${it.name}.incoming-${UUID.randomUUID()}") }
-        val backups = targets.map { File(root, ".${it.name}.backup-${UUID.randomUUID()}") }
-        val backedUp = mutableListOf<Int>()
-        val installed = mutableListOf<Int>()
-        var committed = false
-        try {
-            sources.indices.forEach { index -> sources[index]?.let { Files.copy(it.toPath(), incoming[index].toPath()) } }
-            targets.indices.forEach { index ->
-                if (targets[index].exists()) {
-                    check(targets[index].renameTo(backups[index])) { "无法备份已安装的世界文件" }
-                    backedUp.add(index)
-                }
-                if (sources[index] != null) {
-                    check(incoming[index].renameTo(targets[index])) { "无法安装世界文件" }
-                    installed.add(index)
-                }
-            }
-            committed = true
-        } finally {
-            incoming.forEach { it.delete() }
-            if (committed) backups.forEach { it.delete() }
-            else {
-                installed.forEach { index -> targets[index].delete() }
-                backedUp.forEach { index -> if (backups[index].exists()) backups[index].renameTo(targets[index]) }
-            }
         }
     }
 

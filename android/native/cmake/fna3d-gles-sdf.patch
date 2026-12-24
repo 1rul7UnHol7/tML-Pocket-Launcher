@@ -1,0 +1,84 @@
+diff --git a/MojoShader/mojoshader_effects.c b/MojoShader/mojoshader_effects.c
+--- a/MojoShader/mojoshader_effects.c
++++ b/MojoShader/mojoshader_effects.c
+@@ -11,6 +11,7 @@
+ #include "mojoshader_internal.h"
+
+ #ifdef MOJOSHADER_EFFECT_SUPPORT
++#include "sdf_shader.h"
+
+ #ifndef MOJOSHADER_USE_SDL_STDLIB
+ #include <math.h>
+@@ -846,6 +847,12 @@
+                                                                   mainfn, *ptr, length,
+                                                                   swiz, swizcount,
+                                                                   smap, smapcount);
++                if (object->shader.shader == NULL && technique < effect->technique_count &&
++                    effect->ctx.getParseData == (MOJOSHADER_getParseDataFunc) MOJOSHADER_glGetShaderParseData)
++                {
++                    object->shader.shader = tml_glRetrySdfShader(&effect->techniques[technique],
++                        index, *ptr, length, swiz, swizcount, smap, smapcount);
++                }
+                 if (object->shader.shader == NULL)
+                 {
+                     // Bail ASAP, so we can get the error to the application
+diff --git a/MojoShader/mojoshader_opengl.c b/MojoShader/mojoshader_opengl.c
+--- a/MojoShader/mojoshader_opengl.c
++++ b/MojoShader/mojoshader_opengl.c
+@@ -1877,7 +1877,11 @@
+ } // MOJOSHADER_glMaxUniforms
+
+
+-MOJOSHADER_glShader *MOJOSHADER_glCompileShader(const unsigned char *tokenbuf,
++#include "sdf_shader.h"
++#include "sdf_shader_glsl.h"
++
++static MOJOSHADER_glShader *tml_glCompileShader(const char *sdfPass,
++                                                const unsigned char *tokenbuf,
+                                                 const unsigned int bufsize,
+                                                 const MOJOSHADER_swizzle *swiz,
+                                                 const unsigned int swizcount,
+@@ -1903,6 +1907,9 @@
+         goto compile_shader_fail;
+     } // if
+
++    if (sdfPass && !tml_buildSdfShader((MOJOSHADER_parseData *) pd, sdfPass))
++        goto compile_shader_fail;
++
+     retval = (MOJOSHADER_glShader *) Malloc(sizeof (MOJOSHADER_glShader));
+     if (retval == NULL)
+         goto compile_shader_fail;
+@@ -1921,7 +1928,32 @@
+     if (shader != 0)
+         ctx->profileDeleteShader(shader);
+     return NULL;
+-} // MOJOSHADER_glCompileShader
++} // tml_glCompileShader
++
++MOJOSHADER_glShader *MOJOSHADER_glCompileShader(const unsigned char *tokenbuf,
++                                                const unsigned int bufsize,
++                                                const MOJOSHADER_swizzle *swiz,
++                                                const unsigned int swizcount,
++                                                const MOJOSHADER_samplerMap *smap,
++                                                const unsigned int smapcount)
++{
++    return tml_glCompileShader(NULL, tokenbuf, bufsize, swiz, swizcount, smap, smapcount);
++}
++
++MOJOSHADER_glShader *tml_glRetrySdfShader(const MOJOSHADER_effectTechnique *tech, unsigned int pass,
++    const unsigned char *buf, unsigned int len, const MOJOSHADER_swizzle *swiz, unsigned int swizcount,
++    const MOJOSHADER_samplerMap *smap, unsigned int smapcount)
++{
++    if (strcmp(ctx->profile, MOJOSHADER_PROFILE_GLSLES3) != 0 ||
++        pass >= tech->pass_count || !tech->passes[pass].name || !tml_isSdfGraphics(tech))
++        return NULL;
++
++    const char *name = tech->passes[pass].name;
++    SDL_LogWarn(SDL_LOG_CATEGORY_RENDER, "ImproveGame SDFGraphics: GLES rejected %s (%s), trying compact shader: %s",
++                name, len >= 4 && buf[2] == 0xfe ? "vertex" : "pixel",
++                error_buffer[0] ? error_buffer : "no driver log");
++    return tml_glCompileShader(name, buf, len, swiz, swizcount, smap, smapcount);
++}
+
+
+ void MOJOSHADER_glShaderAddRef(MOJOSHADER_glShader *shader)

@@ -27,35 +27,10 @@ internal static class MobileInteractionTarget
 		return index >= 0 && index < Main.maxNPCs && Main.npc[index] is { active: true } npc ? npc : null;
 	}
 
-	internal static Vector2? NativeTapTarget(out NPC nearest)
-	{
-		Player player = Main.LocalPlayer;
-		Rectangle reach = ChatReach(player);
-		nearest = null;
-		float best = float.PositiveInfinity;
-		foreach (NPC npc in Main.ActiveNPCs) {
-			if (!reach.Intersects(npc.Hitbox) || !CanHoverChat(npc)) continue;
-			float distance = npc.Hitbox.Distance(player.Center);
-			if (distance >= best || !NPCLoader.PreHoverInteract(npc, true)) continue;
-			nearest = npc;
-			best = distance;
-		}
-		if (nearest != null) return NpcHoverBounds(nearest).Center.ToVector2();
-		Point tile;
-		if (Main.HasSmartInteractTarget && Main.SmartInteractX >= 0 && Main.SmartInteractY >= 0)
-			tile = new Point(Main.SmartInteractX, Main.SmartInteractY);
-		else if (Main.LocalPlayer.cursorItemIconEnabled)
-			tile = new Point(Player.tileTargetX, Player.tileTargetY);
-		else return null;
-		return WorldGen.InWorld(tile.X, tile.Y, 10) && Main.tile[tile.X, tile.Y].HasTile
-			&& Main.LocalPlayer.IsInTileInteractionRange(tile.X, tile.Y, TileReachCheckSettings.Simple)
-			? new Vector2(tile.X * 16 + 8, tile.Y * 16 + 8) : null;
-	}
-
 	private static Rectangle ChatReach(Player player) => new((int)(player.Center.X - Player.tileRangeX * 16),
 			(int)(player.Center.Y - Player.tileRangeY * 16), Player.tileRangeX * 32, Player.tileRangeY * 32);
 
-	private static Rectangle NpcHoverBounds(NPC npc)
+	internal static Rectangle NpcHoverBounds(NPC npc)
 	{
 		Vector2 bottom = npc.Bottom + npc.netOffset;
 		Rectangle bounds = new((int)bottom.X - npc.frame.Width / 2, (int)bottom.Y - npc.frame.Height, npc.frame.Width, npc.frame.Height);

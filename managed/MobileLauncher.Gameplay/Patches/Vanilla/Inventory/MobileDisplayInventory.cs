@@ -38,7 +38,7 @@ public partial class MobileInventorySystem
 		// A delayed release must never transfer an item from the previous furniture.
 		CancelInventoryGesture();
 		visibleHitAreas.Clear();
-		pendingTouchPress = null;
+		pendingPointerPress = null;
 		pointerPressed = pointerReleased = pointerDown = false;
 		pointerNeedsRelease = true;
 		touchId = -1;

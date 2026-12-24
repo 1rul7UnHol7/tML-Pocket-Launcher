@@ -59,7 +59,7 @@ internal static class TmodConfigInspector
                     continue;
                 if (!matchedFiles.Add(name)) continue;
 
-                var saved = TryReadJsonObject(file);
+                var (saved, rawFallback) = ReadConfig(file);
                 var fields = new JsonArray();
                 if (saved != null)
                 {
@@ -75,7 +75,8 @@ internal static class TmodConfigInspector
                     ["existsOnDisk"] = true,
                     ["fromAssembly"] = false,
                     ["fields"] = fields,
-                    ["rawJson"] = saved?.ToJsonString(new JsonSerializerOptions { WriteIndented = true }) ?? "{}"
+                    ["rawOnly"] = rawFallback != null,
+                    ["rawJson"] = rawFallback ?? saved!.ToJsonString(new JsonSerializerOptions { WriteIndented = true })
                 });
             }
         }
@@ -289,7 +290,7 @@ internal static class TmodConfigInspector
             var fileName = $"{modName}_{className}.json";
             var filePath = Path.Combine(modConfigsDir, fileName);
             var existsOnDisk = File.Exists(filePath);
-            var savedJson = existsOnDisk ? TryReadJsonObject(filePath) : null;
+            var (savedJson, rawFallback) = existsOnDisk ? ReadConfig(filePath) : default;
 
             var displayName = ResolveLoc(loc, modName, $"Configs.{className}.DisplayName")
                 ?? Humanize(className);
@@ -305,7 +306,8 @@ internal static class TmodConfigInspector
                 ["existsOnDisk"] = existsOnDisk,
                 ["fromAssembly"] = true,
                 ["fields"] = fieldsOut,
-                ["rawJson"] = mergedObj.ToJsonString(new JsonSerializerOptions { WriteIndented = true }),
+                ["rawOnly"] = rawFallback != null,
+                ["rawJson"] = rawFallback ?? mergedObj.ToJsonString(new JsonSerializerOptions { WriteIndented = true }),
             });
         }
 
@@ -465,6 +467,8 @@ internal static class TmodConfigInspector
             ? (ResolveHeaderText(loc, modName, rootClassName, declClassName, attrs.Header!) ?? Humanize(attrs.Header!.Split('.').Last()))
             : "";
 
+        JsonNode? savedNode = null;
+        var hasSavedValue = savedJson?.TryGetPropertyValue(jsonName, out savedNode) == true;
         string kind;
         JsonNode? defaultVal;
         JsonArray? enumOpts = null;
@@ -546,7 +550,7 @@ internal static class TmodConfigInspector
         else if (depth < 2 && ctx.TypeByFullName.TryGetValue(typeName, out var nestedHandle))
         {
             var nestedShort = typeName.Contains('.') ? typeName[(typeName.LastIndexOf('.') + 1)..] : typeName;
-            var savedNested = savedJson != null && savedJson.TryGetPropertyValue(jsonName, out var sn) ? sn as JsonObject : null;
+            var savedNested = savedNode as JsonObject;
             var (nFields, nMerged) = InspectTypeMembers(ctx, nestedHandle, nestedShort, savedNested, depth + 1);
             if (nFields.Count > 0)
             {
@@ -566,17 +570,10 @@ internal static class TmodConfigInspector
             defaultVal = new JsonObject();
         }
 
-        JsonNode? effective;
-        if (kind == "nested")
-        {
-            effective = defaultVal?.DeepClone();
-        }
-        else
-        {
-            effective = (savedJson != null && savedJson.TryGetPropertyValue(jsonName, out var savedNode) && savedNode != null)
-                ? savedNode.DeepClone()
-                : defaultVal?.DeepClone();
-        }
+        // Only a saved object participates in the nested merge above. A present null is an override.
+        var effective = hasSavedValue && !(kind == "nested" && savedNode is JsonObject)
+            ? savedNode
+            : defaultVal;
 
         if (kind == "enum" && effective is JsonValue jv && jv.TryGetValue<long>(out var numVal) &&
             ctx.EnumMembers.TryGetValue(typeName, out var ems))
@@ -1403,19 +1400,24 @@ internal static class TmodConfigInspector
         return s.Length > 0 ? char.ToUpperInvariant(s[0]) + s[1..] : s;
     }
 
-    private static JsonObject? TryReadJsonObject(string filePath)
+    private static (JsonObject? Saved, string? RawFallback) ReadConfig(string filePath)
     {
+        var raw = File.ReadAllText(filePath, Encoding.UTF8);
         try
         {
-            var raw = File.ReadAllText(filePath, Encoding.UTF8);
             var node = JsonNode.Parse(raw, documentOptions: new JsonDocumentOptions
             {
                 CommentHandling = JsonCommentHandling.Skip,
                 AllowTrailingCommas = true,
+                AllowDuplicateProperties = false,
             });
-            return node as JsonObject;
+            if (node is JsonObject obj) return (obj, null);
         }
-        catch { return null; }
+        catch (JsonException)
+        {
+            // Keep the source available for repair instead of offering a replacement draft.
+        }
+        return (null, raw);
     }
 
     private sealed class SimpleTypeProvider : ISignatureTypeProvider<string, object?>

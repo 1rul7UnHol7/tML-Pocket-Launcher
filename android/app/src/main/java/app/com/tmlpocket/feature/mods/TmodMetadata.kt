@@ -45,6 +45,17 @@ data class TmodMetadata(
 }
 
 object TmodReader {
+    // A same-size edit can preserve the timestamp and file key. Confirm a cached
+    // ID from the header without loading the file table or inflating Info.
+    internal fun readName(file: File): String =
+        DataInputStream(BufferedInputStream(file.inputStream(), 512)).use { input ->
+            require(input.readInt() == 0x544D4F44) { "游戏模组格式无效" } // TMOD
+            readString(input) // loader version
+            val skip = 20 + 256 + 4 // hash, signature and body length
+            require(input.skipBytes(skip) == skip) { "模组长度不匹配或已损坏" }
+            readString(input)
+        }
+
     fun readIcon(file: File, requested: Set<String>): Pair<String, String>? = RandomAccessFile(file, "r").use { input ->
         fun integer(): Int = Integer.reverseBytes(input.readInt())
         fun string(): String = readString(input)

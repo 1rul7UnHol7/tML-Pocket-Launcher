@@ -167,10 +167,14 @@ pub fn select_economical_cores(scores: &[(usize, i32)]) -> CpuSet {
 }
 
 fn apply_profile() {
-    let profile = env::var("TML_PERFORMANCE_PROFILE").ok();
+    // Custom mode exposes CPU and ADPF as separate dimensions. Keep the CPU
+    // scheduler on its own profile and retain the old variable as a fallback.
+    let profile = env::var("TML_CPU_PROFILE")
+        .ok()
+        .or_else(|| env::var("TML_PERFORMANCE_PROFILE").ok());
     let legacy_mode = env::var("TML_CPU_SCHEDULING").ok();
     let pin_performance = match profile.as_deref() {
-        Some("high") | Some("max") => true,
+        Some("high") | Some("max") | Some("ultra") => true,
         Some(_) => false,
         None => legacy_mode.as_deref() == Some("performance"),
     };
@@ -178,8 +182,12 @@ fn apply_profile() {
         return;
     }
 
-    let boost_max = profile.as_deref() == Some("max");
-    let target_nice = if boost_max { -4 } else { -2 };
+    let target_nice = match profile.as_deref() {
+        Some("ultra") => -6,
+        Some("max") => -4,
+        _ => -2,
+    };
+    let boost_max = matches!(profile.as_deref(), Some("max") | Some("ultra"));
     let tid = unsafe { gettid() };
     if unsafe { setpriority(PRIO_PROCESS, 0, target_nice) } == 0 {
         log::info(&format!(
@@ -274,10 +282,12 @@ static TARGET_FPS: AtomicI32 = AtomicI32::new(0);
 static PAUSED: AtomicBool = AtomicBool::new(false);
 
 fn is_performance_profile() -> bool {
-    let profile = env::var("TML_PERFORMANCE_PROFILE").ok();
+    let profile = env::var("TML_CPU_PROFILE")
+        .ok()
+        .or_else(|| env::var("TML_PERFORMANCE_PROFILE").ok());
     let legacy_mode = env::var("TML_CPU_SCHEDULING").ok();
     match profile.as_deref() {
-        Some("high") | Some("max") => true,
+        Some("high") | Some("max") | Some("ultra") => true,
         Some(_) => false,
         None => legacy_mode.as_deref() == Some("performance"),
     }
@@ -293,7 +303,13 @@ pub extern "C" fn rs_perf_cpu_configure_game_thread() {
     if state.game_tid == tid {
         return;
     }
+    // Reset stale steady-FPS parking state when a new game thread is configured across restarts.
     state.game_tid = tid;
+    state.parked = false;
+    state.steady_since = None;
+    state.last_sample = None;
+    state.retry_after = None;
+    TARGET_FPS.store(0, Ordering::Release);
     ACTIVE_GAME_TID.store(tid, Ordering::Release);
 
     let mut allowed = CpuSet::zero();
@@ -326,6 +342,10 @@ pub extern "C" fn rs_perf_cpu_configure_game_thread() {
         return;
     };
     let cap_fps = cap_str.trim().parse::<i32>().unwrap_or(0);
+    if cap_fps <= 0 {
+        TARGET_FPS.store(0, Ordering::Release);
+        return;
+    }
 
     let mut baseline = CpuSet::zero();
     if unsafe { sched_getaffinity(0, size_of::<CpuSet>(), &mut baseline) } != 0 {

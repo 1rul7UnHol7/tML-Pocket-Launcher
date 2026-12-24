@@ -43,6 +43,7 @@ public partial class MobileResourceLayoutSystem : MobileSystem
 		On_Main.DrawInterface_Resources_Buffs += DrawHudBuffs;
 		On_Main.DrawInterface_28_InfoAccs += DrawInfoAccs;
 		On_Main.DrawBuffIcon += DrawBuffIcon;
+		On_Player.DelBuff += TraceTableBuff;
 		IL_Main.DrawBuffIcon += ScaleBuffContents;
 		On_Main.GetInfoAccIconPosition += PositionInfoIcon;
 		IL_Main.DrawInfoAccs += AlignInfoLabel;
@@ -67,6 +68,7 @@ public partial class MobileResourceLayoutSystem : MobileSystem
 		On_Main.DrawInterface_Resources_Buffs -= DrawHudBuffs;
 		On_Main.DrawInterface_28_InfoAccs -= DrawInfoAccs;
 		On_Main.DrawBuffIcon -= DrawBuffIcon;
+		On_Player.DelBuff -= TraceTableBuff;
 		IL_Main.DrawBuffIcon -= ScaleBuffContents;
 		On_Main.GetInfoAccIconPosition -= PositionInfoIcon;
 		IL_Main.DrawInfoAccs -= AlignInfoLabel;
@@ -406,7 +408,7 @@ public partial class MobileResourceLayoutSystem : MobileSystem
 	private readonly ref struct PlacementScope
 	{
 		private readonly SpriteBatch batch;
-		private readonly int mouseX, mouseY;
+		private readonly int mouseX, mouseY, lastX, lastY;
 		private readonly bool active;
 
 		internal PlacementScope(Placement placement, bool force = false, SamplerState sampler = null)
@@ -417,8 +419,11 @@ public partial class MobileResourceLayoutSystem : MobileSystem
 			}
 			batch = Main.spriteBatch;
 			mouseX = Main.mouseX; mouseY = Main.mouseY;
+			lastX = Main.lastMouseX; lastY = Main.lastMouseY;
 			active = true;
 			BeginPlacement(placement, mouseX, mouseY, sampler);
+			var prior = placement.SourcePoint(lastX, lastY);
+			Main.lastMouseX = prior.X; Main.lastMouseY = prior.Y;
 		}
 
 		public void Dispose()
@@ -426,6 +431,7 @@ public partial class MobileResourceLayoutSystem : MobileSystem
 			if (!active) return;
 			Main.mouseX = mouseX;
 			Main.mouseY = mouseY;
+			Main.lastMouseX = lastX; Main.lastMouseY = lastY;
 			batch.End();
 			batch.Begin(SpriteSortMode.Deferred, BlendState.AlphaBlend, SamplerState.LinearClamp,
 				DepthStencilState.None, RasterizerState.CullCounterClockwise, null, Main.UIScaleMatrix);
@@ -817,7 +823,8 @@ public partial class MobileResourceLayoutSystem : MobileSystem
 			buffDrawTick = Main.GameUpdateCount;
 			drawnBuffs.Clear();
 			using var _ = new PlacementScope(placement);
-			if (MobileTouchInput.UsingTouch && MobileJoystickConfig.Instance?.EnableTouchInput == true
+			if (MobileWorldInteraction.UsesRightTrigger || MobileWorldInteraction.MaskWorldClickInUi
+				|| MobileTouchInput.UsingTouch && MobileJoystickConfig.Instance?.EnableTouchInput == true
 				&& !MobileTrackpad.Enabled && !(InputDeviceHud.MouseVisible && InputDeviceHud.CapturedThisSample)
 				&& !MobileMenuSystem.DrawingEditorHud)
 				DrawTouchBuffs(orig, self);
@@ -839,6 +846,7 @@ public partial class MobileResourceLayoutSystem : MobileSystem
 			int type = Main.LocalPlayer.buffType[buffSlotOnPlayer];
 			var rect = new Rectangle(x, y, 32, 32);
 			drawnBuffs.Add((type, rect));
+			MatchBuffClick(ref drawingBuffClick, type, position);
 			if (type == inspectedBuff && Environment.TickCount64 < inspectUntil) {
 				Main.spriteBatch.Draw(TextureAssets.MagicPixel.Value, new Rectangle(x, y + 32, 32, 2), Color.Gold);
 				if (!Main.mouseLeft && !Main.mouseRight) drawBuffText = buffSlotOnPlayer;

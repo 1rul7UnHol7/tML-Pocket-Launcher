@@ -30,7 +30,7 @@ internal class StoreRepository(private val context: Context) {
                 if (!attemptedRestore) {
                     attemptedRestore = true
                     credentials.read("steam")?.let {
-                        runCatching { StoreRuntime.request(context, "steam.login", it) }
+                        runCatching { sanitize(StoreRuntime.request(context, "steam.login", it)) }
                     }
                     credentials.read("gog")?.let {
                         runCatching { sanitize(StoreRuntime.request(context, "gog.restore", it)) }

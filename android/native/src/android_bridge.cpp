@@ -36,6 +36,7 @@ struct BridgeMethods {
     jmethodID set_clipboard_text = nullptr;
     jmethodID set_orientation = nullptr;
     jmethodID get_display_size = nullptr;
+    jmethodID set_render_aspect = nullptr;
     jmethodID set_fullscreen = nullptr;
     jmethodID set_ime_visible = nullptr;
     jmethodID show_toast = nullptr;
@@ -300,6 +301,7 @@ Java_app_com_tmlpocket_core_platform_NativeCoreClr_nativeRegisterBridgeActivity(
             g_bridge_methods.set_clipboard_text = resolve_static_method(env, local_class, "setClipboardText", "(Ljava/lang/String;)I");
             g_bridge_methods.set_orientation = resolve_static_method(env, local_class, "setOrientation", "(I)I");
             g_bridge_methods.get_display_size = resolve_static_method(env, local_class, "getDisplaySize", "()J");
+            g_bridge_methods.set_render_aspect = resolve_static_method(env, local_class, "setRenderAspect", "(II)I");
             g_bridge_methods.set_fullscreen = resolve_static_method(env, local_class, "setFullscreen", "(I)I");
             g_bridge_methods.set_ime_visible = resolve_static_method(env, local_class, "setImeVisible", "(I)I");
             g_bridge_methods.show_toast = resolve_static_method(env, local_class, "showToast", "(Ljava/lang/String;I)I");
@@ -326,6 +328,7 @@ Java_app_com_tmlpocket_core_platform_NativeCoreClr_nativeRegisterBridgeActivity(
 
 #if defined(__aarch64__)
 extern "C" bool gpu_clock_pin_set(bool on);
+extern "C" bool gpu_clock_pin_is_running();
 namespace {
 std::mutex gpu_clock_mutex;
 bool gpu_clock_initialized = false;
@@ -336,7 +339,11 @@ bool gpu_clock_active = false;
 
 void sync_gpu_clock() { // caller holds gpu_clock_mutex
     const bool wanted = gpu_clock_enabled && !gpu_clock_paused && !gpu_clock_hot;
-    if (wanted == gpu_clock_active) return;
+    const bool worker_running = gpu_clock_pin_is_running();
+    if ((wanted && gpu_clock_active && worker_running) ||
+        (!wanted && !gpu_clock_active && !worker_running)) {
+        return;
+    }
     if (gpu_clock_pin_set(wanted)) {
         gpu_clock_active = wanted;
         mobile_launcher::log_info(wanted ? "Adreno GPU high clock requested" : "Adreno GPU clock released");
@@ -592,6 +599,17 @@ extern "C" std::int64_t tml_pocket_bridge_get_display_size() {
     JNIEnv* env = mobile_launcher_get_env();
     if (env == nullptr) return 0;
     const std::int64_t result = call_long(env, &BridgeMethods::get_display_size, "getDisplaySize", "()J", nullptr);
+    mobile_launcher_detach_current_thread();
+    return result;
+}
+
+extern "C" int tml_pocket_bridge_set_render_aspect(int width, int height) {
+    JNIEnv* env = mobile_launcher_get_env();
+    if (env == nullptr) return -1;
+    jvalue arguments[2]{};
+    arguments[0].i = width;
+    arguments[1].i = height;
+    const int result = call_int(env, &BridgeMethods::set_render_aspect, "setRenderAspect", "(II)I", arguments);
     mobile_launcher_detach_current_thread();
     return result;
 }
@@ -913,10 +931,6 @@ extern "C" int tml_pocket_bridge_open_control_properties(const char* token) {
     clear_exception(env);
     mobile_launcher_detach_current_thread();
     return delivered;
-}
-
-extern "C" int tml_pocket_bridge_pick_documents(const char* directory, int limit_mib) {
-    return call_string_int(nullptr, "pickDocuments", "(Ljava/lang/String;I)I", directory, limit_mib);
 }
 
 extern "C" int tml_pocket_bridge_pick_inventory_png(unsigned char* buffer, int capacity) {

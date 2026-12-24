@@ -16,14 +16,32 @@ internal sealed class PeTextureSource : XnaDirectContentSource
 {
     private const string Extension = ".rawimg";
     private readonly PeTextureCache cache;
+    private readonly HashSet<string> overrides;
     internal static PeTextureSource Current { get; private set; }
 
-    internal PeTextureSource(IEnumerable<string> roots, PeTextureCache cache) : base(roots)
+    internal PeTextureSource(IEnumerable<string> roots, PeTextureCache cache) : this(roots.ToArray(), cache) { }
+
+    private PeTextureSource(string[] roots, PeTextureCache cache) : base(roots)
     {
         this.cache = cache;
-        // Keep the desktop loader's root ordering and let loose release overrides win collisions.
-        var packed = cache.Names.Where(name => GetExtension(name) == null).Select(name => name + Extension);
-        SetAssetNames(EnumerateAssets().Concat(packed));
+        // Desktop ReLogic enumerates only .xnb. Keep its existing registrations
+        // and let its OpenStream resolve loose images in the original root order.
+        var loose = new HashSet<string>(StringComparer.Ordinal);
+        foreach (string root in roots)
+        {
+            string images = Path.Combine(root, "Images");
+            if (!Directory.Exists(images)) continue;
+            foreach (string path in Directory.EnumerateFiles(images, "*" + Extension, SearchOption.AllDirectories))
+            {
+                string name = AssetPathHelper.CleanPath(Path.GetRelativePath(root, path)[..^Extension.Length]);
+                if (GetExtension(name) == null) loose.Add(name);
+            }
+        }
+
+        // Store only collisions, not a second index of every packed texture.
+        overrides = cache.Names.Where(name => loose.Contains(name) || GetExtension(name) != null).ToHashSet(StringComparer.Ordinal);
+        var packed = cache.Names.Where(name => !overrides.Contains(name));
+        SetAssetNames(EnumerateAssets().Concat(loose.Concat(packed).Select(name => name + Extension)));
         Current = this;
     }
 
@@ -43,15 +61,18 @@ internal sealed class PeTextureSource : XnaDirectContentSource
         }));
     }
 
-    internal int GetRawLength(string logicalPath) =>
-        GetExtension(logicalPath) == Extension ? cache.GetRawLength(AssetPathHelper.CleanPath(logicalPath)) : 0;
+    internal int GetRawLength(string logicalPath)
+    {
+        string name = AssetPathHelper.CleanPath(logicalPath);
+        return overrides.Contains(name) ? 0 : cache.GetRawLength(name);
+    }
 
     public override Stream OpenStream(string assetName)
     {
         if (assetName.EndsWith(Extension, StringComparison.Ordinal))
         {
             string name = AssetPathHelper.CleanPath(assetName[..^Extension.Length]);
-            if (cache.GetRawLength(name) > 0)
+            if (!overrides.Contains(name) && cache.GetRawLength(name) > 0)
             {
                 var stream = cache.Open(name);
                 PeTextureWarmup.Record(name);

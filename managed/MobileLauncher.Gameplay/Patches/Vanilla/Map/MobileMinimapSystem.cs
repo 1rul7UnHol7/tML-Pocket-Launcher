@@ -124,7 +124,12 @@ public partial class MobileMinimapSystem : MobileSystem
 
 	private bool mobileMapWasDrawn;
 
-	public override void OnWorldUnload() => mobileMapWasDrawn = false;
+	public override void OnWorldUnload()
+	{
+		mobileMapWasDrawn = false;
+		drawnFrame = null;
+		ResetButtonTouch();
+	}
 
 	private void UpdateMapCamera(On_Main.orig_DoDraw_UpdateCameraPosition orig)
 	{
@@ -226,6 +231,7 @@ public partial class MobileMinimapSystem : MobileSystem
 		MobileMenuSystem.RecordHudRegion(MobileInterfaceRegion.Minimap, bounds);
 		Point size = LogicalFrameSize;
 		float pixelsPerUnit = bounds.Width / (float)size.X;
+		buttonScale = pixelsPerUnit;
 		frameBounds = new Rectangle((int)MathF.Round(bounds.X / pixelsPerUnit), (int)MathF.Round(bounds.Y / pixelsPerUnit), size.X, size.Y);
 		(mobileOpening, importedOpening) = FrameOpenings(Main.MinimapFrameManagerInstance.ActiveSelectionKeyName);
 		return pixelsPerUnit / Main.UIScale;
@@ -260,8 +266,10 @@ public partial class MobileMinimapSystem : MobileSystem
 	private void DrawForeground(On_MinimapFrame.orig_DrawForeground orig, MinimapFrame frame, SpriteBatch batch)
 	{
 		if (!UseMobileMap) { orig(frame, batch); return; }
-		if (NativeFrame != null) orig(frame, batch);
+		bool native = NativeFrame != null;
+		if (native) orig(frame, batch);
 		else DrawMobileFrame(frame, batch);
+		DrawButtonFeedback(frame, batch, native);
 	}
 
 	private void DrawMobileFrame(MinimapFrame frame, SpriteBatch batch)

@@ -50,7 +50,7 @@ internal object RalControlLayout {
         return convert(layout, metadata) { null }
     }
 
-    private fun convert(
+    internal fun convert(
         layout: JSONObject,
         metadata: ControlLayoutArchive.Metadata,
         loadTexture: (String) -> String?,
@@ -77,12 +77,10 @@ internal object RalControlLayout {
             data.remove("isRightStick")
             if (data.optString("keycode").startsWith("XBOX_")) continue
             restoreLegacyOpacity(data)
-            cleanBinding(data)
             data.optJSONArray("sectors")?.let { sectors ->
                 for (s in 0 until sectors.length()) {
                     val sector = sectors.getJSONObject(s)
                     sector.remove("iconPath")
-                    cleanBinding(sector)
                 }
             }
             val width = data.optDouble("width", .16)
@@ -119,7 +117,9 @@ internal object RalControlLayout {
 
     private fun restoreLegacyOpacity(data: JSONObject) {
         // Older RAL layouts encoded all three opacities in the ARGB colors.
-        if (listOf("opacity", "borderOpacity", "textOpacity").any { data.optDouble(it, 1.0) >= 0.02 }) return
+        if (listOf("opacity", "borderOpacity", "textOpacity").any {
+                data.has(it) && data.optDouble(it, 0.0) >= 0.02
+            }) return
         fun restore(field: String, color: String, fallback: Double) {
             val alpha = (data.optLong(color).toInt() ushr 24) / 255.0
             data.put(field, if (alpha > 0.02) alpha else fallback)
@@ -127,11 +127,6 @@ internal object RalControlLayout {
         restore("opacity", "bgColor", 0.35)
         restore("borderOpacity", "strokeColor", 0.5)
         restore("textOpacity", "textColor", 0.9)
-    }
-
-    private fun cleanBinding(data: JSONObject) {
-        if (data.optString("keycode") in setOf("SPECIAL_TOUCHPAD_RIGHT_BUTTON"))
-            data.put("keycode", "UNKNOWN")
     }
 
     private fun pngTexture(zip: ZipFile, path: String): String? {

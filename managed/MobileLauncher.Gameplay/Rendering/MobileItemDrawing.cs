@@ -60,7 +60,7 @@ internal readonly struct MobileItemDrawing : IDisposable
 	private static void BeginItemPass(Begin next, SpriteBatch batch, SpriteSortMode sort, BlendState blend,
 		SamplerState sampler, DepthStencilState depth, RasterizerState rasterizer, Effect effect, Matrix transform)
 	{
-		if (!itemPassActive && !LegacyUiTransform.HasSlidingClip && !MobileSpriteLayerLayout.HasActiveLayer) {
+		if (!itemPassActive && !LegacyUiTransform.HasSlidingClip && !MobileSpriteLayerLayout.HasActiveLayer && !MobileExternalUiSystem.HasActiveInnoVaultTransform) {
 			next(batch, sort, blend, sampler, depth, rasterizer, effect, transform);
 			return;
 		}
@@ -85,10 +85,11 @@ internal readonly struct MobileItemDrawing : IDisposable
 		}
 		if (LegacyUiTransform.HasSlidingClip) LegacyUiTransform.KeepSlidingClip(batch, ref rasterizer);
 		if (MobileSpriteLayerLayout.HasActiveLayer) MobileSpriteLayerLayout.BatchBeginning(batch, sort, rasterizer, effect);
+		if (MobileExternalUiSystem.HasActiveInnoVaultTransform) MobileExternalUiSystem.TransformInnoVaultBatch(batch, ref transform);
 		next(batch, sort, blend, sampler, depth, rasterizer, effect, transform);
 	}
 
-	internal MobileItemDrawing(SpriteBatch batch)
+	internal MobileItemDrawing(SpriteBatch batch, Matrix? scopedTransform = null)
 	{
 		this.batch = batch;
 		transform = Transform(batch);
@@ -116,10 +117,12 @@ internal readonly struct MobileItemDrawing : IDisposable
 		passIntercepted = false;
 		savedTargetCount = device.GetRenderTargetsNoAllocEXT(null);
 		savedTarget = Target(device, savedTargetCount);
-		current = new Pass(batch, transform, previous.Batch == batch ? previous.Desktop : savedUiMatrix,
+		current = new Pass(batch, scopedTransform ?? transform, previous.Batch == batch ? previous.Desktop : savedUiMatrix,
 			rasterizer, clip, savedTarget, savedTargetCount);
 		itemPassActive = true;
-		UiMatrix(null) = transform;
+		// Boss bars may restart their shader batch using the desktop UI matrix.
+		// Redirect only this batch on the same target, leaving the global UI matrix alone.
+		if (!scopedTransform.HasValue) UiMatrix(null) = transform;
 	}
 
 	public void Dispose()
@@ -195,19 +198,19 @@ internal readonly struct MobileItemDrawing : IDisposable
 	[UnsafeAccessor(UnsafeAccessorKind.StaticField, Name = "_uiScaleMatrix")]
 	internal static extern ref Matrix UiMatrix(Main unused);
 	[UnsafeAccessor(UnsafeAccessorKind.Field, Name = "beginCalled")]
-	private static extern ref bool Begun(SpriteBatch batch);
+	internal static extern ref bool Begun(SpriteBatch batch);
 	[UnsafeAccessor(UnsafeAccessorKind.Field, Name = "sortMode")]
-	private static extern ref SpriteSortMode Sort(SpriteBatch batch);
+	internal static extern ref SpriteSortMode Sort(SpriteBatch batch);
 	[UnsafeAccessor(UnsafeAccessorKind.Field, Name = "blendState")]
-	private static extern ref BlendState Blend(SpriteBatch batch);
+	internal static extern ref BlendState Blend(SpriteBatch batch);
 	[UnsafeAccessor(UnsafeAccessorKind.Field, Name = "samplerState")]
-	private static extern ref SamplerState Sampler(SpriteBatch batch);
+	internal static extern ref SamplerState Sampler(SpriteBatch batch);
 	[UnsafeAccessor(UnsafeAccessorKind.Field, Name = "depthStencilState")]
-	private static extern ref DepthStencilState Depth(SpriteBatch batch);
+	internal static extern ref DepthStencilState Depth(SpriteBatch batch);
 	[UnsafeAccessor(UnsafeAccessorKind.Field, Name = "rasterizerState")]
 	internal static extern ref RasterizerState Rasterizer(SpriteBatch batch);
 	[UnsafeAccessor(UnsafeAccessorKind.Field, Name = "customEffect")]
-	private static extern ref Effect BatchEffect(SpriteBatch batch);
+	internal static extern ref Effect BatchEffect(SpriteBatch batch);
 	[UnsafeAccessor(UnsafeAccessorKind.Field, Name = "transformMatrix")]
 	internal static extern ref Matrix Transform(SpriteBatch batch);
 }

@@ -6,6 +6,8 @@ import android.os.Process
 import app.com.tmlpocket.BuildConfig
 import app.com.tmlpocket.feature.launcher.EngineEffectsConfig
 import app.com.tmlpocket.feature.launcher.LauncherSettings
+import app.com.tmlpocket.feature.launcher.MobileControlsSettings
+import app.com.tmlpocket.feature.launcher.PerfCustomConfig
 import app.com.tmlpocket.feature.launcher.LoadingArtwork
 import app.com.tmlpocket.feature.launcher.launcherThemeStyle
 import app.com.tmlpocket.feature.launcher.launcherThemeMode
@@ -38,13 +40,15 @@ internal object RustSettingsPacker {
         SearchHit("游戏渲染", "低精度着色器 mediump（实验，省 GPU）", "GLES 离屏渲染优化（实验）", "gles shader precision"),
         SearchHit("外观", "启动器字体", "自定义应用内图标", "launcher font icon ttf otf 图标"),
         SearchHit("外观", "加载界面自定义", "加载背景音乐", "loading audio music progress orbit timer 进度条 颜色 环绕 计时器"),
-        SearchHit("性能与运行", "性能模式", "省电、均衡、高性能、极致性能（CPU 调度、ADPF 与温控）", "performance profile cpu adpf thermal power saving balanced high max fps battery heat"),
+        SearchHit("性能与运行", "性能模式", "省电、均衡、高性能、极致性能、超极限性能与自定义性能（CPU 调度、ADPF、温控与 GC）", "performance profile cpu adpf thermal gc power saving balanced high max ultra custom fps battery heat"),
         SearchHit("游戏渲染", "内部渲染分辨率", "独立调节渲染分辨率（25%–100% 档位滑块、2400×1080、1600×720、自定义）", "resolution 1600x720 720p 1080p scale custom 25% 40% 55% 70% 85% 100% slider"),
+        SearchHit("游戏渲染", "保持画面比例", "自定义分辨率与屏幕比例不同时居中加黑边防拉伸（如 800×600、1280×720）", "aspect ratio letterbox pillarbox stretch fit 4:3 16:9 800x600 black bars"),
         SearchHit("游戏渲染", "游戏帧率上限", "按实例保存，重启游戏后生效。", "fps cap frame rate 60 120 unlimited"),
         SearchHit("游戏渲染", "解锁高刷新率", "请求屏幕支持的最高刷新率", "refresh rate 90hz 120hz 120fps"),
         SearchHit("游戏渲染", "渲染模式", "OpenGL ES 3、SDL GPU Vulkan 或 MobileGlues 渲染插件", "renderer fna3d sdl3 vulkan opengl gles mobileglues plugin"),
         SearchHit("性能与运行", ".NET 堆内存上限", "自定义 CoreCLR 托管堆内存上限（仅 64 位）", "heap limit ram allocator memory xmx dotnet coreclr"),
-        SearchHit("性能与运行", "游戏特效与流畅度", "按手机配置选择低配、中配、高配或旗舰，自定义粒子上限、光照速度与流畅度开关", "game effects speed preset low mid high flagship particles dust lighting thermal cull custom perfconfig", flag = "effects"),
+        SearchHit("性能与运行", "游戏特效与流畅度", "按手机配置选择低配、中配、高配、旗舰或超极限，自定义粒子上限、光照速度、4x 极限缓存与流畅度开关", "game effects speed preset low mid high flagship ultra particles dust 250 lighting 4x thermal cull custom perfconfig", flag = "effects"),
+        SearchHit("性能与运行", "配置预设", "导出或导入性能与游戏渲染设置", "import export settings preset json performance rendering dotnet angle low mid high custom"),
         SearchHit("性能与运行", "设备与内存信息", "查看机型、内存与模组负载，并提供建议内存配置", "device model specs ram memory mods recommended", flag = "adv"),
         SearchHit("性能与运行", ".NET 内存回收", "调整 CoreCLR 垃圾回收频率，缓解低内存设备闪退", "gc memory ram oom dotnet managed", flag = "adv"),
         SearchHit("性能与运行", "ADPF 性能提示", "向系统报告帧耗时与游戏状态，关闭可恢复系统默认调度", "adpf performance hint game state clock cpu throttle", flag = "adv"),
@@ -64,12 +68,13 @@ internal object RustSettingsPacker {
         SearchHit("外观", "游戏加载动画", "自定义启动动画（GIF / WebP / PNG / MP4 / ZIP 帧序列）", "loading animation gif webp mp4 zip frame sequence"),
         SearchHit("外观", "游戏加载背景", "PNG / JPEG / GIF / WebP / MP4", "loading background wallpaper"),
         SearchHit("控制", "常驻显示悬浮菜单", "悬浮球始终显示并默认收起到屏幕边缘，返回键关闭面板或暂停游戏", "floating menu always show tuck back pause game tools"),
-        SearchHit("控制", "单指点按映射为鼠标左键", "直接触控单指轻点映射为左键点击", "tap click touch mouse"),
+        SearchHit("控制", "控制模式", "切换移动版、RAL / 直触与 PC 模式", "control mode mobile ral pc direct sdl touch virtual buttons"),
         SearchHit("控制", "键鼠自动隐藏触控", "使用实体键盘鼠标时自动隐藏触控并切换桌面快捷栏", "kbm keyboard mouse auto hide hotbar"),
         SearchHit("控制", "模组快捷键轮盘", "4 向模组快捷轮盘（怒气、肾上腺素、冲刺等）", "hotkey wheel calamity rage adrenaline dash"),
         SearchHit("控制", "虚拟鼠标", "滑动按相对位移移动虚拟光标（触控板模式）", "virtual mouse cursor trackpad touchpad relative pointer"),
         SearchHit("控制", "游戏补丁", "内置适配随启动器更新。", "patch perfconfig optimization suite", flag = "patches"),
         SearchHit("存储", "存储与下载", "存档备份、仅 Wi-Fi 下载与缓存清理", "storage folder backup wifi cache downloads"),
+        SearchHit("存储", "清理游戏配置", "菜单按钮高亮却点不动时，可先重置输入配置。", "重置游戏设置 输入配置 按键 鼠标 点击失效 reset controls keybinds input profiles.json config.json"),
         SearchHit("存储", "游戏与用户数据", "查看游戏资源、存档和模组的位置。", "paths directory root userdata mods", flag = "paths"),
         SearchHit("关于", "关于启动器", "版本检查更新、诊断日志、社区链接与开源许可", "about version update logs license qq discord github"),
     )
@@ -91,6 +96,7 @@ internal object RustSettingsPacker {
     private data class ChipOut(val label: String, val action: String, val selected: Boolean = false, val enabled: Boolean = true, val progress: Int = -1)
     private data class CardOut(val title: String, val tag: String, val summary: String, val selected: Boolean, val highlightedTag: Boolean, val action: String)
     private data class MetricOut(val label: String, val level: Int, val warnHigh: Boolean = false)
+    private data class Quad<A, B, C, D>(val first: A, val second: B, val third: C, val fourth: D)
 
     private sealed class BlockOut {
         class Banner(val text: String, val tone: Int = 0, val btnLabel: String = "", val btnAction: String = "") : BlockOut()
@@ -338,6 +344,15 @@ internal object RustSettingsPacker {
                 presets = resPresets,
             ),
         )
+        val keepAspect = p.optBoolean("keepAspectRatio", false)
+        dispPanel.blocks.add(
+            BlockOut.ToggleRow(
+                ui.t("保持画面比例（防拉伸）"),
+                ui.t("使用非屏幕比例的自定义分辨率（如 800×600、1280×720）时居中显示黑边，避免画面拉伸；百分比缩放和 UI 独立缩放模式下不生效。"),
+                keepAspect,
+                action = "pref.bool:keepAspectRatio=${if (keepAspect) 0 else 1}",
+            ),
+        )
         val decoupled = p.optBoolean("decoupledWorldScale", false)
         dispPanel.blocks.add(
             BlockOut.ToggleRow(
@@ -398,7 +413,13 @@ internal object RustSettingsPacker {
 
         val plugins = ui.state.optJSONArray("rendererPlugins").objects()
         val rendererChips = renderers.map { (id, lbl) -> ChipOut(ui.t(lbl), "pref.set:rendererPlugin=$id", renderer == id) }
-        dispPanel.blocks.add(BlockOut.ChipsRow(title = ui.t("渲染模式"), chips = rendererChips))
+        val selectedVulkanDriver = p.optString("vulkanDriver", "system")
+        val dxvkWarning = if (dxvk && selectedVulkanDriver == "system" && !GameRuntime.supportsSystemVulkan13(context)) {
+            ui.t("当前设备系统 Vulkan 低于 1.3，DXVK 无法启动并将回退到 OpenGL ES 3（Adreno 设备可切换 Turnip）")
+        } else {
+            ""
+        }
+        dispPanel.blocks.add(BlockOut.ChipsRow(title = ui.t("渲染模式"), warning = dxvkWarning, chips = rendererChips))
         if (plugins.isNotEmpty()) {
             dispPanel.blocks.add(
                 BlockOut.ActionRow(
@@ -444,17 +465,18 @@ internal object RustSettingsPacker {
                 driversPanel.blocks.add(BlockOut.ToggleRow(ui.t("低精度着色器 mediump（实验，省 GPU）"),
                     checked = low, action = "pref.bool:shaderLowPrecision=${if (low) 0 else 1}"))
             }
-            val gles = p.optBoolean("glesDiscardTargets", false)
+            val gles = p.optBoolean("glesDiscardTargets", true)
             driversPanel.blocks.add(BlockOut.ToggleRow(ui.t("GLES 离屏渲染优化（实验）"), checked = gles, action = "pref.bool:glesDiscardTargets=${if (gles) 0 else 1}"))
         }
         if (renderer == "vulkan" || dxvk || isAngle) {
             val compat = ui.state.optBoolean("customVulkanSupported")
+            val adrenoTurnip = ui.state.optBoolean("bundledTurnipSupported")
             val drivers = linkedMapOf("system" to ui.t("系统驱动（默认）"))
-            if (compat) drivers["turnip"] = ui.t("Turnip（实验性，仅兼容 Adreno）")
+            if (compat && adrenoTurnip) drivers["turnip"] = ui.t("Turnip（实验性，仅兼容 Adreno）")
             if (compat) ui.state.optJSONArray("customVulkanDrivers").objects().forEach { drivers[it.getString("id")] = it.getString("name") }
             val selDrv = p.optString("vulkanDriver", "system").takeIf { it in drivers } ?: "system"
             driversPanel.blocks.add(BlockOut.ChipsRow(ui.t("Vulkan 驱动"), chips = drivers.map { (id, lbl) -> ChipOut(lbl, "pref.set:vulkanDriver=$id", selDrv == id) }))
-            if (compat && selDrv != "system") {
+            if (compat && adrenoTurnip && selDrv != "system") {
                 val sysmem = p.optBoolean("turnipSysmem", false)
                 driversPanel.blocks.add(BlockOut.ToggleRow(ui.t("Turnip 系统内存渲染（实验）"), checked = sysmem, action = "pref.bool:turnipSysmem=${if (sysmem) 0 else 1}"))
             }
@@ -490,25 +512,52 @@ internal object RustSettingsPacker {
         val profiles = listOf(
             Prof("power-saving", "省电模式", "低温", "更长续航，机身更凉爽", 2, 4, 1, "系统默认调度（优先能效）", "宽松目标（115% 帧预算）", "较早降负载（轻度升温即触发）", "温和压缩托管堆，降低功耗"),
             Prof("balanced", "均衡模式", "推荐", "流畅游玩与温控兼顾", 3, 3, 2, "系统默认调度", "标准目标（100% 帧预算）", "常规温控步进（过热时降负载）", "持续低延迟 GC"),
-            Prof("high", "高性能", "强劲", "性能核绑定，适合 Boss 战与大型模组", 4, 2, 3, "主线程绑定大核与超大核", "主动目标（92% 帧预算）", "延后降负载（重度升温时触发）", "低延迟 GC + 更大 Gen0 预算"),
-            Prof("max", "极致性能", "满血", "最高帧率，发热与耗电更快", 4, 1, 4, "性能核绑定 + 主线程优先级提升", "激进目标（85% 帧预算）", "关闭启动器侧降负载（仅保留系统保护）", "最大 Gen0 裕量，减少 GC 停顿", "极致性能会持续拉高 CPU 与 ADPF 目标以换取最高帧率，设备会更快发热并增加耗电。"),
+            Prof("high", "高性能", "强劲", "性能核绑定，适合 Boss 战与大型模组", 4, 2, 3, "主线程绑定大核与超大核（nice=-2）", "主动目标（92% 帧预算）", "延后降负载（重度升温时触发）", "低延迟 GC + 更大 Gen0 预算"),
+            Prof("max", "极致性能", "满血", "高帧率与大核提权，发热与耗电更快", 4, 1, 4, "性能核绑定 + 主线程优先级提升（nice=-4）", "激进目标（85% 帧预算）", "关闭启动器侧降负载（仅保留系统保护）", "最大 Gen0 裕量，减少 GC 停顿", "极致性能会持续拉高 CPU 与 ADPF 目标以换取最高帧率，设备会更快发热并增加耗电。"),
+            Prof("ultra", "超极限性能", "极限", "78% ADPF 目标 + 极限 Gen0 + GPU 高频 + MAILBOX", 4, 1, 4, "性能核绑定 + 主线程极限提权（nice=-6）", "超极限目标（78% 帧预算）", "极限温控（仅系统硬件紧急保护）", "超极限 Gen0 裕量 + 99% 高内存阈值", "超极限性能会拉满 CPU 提权、ADPF 帧目标、GPU 高频与 GC 裕量，建议配合散热背夹使用。"),
         )
-        val curProf = profiles.find { it.id == p.optString("performanceProfile") } ?: profiles[1]
+        val rawProfile = p.optString("performanceProfile", "balanced")
+        val isCustom = rawProfile == PerfCustomConfig.PROFILE_CUSTOM
+        val activeId = if (isCustom) PerfCustomConfig.PROFILE_CUSTOM else PerfCustomConfig.normalizeBase(rawProfile)
+        val curProf = profiles.find { it.id == activeId } ?: profiles[1]
+        val effCpu = PerfCustomConfig.effectiveCpu(p, activeId)
+        val effAdpf = PerfCustomConfig.effectiveAdpf(p, activeId)
+        val effThermal = PerfCustomConfig.effectiveThermal(p, activeId)
+        val effGc = PerfCustomConfig.effectiveGc(p, activeId)
         val perfPanel = PanelOut(title = ui.t("性能模式"))
         perfPanel.blocks.add(
-            BlockOut.OptionCards(
-                colsWide = 4,
-                cards = profiles.map {
-                    CardOut(ui.t(it.name), ui.t(it.tag), ui.t(it.summary), it.id == curProf.id, it.id == "balanced", "pref.set:performanceProfile=${it.id}")
-                },
+            BlockOut.ActionRow(
+                title = ui.t("推荐模式：均衡模式"),
+                badge = if (isCustom) ui.t("自定义性能") else "",
+                buttons = if (activeId != "balanced") listOf(BtnOut(ui.t("恢复推荐"), "pref.set:performanceProfile=balanced")) else emptyList(),
             ),
         )
         perfPanel.blocks.add(
+            BlockOut.OptionCards(
+                colsWide = profiles.size,
+                cards = profiles.map {
+                    CardOut(ui.t(it.name), ui.t(it.tag), ui.t(it.summary), !isCustom && it.id == activeId, it.id == "balanced", "pref.set:performanceProfile=${it.id}")
+                },
+            ),
+        )
+        val (fpsDots, batDots, heatDots) = if (!isCustom) {
+            Triple(curProf.fps, curProf.bat, curProf.heat)
+        } else {
+            fun scoreOf(v: String) = when (v) { "power-saving" -> 1; "high" -> 3; "max", "ultra" -> 4; else -> 2 }
+            val scCpu = scoreOf(effCpu)
+            val scAdpf = if (effAdpf == "off") 2 else scoreOf(effAdpf)
+            val scTh = scoreOf(effThermal)
+            val scGc = scoreOf(effGc)
+            val fps = ((((scCpu * 2 + scAdpf * 2 + scTh + scGc) + 3) / 6) + 1).coerceIn(1, 4)
+            val heat = (((scCpu * 2 + scAdpf + scTh * 2) + 2) / 5).coerceIn(1, 4)
+            Triple(fps, (5 - heat).coerceIn(1, 4), heat)
+        }
+        perfPanel.blocks.add(
             BlockOut.MeterBar(
                 metrics = listOf(
-                    MetricOut(ui.t("帧率"), curProf.fps),
-                    MetricOut(ui.t("续航"), curProf.bat),
-                    MetricOut(ui.t("发热"), curProf.heat, warnHigh = true),
+                    MetricOut(ui.t("帧率"), fpsDots),
+                    MetricOut(ui.t("续航"), batDots),
+                    MetricOut(ui.t("发热"), heatDots, warnHigh = true),
                 ),
                 toggleLabel = ui.t(if (cfg.perfDetailsExpanded) "收起策略详情" else "查看策略详情"),
                 toggleAction = "settings.togglePerfDetails",
@@ -518,15 +567,85 @@ internal object RustSettingsPacker {
             perfPanel.blocks.add(
                 BlockOut.KeyValueGrid(
                     listOf(
-                        ui.t("CPU 调度") to ui.t(curProf.cpu),
-                        ui.t("ADPF 帧目标") to ui.t(curProf.adpf),
-                        ui.t("温控策略") to ui.t(curProf.thermal),
-                        ui.t(".NET 垃圾回收") to ui.t(curProf.gc),
+                        ui.t("CPU 调度") to ui.t(PerfCustomConfig.cpuDesc(effCpu, activeId == "power-saving")),
+                        ui.t("ADPF 帧目标") to ui.t(PerfCustomConfig.adpfDesc(effAdpf)),
+                        ui.t("温控策略") to ui.t(PerfCustomConfig.thermalDesc(effThermal)),
+                        ui.t(".NET 垃圾回收") to ui.t(PerfCustomConfig.gcDesc(effGc)),
                     ),
                 ),
             )
         }
-        if (curProf.warn.isNotEmpty()) perfPanel.blocks.add(BlockOut.Banner(ui.t(curProf.warn), tone = 2))
+        perfPanel.blocks.add(
+            BlockOut.ActionRow(
+                title = "CPU ${ui.t(PerfCustomConfig.cpuShort(effCpu))} · ADPF ${ui.t(PerfCustomConfig.adpfShort(effAdpf))} · ${ui.t("温控")} ${ui.t(PerfCustomConfig.thermalShort(effThermal))} · GC ${ui.t(PerfCustomConfig.gcShort(effGc))}",
+                buttons = listOf(BtnOut(ui.t(if (cfg.perfCustomExpanded) "收起自定义" else "自定义性能"), "settings.togglePerfCustom", style = 2)),
+            ),
+        )
+        if (cfg.perfCustomExpanded) {
+            perfPanel.blocks.add(
+                BlockOut.ChipsRow(
+                    title = ui.t("CPU 调度"),
+                    detail = ui.t("控制游戏主线程的核心绑定与调度优先级。"),
+                    chips = listOf(
+                        ChipOut(ui.t("系统默认"), "perf.custom:cpu=balanced", effCpu == "balanced"),
+                        ChipOut(ui.t("大核绑定"), "perf.custom:cpu=high", effCpu == "high"),
+                        ChipOut(ui.t("大核 + 提权"), "perf.custom:cpu=max", effCpu == "max"),
+                        ChipOut(ui.t("极限提权"), "perf.custom:cpu=ultra", effCpu == "ultra"),
+                    ),
+                ),
+            )
+            perfPanel.blocks.add(
+                BlockOut.ChipsRow(
+                    title = ui.t("ADPF 帧目标"),
+                    detail = ui.t("向系统电源管理器报告的帧耗时预算，比例越低越激进。"),
+                    chips = listOf(
+                        ChipOut(ui.t("115% 宽松"), "perf.custom:adpf=power-saving", effAdpf == "power-saving"),
+                        ChipOut(ui.t("100% 标准"), "perf.custom:adpf=balanced", effAdpf == "balanced"),
+                        ChipOut(ui.t("92% 主动"), "perf.custom:adpf=high", effAdpf == "high"),
+                        ChipOut(ui.t("85% 激进"), "perf.custom:adpf=max", effAdpf == "max"),
+                        ChipOut(ui.t("78% 超极限"), "perf.custom:adpf=ultra", effAdpf == "ultra"),
+                        ChipOut(ui.t("关闭"), "perf.custom:adpf=off", effAdpf == "off"),
+                    ),
+                ),
+            )
+            perfPanel.blocks.add(
+                BlockOut.ChipsRow(
+                    title = ui.t("温控策略"),
+                    detail = ui.t("控制设备升温时启动器侧触发降负载的阈值。"),
+                    chips = listOf(
+                        ChipOut(ui.t("较早降负载"), "perf.custom:thermal=power-saving", effThermal == "power-saving"),
+                        ChipOut(ui.t("常规步进"), "perf.custom:thermal=balanced", effThermal == "balanced"),
+                        ChipOut(ui.t("延后降负载"), "perf.custom:thermal=high", effThermal == "high"),
+                        ChipOut(ui.t("仅系统保护"), "perf.custom:thermal=max", effThermal == "max"),
+                        ChipOut(ui.t("极限保护"), "perf.custom:thermal=ultra", effThermal == "ultra"),
+                    ),
+                ),
+            )
+            perfPanel.blocks.add(
+                BlockOut.ChipsRow(
+                    title = ui.t(".NET 垃圾回收"),
+                    detail = ui.t("调整 CoreCLR 托管堆压缩策略与 Gen0 内存预算。"),
+                    chips = listOf(
+                        ChipOut(ui.t("温和压缩"), "perf.custom:gc=power-saving", effGc == "power-saving"),
+                        ChipOut(ui.t("低延迟"), "perf.custom:gc=balanced", effGc == "balanced"),
+                        ChipOut(ui.t("大 Gen0"), "perf.custom:gc=high", effGc == "high"),
+                        ChipOut(ui.t("最大 Gen0"), "perf.custom:gc=max", effGc == "max"),
+                        ChipOut(ui.t("极限 Gen0"), "perf.custom:gc=ultra", effGc == "ultra"),
+                    ),
+                ),
+            )
+        }
+        val isExtremeSelected = activeId == "max" || activeId == "ultra" || (isCustom && (effCpu in setOf("max", "ultra") || effAdpf in setOf("max", "ultra") || effThermal in setOf("max", "ultra")))
+        if (isExtremeSelected) {
+            val warnMsg = when {
+                activeId == "ultra" -> "超极限性能会拉满 CPU 提权、ADPF 帧目标、GPU 高频与 GC 裕量，建议配合散热背夹使用。"
+                isCustom -> "当前自定义性能包含极致/超极限激进项，设备可能更快发热并增加耗电。"
+                else -> "极致性能会持续拉高 CPU 与 ADPF 目标以换取最高帧率，设备会更快发热并增加耗电。"
+            }
+            perfPanel.blocks.add(BlockOut.Banner(ui.t(warnMsg), tone = 2))
+        } else {
+            perfPanel.blocks.add(BlockOut.Banner(ui.t("性能模式仅调整 CPU 调度、ADPF 帧目标、温控策略与 GC 预算，不会改动分辨率、刷新率、ASTC 或渲染器。按实例保存，下次启动游戏生效。")))
+        }
         out.add(perfPanel)
 
         // --- Panel 3: Memory & Game Effects (Essential everyday controls) ---
@@ -638,6 +757,17 @@ internal object RustSettingsPacker {
                 background, action = "pref.bool:backgroundModLoading=${if (background) 0 else 1}",
             ))
         }
+        val presetBusy = ui.state.optBoolean("busy")
+        memPanel.blocks.add(
+            BlockOut.ActionRow(
+                title = ui.t("配置预设"),
+                detail = ui.t("导出或导入性能与游戏渲染设置。"),
+                buttons = listOf(
+                    BtnOut(ui.t("导出"), "settings.exportPreset", enabled = !presetBusy),
+                    BtnOut(ui.t("导入"), "settings.importPreset", enabled = !presetBusy),
+                ),
+            ),
+        )
         out.add(memPanel)
 
         // --- Panel 4: Advanced & Power-User Settings (Collapsed by default for normal users!) ---
@@ -795,7 +925,7 @@ internal object RustSettingsPacker {
             if (saved.has("ThermalStepDownMode")) saved.opt("ThermalStepDownMode") else saved.opt("ThermalAutoStepDown"),
             "on",
         )
-        val tierNames = mapOf("low" to "低配", "mid" to "中配", "high" to "高配", "flagship" to "旗舰")
+        val tierNames = mapOf("low" to "低配", "mid" to "中配", "high" to "高配", "flagship" to "旗舰", "ultra" to "超极限")
         val dustCeiling = when (recTier) { "low" -> 1200; "mid" -> 2500; "high" -> 4500; else -> 6000 }
 
         val panel = PanelOut(
@@ -814,11 +944,17 @@ internal object RustSettingsPacker {
         }
 
         val recBadge = ui.t("最适合本机：{tier}").replace("{tier}", ui.t(tierNames[recTier] ?: "中配"))
+        val topButtons = buildList {
+            add(BtnOut(ui.t(if (cfg.engineEffectsCustomOpen) "收起自定义" else "自定义配置"), "settings.toggleEffectsCustom", style = if (activeTier == "custom") 1 else 2))
+            if (mobilePerfOn && activeTier != recTier) {
+                add(BtnOut(ui.t("恢复推荐"), "effects.tier:$recTier"))
+            }
+        }
         panel.blocks.add(
             BlockOut.ActionRow(
                 title = recBadge,
                 badge = if (mobilePerfOn && activeTier == "custom") ui.t("自定义配置") else "",
-                buttons = if (mobilePerfOn && activeTier != recTier) listOf(BtnOut(ui.t("恢复推荐"), "effects.tier:$recTier")) else emptyList(),
+                buttons = topButtons,
             ),
         )
         if (!mobilePerfOn) {
@@ -857,10 +993,11 @@ internal object RustSettingsPacker {
             Triple("mid", "中配", "均衡" to "画面与流畅度兼顾"),
             Triple("high", "高配", "好看" to "粒子更多，发热轻度保护"),
             Triple("flagship", "旗舰", "最高画质" to "粒子与特效拉满"),
+            Triple("ultra", "超极限", "极限" to "粒子 250 · 4x 极限缓存 · 温控关 · 全开提速"),
         )
         panel.blocks.add(
             BlockOut.OptionCards(
-                colsWide = 4,
+                colsWide = tiers.size,
                 cards = tiers.map { (id, name, pair) ->
                     val isRec = recTier == id
                     CardOut(
@@ -897,7 +1034,7 @@ internal object RustSettingsPacker {
                     step = 50,
                     valueText = dust.toString(),
                     actionPrefix = "slider:dust",
-                    presets = listOf(600 to "${ui.t("低")} · 600", 1500 to "1500", 2000 to "${ui.t("中")} · 2000", 3500 to "${ui.t("高")} · 3500", 6000 to "${ui.t("最高")} · 6000")
+                    presets = listOf(250 to "250", 600 to "${ui.t("低")} · 600", 1500 to "1500", 2000 to "${ui.t("中")} · 2000", 3500 to "${ui.t("高")} · 3500", 6000 to "${ui.t("最高")} · 6000")
                         .map { (v, lbl) -> ChipOut(lbl, "effects.int:MaxActiveDustBudget=$v", dust == v) },
                     warning = if (dust > dustCeiling) ui.t("⚠ 粒子上限超过本机建议范围，战斗特效多时可能导致掉帧。") else "",
                 ),
@@ -991,7 +1128,29 @@ internal object RustSettingsPacker {
     private fun buildControlsAndPatches(ui: LauncherUi, cfg: RustSettingsState, out: MutableList<PanelOut>) {
         val prof = cfg.controlsProfile
         val ready = prof != null && !cfg.controlsSaving
+        val modeIdx = MobileControlsSettings.controlModeIndex(prof)
         val panel = PanelOut(title = ui.t("触控与输入"))
+        panel.blocks.add(BlockOut.Divider(ui.t("控制模式")))
+        panel.blocks.add(
+            BlockOut.OptionCards(
+                colsWide = 3,
+                cards = listOf(
+                    Triple("Mobile", "移动版", "移动界面与 PE 触控按键。"),
+                    Triple("Ral", "RAL / 直触", "PC 界面 + 虚拟按键与 RAL 布局包。"),
+                    Triple("Pc", "PC", "纯 PC 界面，无屏幕触控按键。"),
+                ).mapIndexed { idx, (id, title, summary) ->
+                    val sel = modeIdx == idx
+                    CardOut(
+                        title = ui.t(title),
+                        tag = if (sel) "✓" else "",
+                        summary = ui.t(summary),
+                        selected = sel,
+                        highlightedTag = sel,
+                        action = if (ready) "input.mode:$id" else "",
+                    )
+                },
+            ),
+        )
         panel.blocks.add(
             BlockOut.ActionRow(
                 ui.t("控制布局包"),
@@ -1008,15 +1167,14 @@ internal object RustSettingsPacker {
                 action = "pref.bool:alwaysShowGameTools=${if (alwaysShowTools) 0 else 1}",
             ),
         )
-        for ((field, title, desc) in listOf(
-            Triple("SingleTapLeftClick", "单指点按映射为鼠标左键", "直接触控时，单指轻点会在触点位置单击左键。下次启动游戏时生效。"),
-            Triple("AutoHideControlsForKeyboardMouse", "键鼠自动隐藏触控", "使用实体键盘或鼠标时自动隐藏触控按键并切换为桌面快捷栏，轻触屏幕恢复触控。"),
-            Triple("ShowModHotkeyWheel", "模组快捷键轮盘", "在游戏内提供 4 向模组快捷轮盘，自动填充怒气、肾上腺素、冲刺与和谐法杖等常用模组键位。"),
-            Triple("ShowMouseCursor", "虚拟鼠标", "将触控屏用作触控板：滑动按相对位移移动虚拟光标，轻点单击左键，双击并按住拖动，双指轻点单击右键，双指捏合缩放。下次启动游戏时生效。"),
+        for ((field, title, desc, modeEnabled) in listOf(
+            Quad("AutoHideControlsForKeyboardMouse", "键鼠自动隐藏触控", "使用实体键盘或鼠标时自动隐藏触控按键并切换为桌面快捷栏，轻触屏幕恢复触控。", modeIdx != 2),
+            Quad("ShowModHotkeyWheel", "模组快捷键轮盘", "在游戏内提供 4 向模组快捷轮盘，自动填充怒气、肾上腺素、冲刺与和谐法杖等常用模组键位。", modeIdx == 0),
+            Quad("ShowMouseCursor", "虚拟鼠标", "将触控屏用作触控板：滑动按相对位移移动虚拟光标，轻点单击左键，双击并按住拖动，双指轻点单击右键，双指捏合缩放。下次启动游戏时生效。", true),
         )) {
-            val def = field != "SingleTapLeftClick" && field != "ShowMouseCursor"
+            val def = field != "ShowMouseCursor"
             val cur = prof?.optBoolean(field, def) ?: def
-            panel.blocks.add(BlockOut.ToggleRow(ui.t(title), ui.t(desc), cur, enabled = ready, action = "input.toggle:$field=${if (cur) 0 else 1}"))
+            panel.blocks.add(BlockOut.ToggleRow(ui.t(title), ui.t(desc), cur, enabled = ready && modeEnabled, action = "input.toggle:$field=${if (cur) 0 else 1}"))
         }
         out.add(panel)
 
@@ -1222,6 +1380,24 @@ internal object RustSettingsPacker {
         val wifi = p.optBoolean("wifiOnly", false)
         panel.blocks.add(BlockOut.ToggleRow(ui.t("仅在 Wi-Fi 下下载"), ui.t("启用后阻止使用计费网络下载。"), wifi, action = "pref.bool:wifiOnly=${if (wifi) 0 else 1}"))
         panel.blocks.add(BlockOut.ActionRow(ui.t("存档备份"), ui.t("备份或恢复当前实例中的角色和世界。"), buttons = listOf(BtnOut(ui.t("管理备份"), "nav:backups"))))
+        val instance = ui.state.optString("activeInstance")
+        val running = ui.state.optBoolean("gameRunning")
+        val canReset = instance.isNotBlank() && !running && !ui.state.optBoolean("busy")
+        fun resetButton(label: String, action: String, message: String, style: Int): BtnOut {
+            val title = ui.t(label)
+            val body = ui.t(message) + "\n" + ui.t("原文件将移至 userdata/ConfigBackups。存档、模组和触控布局不变。")
+            return BtnOut(title, "confirm:$action:$instance\u001f$title\u001f$body\u001f${ui.t("重置")}\u001f1", style, canReset)
+        }
+        panel.blocks.add(
+            BlockOut.ActionRow(
+                ui.t("清理游戏配置"),
+                ui.t(if (running) "请先关闭游戏和服务器，再重置游戏配置。" else "菜单按钮高亮却点不动时，可先重置输入配置。"),
+                buttons = listOf(
+                    resetButton("仅重置输入", "storage.resetInput", "仅重置当前实例的按键绑定（input profiles.json）。", 2),
+                    resetButton("重置游戏与输入", "storage.resetGame", "重置当前实例的游戏设置和按键绑定（config.json 和 input profiles.json）。", 3),
+                ),
+            ),
+        )
         panel.blocks.add(
             BlockOut.ActionRow(
                 ui.t("缓存管理"),
@@ -1372,9 +1548,10 @@ internal object RustSettingsPacker {
         val activeId = listing?.optString("activeId").orEmpty()
         val selId = cfg.controlSelectedId
         val selected = packs.find { it.optString("id") == selId }
-        val busy = cfg.controlBusy || ui.state.optBoolean("busy")
+        val busy = cfg.controlBusy || cfg.controlsSaving || ui.state.optBoolean("busy")
         val canPe = ui.state.optJSONArray("installedTerraria").objects().any { it.optBoolean("hasPeTextures") }
         val texSource = ui.preferences.optString("controlTextureSource", "drawn")
+        val controlMode = MobileControlsSettings.controlModeIndex(cfg.controlsProfile)
 
         fun packName(pack: JSONObject) = if (pack.optBoolean("bundled")) ui.t(pack.optString("name")) else pack.optString("name")
 
@@ -1402,7 +1579,11 @@ internal object RustSettingsPacker {
         w.str(cfg.controlError)
         w.bool(cfg.controlShowBg)
         w.u64(cfg.controlBgThumbId)
-        w.bool(canPe && texSource == "pe")
+        w.u8(when {
+            texSource == "calamity" -> 2
+            canPe && texSource == "pe" -> 1
+            else -> 0
+        })
         w.bool(canPe)
         w.str(selId)
         w.str(activeId)
@@ -1420,6 +1601,7 @@ internal object RustSettingsPacker {
         w.str(ui.t("删除"))
         w.str(ui.t("界面与控件纹理"))
         w.str(ui.t("PC 纹理"))
+        w.str(if (ui.language == "zh") "灾厄纹理" else "Calamity")
         w.str(ui.t(if (canPe) "PE 纹理" else "PE 纹理（需先导入手机版资源）"))
         w.str(ui.t("显示游戏背景"))
         w.str(ui.t("布局说明"))
@@ -1428,6 +1610,12 @@ internal object RustSettingsPacker {
         w.str(ui.t("刷新"))
         w.str(ui.t("用此包替换当前布局？"))
         w.str(ui.t("删除这个布局包？"))
+        w.u8(controlMode)
+        w.str(ui.t("控制模式"))
+        w.str(ui.t("移动版"))
+        w.str("RAL")
+        w.str("PC")
+        w.str(ui.t("PC 模式不显示屏幕触控按键"))
 
         w.i32(packs.size)
         for (pk in packs) {

@@ -369,9 +369,6 @@ const settings: Record<string, string> = {
   '随启动器加载的游戏补丁，提供双摇杆、触屏背包、菜单与地图。':
     'The launcher loads this game patch to provide dual joysticks and touch controls for the inventory, menus, and map.',
   内置触控系统: 'Built-in Touch Controls',
-  单指点按映射为鼠标左键: 'Map single taps to left clicks',
-  '直接触控时，单指轻点会在触点位置单击左键。下次启动游戏时生效。':
-    'In direct touch mode, tap with one finger to left-click at that spot. Applies on next game launch.',
   '游戏内使用 Android 系统键盘。': 'Use the Android system keyboard in-game.',
   游戏布局: 'Game Layout',
   编辑游戏布局: 'Edit Game Layout',
@@ -475,7 +472,6 @@ const settings: Record<string, string> = {
   将纹理备份写入磁盘缓存以节省常驻内存: 'Store texture backups on disk to reduce resident RAM',
   '管理必要适配、120 FPS 渲染、性能优化套件与导入补丁':
     'Manage required patches, 120 FPS, performance suite, and imported patches',
-  直接触控单指轻点映射为左键点击: 'Map single-finger taps to left clicks in direct touch mode',
   使用实体键盘鼠标时自动隐藏触控并切换桌面快捷栏:
     'Auto-hide touch controls and use desktop hotbar with KBM',
   '4 向模组快捷轮盘（怒气、肾上腺素、冲刺等）': '4-way touch wheel for Rage, Adrenaline, Dash, etc.',

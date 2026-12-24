@@ -63,6 +63,7 @@ class EngineEffectsConfigTest {
         assertEquals(1, EngineEffectsConfig.tierRank("mid"))
         assertEquals(2, EngineEffectsConfig.tierRank("high"))
         assertEquals(3, EngineEffectsConfig.tierRank("flagship"))
+        assertEquals(4, EngineEffectsConfig.tierRank("ultra"))
         assertEquals(-1, EngineEffectsConfig.tierRank("custom"))
     }
 
@@ -72,6 +73,28 @@ class EngineEffectsConfigTest {
         assertEquals("low", EngineEffectsConfig.recommendTier("SM8550", "Adreno 740", 8, 8192, is64Bit = false))
         assertEquals("high", EngineEffectsConfig.recommendTier("SM8475", "Adreno 730", 8, 8192, is64Bit = true))
         assertEquals("flagship", EngineEffectsConfig.recommendTier("SM8650", "Adreno 750", 8, 12288, is64Bit = true))
+    }
+
+    @Test
+    fun ultraIsAnExplicitPresetAndKeepsItsSettingsAfterReload() {
+        val dir = java.nio.file.Files.createTempDirectory("ultra-effects").toFile()
+        try {
+            val requested = org.json.JSONObject().put("tier", "ultra")
+            EngineEffectsConfig.save(dir, requested, "mid")
+            val saved = EngineEffectsConfig.read(dir, "mid")
+            assertEquals("ultra", saved.getString("tier"))
+            assertEquals(250, saved.getInt("MaxActiveDustBudget"))
+            assertEquals(3, saved.getInt("LightingUpdateBudget"))
+            assertEquals(4, saved.getInt("RenderTargetCadence"))
+            assertEquals("off", saved.getString("ThermalStepDownMode"))
+            assertFalse(saved.getBoolean("ThermalAutoStepDown"))
+            assertTrue(saved.getBoolean("HideOtherPlayersAttacks"))
+            assertTrue(saved.getBoolean("WeakPcMode"))
+            assertTrue(saved.getBoolean("LowEndCullMargins"))
+            assertEquals("custom", EngineEffectsConfig.detectTier(saved.put("MaxActiveDustBudget", 251)))
+        } finally {
+            dir.deleteRecursively()
+        }
     }
 
     @Test

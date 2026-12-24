@@ -12,6 +12,8 @@ use crate::state::icon_id;
 
 pub const DEFAULT_TEXT_ATLAS_SIZE: i32 = 4096;
 const MAX_DYNAMIC_THUMBS: usize = 160;
+pub const MAP_TEXTURE: u64 = 0x574d_5031_0000_0000;
+pub const MAP_BLOCK: u32 = 512;
 
 #[derive(Copy, Clone, Debug, Default)]
 pub struct IconTex {
@@ -82,6 +84,11 @@ pub struct TextureAtlas {
     pub icons: [IconTex; icon_id::COUNT],
     pub thumbs: HashMap<u64, IconTex>,
     thumb_order: VecDeque<u64>,
+    map_path: String,
+    map_size: (u32, u32),
+    map_version: Option<(u64, std::time::SystemTime)>,
+    pub recheck_map: bool,
+    map_tiles: u64,
     pub text_tex: GLuint,
     pub atlas_size: i32,
     entries: HashMap<TextKey, TextEntry>,
@@ -99,6 +106,11 @@ impl TextureAtlas {
             icons: [IconTex::default(); icon_id::COUNT],
             thumbs: HashMap::new(),
             thumb_order: VecDeque::new(),
+            map_path: String::new(),
+            map_size: (0, 0),
+            map_version: None,
+            recheck_map: false,
+            map_tiles: 0,
             text_tex: 0,
             atlas_size: DEFAULT_TEXT_ATLAS_SIZE,
             entries: HashMap::new(),
@@ -168,6 +180,8 @@ impl TextureAtlas {
             }
         }
         self.thumb_order.clear();
+        self.map_tiles = 0;
+        self.map_path.clear();
         self.entries.clear();
         self.pending_keys.clear();
         self.pending_queue.clear();
@@ -222,11 +236,14 @@ impl TextureAtlas {
         }
         if let Some(existing) = self.thumbs.get_mut(&thumb_id) {
             upload_rgba_texture(existing.tex, width, height, rgba);
+            if thumb_id >> 48 == 0x5350 {glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);}
             existing.width = width;
             existing.height = height;
+            self.thumb_order.retain(|id| *id != thumb_id);
+            self.thumb_order.push_back(thumb_id);
             return;
         }
-        while self.thumbs.len() >= MAX_DYNAMIC_THUMBS {
+        while self.thumb_order.len() >= MAX_DYNAMIC_THUMBS {
             if let Some(oldest) = self.thumb_order.pop_front() {
                 if let Some(removed) = self.thumbs.remove(&oldest) {
                     if removed.tex != 0 {
@@ -240,6 +257,7 @@ impl TextureAtlas {
         let mut tex = 0u32;
         glGenTextures(1, &mut tex);
         upload_rgba_texture(tex, width, height, rgba);
+        if thumb_id >> 48 == 0x5350 {glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);}
         self.thumbs.insert(thumb_id, IconTex { tex, width, height });
         self.thumb_order.push_back(thumb_id);
     }
@@ -249,6 +267,76 @@ impl TextureAtlas {
         if thumb_id != 0 {
             self.thumbs.insert(thumb_id, IconTex { tex: 1, width, height });
         }
+    }
+
+    // Map tiles live only for the open full-screen map. Keep them out of the thumbnail
+    // eviction queue so a large world cannot evict character and library artwork.
+    pub fn set_map(&mut self, path: &str, size: (u32, u32)) -> bool {
+        if path.is_empty() {
+            self.clear_map();
+            return false;
+        }
+        let cached = self.map_path == path && self.map_size == size;
+        if cached && !self.recheck_map { return true; }
+
+        // Check file versions on state updates, never on each pan or zoom frame.
+        let version = std::fs::metadata(path).ok()
+            .and_then(|m| Some((m.len(), m.modified().ok()?)));
+        self.recheck_map = false;
+        if cached && version.is_some() && version == self.map_version { return true; }
+        self.clear_map();
+        if self.read_map(path, size).is_err() {
+            self.clear_map();
+            return false;
+        }
+        self.map_path = path.to_owned();
+        self.map_size = size;
+        self.map_version = version;
+        true
+    }
+
+    fn clear_map(&mut self) {
+        self.map_path.clear();
+        self.map_version = None;
+        for i in 0..self.map_tiles {
+            if let Some(_tile) = self.thumbs.remove(&(MAP_TEXTURE + i)) {
+                #[cfg(target_os = "android")]
+                unsafe { glDeleteTextures(1, &_tile.tex); }
+            }
+        }
+        self.map_tiles = 0;
+    }
+
+    fn read_map(&mut self, path: &str, (w, h): (u32, u32)) -> std::io::Result<()> {
+        use std::io::{ErrorKind, Read};
+        let mut input = std::fs::File::open(path)?;
+        let pixels = u64::from(w) * u64::from(h);
+        if !(1..=40_000_000).contains(&pixels) || w > 32768 || h > 8192 ||
+            input.metadata()?.len() != pixels * 4 {
+            return Err(ErrorKind::InvalidData.into());
+        }
+        let mut buf = vec![0u8; (MAP_BLOCK * MAP_BLOCK * 4) as usize];
+        for x in (0..w).step_by(MAP_BLOCK as usize) {
+            for y in (0..h).step_by(MAP_BLOCK as usize) {
+                let width = (w - x).min(MAP_BLOCK) as i32;
+                let height = (h - y).min(MAP_BLOCK) as i32;
+                let data = &mut buf[..(width * height * 4) as usize];
+                input.read_exact(data)?;
+                #[allow(unused_mut)]
+                let mut tile = IconTex { width, height, tex: 0 };
+                #[cfg(target_os = "android")]
+                unsafe {
+                    glGenTextures(1, &mut tile.tex);
+                    upload_rgba_texture(tile.tex, width, height, data);
+                    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+                    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR_MIPMAP_LINEAR);
+                    glGenerateMipmap(GL_TEXTURE_2D);
+                }
+                self.thumbs.insert(MAP_TEXTURE + self.map_tiles, tile);
+                self.map_tiles += 1;
+            }
+        }
+        Ok(())
     }
 
     pub fn has_thumb(&self, thumb_id: u64) -> bool {
@@ -446,4 +534,48 @@ unsafe fn upload_rgba_texture(tex: GLuint, width: i32, height: i32, rgba: &[u8])
         GL_UNSIGNED_BYTE,
         rgba.as_ptr() as *const _,
     );
+}
+
+#[cfg(test)]
+mod map_tests {
+    use super::*;
+
+    #[test]
+    fn x07_retries_missing_and_incomplete_maps() {
+        let file = std::env::temp_dir().join(format!("tml-retry-{}.rgba", std::process::id()));
+        let path = file.to_str().unwrap();
+        let mut atlas = TextureAtlas::new();
+        assert!(!atlas.set_map(path, (2, 1)));
+        std::fs::write(&file, [0; 4]).unwrap();
+        assert!(!atlas.set_map(path, (2, 1)));
+        std::fs::write(&file, [0; 8]).unwrap();
+        assert!(atlas.set_map(path, (2, 1)));
+        std::fs::write(&file, [0; 4]).unwrap();
+        atlas.recheck_map = true;
+        assert!(!atlas.set_map(path, (2, 1)));
+        assert!(!atlas.has_thumb(MAP_TEXTURE));
+        std::fs::write(&file, [0; 8]).unwrap();
+        let loaded = atlas.set_map(path, (2, 1));
+        std::fs::remove_file(file).unwrap();
+        assert!(loaded);
+        assert!(!atlas.set_map("", (0, 0)));
+        assert!(!atlas.has_thumb(MAP_TEXTURE));
+    }
+
+    #[test]
+    fn x07_reloads_same_path_with_new_dimensions() {
+        let file = std::env::temp_dir().join(format!("tml-resize-{}.rgba", std::process::id()));
+        let path = file.to_str().unwrap();
+        std::fs::write(&file, [0; 8]).unwrap();
+        let mut atlas = TextureAtlas::new();
+        assert!(atlas.set_map(path, (2, 1)));
+        std::thread::sleep(std::time::Duration::from_millis(5));
+        std::fs::write(&file, [255; 8]).unwrap();
+        atlas.recheck_map = true;
+        assert!(atlas.set_map(path, (2, 1)));
+        assert!(atlas.set_map(path, (1, 2)));
+        std::fs::remove_file(file).unwrap();
+        let tile = atlas.thumbs[&MAP_TEXTURE];
+        assert_eq!((tile.width, tile.height), (1, 2));
+    }
 }

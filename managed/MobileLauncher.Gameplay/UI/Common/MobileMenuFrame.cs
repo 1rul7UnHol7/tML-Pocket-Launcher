@@ -3,13 +3,29 @@ using System.Collections.Generic;
 using Microsoft.Xna.Framework;
 using Microsoft.Xna.Framework.Graphics;
 using Terraria;
+using Terraria.GameContent;
 
 namespace MobileJoystick;
 
 // Draw the original pixel-art corners without stretching them into the edges.
-internal static class MobileMenuFrame
+internal static partial class MobileMenuFrame
 {
-	internal static Texture2D MenuTexture(string name) => UiTextureAssets.Request("MenuChrome/" + name).Value;
+	internal static Texture2D MenuTexture(string name)
+	{
+		Texture2D replacement = name switch {
+			"Heart" => ResourcePackUi.FromPack(TextureAssets.Heart),
+			"Mana" => ResourcePackUi.FromPack(TextureAssets.Mana),
+			"PlayerSliderKnob" => ResourcePackUi.FromPack(TextureAssets.ColorSlider),
+			_ => null
+		};
+		return replacement ?? UiTextureAssets.Request("MenuChrome/" + name).Value;
+	}
+
+	internal static void DrawMenuPanel(SpriteBatch batch, string name, Rectangle bounds, Color tint, float scale, int corner)
+	{
+		if (!ResourcePackUi.TryDrawPanel(batch, name, bounds, tint, scale))
+			DrawTexture(batch, MenuTexture(name), bounds, tint, scale, corner);
+	}
 
 	internal static void DrawSettingsPanel(SpriteBatch batch, MobileMenuLayout layout, float dim)
 	{
@@ -17,20 +33,19 @@ internal static class MobileMenuFrame
 			batch.Draw(Terraria.GameContent.TextureAssets.MagicPixel.Value,
 				new Rectangle(0, 0, Terraria.GameInput.PlayerInput.RealScreenWidth, Terraria.GameInput.PlayerInput.RealScreenHeight),
 				Color.Black * dim);
-			DrawTexture(batch, MenuTexture("Panel"), layout.Panel, Color.White, layout.Scale, 12);
+			DrawMenuPanel(batch, "Panel", layout.Panel, Color.White, layout.Scale, 12);
+			SettingsDividers(batch, layout);
 			return;
 		}
 
 		// The PE panel sprite is opaque. The PE list backdrop has the translucent
 		// centre needed here, so the world remains visible through the settings.
-		DrawTexture(batch, MenuTexture("MultiplayerPanel"), layout.Panel, Color.White, layout.Scale, 12);
+		if (!ResourcePackUi.TryDrawPanel(batch, "Panel", layout.Panel, Color.White, layout.Scale))
+			DrawTexture(batch, MenuTexture("MultiplayerPanel"), layout.Panel, Color.White, layout.Scale, 12);
 		var pixel = Terraria.GameContent.TextureAssets.MagicPixel.Value;
 		batch.Draw(pixel, layout.At(2, 75, 532, 2), Color.Black * .32f);
 		batch.Draw(pixel, layout.At(2, 410, 532, 2), Color.Black * .32f);
 	}
-
-	internal static void DrawSettingsRow(SpriteBatch batch, Rectangle bounds, float scale)
-		=> DrawTexture(batch, MenuTexture("CreationRow"), bounds, Color.White * (UiTextureAssets.UseMobileTextures ? .82f : 1f), scale, 12);
 
 	internal static void DrawTab(SpriteBatch batch, int category, Rectangle bounds, bool selected, float scale)
 	{
@@ -38,10 +53,16 @@ internal static class MobileMenuFrame
 			DrawPeTab(batch, MenuTexture("Tab" + category), bounds, selected, scale);
 			return;
 		}
-		DrawTexture(batch, MenuTexture(selected ? "SelectionSelected" : "Button"), bounds, Color.White, scale, 8);
-		int size = (int)(Math.Min(bounds.Width, bounds.Height) * .64f);
+		DrawMenuPanel(batch, selected ? "PreviewSelected" : "CreationOption", bounds, Color.White, scale, 8);
+		int size = (int)(Math.Min(bounds.Width, bounds.Height) * .7f);
 		batch.Draw(MenuTexture("Tab" + category), new Rectangle(bounds.Center.X - size / 2, bounds.Center.Y - size / 2, size, size),
-			selected ? Color.White : Color.White * .78f);
+			selected ? Color.White : Color.White * .84f);
+		if (selected) {
+			int step = Math.Max(1, (int)(2 * scale));
+			for (int i = 0; i < 3; i++) batch.Draw(TextureAssets.MagicPixel.Value,
+				new Rectangle(bounds.Center.X - (3 - i) * step, bounds.Bottom - step + i * step, (6 - 2 * i) * step, step),
+				new Color(255, 218, 116));
+		}
 	}
 
 	private static void DrawPeTab(SpriteBatch batch, Texture2D tab, Rectangle bounds, bool selected, float scale)
@@ -51,7 +72,8 @@ internal static class MobileMenuFrame
 		face.Inflate(-edge, -edge);
 		if (face.Width < 1 || face.Height < 1) return;
 		var pixel = Terraria.GameContent.TextureAssets.MagicPixel.Value;
-		batch.Draw(pixel, bounds, new Color(14, 19, 40) * .9f);
+		bool themed = ResourcePackUi.TryDrawPanel(batch, selected ? "SelectionSelected" : "Button", bounds, Color.White, scale);
+		if (!themed) batch.Draw(pixel, bounds, new Color(14, 19, 40) * .9f);
 		// Imported tabs already contain a button AND a glyph. Use the interior
 		// at its original aspect ratio, extending the flat sides to the hit area.
 		bool framed = tab.Width == 64 && tab.Height == 52;
@@ -61,10 +83,12 @@ internal static class MobileMenuFrame
 		int w = Math.Max(1, (int)MathF.Round(source.Width * fit)), h = Math.Max(1, (int)MathF.Round(source.Height * fit));
 		var icon = new Rectangle(face.X + (face.Width - w) / 2, face.Y + (face.Height - h) / 2, w, h);
 		var tint = selected ? Color.White : new Color(214, 222, 245);
-		if (framed) batch.Draw(tab, face, new Rectangle(8, 26, 1, 1), tint);
-		else batch.Draw(pixel, face, new Color(63, 82, 151).MultiplyRGB(tint));
+		if (!themed) {
+			if (framed) batch.Draw(tab, face, new Rectangle(8, 26, 1, 1), tint);
+			else batch.Draw(pixel, face, new Color(63, 82, 151).MultiplyRGB(tint));
+		}
 		batch.Draw(tab, icon, source, tint);
-		if (selected) batch.Draw(pixel, new Rectangle(face.X, face.Y, face.Width, edge), new Color(112, 141, 211));
+		if (selected && !themed) batch.Draw(pixel, new Rectangle(face.X, face.Y, face.Width, edge), new Color(112, 141, 211));
 	}
 
 	internal static void ToggleBounds(Rectangle row, float scale, out Rectangle off, out Rectangle on)
@@ -76,12 +100,21 @@ internal static class MobileMenuFrame
 		on = new Rectangle(off.Right, off.Y, width - off.Width, height);
 	}
 
-	internal static void Toggle(SpriteBatch batch, Texture2D button, Texture2D selectedOn, Rectangle off, Rectangle on, bool enabled, float scale)
+	internal static void Toggle(SpriteBatch batch, Rectangle off, Rectangle on, bool enabled, float scale)
 	{
+		if (!UiTextureAssets.UseMobileTextures) {
+			var active = enabled ? on : off;
+			DrawMenuPanel(batch, "Row", Rectangle.Union(off, on), Color.White, scale, 8);
+			DrawMenuPanel(batch, enabled ? "SwitchOn" : "ToggleOff", active, Color.White, scale, 8);
+			int side = Math.Max(1, (int)(16 * scale));
+			batch.Draw(UiTextureAssets.Request(enabled ? "MobileMenu/EditorApply" : "MobileMenu/EditorDiscard").Value,
+				new Rectangle(active.X + (int)(5 * scale), active.Center.Y - side / 2, side, side), Color.White);
+			return;
+		}
 		int inset = Math.Max(1, (int)(4 * scale));
 		Rectangle background = new(off.X, off.Y + inset, off.Width + on.Width, Math.Max(1, off.Height - 2 * inset));
-		DrawTexture(batch, button, background, new Color(90, 99, 125), scale, 8);
-		DrawTexture(batch, enabled ? selectedOn : button, enabled ? on : off,
+		DrawMenuPanel(batch, "Button", background, new Color(90, 99, 125), scale, 8);
+		DrawMenuPanel(batch, enabled ? "SwitchOn" : "Button", enabled ? on : off,
 			enabled ? Color.White : new Color(165, 174, 190), scale, 8);
 	}
 
@@ -96,9 +129,17 @@ internal static class MobileMenuFrame
 		int inset = Math.Max(1, (int)(2 * scale));
 		Rectangle inner = new(track.X + inset, track.Y + inset, Math.Max(1, track.Width - inset * 2), Math.Max(1, track.Height - inset * 2));
 		if (item.TrackColor == null) {
-			if (UiTextureAssets.UseMobileTextures)
-				DrawTexture(batch, UiTextureAssets.Request("MobileInventory/SliderTrack").Value, track, Color.White, scale, 3);
-			else batch.Draw(pixel, inner, new Color(52, 56, 68));
+			DrawTexture(batch, UiTextureAssets.Request("MobileInventory/SliderTrack").Value, track,
+				Color.White, scale, UiTextureAssets.UseMobileTextures ? 3 : 6);
+			if (!UiTextureAssets.UseMobileTextures) {
+				int edge = Math.Max(1, (int)(5 * scale));
+				int fill = (int)(MathHelper.Clamp(fraction, 0, 1) * track.Width) - edge;
+				fill = Math.Min(fill, track.Width - 2 * edge);
+				if (fill > 0) {
+					batch.Draw(pixel, new Rectangle(track.X + edge, track.Center.Y - inset, fill, inset * 2), SettingsTrim);
+					batch.Draw(pixel, new Rectangle(track.X + edge, track.Center.Y - inset, fill, inset), SettingsValue);
+				}
+			}
 		} else {
 			int steps = Math.Min(48, inner.Width);
 			var texel = new Rectangle(0, 0, 1, 1);
@@ -138,8 +179,9 @@ internal static class MobileMenuFrame
 		Rectangle swatch = layout.At(353, 112, 161, 49);
 		var pixel = Terraria.GameContent.TextureAssets.MagicPixel.Value;
 		var texel = new Rectangle(0, 0, 1, 1);
-		batch.Draw(pixel, swatch, texel, new Color(29, 33, 46));
-		int inset = Math.Max(1, (int)(2 * layout.Scale));
+		if (UiTextureAssets.UseMobileTextures) batch.Draw(pixel, swatch, texel, new Color(29, 33, 46));
+		else DrawMenuPanel(batch, "Row", swatch, Color.White, layout.Scale, 8);
+		int inset = Math.Max(1, (int)((UiTextureAssets.UseMobileTextures ? 2 : 6) * layout.Scale));
 		swatch.Inflate(-inset, -inset);
 		batch.Draw(pixel, swatch, texel, new Color(97, 104, 120));
 		var ring = new Vector2(swatch.Left + swatch.Width * .31f, swatch.Center.Y);
@@ -153,11 +195,8 @@ internal static class MobileMenuFrame
 
 	internal static void CursorStyleField(SpriteBatch batch, Rectangle control, Rectangle row, float scale, MobileCursorStyle style)
 	{
-		var preview = new Rectangle(control.X, control.Y, control.Width - (int)(35 * scale), control.Height);
+		var preview = DrawChoiceField(batch, control, row, scale);
 		MobilePrecisionMagnifier.DrawCursorStylePreview(batch, preview, style);
-		DropdownDivider(batch, row, scale);
-		batch.Draw(MenuTexture("WorldDropdown"), new Rectangle(row.Right - (int)(37 * scale), row.Center.Y - (int)(9 * scale),
-			(int)(24 * scale), (int)(18 * scale)), Color.White);
 	}
 
 	internal static MobileCursorStyle? CursorStylePicker(SpriteBatch batch, MobileMenuLayout layout, MobileCursorStyle selected,
@@ -165,7 +204,7 @@ internal static class MobileMenuFrame
 	{
 		// Two rows keep both icons in a paired preview at the same size as the original cards.
 		panel = layout.At(124, 106, 288, 268);
-		DrawTexture(batch, MenuTexture("CreationPopup"), panel, Color.White, layout.Scale, 12);
+		DrawMenuPanel(batch, "CreationPopup", panel, Color.White, layout.Scale, 12);
 		drawHeading(layout.At(136, 112, 264, 42));
 		MobileCursorStyle? picked = null;
 		for (int i = 0; i < cursorStyles.Length; i++) {
@@ -173,7 +212,7 @@ internal static class MobileMenuFrame
 			int x = 136 + (i % 2) * 136;
 			int y = 160 + (i / 2) * 104;
 			Rectangle card = layout.At(x, y, 128, 96);
-			DrawTexture(batch, MenuTexture(style == selected ? "CreationOptionSelected" : "CreationOption"), card, Color.White, layout.Scale, 8);
+			DrawSettingsOption(batch, card, layout.Scale, style == selected, true, preview: true);
 			MobilePrecisionMagnifier.DrawCursorStylePreview(batch, layout.At(x + 10, y + 14, 108, 68), style);
 			if (hit(card)) picked = style;
 		}
@@ -186,7 +225,8 @@ internal static class MobileMenuFrame
 		int x = row.Right - (int)(44 * scale);
 		int inset = Math.Max(1, (int)(3 * scale));
 		batch.Draw(Terraria.GameContent.TextureAssets.MagicPixel.Value,
-			new Rectangle(x, row.Top + inset, width, row.Height - inset * 2), new Color(66, 86, 151));
+			new Rectangle(x, row.Top + inset, width, row.Height - inset * 2),
+			UiTextureAssets.UseCalamityTextures ? new Color(171, 81, 44) : new Color(66, 86, 151));
 	}
 
 	internal static void Draw(SpriteBatch batch, Texture2D texture, Rectangle destination, Color tint, float scale, int corner = 20, Color? bottomTint = null)
@@ -201,10 +241,10 @@ internal static class MobileMenuFrame
 		int sourceY = Math.Min(corner, texture.Height / 2);
 		int edgeX = Math.Min(Math.Max(1, (int)MathF.Round(sourceX * scale)), destination.Width / 2);
 		int edgeY = Math.Min(Math.Max(1, (int)MathF.Round(sourceY * scale)), destination.Height / 2);
-		int[] sx = { 0, sourceX, texture.Width - sourceX, texture.Width };
-		int[] sy = { 0, sourceY, texture.Height - sourceY, texture.Height };
-		int[] dx = { destination.Left, destination.Left + edgeX, destination.Right - edgeX, destination.Right };
-		int[] dy = { destination.Top, destination.Top + edgeY, destination.Bottom - edgeY, destination.Bottom };
+		ReadOnlySpan<int> sx = [0, sourceX, texture.Width - sourceX, texture.Width];
+		ReadOnlySpan<int> sy = [0, sourceY, texture.Height - sourceY, texture.Height];
+		ReadOnlySpan<int> dx = [destination.Left, destination.Left + edgeX, destination.Right - edgeX, destination.Right];
+		ReadOnlySpan<int> dy = [destination.Top, destination.Top + edgeY, destination.Bottom - edgeY, destination.Bottom];
 		for (int y = 0; y < 3; y++) for (int x = 0; x < 3; x++) {
 			if (dx[x + 1] <= dx[x] || dy[y + 1] <= dy[y] || sx[x + 1] <= sx[x] || sy[y + 1] <= sy[y]) continue;
 			if (bottomTint.HasValue) {

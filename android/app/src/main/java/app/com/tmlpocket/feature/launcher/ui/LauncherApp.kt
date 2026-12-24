@@ -25,12 +25,13 @@ import app.com.tmlpocket.feature.game.GameCrashReports
 import app.com.tmlpocket.feature.launcher.LauncherSettings
 import app.com.tmlpocket.feature.launcher.LoadingArtwork
 import app.com.tmlpocket.feature.releases.PreviewKeyManager
+import kotlinx.coroutines.delay
 import org.json.JSONArray
 import org.json.JSONObject
 
 internal val destinations = linkedMapOf(
     "home" to "首页", "games" to "游戏", "instances" to "游戏实例", "versions" to "tModLoader 版本", "installed-versions" to "版本管理",
-    "mods" to "模组", "manage" to "管理", "packs" to "模组包", "mod-projects" to "开发模组", "textures" to "资源包", "patches" to "游戏补丁",
+    "mods" to "模组", "manage" to "管理", "players" to "角色管理", "worlds" to "地图管理", "packs" to "模组包", "mod-projects" to "开发模组", "textures" to "资源包", "patches" to "游戏补丁",
     "steam" to "Steam", "gog" to "GOG", "workshop" to "模组浏览器", "workshop-resources" to "创意工坊资源",
     "downloads" to "下载任务", "controls" to "控制布局包", "files" to "文件浏览器", "backups" to "存档备份",
     "settings" to "设置", "storage" to "游戏目录", "logs" to "诊断日志", "activity" to "操作记录",
@@ -56,13 +57,69 @@ internal fun LauncherApp(
 ) {
     val context = LocalContext.current
     val gateTick = PreviewGateState.gateVersion
+    var previewGateChecking by rememberSaveable {
+        mutableStateOf(BuildConfig.IS_PREVIEW && PreviewKeyManager.hasStoredKey(context))
+    }
+    var previewGateNotice by rememberSaveable { mutableStateOf<String?>(null) }
     var previewUnlocked by remember(gateTick) {
         mutableStateOf(!BuildConfig.IS_PREVIEW || PreviewKeyManager.isUnlocked(context))
     }
+
+    // Preview builds always verify a saved key with the Worker before exposing any launcher UI.
+    // A cold offline start therefore stays on the gate instead of trusting a cached token.
+    LaunchedEffect(gateTick) {
+        if (!BuildConfig.IS_PREVIEW || PreviewKeyManager.isUnlocked(context)) {
+            previewGateChecking = false
+            return@LaunchedEffect
+        }
+        if (!PreviewKeyManager.hasStoredKey(context)) {
+            previewGateChecking = false
+            return@LaunchedEffect
+        }
+        previewGateChecking = true
+        when (val result = PreviewKeyManager.validateStored(context)) {
+            is PreviewKeyManager.VerifyResult.Valid -> {
+                previewGateNotice = null
+                previewUnlocked = true
+                PreviewGateState.notifyChanged()
+            }
+            is PreviewKeyManager.VerifyResult.Invalid -> {
+                previewGateNotice = result.reason
+                previewUnlocked = false
+            }
+        }
+        previewGateChecking = false
+    }
+
+    // Keep a running preview session honest: the Worker is re-checked every five minutes, and a
+    // revoked/invalid answer immediately sends the whole launcher back to the locked gate.
+    LaunchedEffect(previewUnlocked) {
+        if (!BuildConfig.IS_PREVIEW || !previewUnlocked) return@LaunchedEffect
+        while (true) {
+            delay(5 * 60 * 1000L)
+            val result = PreviewKeyManager.validateStored(context)
+            if (result is PreviewKeyManager.VerifyResult.Invalid && !result.keepStoredKey) {
+                previewGateNotice = result.reason
+                PreviewGateState.notifyChanged()
+                break
+            }
+        }
+    }
+
     LauncherTheme(ui.preferences, ui.launcherFontVersion) {
+        if (BuildConfig.IS_PREVIEW && previewGateChecking) {
+            Surface(Modifier.fillMaxSize()) {
+                PreviewKeyCheckingScreen(ui)
+            }
+            return@LauncherTheme
+        }
         if (BuildConfig.IS_PREVIEW && !previewUnlocked) {
             Surface(Modifier.fillMaxSize()) {
-                PreviewKeyGateScreen(ui) { previewUnlocked = true }
+                PreviewKeyGateScreen(ui, initialNotice = previewGateNotice) {
+                    previewGateNotice = null
+                    previewUnlocked = true
+                    PreviewGateState.notifyChanged()
+                }
             }
             return@LauncherTheme
         }
@@ -411,7 +468,6 @@ private fun RustTransientOverlays(
                 initialTab = if (BuildConfig.IS_PREVIEW && unlocked) "preview" else "stable",
                 previewUnlocked = unlocked,
                 onRequestUnlock = { cfg.overlayPreviewUnlock = true },
-                onRevoked = { PreviewGateState.notifyChanged() },
                 onClose = { cfg.overlayChannelReleases = false },
             )
         }
@@ -454,7 +510,7 @@ private fun RustCustomResolutionDialog(ui: LauncherUi, onDismiss: () -> Unit) {
         pw in LauncherSettings.MIN_CUSTOM_RESOLUTION_WIDTH..LauncherSettings.MAX_CUSTOM_RESOLUTION_WIDTH &&
         ph in LauncherSettings.MIN_CUSTOM_RESOLUTION_HEIGHT..LauncherSettings.MAX_CUSTOM_RESOLUTION_HEIGHT &&
         pw >= ph
-    val presets = listOf(640 to 480, 854 to 480, 960 to 540, 1280 to 720, 1600 to 900, 1920 to 1080)
+    val presets = listOf(640 to 480, 800 to 600, 854 to 480, 960 to 540, 1280 to 720, 1600 to 900, 1920 to 1080)
     LauncherAlertDialog(
         onDismissRequest = { if (!saving) onDismiss() },
         title = { Text(ui.t("自定义分辨率")) },
@@ -530,26 +586,6 @@ private fun RustEditionManageDialog(
     var packageName by rememberSaveable(source) { mutableStateOf("") }
     val selected = packages.find { it.optString("packageName") == packageName } ?: detected
     val available = compatible.isNotEmpty() && inspection?.libraryString("targetTml").orEmpty().isNotEmpty()
-    var openingGog by remember { mutableStateOf(false) }
-
-    fun openStore(targetSource: String) {
-        if (targetSource != "gog") {
-            ui.navigate(targetSource)
-            return
-        }
-        if (openingGog) return
-        openingGog = true
-        ui.run {
-            try {
-                val account = (ui.request("store.status") as JSONObject).getJSONObject("gog")
-                if (account.optString("phase") == "ready" || ui.request("store.gog.authorize") != false) {
-                    ui.navigate("gog")
-                }
-            } finally {
-                openingGog = false
-            }
-        }
-    }
 
     LauncherAlertDialog(
         onDismissRequest = onDismiss,
@@ -576,9 +612,9 @@ private fun RustEditionManageDialog(
                         onDismiss()
                         lib.overlayImportKind = "terraria-$source"
                     }
-                    LibraryButton(ui.t("登录并下载"), ready && (source != "gog" || !openingGog)) {
+                    LibraryButton(ui.t("登录并下载"), ready) {
                         onDismiss()
-                        openStore(source)
+                        ui.navigate(source)
                     }
                 } else {
                     if (packages.size > 1) {
@@ -621,4 +657,3 @@ private fun RustEditionManageDialog(
         confirmButton = { TextButton(onClick = onDismiss) { Text(ui.t("关闭")) } },
     )
 }
-

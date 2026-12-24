@@ -84,6 +84,9 @@ public sealed class JniAndroidBridge : IAndroidBridge
         return true;
     }
 
+    public void SetRenderAspect(int width, int height) =>
+        _ = NativeMethods.SetRenderAspect(width, height);
+
     public void SetFullscreen(bool fullscreen) =>
         ThrowOnFailure(NativeMethods.SetFullscreen(fullscreen ? 1 : 0), "set fullscreen");
 
@@ -333,6 +336,9 @@ public sealed class JniAndroidBridge : IAndroidBridge
 
         [DllImport("main", EntryPoint = "tml_pocket_bridge_get_display_size")]
         public static extern long GetDisplaySize();
+
+        [DllImport("main", EntryPoint = "tml_pocket_bridge_set_render_aspect")]
+        public static extern int SetRenderAspect(int width, int height);
 
         [DllImport("main", EntryPoint = "tml_pocket_bridge_set_fullscreen")]
         public static extern int SetFullscreen(int fullscreen);

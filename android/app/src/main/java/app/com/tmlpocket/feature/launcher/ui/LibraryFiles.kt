@@ -369,7 +369,8 @@ internal fun SharedFilePicker(
                         val file = root to entryPath
                         val checked = file in selected
                         Row(Modifier.fillMaxWidth().heightIn(min = 52.dp).background(if (checked) colors.secondaryContainer else Color.Transparent)
-                            .clickable(enabled = !pending && (folder || !destinationMode)) {
+                            .clickable(enabled = !pending && (folder || !destinationMode) &&
+                                (folder || entry.optBoolean("selectable", true))) {
                                 if (folder) go(root, entryPath) else toggle(file, false)
                             }.padding(horizontal = 12.dp, vertical = 7.dp),
                             horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {

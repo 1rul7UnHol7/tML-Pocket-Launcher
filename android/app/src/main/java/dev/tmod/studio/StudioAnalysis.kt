@@ -13,6 +13,7 @@ import android.os.Process
 import androidx.compose.runtime.*
 import androidx.compose.ui.platform.LocalContext
 import app.com.tmlpocket.core.platform.NativeCoreClr
+import app.com.tmlpocket.core.platform.loadNativeLibrary
 import app.com.tmlpocket.core.runtime.AssetBootstrap
 import app.com.tmlpocket.core.runtime.GameRuntime
 import app.com.tmlpocket.feature.installation.GamePackageInstaller
@@ -40,7 +41,7 @@ class StudioAnalysisService : Service() {
                 val (dotnet, host) = AssetBootstrap.prepareLauncher(this, runtime)
                 val pack = ModDevelopmentPack(filesDir)
                 val framework = if (pack.installed) pack.references else File(dotnet, "shared/Microsoft.NETCore.App/${runtime.version}")
-                System.loadLibrary("main")
+                loadNativeLibrary("main")
                 GameRuntime.loadAndroidCryptoProvider(dotnet.absolutePath, runtime)
                 for ((name, value) in mapOf("TML_STUDIO_ANALYSIS" to "1", "DOTNET_ROOT" to dotnet.absolutePath,
                     "DOTNET_EnableDiagnostics" to "0", "TMPDIR" to cacheDir.absolutePath)) {

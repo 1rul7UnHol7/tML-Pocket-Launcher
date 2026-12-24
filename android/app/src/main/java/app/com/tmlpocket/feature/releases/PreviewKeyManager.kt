@@ -1,132 +1,250 @@
 package app.com.tmlpocket.feature.releases
 
 import android.content.Context
-import java.nio.charset.StandardCharsets
-import java.security.KeyFactory
-import java.security.PublicKey
-import java.security.Signature
-import java.security.spec.X509EncodedKeySpec
+import android.provider.Settings
+import app.com.tmlpocket.BuildConfig
+import java.net.HttpURLConnection
+import java.net.URL
+import java.security.MessageDigest
 import java.util.Base64
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import org.json.JSONObject
 
+/**
+ * Online preview-key gate.
+ *
+ * Keys are opaque, high-entropy TMLP-PV tokens issued by the tML Discord bot to one accepted
+ * tester. They are NOT signed certificates and there is no offline bypass: the Worker checks
+ * the SHA-256 hash against D1 and reports whether the key is active or revoked. The first valid
+ * online check binds the key to this device (a hashed, app-scoped Android ID); other devices
+ * presenting the same copied key get device_mismatch and stay locked.
+ *
+ * The raw token is kept only in private SharedPreferences so the app can re-check it on later
+ * launches. [VerifiedKey] in memory is set only after a successful online validation in this
+ * process, so a revoked or unverified stored token never unlocks the launcher at startup.
+ */
 internal object PreviewKeyManager {
     private const val PREFS_NAME = "preview_channel_gate"
-    private const val KEY_RAW_TOKEN = "signed_key_token"
-    private const val KEY_REVOKED_IDS = "revoked_key_ids"
-    private const val PREFIX = "TMLP1"
+    private const val KEY_SAVED_ONLINE_TOKEN = "online_preview_key"
+    // Retired offline ECDSA token from earlier preview builds; removed on sight.
+    private const val LEGACY_OFFLINE_TOKEN = "signed_key_token"
 
-    // Public ECDSA P-256 SPKI DER key ONLY (private signing key stays strictly outside git).
-    private const val PUBLIC_KEY_SPKI_B64 =
-        "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEkCqzna47UvZ/h/ziU3k17lNHuyYalSD/VqCgB8Iq9Jxz+GnZ559fppxg7wD4b8HDy2v0ZihlcIF8wvfHg7U0mg=="
-
+    const val VALIDATE_URL = "https://tml-bot.giancedeic.workers.dev/api/preview/validate"
     const val STABLE_PACKAGE = "app.com.tmlpocket"
     const val PREVIEW_PACKAGE = "app.com.tmlpocket.preview"
+
+    private const val CONNECT_TIMEOUT_MS = 7_000
+    private const val READ_TIMEOUT_MS = 10_000
+    private val KEY_PATTERN = Regex("^TMLP-PV-[A-Za-z0-9_-]{32}$")
+    private const val DEVICE_ID_PREFIX = "dv1-"
+    private const val DEVICE_ID_CONTEXT = "tmlp-preview-device-v1:"
+
+    @Volatile private var cachedDeviceId: String? = null
 
     data class VerifiedKey(
         val keyId: String,
         val label: String,
-        val expiresAtEpochSec: Long,
+        val expiresAtEpochSec: Long = 0L,
     ) {
         val displayLabel: String get() = label.ifBlank { keyId }
     }
 
     sealed class VerifyResult {
         data class Valid(val key: VerifiedKey) : VerifyResult()
-        data class Invalid(val reason: String) : VerifyResult()
+
+        /**
+         * @param keepStoredKey true for temporary network/server failures: keep the saved token
+         *   so a later retry can succeed. Revoked/invalid keys always clear the saved token.
+         * @param revoked true when the Worker explicitly reported the key as revoked.
+         */
+        data class Invalid(
+            val reason: String,
+            val keepStoredKey: Boolean = false,
+            val revoked: Boolean = false,
+        ) : VerifyResult()
     }
 
-    private val publicKey: PublicKey by lazy {
-        val der = Base64.getDecoder().decode(PUBLIC_KEY_SPKI_B64)
-        KeyFactory.getInstance("EC").generatePublic(X509EncodedKeySpec(der))
+    @Volatile private var sessionToken: String? = null
+    @Volatile private var sessionVerified: VerifiedKey? = null
+
+    fun normalizeKey(rawInput: String): String = rawInput.trim().replace(Regex("\\s+"), "")
+
+    fun isWellFormedKey(normalizedKey: String): Boolean = KEY_PATTERN.matches(normalizedKey)
+
+    /**
+     * Stable opaque device identifier sent with online validation. Derived from Android's
+     * app-signing-key-scoped ANDROID_ID; the raw ID is never sent or stored. Survives normal
+     * updates/reinstalls with the same signing key, changes after factory reset (staff can revoke
+     * and the tester can reapply).
+     */
+    internal fun deriveDeviceId(rawAndroidId: String): String? {
+        val cleaned = rawAndroidId.trim()
+        if (cleaned.isEmpty()) return null
+        val digest = MessageDigest.getInstance("SHA-256")
+            .digest((DEVICE_ID_CONTEXT + cleaned).toByteArray(Charsets.UTF_8))
+        return DEVICE_ID_PREFIX + Base64.getUrlEncoder().withoutPadding().encodeToString(digest)
     }
 
-    private val keyIdRegex = Regex("\"k\"\\s*:\\s*\"((?:\\\\.|[^\"\\\\])*)\"")
-    private val labelRegex = Regex("\"l\"\\s*:\\s*\"((?:\\\\.|[^\"\\\\])*)\"")
-    private val expRegex = Regex("\"e\"\\s*:\\s*([0-9]+)")
-
-    fun verifyKey(
-        rawInput: String,
-        nowEpochSec: Long = System.currentTimeMillis() / 1000L,
-        revokedKeyIds: Set<String> = emptySet(),
-    ): VerifyResult {
-        val cleaned = rawInput.trim().replace(Regex("\\s+"), "")
-        if (cleaned.isEmpty()) return VerifyResult.Invalid("请输入测试密钥")
-        val parts = cleaned.split('.')
-        if (parts.size != 3 || parts[0] != PREFIX) {
-            return VerifyResult.Invalid("测试密钥格式无效")
-        }
-        val payloadBytes = runCatching { Base64.getUrlDecoder().decode(parts[1]) }.getOrNull()
-            ?: return VerifyResult.Invalid("测试密钥数据损坏")
-        val sigBytes = runCatching { Base64.getUrlDecoder().decode(parts[2]) }.getOrNull()
-            ?: return VerifyResult.Invalid("测试密钥签名损坏")
-
-        val validSig = runCatching {
-            val verifier = Signature.getInstance("SHA256withECDSA")
-            verifier.initVerify(publicKey)
-            verifier.update(payloadBytes)
-            verifier.verify(sigBytes)
-        }.getOrDefault(false)
-        if (!validSig) return VerifyResult.Invalid("测试密钥签名校验失败")
-
-        val payloadText = String(payloadBytes, StandardCharsets.UTF_8)
-        val keyId = keyIdRegex.find(payloadText)?.groupValues?.get(1)?.let(::unescapeJson).orEmpty()
-        if (keyId.isBlank()) return VerifyResult.Invalid("测试密钥缺少编号")
-        val label = labelRegex.find(payloadText)?.groupValues?.get(1)?.let(::unescapeJson).orEmpty()
-        val exp = expRegex.find(payloadText)?.groupValues?.get(1)?.toLongOrNull() ?: 0L
-
-        if (exp > 0L && nowEpochSec > exp) {
-            return VerifyResult.Invalid("此测试密钥已过期")
-        }
-        if (keyId in revokedKeyIds) {
-            return VerifyResult.Invalid("此测试密钥已被吊销")
-        }
-        return VerifyResult.Valid(VerifiedKey(keyId = keyId, label = label, expiresAtEpochSec = exp))
+    private fun deviceId(context: Context): String? {
+        cachedDeviceId?.let { return it }
+        val androidId = runCatching {
+            Settings.Secure.getString(context.applicationContext.contentResolver, Settings.Secure.ANDROID_ID)
+        }.getOrNull() ?: return null
+        return deriveDeviceId(androidId)?.also { cachedDeviceId = it }
     }
-
-    private fun unescapeJson(s: String): String =
-        s.replace("\\\"", "\"").replace("\\\\", "\\")
 
     private fun prefs(context: Context) =
         context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
 
-    fun storedRevokedIds(context: Context): Set<String> =
-        prefs(context).getStringSet(KEY_REVOKED_IDS, emptySet()).orEmpty()
+    fun storedToken(context: Context): String? {
+        val p = prefs(context)
+        if (p.contains(LEGACY_OFFLINE_TOKEN)) {
+            // Old TMLP1 signed tokens are no longer accepted after switching to online keys.
+            p.edit().remove(LEGACY_OFFLINE_TOKEN).apply()
+        }
+        return p.getString(KEY_SAVED_ONLINE_TOKEN, null)?.takeIf { it.isNotBlank() }
+    }
 
+    fun hasStoredKey(context: Context): Boolean = storedToken(context) != null
+
+    /** Only returns a key that was validated online in this app process. */
     fun currentVerifiedKey(context: Context): VerifiedKey? {
-        val token = prefs(context).getString(KEY_RAW_TOKEN, null) ?: return null
-        val result = verifyKey(token, revokedKeyIds = storedRevokedIds(context))
-        return (result as? VerifyResult.Valid)?.key
+        val token = storedToken(context) ?: return null
+        return if (token == sessionToken) sessionVerified else null
     }
 
     fun isUnlocked(context: Context): Boolean = currentVerifiedKey(context) != null
 
-    fun unlock(context: Context, rawInput: String): VerifyResult {
-        val cleaned = rawInput.trim().replace(Regex("\\s+"), "")
-        val result = verifyKey(cleaned, revokedKeyIds = storedRevokedIds(context))
+    private fun markVerified(token: String, key: VerifiedKey) {
+        sessionToken = token
+        sessionVerified = key
+    }
+
+    private fun clearSession() {
+        sessionToken = null
+        sessionVerified = null
+    }
+
+    internal fun resetSessionForTests() = clearSession()
+
+    fun lock(context: Context) {
+        prefs(context).edit()
+            .remove(KEY_SAVED_ONLINE_TOKEN)
+            .remove(LEGACY_OFFLINE_TOKEN)
+            .apply()
+        clearSession()
+    }
+
+    /**
+     * Validates a newly entered key online. The token is saved only after the server says it is
+     * active for an unrevoked key. Errors are user-facing Chinese strings (ui.t falls back to them).
+     */
+    suspend fun unlock(context: Context, rawInput: String): VerifyResult {
+        val cleaned = normalizeKey(rawInput)
+        if (cleaned.isEmpty()) return VerifyResult.Invalid("请输入测试密钥")
+        if (!isWellFormedKey(cleaned)) return VerifyResult.Invalid("测试密钥格式无效")
+
+        val result = validateRemote(context, cleaned)
         if (result is VerifyResult.Valid) {
-            prefs(context).edit().putString(KEY_RAW_TOKEN, cleaned).apply()
+            prefs(context).edit()
+                .putString(KEY_SAVED_ONLINE_TOKEN, cleaned)
+                .remove(LEGACY_OFFLINE_TOKEN)
+                .apply()
+            markVerified(cleaned, result.key)
         }
         return result
     }
 
-    fun lock(context: Context) {
-        prefs(context).edit().remove(KEY_RAW_TOKEN).apply()
+    /**
+     * Re-checks the saved key with the Worker. Call at preview startup and periodically/refresh.
+     * A temporary network failure leaves the saved token intact but does not mark the session
+     * unlocked; an explicit invalid/revoked/expired result locks and removes the saved token.
+     */
+    suspend fun validateStored(context: Context): VerifyResult {
+        val token = storedToken(context)
+            ?: return VerifyResult.Invalid("请输入测试密钥")
+        val result = validateRemote(context, token)
+        when (result) {
+            is VerifyResult.Valid -> markVerified(token, result.key)
+            is VerifyResult.Invalid -> {
+                // Temporary failures keep the saved token (and any already-verified session)
+                // for retry; only an explicit invalid/revoked/expired answer locks the gate.
+                if (!result.keepStoredKey) lock(context)
+            }
+        }
+        return result
     }
 
-    /**
-     * Merges remote revoked key IDs from GitHub releases and re-locks if the active key is revoked.
-     * Returns true if an active key was revoked and locked.
-     */
-    fun applyRevocations(context: Context, remoteRevoked: Set<String>): Boolean {
-        if (remoteRevoked.isEmpty()) return false
-        val p = prefs(context)
-        val merged = (p.getStringSet(KEY_REVOKED_IDS, emptySet()).orEmpty() + remoteRevoked)
-        p.edit().putStringSet(KEY_REVOKED_IDS, merged).apply()
-        val token = p.getString(KEY_RAW_TOKEN, null) ?: return false
-        val verified = verifyKey(token, revokedKeyIds = emptySet()) as? VerifyResult.Valid ?: return false
-        if (verified.key.keyId in merged) {
-            p.edit().remove(KEY_RAW_TOKEN).apply()
-            return true
+    private suspend fun validateRemote(context: Context, key: String): VerifyResult = withContext(Dispatchers.IO) {
+        var connection: HttpURLConnection? = null
+        try {
+            val url = URL(VALIDATE_URL)
+            if (!url.protocol.equals("https", ignoreCase = true)) {
+                return@withContext VerifyResult.Invalid("无法连接验证服务器，请检查网络后重试。", keepStoredKey = true)
+            }
+            connection = (url.openConnection() as? HttpURLConnection)
+                ?: return@withContext VerifyResult.Invalid("无法连接验证服务器，请检查网络后重试。", keepStoredKey = true)
+            connection.requestMethod = "POST"
+            connection.connectTimeout = CONNECT_TIMEOUT_MS
+            connection.readTimeout = READ_TIMEOUT_MS
+            connection.doOutput = true
+            connection.useCaches = false
+            connection.setRequestProperty("Content-Type", "application/json; charset=utf-8")
+            connection.setRequestProperty("Accept", "application/json")
+            connection.setRequestProperty("User-Agent", "tML-Pocket-Launcher/${BuildConfig.VERSION_NAME}")
+
+            val deviceId = deviceId(context)
+                ?: return@withContext VerifyResult.Invalid("无法读取设备标识，请检查系统设置后重试。", keepStoredKey = true)
+            val payload = JSONObject()
+                .put("key", key)
+                .put("deviceId", deviceId)
+                .toString()
+                .toByteArray(Charsets.UTF_8)
+            connection.setFixedLengthStreamingMode(payload.size)
+            connection.outputStream.use { it.write(payload) }
+
+            val code = connection.responseCode
+            val stream = if (code in 200..299) connection.inputStream else connection.errorStream
+            val text = stream?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }.orEmpty()
+            if (code == HttpURLConnection.HTTP_OK) {
+                return@withContext parseValidationResponse(text)
+            }
+            if (code == 400 || code == 405) {
+                return@withContext VerifyResult.Invalid("测试密钥格式无效")
+            }
+            return@withContext VerifyResult.Invalid("无法连接验证服务器，请检查网络后重试。", keepStoredKey = true)
+        } catch (_: Throwable) {
+            VerifyResult.Invalid("无法连接验证服务器，请检查网络后重试。", keepStoredKey = true)
+        } finally {
+            connection?.disconnect()
         }
-        return false
+    }
+
+    private fun parseValidationResponse(text: String): VerifyResult {
+        val unavailable = VerifyResult.Invalid("无法连接验证服务器，请检查网络后重试。", keepStoredKey = true)
+        return try {
+            val json = JSONObject(text)
+            val status = json.optString("status")
+            if (json.optBoolean("valid", false)) {
+                val keyId = json.optString("keyId").trim()
+                val label = json.optString("label").trim()
+                if (status != "active" || keyId.isEmpty()) {
+                    unavailable
+                } else {
+                    VerifyResult.Valid(VerifiedKey(keyId = keyId, label = label))
+                }
+            } else when (status) {
+                "revoked" -> VerifyResult.Invalid("此测试密钥已被吊销", revoked = true)
+                "expired" -> VerifyResult.Invalid("此测试密钥已过期")
+                "invalid" -> VerifyResult.Invalid("测试密钥无效或已被重置")
+                "device_mismatch" -> VerifyResult.Invalid("此测试密钥已绑定到另一台设备。请联系工作人员撤销后重新申请。")
+                "device_required" -> VerifyResult.Invalid("此测试密钥需要设备验证，请更新预览版后重试。", keepStoredKey = true)
+                "invalid_device" -> VerifyResult.Invalid("设备标识无效，无法验证测试密钥。")
+                else -> unavailable
+            }
+        } catch (_: Throwable) {
+            unavailable
+        }
     }
 }

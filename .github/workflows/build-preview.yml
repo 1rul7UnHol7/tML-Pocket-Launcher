@@ -21,10 +21,22 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  build-arm64:
-    name: Build arm64-v8a APK
+  build:
+    name: Build ${{ matrix.abi }} APK
     runs-on: ubuntu-latest
     timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - abi: arm64-v8a
+            suffix: arm64
+            gradle_args: ""
+            rust_target: aarch64-linux-android
+          - abi: armeabi-v7a
+            suffix: arm32
+            gradle_args: "-Parm32"
+            rust_target: armv7-linux-androideabi
 
     steps:
       - name: Checkout launcher
@@ -74,7 +86,7 @@ jobs:
         run: |
           set -euo pipefail
           export PATH="${HOME}/.cargo/bin:${PATH}"
-          rustup target add aarch64-linux-android
+          rustup target add ${{ matrix.rust_target }}
           rustc --version
           cargo --version
 
@@ -154,7 +166,7 @@ jobs:
             echo "Using ephemeral CI signing key (no RELEASE_KEYSTORE_BASE64 secret configured)."
           fi
 
-      - name: Build arm64-v8a APK
+      - name: Build ${{ matrix.abi }} APK
         env:
           TML_REFERENCE_ROOT: ${{ runner.temp }}/tml-ref
         shell: bash
@@ -168,7 +180,7 @@ jobs:
             TASK=":app:assembleRelease"
           fi
           cd android
-          ./gradlew "${TASK}" --no-daemon --stacktrace
+          ./gradlew "${TASK}" ${{ matrix.gradle_args }} --no-daemon --stacktrace
 
       - name: Prepare APK artifact
         id: package
@@ -178,25 +190,25 @@ jobs:
           BUILD_TYPE="${{ inputs.build_type || 'release' }}"
           SHORT_SHA="${GITHUB_SHA::7}"
           PATCHES_SHA="$(git ls-tree HEAD external/tML-Pocket-Patches | awk '{print substr($3,1,7)}')"
-          APK_SRC="$(find android/app/build/outputs/apk -type f -name '*arm64-v8a*.apk' | head -n 1)"
+          VER="$(python3 -c 'import pathlib, re; m = re.search(r"versionName\s*=[^\n]*?\"([^\"]+)\"", pathlib.Path("android/app/build.gradle.kts").read_text()); print(m.group(1))')"
+          APK_SRC="$(find android/app/build/outputs/apk -type f -name '*${{ matrix.abi }}*.apk' | head -n 1)"
           if [[ -z "${APK_SRC}" || ! -f "${APK_SRC}" ]]; then
-            echo "No arm64-v8a APK found under android/app/build/outputs/apk" >&2
+            echo "No ${{ matrix.abi }} APK found under android/app/build/outputs/apk" >&2
             find android/app/build/outputs/apk -type f || true
             exit 1
           fi
           mkdir -p build/ci-artifacts
-          VERSION_NAME="$(grep -E '^\s*versionName\s*=' android/app/build.gradle.kts | head -n 1 | sed -E 's/.*"([^"]+)".*/\1/')"
-          APK_NAME="tML-Pocket-v${VERSION_NAME}-preview-${SHORT_SHA}-${BUILD_TYPE}-arm64.apk"
+          APK_NAME="tML-Pocket-v${VER}-preview-${SHORT_SHA}-${BUILD_TYPE}-${{ matrix.suffix }}.apk"
           cp "${APK_SRC}" "build/ci-artifacts/${APK_NAME}"
           SHA256="$(sha256sum "build/ci-artifacts/${APK_NAME}" | awk '{print $1}')"
           SIZE="$(stat -c%s "build/ci-artifacts/${APK_NAME}")"
           echo "apk_path=build/ci-artifacts/${APK_NAME}" >> "${GITHUB_OUTPUT}"
           echo "apk_name=${APK_NAME}" >> "${GITHUB_OUTPUT}"
           {
-            echo "### tML-Pocket Preview Build"
+            echo "### tML-Pocket Preview Build (${{ matrix.abi }})"
             echo "- **Launcher commit:** \`${SHORT_SHA}\`"
             echo "- **Patches commit:** \`${PATCHES_SHA}\`"
-            echo "- **Variant:** \`${BUILD_TYPE}\` (\`arm64-v8a\`)"
+            echo "- **Variant:** \`${BUILD_TYPE}\` (\`${{ matrix.abi }}\`)"
             echo "- **File:** \`${APK_NAME}\`"
             echo "- **Size:** ${SIZE} bytes"
             echo "- **SHA-256:** \`${SHA256}\`"

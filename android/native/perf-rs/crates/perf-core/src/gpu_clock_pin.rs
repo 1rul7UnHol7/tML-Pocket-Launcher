@@ -416,6 +416,11 @@ fn hold_pin_loop(mut pin: PinResources) {
 }
 
 #[no_mangle]
+pub extern "C" fn gpu_clock_pin_is_running() -> bool {
+    RUNNING.load(Ordering::Acquire)
+}
+
+#[no_mangle]
 pub extern "C" fn gpu_clock_pin_set(on: bool) -> bool {
     let mut worker_slot = match PIN_LOCK.lock() {
         Ok(g) => g,
@@ -486,5 +491,10 @@ mod tests {
         assert_eq!(nop_opcode_for_gpu(0, 420), Some(0xc000_1000));
         assert_eq!(nop_opcode_for_gpu(0x0200_0000, 220), None);
         assert_eq!(nop_opcode_for_gpu(0, 200), None);
+    }
+
+    #[test]
+    fn idle_worker_reports_not_running() {
+        assert!(!gpu_clock_pin_is_running());
     }
 }

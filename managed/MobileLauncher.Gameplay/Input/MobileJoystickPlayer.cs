@@ -3,7 +3,6 @@ using System.Collections.Generic;
 using Microsoft.Xna.Framework.Input;
 using Terraria;
 using Terraria.GameInput;
-using Terraria.ID;
 using Terraria.ModLoader;
 
 namespace MobileJoystick;
@@ -58,15 +57,14 @@ public class MobileJoystickPlayer
 		}
 
 		// Vanilla sees the fallback mouse press too. Preserve independent keyboard use.
-		if ((MobileJoystickInput.HasAnyControlTouch || MobileJoystickInput.HasExternalUiTouch) && !KeyboardUseItemHeld()) {
+		if (MobileJoystickConfig.Instance?.EnableMobileControls == true
+			&& (MobileJoystickInput.HasAnyControlTouch && !MobileJoystickInput.TouchpadLeft || MobileJoystickInput.HasExternalUiTouch) && !KeyboardUseItemHeld()) {
 			player.controlUseItem = false;
 		}
 		if (mobileBag && (!MobileTouchInput.UsingKeyboardMouse || MobileInventorySystem.BlocksWorldUse))
 			player.controlUseItem = player.controlUseTile = false;
 
 		bool canUseWorldItem = MobileJoystickInput.CanUseWorldItem;
-		bool swapUse = MobileJoystickInput.IsActionDown(MobileControlAction.SwapUseInteract);
-		if (canUseWorldItem && swapUse && MobileWorldInteraction.UsesRightTrigger) player.controlUseTile = true;
 		if (MobileInventorySystem.ConsumeSelectedUse() && Main.mouseItem.IsAir) {
 			// This is an explicit UI action; vanilla's previous UI hover must not
 			// discard its one-update press through delayUseItem.
@@ -77,16 +75,17 @@ public class MobileJoystickPlayer
 			player.mouseInterface = false;
 			Main.blockMouse = false;
 		}
-		if (MobileJoystickInput.StickAiming && canUseWorldItem) {
+		if ((MobileJoystickInput.StickAiming || MobileJoystickInput.MoveStickAiming) && canUseWorldItem) {
 			ApplyTouchAim();
+			// Mod controls may cache facing before the vanilla ItemCheck pass.
+			if (MobileJoystickInput.AttackHeld) FaceStickAttack(player);
 		}
 
 		if (canUseWorldItem && MobileJoystickInput.ItemUseControlHeld) {
 			// Explicit world-use controls are never UI clicks; clear stale UI latches, re-arm on slot transitions,
 			// and re-arm held melee swings when an alternate swing consumed the press.
 			player.delayUseItem = false;
-			if (MobileJoystickInput.AttackJustPressed || MobileJoystickInput.WasActionPressed(MobileControlAction.UseItem)
-				|| MobileJoystickInput.WasActionPressed(MobileControlAction.SwapUseInteract)
+			if (MobileJoystickInput.FreshPrimary
 				|| ReadyForHeldMelee(player)
 				|| !hadWorldItemUse || lastUsedItemSlot != player.selectedItem) {
 				player.releaseUseItem = true;
@@ -107,22 +106,19 @@ public class MobileJoystickPlayer
 			player.releaseHook = true;
 			player.controlHook = true;
 		}
-		if (MobileJoystickInput.IsActionDown(MobileControlAction.SmartInteract)) player.controlUseTile = true;
-
-		// QuickMount is consumed before SetControls; injected in PostUpdateInput.
-		if (MobileJoystickInput.IsActionDown(MobileControlAction.AutoSelect)) PlayerInput.Triggers.Current.SmartSelect = true;
 
 		// Keep smart cursor active when mining with touch sticks while the mobile bag is open,
 		// without overwriting keyboard/mouse smart cursor state or mutating it while unfocused.
-		if (!MobileTouchInput.UsingKeyboardMouse && Main.hasFocus) {
+		if (MobileJoystickConfig.Instance?.EnableMobileControls == true && !MobileTouchInput.UsingKeyboardMouse && Main.hasFocus) {
 			Main.SmartCursorWanted_Mouse = MobileJoystickInput.SmartCursorEnabled
 				&& (!Main.playerInventory || MobileJoystickInput.InventoryGameplayControls && MobileJoystickInput.ItemUseControlHeld);
 			player.controlSmart = Main.SmartCursorWanted_Mouse;
 		}
 
 		// QuickBuff/QuickHeal/QuickMana/QuickMount are injected via PlayerInput.Triggers in PostUpdateInput.
-		MobileWorldInteraction.SetControls(player);
-		if (MobileCalamityUiSystem.Dragging && !MobileJoystickInput.AttackHeld && !MobileJoystickInput.IsActionDown(MobileControlAction.UseItem))
+		if (MobileJoystickConfig.Instance?.EnableMobileControls == true)
+			MobileWorldInteraction.SetControls(player);
+		if (MobileCalamityUiSystem.Dragging && !MobileJoystickInput.AttackHeld && !MobileJoystickInput.IsActionDown(MobileJoystickInput.PrimaryButton))
 			player.controlUseItem = player.controlUseTile = false;
 		// A direct world finger owns the final aim; movement, jumping and hook input have already been applied.
 		if (mobileBag) CursorUseApplied = MobileInventorySystem.ApplyCursorUse(player);
@@ -184,12 +180,29 @@ public class MobileJoystickPlayer
 		return false;
 	}
 
+	// Run after movement has had a chance to turn the player. Use ChangeDir so
+	// held items and composite arms are mirrored together with the player.
+	internal static void FaceStickAttack(Player player)
+	{
+		if (player.whoAmI != Main.myPlayer || !MobileJoystickInput.CanUseWorldItem
+			|| player.dead || player.noItems || player.pulley || !player.mount.AllowDirectionChange
+			|| MobileTargetLock.ActiveTarget != null || MobileWorldInteraction.DirectUseHeld
+			|| MobileJoystickInput.WeaponPointer is not { } point) return;
+		if (!MobileJoystickInput.AttackHeld && player.itemAnimation <= 0 && !player.channel && player.heldProj < 0) return;
+		MobileWorldInteraction.SetPointer(point);
+		int facing = MobileStickMotion.Facing(point.X - MobileWorldInteraction.ToScreen(player.MountedCenter).X, player.direction);
+		if (player.direction != facing) player.ChangeDir(facing);
+	}
+
 	internal static void ApplyTouchAim() => MobileWorldInteraction.SetPointer(GetTouchAimPointer());
 
 	internal static Vector2 GetTouchAimPointer()
 	{
-		if (MobileJoystickInput.GrappleOwnsCursor) return MobileJoystickInput.GrappleCursor;
-		if (MobileJoystickInput.HasInteractAim) return MobileJoystickInput.InteractAimPosition;
+		if (MobileJoystickInput.IsActionDown(MobileControlAction.SmartInteract) && MobileWorldInteraction.SmartPointer is { } smart) return smart;
+		if (MobileJoystickInput.TouchpadPointer is { } pointer) return pointer;
+		if (MobileJoystickInput.WeaponPointer is { } weapon) return weapon;
+		if (MobileJoystickInput.HasInteractAim || MobileJoystickInput.GrappleOwnsCursor || MobileJoystickInput.MoveStickAiming)
+			return MobileJoystickInput.TouchAimPosition;
 		if (MobileJoystickInput.AimOnlyWorld) return MobileJoystickInput.AimOnlyCursor;
 		if (MobileTrackpad.Enabled && !MobileJoystickInput.AimStickHeld) return MobileTrackpad.ScreenPosition;
 		Player player = Main.LocalPlayer;
@@ -211,31 +224,6 @@ public class MobileJoystickPlayer
 			cursor = playerScreenCenter + aim * aimDistance * Main.GameViewMatrix.Zoom;
 		}
 
-		return ProjectSmartBuildingAim(cursor);
-	}
-
-	internal static Vector2 ProjectSmartBuildingAim(Vector2 screen)
-	{
-		Player player = Main.LocalPlayer;
-		Item item = player.HeldItem;
-		// Native smart block placement only searches when its input is inside
-		// the reachable rectangle. Preserve the stick's direction at its edge.
-		if (!MobileJoystickInput.SmartCursorEnabled || !Player.SmartCursorSettings.SmartBlocksEnabled
-			|| item.createTile <= -1 || !Main.tileSolid[item.createTile] || Main.tileSolidTop[item.createTile]
-			|| Main.tileFrameImportant[item.createTile] || ItemID.Sets.GrassSeeds[item.type]
-			|| item.type is ItemID.StaffofRegrowth or ItemID.AcornAxe) return screen;
-		Vector2 world = MobileWorldInteraction.ToWorld(screen);
-		Vector2 origin = player.Center;
-		Vector2 delta = world - origin;
-		float left = ((int)(player.position.X / 16f) - Player.tileRangeX - item.tileBoost + 1) * 16f;
-		float right = ((int)(player.Right.X / 16f) + Player.tileRangeX + item.tileBoost) * 16f - 1f;
-		float top = ((int)(player.position.Y / 16f) - Player.tileRangeY - item.tileBoost + 1) * 16f;
-		float bottom = ((int)(player.Bottom.Y / 16f) + Player.tileRangeY + item.tileBoost - 1) * 16f - 1f;
-		float fraction = 1f;
-		if (delta.X > 0) fraction = System.Math.Min(fraction, (right - origin.X) / delta.X);
-		else if (delta.X < 0) fraction = System.Math.Min(fraction, (left - origin.X) / delta.X);
-		if (delta.Y > 0) fraction = System.Math.Min(fraction, (bottom - origin.Y) / delta.Y);
-		else if (delta.Y < 0) fraction = System.Math.Min(fraction, (top - origin.Y) / delta.Y);
-		return MobileWorldInteraction.ToScreen(origin + delta * MathHelper.Clamp(fraction, 0f, 1f));
+		return MobileJoystickInput.ClampItemCursor(cursor);
 	}
 }

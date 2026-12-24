@@ -8,23 +8,32 @@ using Terraria;
 
 namespace MobileJoystick;
 
+internal enum UiTextureSource { Pc, Pe, Calamity }
+
 internal static class UiTextureAssets
 {
     private const string Prefix = "MobileJoystick/Assets/";
     private static readonly Dictionary<string, Asset<Texture2D>> Textures = new(StringComparer.Ordinal);
     private static readonly string PcRoot = Environment.GetEnvironmentVariable("TML_DRAWN_CONTROL_ART");
+    private static readonly string CalamityRoot = Environment.GetEnvironmentVariable("TML_CALAMITY_CONTROL_ART");
     private static readonly Dictionary<string, string> PeFiles =
         JsonConvert.DeserializeObject<Dictionary<string, string>>(Environment.GetEnvironmentVariable("TML_PE_UI_ART") ?? "{}")
         ?? new(StringComparer.Ordinal);
     private static readonly string SourceFile = Environment.GetEnvironmentVariable("TML_CONTROL_TEXTURE_SOURCE_PATH");
     internal static readonly bool HasMobileTextures = PeFiles.Count != 0;
-    internal static bool UseMobileTextures { get; private set; } = HasMobileTextures &&
-        Environment.GetEnvironmentVariable("TML_CONTROL_TEXTURE_SOURCE") == "pe";
+    internal static readonly bool HasCalamityTextures = Directory.Exists(CalamityRoot);
+    internal static UiTextureSource Source { get; private set; } = Environment.GetEnvironmentVariable("TML_CONTROL_TEXTURE_SOURCE") switch {
+        "pe" when HasMobileTextures => UiTextureSource.Pe,
+        "calamity" when HasCalamityTextures => UiTextureSource.Calamity,
+        _ => UiTextureSource.Pc
+    };
+    internal static bool UseMobileTextures => Source == UiTextureSource.Pe;
+    internal static bool UseCalamityTextures => Source == UiTextureSource.Calamity;
     private static readonly Dictionary<string, string> Paths = new(StringComparer.Ordinal);
     private static readonly Dictionary<string, bool> AssetExists = new(StringComparer.Ordinal);
     // Prepared once before CoreCLR startup; caching avoids per-frame Directory.Exists() stat() syscalls.
     private static readonly bool HasPcTextures = !string.IsNullOrEmpty(PcRoot) && Directory.Exists(PcRoot);
-    internal static bool Available => UseMobileTextures ? HasMobileTextures : HasPcTextures;
+    internal static bool Available => Source != UiTextureSource.Pc || HasPcTextures;
 
     internal static Stream Open(string name)
     {
@@ -38,21 +47,30 @@ internal static class UiTextureAssets
         return reader.ReadToEnd();
     }
 
-    internal static void SelectTextureSource(bool mobile)
+    internal static bool CanSelect(UiTextureSource source) => source switch {
+        UiTextureSource.Pc => HasPcTextures,
+        UiTextureSource.Pe => HasMobileTextures,
+        UiTextureSource.Calamity => HasCalamityTextures,
+        _ => false
+    };
+
+    internal static void SelectTextureSource(UiTextureSource source)
     {
-        if (mobile == UseMobileTextures || (mobile && !HasMobileTextures)) return;
+        if (source == Source || !CanSelect(source)) return;
         string temporary = SourceFile + "." + Guid.NewGuid().ToString("N") + ".tmp";
         try {
-            File.WriteAllText(temporary, mobile ? "pe" : "drawn");
+            File.WriteAllText(temporary, source switch {
+                UiTextureSource.Pe => "pe", UiTextureSource.Calamity => "calamity", _ => "drawn"
+            });
             File.Move(temporary, SourceFile, true);
         }
         finally { if (File.Exists(temporary)) File.Delete(temporary); }
 
-        UseMobileTextures = mobile;
-        PeRadialMotion.Clear();
+        Source = source;
+        RadialMotion.Clear();
         Paths.Clear();
         AssetExists.Clear();
-        // GPU assets are keyed by the resolved filename. Keep both sets until unload
+        // GPU assets are keyed by the resolved filename. Keep loaded sets until unload
         // so changing the source during a SpriteBatch cannot dispose queued sprites.
         DefaultControlTextures.RefreshArtwork();
     }
@@ -61,7 +79,7 @@ internal static class UiTextureAssets
     {
         var name = path.StartsWith(Prefix, StringComparison.Ordinal) ? path[Prefix.Length..] : path;
         if (Paths.TryGetValue(name, out var cached)) return cached;
-        if (!UseMobileTextures) return Paths[name] = Path.Combine(PcRoot, name + ".rawimg");
+        if (!UseMobileTextures) return Paths[name] = Path.Combine(UseCalamityTextures ? CalamityRoot : PcRoot, name + ".rawimg");
         // PE stores the pause screen, settings, and player/world cards in MobileMenu.
         var key = name.StartsWith("MenuChrome/", StringComparison.Ordinal)
             ? "MobileMenu/" + name["MenuChrome/".Length..] : name;
@@ -74,6 +92,9 @@ internal static class UiTextureAssets
         if (AssetExists.TryGetValue(path, out bool exists)) return exists;
         return AssetExists[path] = File.Exists(Resolve(path));
     }
+
+    // Use the same premultiplied pixels as the GPU, without a texture readback.
+    internal static Stream OpenDrawing(string path) => HasAsset(path) ? File.OpenRead(Resolve(path)) : null;
 
     internal static Texture2D EmbeddedIcon(string name)
     {
@@ -95,6 +116,7 @@ internal static class UiTextureAssets
 
     internal static void Unload()
     {
+        ResourcePackUi.Clear();
         foreach (var asset in Textures.Values) asset.Dispose();
         Textures.Clear();
         Paths.Clear();

@@ -42,6 +42,7 @@ const char* tml_pocket_bridge_get_clipboard_text();
 int tml_pocket_bridge_set_clipboard_text(const char* text);
 int tml_pocket_bridge_set_orientation(int landscape);
 std::int64_t tml_pocket_bridge_get_display_size();
+int tml_pocket_bridge_set_render_aspect(int width, int height);
 int tml_pocket_bridge_set_fullscreen(int fullscreen);
 // 0 closes, 1 requests the IME, 2 starts a new editing session or explicitly reopens it.
 int tml_pocket_bridge_set_ime_visible(int visible);
@@ -70,7 +71,6 @@ int tml_pocket_bridge_take_title_editor(int available);
 void tml_pocket_bridge_publish_virtual_mouse(int enabled);
 int tml_pocket_bridge_sync_virtual_mouse(int current);
 int tml_pocket_bridge_open_control_properties(const char* token);
-int tml_pocket_bridge_pick_documents(const char* directory, int limit_mib);
 int tml_pocket_bridge_pick_inventory_png(unsigned char* buffer, int capacity);
 int tml_pocket_bridge_poll_editor_command(char* buffer, int capacity);
 

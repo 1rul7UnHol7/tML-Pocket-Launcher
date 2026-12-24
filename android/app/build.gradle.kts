@@ -165,8 +165,8 @@ android {
         )
         minSdk = if (arm32) 25 else 28
         targetSdk = 37
-        versionCode = 1040488
-        versionName = "0.2.2"
+        versionCode = if (previewBuild) 1040494 else 1040431
+        versionName = if (previewBuild) "0.2.1.46" else "0.2.1.5"
 
         externalNativeBuild {
             cmake {
@@ -311,4 +311,5 @@ dependencies {
     val discordSdk = file("libs/discord_partner_sdk.aar")
     if (discordSdk.isFile) implementation(files(discordSdk))
     testImplementation("junit:junit:4.13.2")
+    testImplementation("org.json:json:20251224")
 }

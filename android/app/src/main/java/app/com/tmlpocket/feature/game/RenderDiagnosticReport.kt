@@ -2,15 +2,15 @@ package app.com.tmlpocket.feature.game
 
 import android.content.res.Resources
 import app.com.tmlpocket.R
-import org.json.JSONObject
 import java.io.File
 
 internal object RenderDiagnosticReport {
     fun describe(folder: File, strings: Resources): String {
         val unknown = strings.getString(R.string.render_report_unknown)
-        val session = JSONObject(File(folder, "session.json").readText())
-        val deviceLog = File(folder, "render-device.log")
-        val evidence = if (deviceLog.isFile) deviceLog.readLines() else emptyList()
+        val session = GameCrashReports.readSession(folder)
+        val evidence = buildList {
+            CrashDiagnostics.readLog(File(folder, "render-device.log")) { addAll(it) }
+        }
         fun values(marker: String) = evidence.filter { marker in it }
             .map { it.substringAfter(marker).trim() }.distinct()
         val backend = evidence.lastOrNull { "FNA3D Driver:" in it || "SDL_GPU selected driver:" in it }
@@ -31,9 +31,7 @@ internal object RenderDiagnosticReport {
         }
         evidence.forEach(::addFrame)
         for (name in listOf("game-process.log.1", "game-process.log")) {
-            try {
-                File(folder, name).forEachLine(action = ::addFrame)
-            } catch (_: java.io.FileNotFoundException) { /* Absent before startup or during rotation. */ }
+            CrashDiagnostics.readLog(File(folder, name)) { it.forEach(::addFrame) }
         }
         val exit = when {
             File(folder, "user-exit").isFile -> R.string.render_report_user_exit

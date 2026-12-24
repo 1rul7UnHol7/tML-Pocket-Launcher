@@ -1,9 +1,12 @@
-use std::collections::{HashSet, VecDeque};
+mod cache;
+
+use cache::{LiveBudget, OriginalData};
+use std::collections::{BTreeMap, HashSet, VecDeque};
 #[cfg(any(unix, test))]
 use std::ffi::CString;
 use std::ffi::{c_void, CStr};
 use std::fs::{self, File};
-use std::io::{Read, Seek, SeekFrom, Write};
+use std::io::{Read, Write};
 #[cfg(any(unix, target_pointer_width = "32"))]
 use std::mem::offset_of;
 use std::mem::{align_of, size_of};
@@ -420,6 +423,7 @@ fn push_hex16(out: &mut String, v: u64) {
 struct AstcSpool {
     file: File,
     end: u64,
+    free: BTreeMap<u64, u64>,
 }
 
 #[derive(Clone, Copy)]
@@ -484,7 +488,7 @@ struct BgCacheShared {
 struct EncoderInner {
     context: *mut AstcencContext,
     multi_context: *mut AstcencContext,
-    cache_bytes: usize,
+    cache_bytes: u64,
 }
 
 unsafe impl Send for EncoderInner {}
@@ -496,19 +500,14 @@ pub struct TmlAstcEncoder {
     bg_cache: Arc<BgCacheShared>,
     bg_worker: Mutex<Option<JoinHandle<()>>>,
     directory: String,
+    live: Arc<Mutex<LiveBudget>>,
     spool: Option<Arc<Mutex<AstcSpool>>>,
 }
 
 pub struct TmlAstcOriginal {
     width: i32,
     height: i32,
-    compressed_size: usize,
-    zipped: Option<Vec<u8>>,
-    spool: Option<Arc<Mutex<AstcSpool>>>,
-    cache_path: Option<PathBuf>,
-    offset: u64,
-    cache_offset: u64,
-    content_hash: [u64; 2],
+    data: OriginalData,
 }
 
 fn enqueue_bg_cache_job(
@@ -615,7 +614,8 @@ fn bg_cache_worker_loop(bg: Arc<BgCacheShared>, inner_mutex: Arc<Mutex<EncoderIn
             job
         };
 
-        if !bg_ctx.is_null() && !job.path.exists() {
+        // A miss can also mean that an existing entry failed validation.
+        if !bg_ctx.is_null() {
             let max_compressed = unsafe { compressBound(job.rgba.len() as c_ulong) as usize };
             let mut zipped = Vec::new();
             let mut blocks = Vec::new();
@@ -691,35 +691,6 @@ fn bg_cache_worker_loop(bg: Arc<BgCacheShared>, inner_mutex: Arc<Mutex<EncoderIn
     }
 }
 
-fn append_to_spool(
-    spool_opt: &Option<Arc<Mutex<AstcSpool>>>,
-    original: &mut TmlAstcOriginal,
-    zipped: &[u8],
-) -> bool {
-    let Some(spool_arc) = spool_opt else {
-        return false;
-    };
-    if zipped.is_empty() {
-        return false;
-    }
-    let len = zipped.len() as u64;
-    let mut spool = match spool_arc.lock() {
-        Ok(g) => g,
-        Err(e) => e.into_inner(),
-    };
-    if spool.end >= SPOOL_BUDGET || len > SPOOL_BUDGET - spool.end {
-        return false;
-    }
-    let start = spool.end;
-    if spool.file.seek(SeekFrom::Start(start)).is_ok() && spool.file.write_all(zipped).is_ok() {
-        original.spool = Some(Arc::clone(spool_arc));
-        original.offset = start;
-        spool.end = start + len;
-        return true;
-    }
-    false
-}
-
 fn read_header(file: &mut File) -> Option<([u8; 4], [u64; 2], u32, u32)> {
     let mut hdr = [0u8; HEADER_SIZE];
     file.read_exact(&mut hdr).ok()?;
@@ -735,13 +706,21 @@ fn load_blocks(
     path: &Path,
     expected_hash: [u64; 2],
     blocks: &mut [u8],
-    load_zipped: bool,
-) -> Option<(usize, Option<Vec<u8>>)> {
-    let mut file = File::open(path).ok()?;
+    rgba_size: usize,
+) -> Option<(usize, File)> {
+    let mut file = cache::open(path).ok()?;
     let (magic, stored_hash, checksum, stored_compressed_size) = read_header(&mut file)?;
+    let size = stored_compressed_size as usize;
+    let bound = unsafe { compressBound(rgba_size as c_ulong) } as usize;
+    let expected = HEADER_SIZE.checked_add(blocks.len())?.checked_add(size)?;
+    let metadata = file.metadata().ok()?;
     if magic != MAGIC
         || stored_hash != expected_hash
-        || stored_compressed_size == 0
+        || size == 0
+        || bound < rgba_size
+        || size > bound
+        || expected > CACHE_BUDGET
+        || metadata.len() != expected as u64
     {
         return None;
     }
@@ -750,23 +729,8 @@ fn load_blocks(
     if actual_crc != checksum {
         return None;
     }
-    let comp_size = stored_compressed_size as usize;
-    if load_zipped {
-        let mut zipped = vec![0u8; comp_size];
-        file.read_exact(&mut zipped).ok()?;
-        let mut extra = [0u8; 1];
-        if file.read(&mut extra).ok()? != 0 {
-            return None;
-        }
-        Some((comp_size, Some(zipped)))
-    } else {
-        let total_len = file.seek(SeekFrom::End(0)).ok()?;
-        let expected_len = (HEADER_SIZE + blocks.len() + comp_size) as u64;
-        if total_len != expected_len {
-            return None;
-        }
-        Some((comp_size, None))
-    }
+    cache::touch(&file, &metadata);
+    Some((size, file))
 }
 
 fn save_blocks(
@@ -775,19 +739,15 @@ fn save_blocks(
     content_hash: [u64; 2],
     blocks: &[u8],
     zipped: &[u8],
-) -> bool {
-    let total = HEADER_SIZE + blocks.len() + zipped.len();
-    let existing = fs::metadata(path).map(|m| m.len() as usize).unwrap_or(0);
-    let other_files = inner.cache_bytes.saturating_sub(existing);
-    if other_files >= CACHE_BUDGET || total > CACHE_BUDGET - other_files {
-        return false;
-    }
+) -> Option<File> {
+    let total = HEADER_SIZE.checked_add(blocks.len())?.checked_add(zipped.len())?;
+    let other_files = cache::make_room(path, total, inner.cache_bytes)?;
 
     let mut tmp_os = path.as_os_str().to_os_string();
     tmp_os.push(".tmp");
     let tmp_path = PathBuf::from(tmp_os);
     if tmp_path.as_os_str().len() >= 1160 {
-        return false;
+        return None;
     }
 
     let checksum = unsafe { crc32(0, blocks.as_ptr(), blocks.len() as c_uint) } as u32;
@@ -799,21 +759,22 @@ fn save_blocks(
     hdr[20..24].copy_from_slice(&checksum.to_ne_bytes());
     hdr[24..28].copy_from_slice(&compressed_size32.to_ne_bytes());
 
-    let write_res = (|| -> std::io::Result<()> {
-        let mut file = File::create(&tmp_path)?;
+    let write_res = (|| -> std::io::Result<File> {
+        let mut file = File::options().read(true).write(true).create(true).truncate(true).open(&tmp_path)?;
         file.write_all(&hdr)?;
         file.write_all(blocks)?;
         file.write_all(zipped)?;
         file.flush()?;
-        Ok(())
+        fs::rename(&tmp_path, path)?;
+        Ok(file)
     })();
 
-    if write_res.is_ok() && fs::rename(&tmp_path, path).is_ok() {
-        inner.cache_bytes = other_files + total;
-        return true;
+    if let Ok(file) = write_res {
+        inner.cache_bytes = other_files + total as u64;
+        return Some(file);
     }
     let _ = fs::remove_file(&tmp_path);
-    false
+    None
 }
 
 #[no_mangle]
@@ -936,7 +897,7 @@ pub unsafe extern "C" fn TmlAstc_CreateEncoder(
     }
 
     let mut directory = String::new();
-    let mut cache_bytes = 0usize;
+    let mut cache_bytes = 0u64;
     if !cache_directory.is_null() {
         if let Ok(dir_str) = CStr::from_ptr(cache_directory).to_str() {
             if !dir_str.is_empty() && dir_str.len() < 1024 {
@@ -949,16 +910,16 @@ pub unsafe extern "C" fn TmlAstc_CreateEncoder(
                             break;
                         };
                         let path = entry.path();
-                        if path.extension().and_then(|e| e.to_str()) != Some("ta6") {
-                            continue;
-                        }
-                        let stem = path.file_stem().and_then(|s| s.to_str()).unwrap_or("");
-                        if !is_full_hash_cache_stem(stem) {
-                            legacy_files.push(path);
-                            continue;
-                        }
-                        if let Ok(meta) = entry.metadata() {
-                            cache_bytes = cache_bytes.saturating_add(meta.len() as usize);
+                        match cache::entry_hash_len(&path) {
+                            Some(8 | 16) => legacy_files.push(path),
+                            Some(32) => {
+                                if let Ok(meta) = entry.metadata() {
+                                    if meta.is_file() {
+                                        cache_bytes = cache_bytes.saturating_add(meta.len());
+                                    }
+                                }
+                            }
+                            _ => {}
                         }
                     }
                     for legacy in legacy_files {
@@ -987,7 +948,7 @@ pub unsafe extern "C" fn TmlAstc_CreateEncoder(
             if fd >= 0 {
                 if unlink(bytes.as_ptr() as *const c_char) == 0 {
                     let file = File::from_raw_fd(fd);
-                    spool = Some(Arc::new(Mutex::new(AstcSpool { file, end: 0 })));
+                    spool = Some(Arc::new(Mutex::new(AstcSpool { file, end: 0, free: BTreeMap::new() })));
                 } else {
                     close(fd);
                 }
@@ -1016,6 +977,7 @@ pub unsafe extern "C" fn TmlAstc_CreateEncoder(
         }),
         bg_worker: Mutex::new(None),
         directory,
+        live: Arc::default(),
         spool,
     }))
 }
@@ -1113,17 +1075,20 @@ pub unsafe extern "C" fn TmlAstc_Encode(
     let rgba_slice = slice::from_raw_parts(rgba as *const u8, rgba_size);
     let blocks_slice = slice::from_raw_parts_mut(blocks_ptr, blk_size);
 
-    let mut original = Box::new(TmlAstcOriginal {
-        width,
-        height,
-        compressed_size: 0,
-        zipped: None,
-        spool: None,
-        cache_path: None,
-        offset: 0,
-        cache_offset: 0,
-        content_hash: [0, 0],
-    });
+    let ram_budget = rgba_size - blk_size - size_of::<TmlAstcOriginal>();
+    let finish = |file, size, zipped| {
+        let data = OriginalData::retain(
+            &enc.live, enc.spool.as_ref(), file, blk_size, size, ram_budget, zipped,
+        );
+        if let Some(data) = data {
+            Box::into_raw(Box::new(TmlAstcOriginal { width, height, data }))
+        } else {
+            // Returning no ASTC handle keeps the original RGBA8 texture in FNA3D.
+            free(blocks_ptr as *mut c_void);
+            *blocks = ptr::null_mut();
+            ptr::null_mut()
+        }
+    };
 
     let mut content_hash = [0u64; 2];
     let cache_path = if !enc.directory.is_empty() {
@@ -1134,14 +1099,8 @@ pub unsafe extern "C" fn TmlAstc_Encode(
     };
 
     if let Some(ref path) = cache_path {
-        if let Some((cached_comp_size, _)) =
-            load_blocks(path, content_hash, blocks_slice, false)
-        {
-            original.compressed_size = cached_comp_size;
-            original.content_hash = content_hash;
-            original.cache_path = Some(path.clone());
-            original.cache_offset = (HEADER_SIZE + blk_size) as u64;
-            return Box::into_raw(original);
+        if let Some((size, file)) = load_blocks(path, content_hash, blocks_slice, rgba_size) {
+            return finish(Some(file), size, Vec::new());
         }
     }
 
@@ -1157,7 +1116,6 @@ pub unsafe extern "C" fn TmlAstc_Encode(
         return ptr::null_mut();
     }
 
-    let ram_budget = rgba_size - blk_size - size_of::<TmlAstcOriginal>();
     let can_offload = cache_path.is_some() || enc.spool.is_some();
     let max_compressed = if can_offload {
         compressBound(rgba_size as c_ulong) as usize
@@ -1187,9 +1145,8 @@ pub unsafe extern "C" fn TmlAstc_Encode(
     }
     let comp_size = dest_len as usize;
     zipped.truncate(comp_size);
-    original.compressed_size = comp_size;
 
-    {
+    let cached = {
         let mut inner = match enc.inner.lock() {
             Ok(g) => g,
             Err(e) => e.into_inner(),
@@ -1273,31 +1230,11 @@ pub unsafe extern "C" fn TmlAstc_Encode(
             return ptr::null_mut();
         }
 
-        let mut offloaded = false;
-        if let Some(ref path) = cache_path {
-            if save_blocks(&mut inner, path, content_hash, blocks_slice, &zipped) {
-                original.cache_path = Some(path.clone());
-                original.cache_offset = (HEADER_SIZE + blk_size) as u64;
-                original.content_hash = content_hash;
-                offloaded = true;
-            }
-        }
-        if !offloaded && append_to_spool(&enc.spool, &mut original, &zipped) {
-            offloaded = true;
-        }
-        if offloaded {
-            return Box::into_raw(original);
-        }
-    }
-
-    if comp_size > ram_budget {
-        free(blocks_ptr as *mut c_void);
-        *blocks = ptr::null_mut();
-        return ptr::null_mut();
-    }
-    zipped.shrink_to_fit();
-    original.zipped = Some(zipped);
-    Box::into_raw(original)
+        cache_path.as_deref().and_then(|path| {
+            save_blocks(&mut inner, path, content_hash, blocks_slice, &zipped)
+        })
+    };
+    finish(cached, comp_size, zipped)
 }
 
 #[no_mangle]
@@ -1342,51 +1279,8 @@ pub unsafe extern "C" fn TmlAstc_Read(
     }
 
     let mut stored: Vec<u8> = Vec::new();
-    let zipped_slice: &[u8] = if let Some(ref z) = orig.zipped {
-        z.as_slice()
-    } else {
-        let mut loaded = false;
-        if let Some(ref spool_arc) = orig.spool {
-            if stored.try_reserve_exact(orig.compressed_size).is_ok() {
-                stored.resize(orig.compressed_size, 0);
-                let mut spool = match spool_arc.lock() {
-                    Ok(g) => g,
-                    Err(e) => e.into_inner(),
-                };
-                if spool.file.seek(SeekFrom::Start(orig.offset)).is_ok()
-                    && spool.file.read_exact(&mut stored).is_ok()
-                {
-                    loaded = true;
-                }
-            }
-        }
-        if !loaded {
-            let Some(ref path) = orig.cache_path else {
-                return 0;
-            };
-            if stored.len() != orig.compressed_size {
-                stored.clear();
-                if stored.try_reserve_exact(orig.compressed_size).is_err() {
-                    return 0;
-                }
-                stored.resize(orig.compressed_size, 0);
-            }
-            let Ok(mut file) = File::open(path) else {
-                return 0;
-            };
-            let Some((magic, stored_hash, _checksum, stored_comp)) = read_header(&mut file) else {
-                return 0;
-            };
-            if magic != MAGIC
-                || stored_hash != orig.content_hash
-                || stored_comp as usize != orig.compressed_size
-                || file.seek(SeekFrom::Start(orig.cache_offset)).is_err()
-                || file.read_exact(&mut stored).is_err()
-            {
-                return 0;
-            }
-        }
-        stored.as_slice()
+    let Some(zipped_slice) = orig.data.bytes(&mut stored) else {
+        return 0;
     };
 
     let full_bytes = (orig.width as usize) * (orig.height as usize) * 4;
@@ -1397,7 +1291,7 @@ pub unsafe extern "C" fn TmlAstc_Read(
             &mut count,
             zipped_slice.as_ptr(),
             zipped_slice.len() as c_ulong,
-        ) == Z_OK
+        ) == Z_OK && count as usize == full_bytes
         {
             1
         } else {
@@ -1517,10 +1411,9 @@ mod tests {
             assert!(!orig1.is_null());
             assert!(!blocks.is_null());
             assert!(block_size > 0);
-            assert!((*orig1).cache_path.is_some());
-            assert!((*orig1).spool.is_none());
+            assert!(matches!((*orig1).data.backing, cache::Backing::Cached(..)));
             TmlAstc_FreeBlocks(blocks);
-            TmlAstc_FreeOriginal(orig1);
+
 
             // 2. Cache hit: loads blocks without writing to spool, TmlAstc_Read returns exact RGBA.
             let mut blocks2: *mut u8 = ptr::null_mut();
@@ -1537,10 +1430,16 @@ mod tests {
             assert!(!orig2.is_null());
             assert!(!blocks2.is_null());
             assert_eq!(block_size2, block_size);
-            assert!((*orig2).cache_path.is_some());
-            assert!((*orig2).spool.is_none());
+            assert!(matches!((*orig2).data.backing, cache::Backing::Cached(..)));
 
+            fs::remove_file(format_cache_path(
+                dir.to_str().unwrap(), width, height, compute_content_hash(&rgba, width, height)
+            ).unwrap()).unwrap();
             let mut out = vec![0u8; rgba.len()];
+            assert_eq!(TmlAstc_Read(orig1, 0, 0, width, height, out.as_mut_ptr().cast(), out.len()), 1);
+            assert_eq!(out, rgba);
+            TmlAstc_FreeOriginal(orig1);
+            out.fill(0);
             let read_ok = TmlAstc_Read(
                 orig2,
                 0,

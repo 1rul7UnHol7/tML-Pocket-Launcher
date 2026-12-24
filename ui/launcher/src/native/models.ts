@@ -55,7 +55,7 @@ export interface NativePatch {
 export type PerformanceProfile = 'power-saving' | 'balanced' | 'high' | 'max';
 
 export interface NativePreferences extends Partial<Preferences> {
-  controlTextureSource?: 'drawn' | 'pe';
+  controlTextureSource?: 'drawn' | 'pe' | 'calamity';
   autoBackup?: boolean;
   wifiOnly?: boolean;
   launchArguments?: string[];

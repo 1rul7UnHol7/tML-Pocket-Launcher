@@ -1,6 +1,9 @@
 using System;
 using System.Collections.Generic;
 using System.Reflection;
+using System.Runtime.CompilerServices;
+using Microsoft.Xna.Framework;
+using Microsoft.Xna.Framework.Graphics;
 using Terraria.GameContent.UI.Elements;
 using Terraria.UI;
 
@@ -10,6 +13,24 @@ namespace MobileJoystick;
 // clipping and scroll handling continue to operate on its calculated dimensions.
 internal sealed class ExternalUiElementScale
 {
+	// UIImageButton draws the base texture at its native size. Mods such as
+	// Boss Checklist then draw color and border layers into the resized bounds.
+	// Scale only the base draw, leaving the override and hit box in layout units.
+	private static readonly ConditionalWeakTable<UIImageButton, Style> scaledImages = new();
+
+	internal static void DrawImageButton(On_UIImageButton.orig_DrawSelf orig, UIImageButton button, SpriteBatch batch)
+	{
+		if (!scaledImages.TryGetValue(button, out var style)) { orig(button, batch); return; }
+		var saved = MobileItemDrawing.Transform(batch);
+		var transform = ImageTransform(button.GetDimensions().Position(), style.ImageFactor) * saved;
+		MobileItemDrawing.RestartWithTransform(batch, transform);
+		try { orig(button, batch); }
+		finally { MobileItemDrawing.RestartWithTransform(batch, saved); }
+	}
+
+	internal static Matrix ImageTransform(Vector2 origin, float factor)
+		=> Matrix.CreateScale(factor, factor, 1f) * Matrix.CreateTranslation(origin.X * (1 - factor), origin.Y * (1 - factor), 0f);
+
 	private struct Metric
 	{
 		private float native, applied;
@@ -48,6 +69,7 @@ internal sealed class ExternalUiElementScale
 		private readonly FieldInfo imageScale, textScale;
 		internal int Seen;
 		internal bool IsRoot;
+		internal float ImageFactor = 1f;
 
 		private static readonly FieldInfo nativeTextScale = typeof(UIText).GetField("_textScale", BindingFlags.Instance | BindingFlags.NonPublic);
 
@@ -75,6 +97,11 @@ internal sealed class ExternalUiElementScale
 		internal bool Apply(UIElement e, float factor)
 		{
 			bool changed = false;
+			if (e is UIImageButton button && factor != ImageFactor) {
+				ImageFactor = factor;
+				if (factor == 1f) scaledImages.Remove(button);
+				else scaledImages.AddOrUpdate(button, this);
+			}
 			if (!IsRoot) {
 				changed |= left.Set(ref e.Left, factor);
 				changed |= top.Set(ref e.Top, factor);

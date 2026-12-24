@@ -101,6 +101,7 @@ public sealed class ImportedGameCompatibility : IDisposable
             });
             Patch("Terraria.Social.Steam.SteamedWraps", "TryInitViaGameServer", (_, _) => false);
             ImportedWorkshopCompatibility.InstallModSync(game, _hooks);
+            ImportedWorkshopCompatibility.InstallSteamworksGuards(_hooks);
             Patch("Terraria.Social.SocialAPI", "Initialize", (args, next) =>
             {
                 var method = Find(game, "Terraria.Social.SocialAPI", "Initialize")!;
@@ -414,6 +415,8 @@ public sealed class ImportedGameCompatibility : IDisposable
                     {
                         loggedTargetW = width;
                         loggedTargetH = height;
+                        bool fitAspect = !decoupledWorldScale && (explicitForBackBuffer || selected.HasValue);
+                        bridge.SetRenderAspect(fitAspect ? width : 0, fitAspect ? height : 0);
                         Console.WriteLine(
                             $"[ImportedGame] Resolved display resolution: {width}x{height} " +
                             $"(mode={resolutionModeLabel}, display={lastDisplayW}x{lastDisplayH}).");

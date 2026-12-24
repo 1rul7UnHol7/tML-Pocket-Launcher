@@ -35,7 +35,7 @@ internal sealed class MobileHeldItemReticle : MobileSystem
 	}
 
 	internal static void Draw(SpriteBatch batch, Vector2 center, float diameter, bool preview,
-		bool red, float targetRadius, float rotation, float opacity = 1f)
+		bool red, float targetRadius, float rotation, float opacity = 1f, float brightness = 1f)
 	{
 		if (diameter <= 0f || opacity <= 0f) return;
 		opacity = Math.Clamp(opacity, 0f, 1f);
@@ -54,6 +54,13 @@ internal sealed class MobileHeldItemReticle : MobileSystem
 		}
 		float nearestTip = preview ? IdleTipGap * unit : Math.Max(IdleTipGap * unit, targetRadius + 4f * unit);
 		float radius = nearestTip + (reach + Rim) * unit;
+		if (!preview) {
+			// Keep the three orbiting sprites on screen even for a large locked target.
+			float room = Math.Min(Math.Min(center.X, center.Y), Math.Min(
+				Terraria.GameInput.PlayerInput.RealScreenWidth - 1 - center.X,
+				Terraria.GameInput.PlayerInput.RealScreenHeight - 1 - center.Y));
+			radius = Math.Clamp(radius, 0f, Math.Max(0f, room - (reach + Rim * 1.415f) * unit));
+		}
 		itemScale *= unit;
 		Span<Vector2> positions = stackalloc Vector2[3];
 		Span<float> turns = stackalloc float[3];
@@ -63,7 +70,7 @@ internal sealed class MobileHeldItemReticle : MobileSystem
 			turns[i] = angle + MathHelper.Pi - tipAngle;
 		}
 		var device = batch.GraphicsDevice;
-		Color tint = Color.White * opacity;
+		Color tint = new Color(brightness, brightness, brightness, 1f) * opacity;
 		if (TryGetBakedZenith(device, texture, frame, Rim / (ItemSide / Math.Max(frame.Width, frame.Height)), out Texture2D baked, out int pad)) {
 			int tileW = frame.Width + pad * 2;
 			int tileH = frame.Height + pad * 2;

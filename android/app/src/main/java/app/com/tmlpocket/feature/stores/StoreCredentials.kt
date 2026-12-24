@@ -2,9 +2,11 @@ package app.com.tmlpocket.feature.stores
 
 import android.content.Context
 import android.security.keystore.KeyGenParameterSpec
+import android.security.keystore.KeyPermanentlyInvalidatedException
 import android.security.keystore.KeyProperties
 import android.util.Base64
 import java.security.KeyStore
+import javax.crypto.AEADBadTagException
 import javax.crypto.Cipher
 import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
@@ -56,8 +58,17 @@ internal class StoreCredentials(context: Context) {
                         String(cipher.doFinal(bytes.copyOfRange(12, bytes.size)), Charsets.UTF_8)
                     )
                 }
-                .getOrElse {
-                    clear(platform)
+                .getOrElse { error ->
+                    // A bad tag, malformed payload, or invalidated key proves that the
+                    // stored value cannot be recovered. Provider and I/O failures may be
+                    // transient, so retain the ciphertext and allow a later retry.
+                    if (error is AEADBadTagException ||
+                        error is KeyPermanentlyInvalidatedException ||
+                        error is org.json.JSONException ||
+                        error is IllegalArgumentException
+                    ) {
+                        clear(platform)
+                    }
                     null
                 }
         }

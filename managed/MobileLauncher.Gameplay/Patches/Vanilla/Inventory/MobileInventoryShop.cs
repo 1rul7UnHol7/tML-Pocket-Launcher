@@ -17,6 +17,9 @@ public partial class MobileInventorySystem
 	private Item pendingOffer;
 	private int pendingType, pendingQuantity;
 	private ulong nextShopQuantityTick, shopPressTick;
+	// Two updates at this budget cover the acceleration through a full 9,999-item stack.
+	private const int ShopUnitsPerUpdate = 48;
+	private (ulong Tick, int Units, int Type, bool ToCursor) shopRemainder;
 
 	private void SelectShopItem(Item[] stock, int index, Rectangle bounds)
 	{
@@ -158,21 +161,46 @@ public partial class MobileInventorySystem
 		Item offer = stock[index];
 		if (offer.IsAir) return;
 		ulong heldTicks = inputVersion - transactionStartTick;
-		// Once fully accelerated, vanilla adds one purchase every five more held ticks.
-		ulong extra = heldTicks < 130 ? 0 : 1 + (heldTicks - 130) / 5;
 		int limit = offer.buyOnce ? Math.Min(offer.stack, offer.maxStack) : offer.maxStack;
-		int amount = 1 + (int)Math.Min(extra, (ulong)(limit - 1));
-		if (!Main.mouseItem.IsAir) { PurchaseShopUnits(stock, index, amount); return; }
-		bool bought = false;
-		for (int i = 0; i < amount; i++) {
-			if (offer.IsAir || !ReferenceEquals(stock[index], offer) || !Main.LocalPlayer.ItemSpace(offer).CanTakeItemToPersonalInventory) break;
-			PurchaseShopUnits(stock, index, 1);
-			if (Main.mouseItem.IsAir) break;
-			bought = true;
-			Main.mouseItem = Main.LocalPlayer.GetItem(Main.myPlayer, Main.mouseItem, GetItemSettings.InventoryUIToInventorySettingsShowAsNew);
-			if (!Main.mouseItem.IsAir) { repeatingOutput = null; break; }
+		int type = offer.type;
+		bool toCursor = !Main.mouseItem.IsAir;
+		int requested;
+		if (heldTicks > 0 && inputVersion == shopRemainder.Tick) {
+			// This is the intervening tick of a two-tick repeat. Keep the original cadence.
+			nextTransactionTick = inputVersion + 1;
+			if (type != shopRemainder.Type || toCursor != shopRemainder.ToCursor) return;
+			requested = Math.Min(shopRemainder.Units, limit);
 		}
-		if (bought) Recipe.FindRecipes();
+		else {
+			// Once fully accelerated, vanilla adds one purchase every five more held ticks.
+			ulong extra = heldTicks < 130 ? 0 : 1 + (heldTicks - 130) / 5;
+			requested = 1 + (int)Math.Min(extra, (ulong)(limit - 1));
+		}
+		int amount = Math.Min(requested, ShopUnitsPerUpdate);
+		if (toCursor) {
+			int before = Main.mouseItem.stack;
+			PurchaseShopUnits(stock, index, amount);
+			if (Main.mouseItem.stack - before < amount) return;
+		}
+		else {
+			int bought = 0;
+			while (bought < amount) {
+				if (offer.IsAir || offer.type != type || !ReferenceEquals(stock[index], offer)
+					|| !Main.LocalPlayer.ItemSpace(offer).CanTakeItemToPersonalInventory) break;
+				PurchaseShopUnits(stock, index, 1);
+				if (Main.mouseItem.IsAir) break;
+				bought++;
+				Main.mouseItem = Main.LocalPlayer.GetItem(Main.myPlayer, Main.mouseItem, GetItemSettings.InventoryUIToInventorySettingsShowAsNew);
+				if (!Main.mouseItem.IsAir) { repeatingOutput = null; break; }
+			}
+			if (bought > 0) Recipe.FindRecipes();
+			if (bought < amount) return;
+		}
+		// Only a still-held, validated press can spend the second half. Never queue catch-up work.
+		if (requested > amount && repeatingOutput != null) {
+			nextTransactionTick = inputVersion + 1;
+			shopRemainder = (nextTransactionTick, Math.Min(requested - amount, ShopUnitsPerUpdate), type, toCursor);
+		}
 	}
 
 	private static void PurchaseShopUnits(Item[] stock, int index, int amount)

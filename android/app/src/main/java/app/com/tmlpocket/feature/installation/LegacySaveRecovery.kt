@@ -1,6 +1,7 @@
 package app.com.tmlpocket.feature.installation
 
 import java.io.File
+import java.nio.file.DirectoryNotEmptyException
 import java.nio.file.Files
 import java.nio.file.LinkOption.NOFOLLOW_LINKS
 import java.nio.file.Path
@@ -17,14 +18,19 @@ internal enum class SaveKind(val folder: String, val primary: String, val compan
     }
 }
 
-/** Recover interrupted individual-save operations from older launchers. */
+/** Undo interrupted Workshop imports and individual-save operations from older launchers. */
 internal class LegacySaveRecovery(data: File) {
     private val root = data.absoluteFile.parentFile!!.canonicalFile.toPath().resolve(data.name)
-    private val transaction = root.resolve(".individual-save-transaction")
-    private val garbage = root.resolve(".individual-save-complete")
+    val transaction = root.resolve(".individual-save-transaction")
+    val completed = root.resolve(".individual-save-complete")
+
+    fun importPlan(paths: List<Path>): String {
+        require(paths.isNotEmpty() && paths.all(::allowedPath)) { "存档恢复路径无效。" }
+        return paths.joinToString("\n", prefix = "import\n") { root.relativize(it).toString() }
+    }
 
     fun recover() {
-        if (directoryExists(garbage)) deleteTree(garbage.toFile())
+        if (directoryExists(completed)) deleteTree(completed.toFile())
         if (!directoryExists(transaction)) return
         val plan = transaction.resolve("plan")
         if (Files.exists(plan, NOFOLLOW_LINKS)) {
@@ -45,6 +51,19 @@ internal class LegacySaveRecovery(data: File) {
                     val (from, to) = if (importing) path to staged else staged to path
                     require(Files.isRegularFile(from, NOFOLLOW_LINKS)) { "存档恢复源文件无效。" }
                     Files.move(from, to)
+                }
+            }
+            // Imports reject existing character folders. Roll back only those map
+            // folders, including a crash between mkdir and the first file move.
+            if (importing) {
+                val players = root.resolve(SaveKind.PLAYER.folder)
+                for (folder in paths.map { it.parent }.distinct()) {
+                    if (folder.parent != players || !Files.isDirectory(folder, NOFOLLOW_LINKS)) continue
+                    try {
+                        Files.deleteIfExists(folder)
+                    } catch (_: DirectoryNotEmptyException) {
+                        // Preserve anything outside the journal.
+                    }
                 }
             }
             Files.delete(plan)

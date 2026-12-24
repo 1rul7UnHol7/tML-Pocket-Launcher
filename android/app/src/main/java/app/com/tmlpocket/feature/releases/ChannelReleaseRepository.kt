@@ -2,6 +2,7 @@ package app.com.tmlpocket.feature.releases
 
 import android.content.Context
 import android.net.Uri
+import android.os.Build
 import app.com.tmlpocket.BuildConfig
 import java.io.File
 import java.io.IOException
@@ -31,7 +32,6 @@ internal data class ChannelRelease(
 internal data class ChannelReleasesCatalog(
     val stable: List<ChannelRelease>,
     val preview: List<ChannelRelease>,
-    val revokedKeyIds: Set<String>,
     val fromCache: Boolean,
     val fetchedAtMs: Long,
 )
@@ -40,9 +40,6 @@ internal object ChannelReleaseRepository {
     private const val REPOSITORY = "Khuraie/tML-Pocket-Launcher"
     private const val CACHE_FILE = "channel-releases-cache.json"
     private const val CACHE_TTL_MS = 20L * 60L * 1000L // 20 min disk cache
-
-    private val revokedBlockRegex = Regex("revokedKeys[\"']?\\s*[:=]\\s*\\[([^\\]]*)\\]", RegexOption.IGNORE_CASE)
-    private val quotedTokenRegex = Regex("[\"']([^\"']+)[\"']")
 
     fun fetch(context: Context, forceRefresh: Boolean = false): ChannelReleasesCatalog {
         val cacheFile = File(context.cacheDir, CACHE_FILE)
@@ -53,7 +50,6 @@ internal object ChannelReleaseRepository {
                 val fetchedAt = cached.optLong("fetchedAtMs", 0L)
                 if (now - fetchedAt in 0..CACHE_TTL_MS) {
                     val catalog = parseReleasesArray(cached.getJSONArray("releases"), fromCache = true, fetchedAtMs = fetchedAt)
-                    PreviewKeyManager.applyRevocations(context, catalog.revokedKeyIds)
                     return catalog
                 }
             }
@@ -78,7 +74,6 @@ internal object ChannelReleaseRepository {
                     tmp.renameTo(cacheFile)
                 }
                 val catalog = parseReleasesArray(array, fromCache = false, fetchedAtMs = now)
-                PreviewKeyManager.applyRevocations(context, catalog.revokedKeyIds)
                 catalog
             } finally {
                 connection.disconnect()
@@ -92,7 +87,6 @@ internal object ChannelReleaseRepository {
                         fromCache = true,
                         fetchedAtMs = cached.optLong("fetchedAtMs", now),
                     )
-                    PreviewKeyManager.applyRevocations(context, catalog.revokedKeyIds)
                     return catalog
                 }
             }
@@ -100,10 +94,14 @@ internal object ChannelReleaseRepository {
         }
     }
 
-    internal fun parseReleasesArray(array: JSONArray, fromCache: Boolean, fetchedAtMs: Long): ChannelReleasesCatalog {
+    internal fun parseReleasesArray(
+        array: JSONArray,
+        fromCache: Boolean,
+        fetchedAtMs: Long,
+        abis: List<String> = runCatching { Build.SUPPORTED_ABIS?.toList().orEmpty() }.getOrDefault(emptyList()),
+    ): ChannelReleasesCatalog {
         val stable = mutableListOf<ChannelRelease>()
         val preview = mutableListOf<ChannelRelease>()
-        val revoked = linkedSetOf<String>()
 
         for (i in 0 until array.length()) {
             val obj = array.optJSONObject(i) ?: continue
@@ -112,27 +110,11 @@ internal object ChannelReleaseRepository {
             if (tag.isEmpty()) continue
             val isPre = obj.optBoolean("prerelease") || tag.contains("preview", ignoreCase = true)
             val body = obj.optString("body")
-            revoked += extractRevokedKeys(body)
 
-            var apkName: String? = null
-            var apkUrl: String? = null
-            var apkSize = 0L
-            val assets = obj.optJSONArray("assets")
-            if (assets != null) {
-                for (a in 0 until assets.length()) {
-                    val asset = assets.optJSONObject(a) ?: continue
-                    val name = asset.optString("name")
-                    if (name.endsWith(".apk", ignoreCase = true)) {
-                        val prefersArm64 = name.contains("arm64", ignoreCase = true)
-                        if (apkUrl == null || prefersArm64) {
-                            apkName = name
-                            apkUrl = asset.optString("browser_download_url")
-                            apkSize = asset.optLong("size", 0L)
-                            if (prefersArm64) break
-                        }
-                    }
-                }
-            }
+            val asset = LauncherRelease.selectApkAsset(obj.optJSONArray("assets"), abis, isInferFlavor = false)
+            val apkName = asset?.optString("name")?.ifBlank { null }
+            val apkUrl = asset?.optString("browser_download_url")?.ifBlank { null }
+            val apkSize = asset?.optLong("size", 0L) ?: 0L
 
             val release = ChannelRelease(
                 tag = tag,
@@ -148,19 +130,7 @@ internal object ChannelReleaseRepository {
             )
             if (isPre) preview += release else stable += release
         }
-        return ChannelReleasesCatalog(stable, preview, revoked, fromCache, fetchedAtMs)
-    }
-
-    internal fun extractRevokedKeys(body: String): Set<String> {
-        val found = linkedSetOf<String>()
-        for (match in revokedBlockRegex.findAll(body)) {
-            val inside = match.groupValues[1]
-            for (tok in quotedTokenRegex.findAll(inside)) {
-                val id = tok.groupValues[1].trim()
-                if (id.isNotEmpty()) found += id
-            }
-        }
-        return found
+        return ChannelReleasesCatalog(stable, preview, fromCache, fetchedAtMs)
     }
 
     private fun formatNotes(body: String): List<String> =

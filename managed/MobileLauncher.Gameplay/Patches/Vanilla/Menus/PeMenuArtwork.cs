@@ -38,7 +38,7 @@ internal sealed class PeMenuArtwork : MobileSystem
     }
 
     private static bool Stock(Texture2D texture, ref Asset<Texture2D> asset, string path) =>
-        texture == (asset ??= Main.Assets.Request<Texture2D>(path)).Value;
+        texture == (asset ??= Main.Assets.Request<Texture2D>(path)).Value && ResourcePackUi.FromPack(asset) == null;
 
     private void Panel(On_UIPanel.orig_DrawPanel orig, UIPanel panel, SpriteBatch batch, Texture2D texture, Color color)
     {
@@ -47,7 +47,7 @@ internal sealed class PeMenuArtwork : MobileSystem
             return;
         }
         painted = null;
-        if (!Active || color.A == 0 || !Stock(texture, ref background, "Images/UI/PanelBackground")) {
+        if (!Active || color.A == 0 || !Stock(texture, ref background, "Images/UI/PanelBackground") || ResourcePackUi.HasPanel) {
             orig(panel, batch, texture, color);
             return;
         }
@@ -94,9 +94,9 @@ internal sealed class PeMenuArtwork : MobileSystem
         var cursor = new ILCursor(il);
         // Keep native difficulty/evil/size decisions and fit each layer to its native extent.
         while (cursor.TryGotoNext(MoveType.Before, i => i.Operand is MethodReference m &&
-            m.DeclaringType.FullName == typeof(SpriteBatch).FullName && m.Name == "Draw" && m.Parameters.Count == 3 &&
-            m.Parameters[1].ParameterType.FullName == typeof(Vector2).FullName &&
-            m.Parameters[2].ParameterType.FullName == typeof(Color).FullName)) {
+            m.DeclaringType?.FullName == typeof(SpriteBatch).FullName && m.Name == "Draw" && m.Parameters.Count == 3 &&
+            m.Parameters[1].ParameterType?.FullName == typeof(Vector2).FullName &&
+            m.Parameters[2].ParameterType?.FullName == typeof(Color).FullName)) {
             var load = cursor.Prev;
             while (load != null && load.Operand is not FieldReference { DeclaringType.Name: nameof(UIWorldCreationPreview) })
                 load = load.Previous;

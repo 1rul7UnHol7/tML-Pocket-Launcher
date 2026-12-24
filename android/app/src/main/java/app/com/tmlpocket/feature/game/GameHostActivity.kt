@@ -30,6 +30,7 @@ import android.view.WindowManager
 import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.ProgressBar
+import android.widget.RelativeLayout
 import android.widget.TextView
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleRegistry
@@ -40,6 +41,7 @@ import androidx.savedstate.setViewTreeSavedStateRegistryOwner
 import app.com.tmlpocket.R
 import app.com.tmlpocket.core.platform.AndroidBridge
 import app.com.tmlpocket.core.platform.NativeCoreClr
+import app.com.tmlpocket.core.platform.loadNativeLibrary
 import app.com.tmlpocket.core.runtime.GameRuntime
 import app.com.tmlpocket.feature.launcher.ui.launcherColors
 import androidx.compose.ui.graphics.toArgb
@@ -213,6 +215,7 @@ abstract class GameHostActivity : Activity(), InputManager.InputDeviceListener {
     private val hideNoticeBanner = Runnable { noticeBanner?.visibility = View.GONE }
     private val startupHistory = ArrayDeque<String>()
     private var failureDismissed: CountDownLatch? = null
+    private val startupStatusLock = Any()
     @Volatile private var latestDetail = ""
     @Volatile private var startupVisible = true
     @Volatile private var rendererFirstFrame = false
@@ -225,6 +228,10 @@ abstract class GameHostActivity : Activity(), InputManager.InputDeviceListener {
     private var crashSession: String? = null
     @Volatile private var failed = false
     @Volatile private var userRequestedExit = false
+    @Volatile private var keepAspectRatio = false
+    @Volatile private var decoupledWorldScaleActive = false
+    @Volatile private var surfaceAspectWidth = 0
+    @Volatile private var surfaceAspectHeight = 0
     private var bridgeAttached = false
     private var documentSelection: CompletableFuture<Intent?>? = null
     private var activityResumed = false
@@ -297,6 +304,24 @@ abstract class GameHostActivity : Activity(), InputManager.InputDeviceListener {
         val launcherSettings = LauncherSettings(this)
         val preferences = launcherSettings.read()
         alwaysShowGameTools = preferences.optBoolean("alwaysShowGameTools", false)
+        keepAspectRatio = preferences.optBoolean("keepAspectRatio", false)
+        decoupledWorldScaleActive = preferences.optBoolean("decoupledWorldScale", false)
+        GameSurfacePolicy.resolveAspectTarget(preferences)?.let { (w, h) ->
+            surfaceAspectWidth = w
+            surfaceAspectHeight = h
+        }
+        (gameSurface.parent as? View)?.let { container ->
+            container.addOnLayoutChangeListener { _, left, top, right, bottom, oldLeft, oldTop, oldRight, oldBottom ->
+                val newW = right - left
+                val newH = bottom - top
+                if (keepAspectRatio && !decoupledWorldScaleActive && surfaceAspectWidth > 0 &&
+                    (newW != oldRight - oldLeft || newH != oldBottom - oldTop)
+                ) {
+                    container.post { applySurfaceAspectLayout(newW, newH) }
+                }
+            }
+        }
+        applySurfaceAspectLayout()
         val strings = launcherSettings.localizedContext(preferences)
         startupStringsContext = strings
         val loadingAnimationEnabled = preferences.optBoolean("loadingAnimationEnabled", true)
@@ -407,7 +432,10 @@ abstract class GameHostActivity : Activity(), InputManager.InputDeviceListener {
                 bootMusicPlayer = LoadingMusicPlayer(this, bootMusicVol, intent.getIntExtra("musicStartMs", 0))
             }
         }
-        updateStartupStatus(strings.getString(R.string.launch_prepare), 26)
+        val preparing = strings.getString(R.string.launch_prepare)
+        latestDetail = preparing
+        crashSession?.let { GameCrashReports.stage(this, it, preparing) }
+        updateStartupStatus(preparing, 26)
         AndroidBridge.attach(this)
         bridgeAttached = true
         AndroidBridge.setAdpfEnabled(preferences.optBoolean("adpfEnabled", true))
@@ -457,7 +485,7 @@ abstract class GameHostActivity : Activity(), InputManager.InputDeviceListener {
             crashSession?.let { GameCrashReports.stage(this, it, "加载原生组件: $library") }
             try {
                 Log.i(TAG, "Loading game library $library")
-                SDL.loadLibrary(library, this)
+                loadNativeLibrary(library) { SDL.loadLibrary(it, this) }
             } catch (failure: Throwable) {
                 failed = true
                 crashSession?.let { GameCrashReports.failed(this, it, failure) }
@@ -554,12 +582,9 @@ abstract class GameHostActivity : Activity(), InputManager.InputDeviceListener {
     }
 
     fun updateStartupStatus(detail: String, progressPercent: Int) {
-        val displayDetail = displayStartupDetail(detail)
-        if (latestDetail != displayDetail) {
-            latestDetail = displayDetail
-            crashSession?.let { GameCrashReports.stage(this, it, displayDetail) }
-        }
+        // The bridge records before posting. An older UI callback must not rewind the journal.
         if (isFinishing || isDestroyed || !startupVisible) return
+        val displayDetail = displayStartupDetail(detail)
         recordStartupDetail(displayDetail)
         overlay?.recordDetail(displayDetail)
         val effectivePercent = if (progressPercent in 0..100) {
@@ -590,8 +615,14 @@ abstract class GameHostActivity : Activity(), InputManager.InputDeviceListener {
 
     fun recordStartupStatus(detail: String) {
         val displayDetail = displayStartupDetail(detail)
-        latestDetail = displayDetail
-        crashSession?.let { GameCrashReports.stage(this, it, displayDetail) }
+        synchronized(startupStatusLock) {
+            latestDetail = displayDetail
+            crashSession?.let { GameCrashReports.progress(it)?.record(displayDetail) }
+        }
+    }
+
+    fun flushStartupStatus() {
+        crashSession?.let { GameCrashReports.progress(it)?.flush() }
     }
 
     private fun displayStartupDetail(detail: String): String {
@@ -683,8 +714,8 @@ abstract class GameHostActivity : Activity(), InputManager.InputDeviceListener {
 
         if (startupVisible) {
             bootModLoadActive = snapshot.active
-            val detail = snapshot.readableDetail()
             if (snapshot.active) {
+                val detail = ensureModReloadOverlay().localizedDetail(snapshot)
                 recordStartupDetail(detail)
                 overlay?.recordDetail(detail)
                 if (snapshot.percent in 0..100) {
@@ -726,6 +757,10 @@ abstract class GameHostActivity : Activity(), InputManager.InputDeviceListener {
 
     fun hideStartupStatus() {
         markRendererFirstFrame()
+        if (!lastModLoadError && !failed) {
+            recordStartupStatus(GameCrashReports.STAGE_RUNNING)
+        }
+        flushStartupStatus()
         startupVisible = false
         bootModLoadActive = false
         modLoadSessionActive = false
@@ -773,10 +808,107 @@ abstract class GameHostActivity : Activity(), InputManager.InputDeviceListener {
         val visible = !startupVisible || failed || overlayInteractive
         toolsOverlay?.visibility = if (!startupVisible && !coldBootRevealing && !reloadBusy && !failed && !overlayInteractive) View.VISIBLE else View.GONE
         startupView?.visibility = if (startupVisible && !failed && !overlayInteractive) View.VISIBLE else View.GONE
-        sdlSurface()?.let { it.translationX = if (visible) 0f else it.width.toFloat() }
+        sdlSurface()?.let { surface ->
+            val offscreenX = ((surface.parent as? View)?.width?.takeIf { it > 0 } ?: surface.width).toFloat()
+            surface.translationX = if (visible) 0f else offscreenX
+        }
+    }
+
+    internal fun updateSurfaceAspect(width: Int, height: Int) {
+        val nextW = if (width > 0 && height > 0) maxOf(width, height) else 0
+        val nextH = if (width > 0 && height > 0) minOf(width, height) else 0
+        if (surfaceAspectWidth == nextW && surfaceAspectHeight == nextH) return
+        surfaceAspectWidth = nextW
+        surfaceAspectHeight = nextH
+        applySurfaceAspectLayout()
+    }
+
+    internal fun activeSurfaceDisplaySize(rawWidth: Int, rawHeight: Int): Pair<Int, Int> {
+        val targetW = surfaceAspectWidth
+        val targetH = surfaceAspectHeight
+        if (!keepAspectRatio || decoupledWorldScaleActive || targetW <= 0 || targetH <= 0) {
+            return rawWidth to rawHeight
+        }
+        val parent = sdlSurface()?.parent as? View
+        val (containerW, containerH) = if (parent != null && parent.width >= parent.height && parent.height > 0) {
+            parent.width to parent.height
+        } else {
+            maxOf(rawWidth, rawHeight) to minOf(rawWidth, rawHeight)
+        }
+        return GameSurfacePolicy.computeFittedSurfaceSize(containerW, containerH, targetW, targetH)
+    }
+
+    private fun currentWindowBounds(): Pair<Int, Int> =
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            val bounds = windowManager.currentWindowMetrics.bounds
+            bounds.width() to bounds.height()
+        } else {
+            val metrics = android.util.DisplayMetrics()
+            @Suppress("DEPRECATION")
+            windowManager.defaultDisplay.getRealMetrics(metrics)
+            metrics.widthPixels to metrics.heightPixels
+        }
+
+    private fun applySurfaceAspectLayout(overrideW: Int = 0, overrideH: Int = 0) {
+        val surface = sdlSurface() ?: return
+        val parent = surface.parent as? View
+        val (containerW, containerH) = when {
+            overrideW > 0 && overrideH > 0 -> overrideW to overrideH
+            parent != null && parent.width > 0 && parent.height > 0 -> parent.width to parent.height
+            else -> currentWindowBounds()
+        }
+        val targetW = surfaceAspectWidth
+        val targetH = surfaceAspectHeight
+        // Keep MATCH_PARENT while transiently portrait so SDLSurface's portrait-skip guard stays intact.
+        val shouldFit = keepAspectRatio && !decoupledWorldScaleActive &&
+            targetW > 0 && targetH > 0 &&
+            containerW >= containerH && containerH > 0
+        val (desiredW, desiredH) = if (shouldFit) {
+            val (fittedW, fittedH) = GameSurfacePolicy.computeFittedSurfaceSize(containerW, containerH, targetW, targetH)
+            if (fittedW == containerW && fittedH == containerH) {
+                ViewGroup.LayoutParams.MATCH_PARENT to ViewGroup.LayoutParams.MATCH_PARENT
+            } else {
+                fittedW to fittedH
+            }
+        } else {
+            ViewGroup.LayoutParams.MATCH_PARENT to ViewGroup.LayoutParams.MATCH_PARENT
+        }
+        val existing = surface.layoutParams as? RelativeLayout.LayoutParams
+        val centered = desiredW != ViewGroup.LayoutParams.MATCH_PARENT || desiredH != ViewGroup.LayoutParams.MATCH_PARENT
+        val existingCentered = existing != null && existing.getRule(RelativeLayout.CENTER_IN_PARENT) == RelativeLayout.TRUE
+        if (existing != null && existing.width == desiredW && existing.height == desiredH && existingCentered == centered) {
+            return
+        }
+        surface.layoutParams = RelativeLayout.LayoutParams(desiredW, desiredH).apply {
+            if (centered) addRule(RelativeLayout.CENTER_IN_PARENT)
+        }
+        if (centered) {
+            Log.i(TAG, "Aspect-fitted SDL surface: ${desiredW}x${desiredH} inside ${containerW}x${containerH} (target=${targetW}x${targetH})")
+        }
+    }
+
+    protected var isSdlFullscreen = true
+        private set
+
+    @Suppress("DEPRECATION")
+    protected fun applySdlWindowStyle(fullscreen: Boolean) {
+        isSdlFullscreen = fullscreen
+        if (fullscreen) {
+            enterImmersiveMode()
+            return
+        }
+        window.clearFlags(WindowManager.LayoutParams.FLAG_FULLSCREEN)
+        window.addFlags(WindowManager.LayoutParams.FLAG_FORCE_NOT_FULLSCREEN)
+        window.decorView.systemUiVisibility = View.SYSTEM_UI_FLAG_LAYOUT_STABLE
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            window.setDecorFitsSystemWindows(true)
+            window.insetsController?.show(WindowInsets.Type.systemBars())
+        }
     }
 
     fun enterImmersiveMode() {
+        // A focus change, resume or delayed SDL callback must not undo a fullscreen exit.
+        if (!isSdlFullscreen) return
         window.clearFlags(WindowManager.LayoutParams.FLAG_FORCE_NOT_FULLSCREEN)
         window.addFlags(WindowManager.LayoutParams.FLAG_FULLSCREEN)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) window.attributes = window.attributes.apply {
@@ -1161,40 +1293,6 @@ abstract class GameHostActivity : Activity(), InputManager.InputDeviceListener {
         }
     }
 
-    // Transport only. The managed caller owns this empty staging directory and its lifetime.
-    internal fun pickDocuments(directory: String, limitMiB: Int): Int {
-        val target = java.io.File(directory)
-        require(target.isDirectory && target.list()?.isEmpty() == true && limitMiB in 1..2048)
-        val intent = openDocument("*/*").putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true)
-        val result = selectDocument(intent) ?: return 0
-        val clip = result.clipData
-        val count = clip?.itemCount ?: 1
-        require(count in 1..1024)
-        var remaining = limitMiB.toLong() shl 20
-        val buffer = ByteArray(65536)
-        repeat(count) { index ->
-            val uri = requireNotNull(clip?.getItemAt(index)?.uri ?: result.data)
-            require(uri.scheme == "content")
-            val name = requireNotNull(contentResolver.query(uri, arrayOf(android.provider.OpenableColumns.DISPLAY_NAME),
-                null, null, null)?.use { if (it.moveToFirst()) it.getString(0) else null })
-            require(name.isNotBlank() && name !in setOf(".", "..") && name == java.io.File(name).name && '\\' !in name)
-            val file = java.io.File(target, name)
-            require(file.createNewFile())
-            requireNotNull(contentResolver.openInputStream(uri)).use { input ->
-                file.outputStream().use { output ->
-                    while (true) {
-                        val n = input.read(buffer)
-                        if (n < 0) break
-                        remaining -= n
-                        require(remaining >= 0)
-                        output.write(buffer, 0, n)
-                    }
-                }
-            }
-        }
-        return count
-    }
-
     internal fun pickInventoryPng(buffer: ByteArray): Int {
         val uri = try {
             val data = selectDocument(openDocument("image/png")) ?: return 0
@@ -1203,15 +1301,9 @@ abstract class GameHostActivity : Activity(), InputManager.InputDeviceListener {
             Log.w(TAG, "Could not select inventory image", error)
             return -1
         }
-        return contentResolver.openInputStream(uri)?.use { stream ->
-            var size = 0
-            while (size < buffer.size) {
-                val count = stream.read(buffer, size, buffer.size - size)
-                if (count < 0) return@use size
-                size += count
-            }
-            if (stream.read() == -1) size else -2
-        } ?: -1
+        return readInventoryPng(buffer, { Log.w(TAG, "Could not read inventory image: ${it.javaClass.simpleName}") }) {
+            contentResolver.openInputStream(uri)
+        }
     }
 
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {

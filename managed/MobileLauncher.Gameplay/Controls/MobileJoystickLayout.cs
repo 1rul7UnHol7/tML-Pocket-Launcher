@@ -212,7 +212,7 @@ internal static class MobileJoystickLayout
 		var key = new ControlsLayoutKey(active, width, height, preset, preset?.Controls, preset?.UseMobileLayoutPositions ?? false, preset?.Controls?.Count ?? 0,
 			config?.ControlScale ?? 1.8f, config?.EdgePadding ?? 18,
 			active?.LeftStickOffsetX ?? 0f, active?.LeftStickOffsetY ?? 0f, active?.RightStickOffsetX ?? 0f, active?.RightStickOffsetY ?? 0f,
-			config?.ControlLayout ?? default, config?.ShowTopButtons ?? false, config?.ShowModHotkeyWheel ?? false, MobileModKeybinds.WheelSignature,
+			config?.ControlLayout ?? default, config?.ShowTopButtons ?? false, config?.EnableMobileControls == true && config.ShowModHotkeyWheel, MobileModKeybinds.WheelSignature,
 			config?.HotbarOrientation ?? MobileHotbarOrientation.Vertical,
 			Main.UIScaleWanted, MobileResourceLayoutSystem.ToolbarCenterY(width, height), profile, profile?.Version ?? 0,
 			includeOverlayControls && OverlayMapVisible);
@@ -278,8 +278,8 @@ internal static class MobileJoystickLayout
 			new(MobileControlAction.Interact, "HeldItem", move + new Vector2(-106f, -84f) * scale, large),
 			new(MobileControlAction.AimModeToggle, "AimUseMode", move + new Vector2(-96f, 80f) * scale, small),
 			new(MobileControlAction.UseItem, "HeldItem", attack + new Vector2(-126f, 7f) * scale, medium),
-			new(MobileControlAction.Inventory, "BackpackIcon", MobileHotbarLayout.ButtonCenter(hotbar.InventoryButton), hotbar.InventoryButton.Width * .5f),
-			new(MobileControlAction.Settings, "Settings", MobileHotbarLayout.ButtonCenter(hotbar.SettingsButton), hotbar.SettingsButton.Width * .5f)
+			new(MobileControlAction.Inventory, "BackpackIcon", MobileHotbarLayout.ButtonCenter(hotbar.InventoryButton), hotbar.InventoryButton.Width * .5f) { PartOfHotbar = true },
+			new(MobileControlAction.Settings, "Settings", MobileHotbarLayout.ButtonCenter(hotbar.SettingsButton), hotbar.SettingsButton.Width * .5f) { PartOfHotbar = true }
 		};
 
 		if (customPreset != null || config.ControlLayout == MobileControlLayoutMode.Advanced) {
@@ -294,7 +294,7 @@ internal static class MobileJoystickLayout
 			buttons.Add(new(MobileControlAction.ZoomIn, "ZoomIn", attack + new Vector2(-176f, 80f) * scale, 16f * scale));
 		}
 
-		if (config.ShowModHotkeyWheel) {
+		if (config.EnableMobileControls && config.ShowModHotkeyWheel) {
 			IReadOnlyList<string> wheelKeys = MobileModKeybinds.WheelSlots;
 			if (wheelKeys.Count > 0) {
 				var radialActions = new MobileControlAction[4];
@@ -341,7 +341,7 @@ internal static class MobileJoystickLayout
 			if (skin != null)
 				layout.Buttons[i] = new(button.Action, button.TextureName, button.Center, button.Radius,
 					skin.Id, button.RadialActions, button.ModKeybind, button.RadialModKeybinds,
-					customTexture: skin.CustomTexture, appearance: skin.Appearance, name: skin.Name, showInInventory: skin.ShowInInventory, customControl: skin);
+					customTexture: skin.CustomTexture, appearance: skin.Appearance, name: skin.Name, showInInventory: skin.ShowInInventory, customControl: skin) { PartOfHotbar = button.PartOfHotbar };
 		}
 		var sticks = layout.Sticks.Select(stick => {
 			var skin = skins.Find(c => c.Kind == MobileCustomControlKind.Joystick && c.JoystickRole == stick.Role);
@@ -364,7 +364,8 @@ internal static class MobileJoystickLayout
 			Vector2 dimensions = GetCustomControlDimensions(control, config, width, height);
 			float radius = Math.Max(dimensions.X, dimensions.Y) * .5f;
 			Vector2 center;
-			if (control == inventory || control == settings) {
+			bool partOfHotbar = control == inventory || control == settings;
+			if (partOfHotbar) {
 				Rectangle bounds = control == inventory ? hotbar.InventoryButton : hotbar.SettingsButton;
 				center = MobileHotbarLayout.ButtonCenter(bounds);
 				radius = bounds.Width * .5f;
@@ -382,7 +383,7 @@ internal static class MobileJoystickLayout
 				if (control.Launcher.Flag("isVisible", true)) buttons.Add(new MobileControlButton(actionForButton, "", center, radius, control.Id,
 					modKeybind: control.ModKeybind, keyboardKey: control.KeyboardKey,
 					launcher: control.Launcher, dimensions: dimensions, customTexture: control.CustomTexture, name: control.Name,
-					showInInventory: control.ShowInInventory, customControl: control));
+					showInInventory: control.ShowInInventory, customControl: control) { PartOfHotbar = partOfHotbar });
 				continue;
 			}
 			if (control.Kind == MobileCustomControlKind.Joystick) {
@@ -409,7 +410,7 @@ internal static class MobileJoystickLayout
 			buttons.Add(new MobileControlButton(action, textureName, center, buttonRadius, control.Id,
 				control.Kind == MobileCustomControlKind.RadialMenu ? control.RadialActions : null, control.ModKeybind, control.RadialModKeybinds,
 				keyboardKey: control.KeyboardKey, radialKeyboardKeys: control.RadialKeyboardKeys, customTexture: control.CustomTexture,
-				appearance: control.Appearance, name: control.Name, showInInventory: control.ShowInInventory, customControl: control));
+				appearance: control.Appearance, name: control.Name, showInInventory: control.ShowInInventory, customControl: control) { PartOfHotbar = partOfHotbar });
 		}
 
 		if (!buttons.Exists(button => button.Action == MobileControlAction.PerformanceDisplay ||

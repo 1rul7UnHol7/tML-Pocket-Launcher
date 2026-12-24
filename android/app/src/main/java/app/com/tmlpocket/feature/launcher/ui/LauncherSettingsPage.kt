@@ -87,7 +87,6 @@ internal fun SettingsHeading(label: String) {
 
 private val settingDescriptions = mapOf(
     "文本输入" to "游戏内使用 Android 系统键盘。",
-    "单指点按映射为鼠标左键" to "直接触控时，单指轻点会在触点位置单击左键。下次启动游戏时生效。",
     "MobileJoystick" to "随启动器加载的游戏补丁，提供双摇杆、触屏背包、菜单与地图。",
 )
 
@@ -210,20 +209,50 @@ internal fun InputSettings(ui: LauncherUi) {
             ui.notify(failure.localizedMessage ?: "Android 操作失败")
         }
     }
+    val modeIdx = app.com.tmlpocket.feature.launcher.MobileControlsSettings.controlModeIndex(profile)
     SettingsPanel {
         SettingsHeading(ui.t("触控与输入"))
+        SettingsRow(ui, "控制模式", "移动界面与 PE 触控按键 / PC 界面 + 虚拟按键与 RAL 布局包 / 纯 PC 界面") {
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                for ((idx, id, label) in listOf(
+                    Triple(0, "Mobile", "移动版"),
+                    Triple(1, "Ral", "RAL / 直触"),
+                    Triple(2, "Pc", "PC"),
+                )) {
+                    FilterChip(
+                        selected = modeIdx == idx,
+                        enabled = profile != null && !saving,
+                        onClick = {
+                            saving = true
+                            ui.run {
+                                try {
+                                    profile = ui.request("controls.save", params("category" to "controls", "settings" to params("ControlMode" to id))) as JSONObject
+                                } finally {
+                                    saving = false
+                                }
+                            }
+                        },
+                        label = { Text(ui.t(label)) },
+                    )
+                }
+            }
+        }
         SettingsRow(ui, "MobileJoystick") { SettingsBadge(ui.t("内置触控系统")) }
         for ((field, title, description) in listOf(
-            Triple("SingleTapLeftClick", "单指点按映射为鼠标左键", "直接触控时，单指轻点会在触点位置单击左键。下次启动游戏时生效。"),
             Triple("AutoHideControlsForKeyboardMouse", "键鼠自动隐藏触控", "使用实体键盘或鼠标时自动隐藏触控按键并切换为桌面快捷栏，轻触屏幕恢复触控。"),
             Triple("ShowModHotkeyWheel", "模组快捷键轮盘", "在游戏内提供 4 向模组快捷轮盘，自动填充怒气、肾上腺素、冲刺与和谐法杖等常用模组键位。"),
             Triple("ShowMouseCursor", "虚拟鼠标", "将触控屏用作触控板：滑动按相对位移移动虚拟光标，轻点单击左键，双击并按住拖动，双指轻点单击右键，双指捏合缩放。下次启动游戏时生效。"),
         )) {
+            val modeEnabled = when (field) {
+                "AutoHideControlsForKeyboardMouse" -> modeIdx != 2
+                "ShowModHotkeyWheel" -> modeIdx == 0
+                else -> true
+            }
             SettingsRow(ui, title, description) {
-                val default = field != "SingleTapLeftClick" && field != "ShowMouseCursor"
+                val default = field != "ShowMouseCursor"
                 LauncherSwitch(
                     checked = profile?.optBoolean(field, default) ?: default,
-                    enabled = profile != null && !saving,
+                    enabled = profile != null && !saving && modeEnabled,
                     onCheckedChange = { value ->
                         saving = true
                         ui.run {

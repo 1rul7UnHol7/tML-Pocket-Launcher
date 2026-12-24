@@ -275,6 +275,7 @@ internal class StoreDownloads(
             try {
                 session.transfer("cancel", params("operation" to task.method, "taskId" to task.id))
             } catch (e: CancellationException) {
+                cancelling.remove(task.id)
                 throw e
             } catch (e: Exception) {
                 cancelling.remove(task.id)

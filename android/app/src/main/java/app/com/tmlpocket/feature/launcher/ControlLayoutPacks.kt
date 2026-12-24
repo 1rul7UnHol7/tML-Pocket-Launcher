@@ -20,6 +20,8 @@ internal class ControlLayoutPacks(private val directory: File, private val asset
     private val defaultPackId = bundledId("svg-dual-stick.zip").toString()
     private val styledPacks = setOf("calamity-mobile.zip", "player-mobile.zip")
     private val styledPackIds = styledPacks.map { bundledId(it).toString() }.toSet()
+    private val extraBundledPacks = setOf("compact-small-screen.zip", "low-end-boss-combat.zip", "ral-default.zip")
+    private val extraBundledPackIds = extraBundledPacks.map { bundledId(it).toString() }.toSet()
     private val defaultLayoutName = "默认布局"
     private val previousDefaultNames = setOf("SVG 双摇杆", "科技风布局")
 
@@ -32,7 +34,7 @@ internal class ControlLayoutPacks(private val directory: File, private val asset
             val metadata = ZipFile(file).use(ControlLayoutArchive::manifest)
             val id = file.nameWithoutExtension
             packs.put(metadata.json().put("id", id).put("createdAt", file.lastModified())
-                .put("bundled", id == defaultPackId || id in styledPackIds)
+                .put("bundled", id == defaultPackId || id in styledPackIds || id in extraBundledPackIds)
                 .put("sizeBytes", instanceArchive(settings, file).length()))
         }
         return JSONObject().put("packs", packs).put("activeId", active)
@@ -76,6 +78,10 @@ internal class ControlLayoutPacks(private val directory: File, private val asset
         val defaultPack = id == defaultPackId
         val controlScale = profile.optDouble("ControlScale", if (defaultPack) 2.0 else 1.8)
         return MobileControlsSettings.layoutOf(profile)
+            .apply {
+                put("InterfaceLayout", profile.activeInterfaceLayout())
+                remove("InterfaceLayouts")
+            }
             .put("ControlScale", controlScale.coerceIn(.6, if (defaultPack) 2.5 else 2.0))
             .put("UIScale", uiScale.coerceIn(.5, 1.0))
             .put("ActiveCustomPresetIndex", 0)
@@ -175,7 +181,7 @@ internal class ControlLayoutPacks(private val directory: File, private val asset
                 val hasLayout = has("ControlLayout") || has("CustomPresets")
                 styled.keys().forEach { key ->
                     val selection = key in setOf("ControlLayout", "ActiveCustomPresetIndex", "CustomPresets")
-                    if (!has(key) && key != "InterfaceLayout" && !(selection && hasLayout)) put(key, styled.get(key))
+                    if (!has(key) && key !in setOf("InterfaceLayout", "InterfaceLayouts") && !(selection && hasLayout)) put(key, styled.get(key))
                 }
                 addInterfaceStyle(this, styled)
             }
@@ -273,7 +279,7 @@ internal class ControlLayoutPacks(private val directory: File, private val asset
                         continue
                     } else ControlLayoutArchive.read(original)
                     if (version == "1.0.0" && previous.profile.optString("ControlLayout", "1").lowercase() in setOf("1", "advanced")) {
-                        updated.profile.keys().forEach { key -> if (key != "InterfaceLayout") previous.profile.put(key, updated.profile.get(key)) }
+                        updated.profile.keys().forEach { key -> if (key !in setOf("InterfaceLayout", "InterfaceLayouts")) previous.profile.put(key, updated.profile.get(key)) }
                     }
                     migrateAppearance(previous.profile, updated.profile, name)
                     addInterfaceStyle(previous.profile, updated.profile)

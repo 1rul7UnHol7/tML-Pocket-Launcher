@@ -5,6 +5,16 @@ import java.io.File
 import org.json.JSONArray
 import org.json.JSONObject
 
+// Select before reducing a preview to one custom preset. The runtime accepts both enum names and numbers.
+internal fun JSONObject.activeInterfaceLayout(): JSONObject? {
+    val key = when (optString("ControlLayout").lowercase()) {
+        "0", "simple" -> "Simple"
+        "2", "custom" -> "Custom${optInt("ActiveCustomPresetIndex", 0).coerceIn(0, 3) + 1}"
+        else -> "Advanced"
+    }
+    return optJSONObject("InterfaceLayouts")?.optJSONObject(key) ?: optJSONObject("InterfaceLayout")
+}
+
 internal class MobileControlsSettings(val userData: File) {
     private val target = File(userData, "MobileControls.json")
     private val legacy = File(userData, "ModConfigs/MobileJoystick_MobileJoystickConfig.json")
@@ -14,7 +24,9 @@ internal class MobileControlsSettings(val userData: File) {
         val file = if (target.isFile) target else legacy
         if (!file.isFile) return JSONObject()
         require(file.length() <= MAX_BYTES) { "触控配置文件过大" }
-        return JSONObject(file.readText().removePrefix("\uFEFF"))
+        return JSONObject(file.readText().removePrefix("\uFEFF")).apply {
+            remove("SingleTapLeftClick")
+        }
     }
 
     fun save(value: JSONObject): JSONObject {
@@ -102,7 +114,7 @@ internal class MobileControlsSettings(val userData: File) {
             }
             // The gameplay loader repairs a retired-only preset in its original slot.
             // Keep the original entries until then so an intentionally empty preset stays distinct.
-            if (supported.length() > 0 || legacyDeviceShortcuts == controls.length())
+            if (supported.length() > 0 || controls.length() == 0)
                 preset.put("Controls", supported)
         }
         return profile
@@ -119,15 +131,26 @@ internal class MobileControlsSettings(val userData: File) {
         }
         private val SUPPORTED_TYPES = setOf("joystick", "button", "radialmenu", "touchpad")
         private val SUPPORTED_KINDS = SUPPORTED_TYPES + setOf("0", "1", "2", "4")
-        private val REMOVED_BINDINGS = setOf("SPECIAL_TOUCHPAD_RIGHT_BUTTON")
+        private val REMOVED_BINDINGS = emptySet<String>()
         private val CONTROL_FIELDS = setOf(
+            "ControlMode",
             "ControlLayout", "ActiveCustomPresetIndex", "CustomPresets", "EditedSimple", "EditedAdvanced", "ControlScale",
             "LeftStickOffsetX", "LeftStickOffsetY", "RightStickOffsetX", "RightStickOffsetY",
-            "Opacity", "JoystickDeadzone", "JoystickUpJumps", "EnablePinchZoom", "ShowTopButtons",
-            "EnableTouchInput", "SingleTapLeftClick", "HideGameControls",
+            "Opacity", "JoystickDeadzone", "JoystickUpJumps", "MoveStickAim", "EnablePinchZoom", "ShowTopButtons",
+            "EnableTouchInput", "HideGameControls",
             "AutoHideControlsForKeyboardMouse", "ShowModHotkeyWheel", "ShowMouseCursor",
         )
-        private val INTERFACE_FIELDS = setOf("UIFontScale", "HotbarOrientation", "InterfaceLayout", "EdgePadding")
+        fun normalizeControlMode(value: String?): String = when (value?.trim()?.lowercase()) {
+            "1", "ral" -> "Ral"
+            "2", "pc" -> "Pc"
+            else -> "Mobile"
+        }
+        fun controlModeIndex(profile: JSONObject?): Int = when (normalizeControlMode(profile?.optString("ControlMode"))) {
+            "Ral" -> 1
+            "Pc" -> 2
+            else -> 0
+        }
+        private val INTERFACE_FIELDS = setOf("UIFontScale", "HotbarOrientation", "InterfaceLayout", "InterfaceLayouts", "EdgePadding")
         const val ACTIVE_PACK = "LauncherActiveLayoutPack"
         private val LAYOUT_FIELDS = INTERFACE_FIELDS + setOf(
             "ControlLayout", "ActiveCustomPresetIndex", "CustomPresets", "EditedSimple", "EditedAdvanced", "ControlScale", "Opacity",

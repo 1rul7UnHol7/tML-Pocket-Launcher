@@ -19,9 +19,9 @@ internal sealed class GogSession
     public string AuthorizationUrl(string state) => "https://auth.gog.com/auth?client_id=" + Uri.EscapeDataString(Text("clientId")) +
         "&redirect_uri=" + Uri.EscapeDataString(Text("redirectUri")) + "&response_type=code&layout=default&brand=gog&state=" + Uri.EscapeDataString(state);
 
-    public JsonObject Snapshot(bool credentials = false)
+    public async Task<JsonObject> SnapshotAsync(bool credentials, CancellationToken ct)
     {
-        sessionGate.Wait();
+        await sessionGate.WaitAsync(ct);
         try { return SnapshotLocked(credentials); }
         finally { sessionGate.Release(); }
     }
@@ -41,10 +41,15 @@ internal sealed class GogSession
         return result;
     }
 
-    public async Task LoginAsync(string value, bool refresh, CancellationToken ct)
+    public async Task<JsonObject> LoginAsync(string value, bool refresh, Action checkRequest, CancellationToken ct)
     {
         await sessionGate.WaitAsync(ct);
-        try { await LoginLockedAsync(value, refresh, ct); }
+        try
+        {
+            checkRequest();
+            await LoginLockedAsync(value, refresh, ct);
+            return SnapshotLocked(true);
+        }
         finally { sessionGate.Release(); }
     }
 
@@ -303,10 +308,14 @@ internal sealed class GogSession
         throw new IOException("GOG 重定向次数过多");
     }
     private static bool Allowed(string host, string domain) => host == domain || host.EndsWith("." + domain, StringComparison.Ordinal);
-    public void Logout()
+    public async Task LogoutAsync(Action checkRequest, CancellationToken ct)
     {
-        sessionGate.Wait();
-        try { ClearSessionLocked(); }
+        await sessionGate.WaitAsync(ct);
+        try
+        {
+            checkRequest();
+            ClearSessionLocked();
+        }
         finally { sessionGate.Release(); }
     }
 

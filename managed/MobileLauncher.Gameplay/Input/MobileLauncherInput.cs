@@ -15,30 +15,22 @@ internal static partial class MobileJoystickInput
 	{
 		internal string ControlId;
 		internal Vector2 Offset;
-		private Vector2 touchpadStart, previousTouchpadPosition;
-		private bool moved, holding;
-
-		internal (Vector2 Delta, bool Press) SampleTouchpad(MobileTouchContact contact, bool began, double elapsed, float slop)
-		{
-			if (began) touchpadStart = previousTouchpadPosition = contact.Position;
-			if (contact.State == TouchLocationState.Invalid) return default;
-			moved |= Vector2.DistanceSquared(contact.Position, touchpadStart) > slop * slop;
-			Vector2 delta = Vector2.Zero;
-			if (moved) {
-				delta = contact.Position - previousTouchpadPosition;
-				previousTouchpadPosition = contact.Position;
-			}
-			const double longPressSeconds = .4;
-			if (!contact.IsReleased && !moved && elapsed >= longPressSeconds) holding = true;
-			bool tap = contact.IsReleased && !moved && elapsed < longPressSeconds;
-			return (delta, tap || holding && !contact.IsReleased);
-		}
 		internal MobileModKeybinds.RadialHold RadialHold;
 		internal int Sector = -1;
 		internal double Started;
 	}
 	private static double LauncherTime => System.Diagnostics.Stopwatch.GetTimestamp() / (double)System.Diagnostics.Stopwatch.Frequency;
 	private static bool launcherCursorActive;
+	private static readonly LayoutTouchpadGesture touchpad = new();
+	private static readonly List<MobileTouchContact> padContacts = new(2);
+	private static string touchpadId;
+	internal static bool TouchpadActive => padContacts.Count != 0;
+	internal static bool TouchpadLeft { get; private set; }
+	internal static Vector2? TouchpadPointer { get; private set; }
+	internal static bool LauncherMouseLeft { get; private set; }
+	internal static bool LauncherMouseRight { get; private set; }
+	internal static Vector2? RalMouseCursor { get; private set; }
+	internal static bool RalMouseLeftDown { get; private set; }
 	private static readonly Dictionary<int, LauncherGesture> launcherGestures = new();
 	private static readonly HashSet<string> launcherToggles = new(StringComparer.Ordinal);
 	private static readonly HashSet<string> launcherHeld = new(StringComparer.Ordinal);
@@ -60,16 +52,27 @@ internal static partial class MobileJoystickInput
 	}
 	private static void ResetLauncherControls()
 	{
+		ResetTouchpad();
 		launcherGestures.Clear();
 		launcherToggles.Clear();
 		launcherHeld.Clear();
 		launcherTriggers.Clear();
 		previousLauncherTriggers.Clear();
 		launcherCursorActive = false;
+		LauncherMouseLeft = false;
+		LauncherMouseRight = false;
+		RalMouseCursor = null;
+		RalMouseLeftDown = false;
 	}
 
 	private static void UpdateLauncherControls()
 	{
+		padContacts.Clear();
+		TouchpadLeft = false;
+		LauncherMouseLeft = false;
+		LauncherMouseRight = false;
+		RalMouseCursor = null;
+		RalMouseLeftDown = false;
 		launcherHeld.Clear();
 		previousLauncherTriggers.Clear();
 		if (launcherTriggers.Count > 0) {
@@ -88,6 +91,7 @@ internal static partial class MobileJoystickInput
 		}
 
 		if (launcherButtonScratch.Count == 0) {
+			ResetTouchpad();
 			if (launcherGestures.Count > 0) launcherGestures.Clear();
 			if (launcherToggles.Count > 0) launcherToggles.Clear();
 			return;
@@ -112,6 +116,20 @@ internal static partial class MobileJoystickInput
 		consumedLauncherContactsScratch.Clear();
 		for (int c = 0; c < Contacts.Count; c++) {
 			MobileTouchContact contact = Contacts[c];
+			// The pad consumes every captured contact, including both scroll
+			// fingers and releases outside its bounds. Other controls stay single-owner.
+			if (buttonOwners.TryGetValue(contact.Id, out var owner) && owner.Launcher?.Type == "touchpad"
+				&& launcherButtonScratch.ContainsKey(owner.Id)) {
+				consumedLauncherContactsScratch.Add(contact.Id);
+				HasAnyControlTouch = true;
+				if (!contact.IsReleased) launcherHeld.Add(owner.Id);
+				if (padContacts.Count == 0 && owner.Id != touchpadId) {
+					touchpad.Reset();
+					touchpadId = owner.Id;
+				}
+				if (owner.Id == touchpadId) padContacts.Add(contact);
+				continue;
+			}
 			bool began = false;
 			if (!launcherGestures.TryGetValue(contact.Id, out LauncherGesture state)) {
 				if (contact.State != TouchLocationState.Pressed || PanelBlocksHudContact(contact)) continue;
@@ -130,7 +148,10 @@ internal static partial class MobileJoystickInput
 			}
 			MobileControlButton button = launcherButtonScratch[state.ControlId];
 			MobileLauncherControl data = button.Launcher;
-			consumedLauncherContactsScratch.Add(contact.Id); HasAnyControlTouch = true;
+			if (!data.Flag("isPassThrough")) {
+				consumedLauncherContactsScratch.Add(contact.Id);
+				HasAnyControlTouch = true;
+			}
 			Vector2 local = data.Local(contact.Position, button.Center);
 			Vector2 offset = local / (button.Dimensions * .5f);
 			if (offset.LengthSquared() > 1) offset.Normalize();
@@ -144,6 +165,10 @@ internal static partial class MobileJoystickInput
 						// Wheel repeat follows the finger even on imported toggle buttons.
 						if (down && button.Contains(contact.Position)) CurrentActions.Add(wheelAction);
 					}
+					else if (data.String("keycode") == "ACTION_SwapUseInteract") {
+						// This action already toggles on each press, including on imported toggle buttons.
+						if (down) CurrentActions.Add(MobileControlAction.SwapUseInteract);
+					}
 					else if (data.Flag("isToggle")) {
 						if (began && !launcherToggles.Add(button.Id)) launcherToggles.Remove(button.Id);
 					}
@@ -152,7 +177,29 @@ internal static partial class MobileJoystickInput
 				case "joystick":
 					if (!down) break;
 					if (data.String("mode", "KEYBOARD") == "MOUSE") {
-						Vector2 step = offset * 10f * MobileJoystickConfig.Instance.CursorSensitivity;
+						var activeConfig = MobileJoystickConfig.Instance;
+						string holdActionName = data.String("holdAction");
+						if (activeConfig?.IsRalMode == true && string.IsNullOrEmpty(holdActionName)) {
+							bool uiOpen = Main.playerInventory || Main.mapFullscreen || Main.ingameOptionsWindow
+								|| Main.inFancyUI || Main.LocalPlayer.talkNPC >= 0;
+							Vector2 target;
+							if (!uiOpen) {
+								Vector2 origin = MobileWorldInteraction.ToScreen(Main.LocalPlayer.MountedCenter);
+								float reach = Math.Max(64f, activeConfig.AimDistance);
+								target = ClampCursor(origin + offset * reach);
+								RalMouseLeftDown = offset.Length() >= activeConfig.JoystickDeadzone;
+							} else {
+								Vector2 basePos = RalMouseCursor ?? MobileTrackpad.ScreenPosition;
+								target = ClampCursor(basePos + offset * 10f * activeConfig.CursorSensitivity);
+								RalMouseLeftDown = false;
+							}
+							RalMouseCursor = target;
+							MobileTrackpad.SetScreenPosition(target);
+							MobileMouseButtons.PositionPointer(target);
+							launcherCursorActive = true;
+							break;
+						}
+						Vector2 step = offset * 10f * activeConfig.CursorSensitivity;
 						if (AimOnlyWorld) {
 							ParkAimOnlyCursor(AimOnlyCursor + step);
 							launcherCursorActive = true;
@@ -161,16 +208,9 @@ internal static partial class MobileJoystickInput
 						if (!hasTouchAimPosition) InitializeTouchAim(contact.Position);
 						// A virtual mouse stick controls cursor velocity, independent of attack.
 						MoveLauncherCursor(step);
-						if (Enum.TryParse(data.String("holdAction"), out MobileControlAction holdAction) && holdAction != MobileControlAction.Unbound) CurrentActions.Add(holdAction);
+						if (Enum.TryParse(holdActionName, out MobileControlAction holdAction) && holdAction != MobileControlAction.Unbound) CurrentActions.Add(holdAction);
 					}
 					else HoldLauncherDirections(offset, (JArray)data.Data["joystickKeys"], MobileJoystickConfig.Instance.JoystickDeadzone, button.CustomControl);
-					break;
-				case "touchpad":
-					if (!valid) break;
-					float slop = Math.Max(4f, Math.Min(PlayerInput.RealScreenWidth, PlayerInput.RealScreenHeight) * .008f);
-					var (delta, press) = state.SampleTouchpad(contact, began, LauncherTime - state.Started, slop);
-					UpdateTouchpadCursor(delta * MobileJoystickConfig.Instance.CursorSensitivity);
-					if (press) CurrentActions.Add(MobileControlAction.UseItem);
 					break;
 				case "radialmenu":
 					int count = (int)data.Number("sectorCount", 8);
@@ -186,6 +226,7 @@ internal static partial class MobileJoystickInput
 			}
 			if (contact.IsReleased) launcherGestures.Remove(contact.Id);
 		}
+		if (touchpadId != null) UpdateTouchpad();
 		foreach (string id in launcherToggles) {
 			var button = launcherButtonScratch[id];
 			HoldLauncherKey(button.Launcher.String("keycode"), button.CustomControl?.AdditionalModKeybinds);
@@ -207,22 +248,37 @@ internal static partial class MobileJoystickInput
 		foreach (LauncherGesture gesture in launcherGestures.Values) if (gesture.ControlId == controlId) return true;
 		return false;
 	}
-	private static void UpdateTouchpadCursor(Vector2 delta)
+	private static void ResetTouchpad()
 	{
-		launcherCursorActive = true;
-		if (AimOnlyWorld) {
-			ParkAimOnlyCursor(AimOnlyCursor + delta);
-			MobileTrackpad.SetScreenPosition(AimOnlyCursor);
-			MobileMouseButtons.PositionPointer(AimOnlyCursor);
+		touchpad.Reset();
+		touchpadId = null;
+		padContacts.Clear();
+		TouchpadPointer = null;
+		TouchpadLeft = false;
+	}
+
+	private static void UpdateTouchpad()
+	{
+		if (!launcherButtonScratch.ContainsKey(touchpadId) || MobileTouchInput.UsingKeyboardMouse) {
+			ResetTouchpad();
 			return;
 		}
-		Vector2 origin = MobileWorldInteraction.ToScreen(Main.LocalPlayer.MountedCenter);
-		Vector2 cursor = MobileTrackpad.Enabled ? MobileTrackpad.ScreenPosition : MobileMouseButtons.LastPointer;
-		touchAimPosition = ClampCursor(cursor + delta);
-		hasTouchAimPosition = true;
-		previousAimOrigin = origin;
-		MobileTrackpad.SetScreenPosition(touchAimPosition);
-		MobileMouseButtons.PositionPointer(touchAimPosition);
+		var (delta, left, wheel) = touchpad.Sample(padContacts, Environment.TickCount64,
+			Math.Min(PlayerInput.RealScreenWidth, PlayerInput.RealScreenHeight));
+		if (!TouchpadActive) {
+			if (MobileTrackpad.Enabled || launcherCursorActive || AimStickHeld || MobileTouchInput.HasRawContacts)
+				TouchpadPointer = null;
+			return;
+		}
+		var cursor = TouchpadPointer ?? (MobileTrackpad.Enabled ? MobileTrackpad.ScreenPosition
+			: AimOnlyWorld || KeepPrecisionAim ? AimOnlyCursor : MobileMouseButtons.LastPointer);
+		cursor = ClampCursor(cursor + delta * MobileJoystickConfig.Instance.CursorSensitivity);
+		TouchpadPointer = cursor;
+		TouchpadLeft = left;
+		if (AimOnlyWorld || KeepPrecisionAim) ParkAimOnlyCursor(cursor);
+		MobileTrackpad.SetScreenPosition(cursor);
+		MobileMouseButtons.PositionPointer(cursor);
+		MobileMouseButtons.Scroll(wheel);
 	}
 
 	private static void MoveLauncherCursor(Vector2 delta)
@@ -231,7 +287,7 @@ internal static partial class MobileJoystickInput
 		if (!hasTouchAimPosition) InitializeTouchAim(Vector2.Zero);
 		touchAimPosition = TouchAimPosition + delta;
 		previousAimOrigin = MobileWorldInteraction.ToScreen(Main.LocalPlayer.MountedCenter);
-		touchAimPosition = Vector2.Clamp(touchAimPosition, Vector2.Zero, new Vector2(PlayerInput.RealScreenWidth - 1, PlayerInput.RealScreenHeight - 1));
+		touchAimPosition = CanUseWorldItem && !Main.playerInventory ? ClampItemCursor(touchAimPosition) : ClampCursor(touchAimPosition);
 	}
 	private static void HoldLauncherDirections(Vector2 offset, JArray keys, float deadzone, MobileCustomControl control)
 	{
@@ -244,6 +300,19 @@ internal static partial class MobileJoystickInput
 	}
 	private static void HoldLauncherKey(string key, IReadOnlyList<string> additional = null)
 	{
+		if (key == "SPECIAL_TOUCHPAD_RIGHT_BUTTON") {
+			LauncherMouseRight = true;
+			return;
+		}
+		bool ralMode = MobileJoystickConfig.Instance?.IsRalMode == true;
+		if (ralMode && key == "MOUSE_LEFT") {
+			LauncherMouseLeft = true;
+			return;
+		}
+		if (ralMode && key == "MOUSE_RIGHT") {
+			LauncherMouseRight = true;
+			return;
+		}
 		if (key?.StartsWith(MobileKeyboardBindings.LauncherPrefix, StringComparison.Ordinal) == true) {
 			string input = MobileKeyboardBindings.Validate(key[MobileKeyboardBindings.LauncherPrefix.Length..]);
 			if (input.Length == 0) return;
@@ -256,10 +325,25 @@ internal static partial class MobileJoystickInput
 			else HoldLauncherTrigger(key[8..]);
 			return;
 		}
-		if (key == "KEYBOARD_ESCAPE") { CurrentActions.Add(MobileControlAction.Settings); return; }
+		if (key == "KEYBOARD_ESCAPE") {
+			if (ralMode) {
+				MobileKeyboardBindings.Hold("Escape");
+				if (!Main.ingameOptionsWindow && !Main.inFancyUI && !Main.mapFullscreen && !Main.editChest && !Main.editSign && !Main.drawingPlayerChat)
+					CurrentActions.Add(MobileControlAction.Inventory);
+			} else {
+				CurrentActions.Add(MobileControlAction.Settings);
+			}
+			return;
+		}
 		if (key == "MOUSE_WHEEL_UP") CurrentActions.Add(MobileControlAction.PreviousHotbarSlot);
 		if (key == "MOUSE_WHEEL_DOWN") CurrentActions.Add(MobileControlAction.NextHotbarSlot);
 		if (key == "MOUSE_MIDDLE") CurrentActions.Add(MobileControlAction.MouseMiddle);
+		// Also publish raw XNA key holds for RAL KEYBOARD_* bindings (Shift/Alt/Ctrl and mod polls of Main.keyState).
+		if (key?.StartsWith("KEYBOARD_", StringComparison.Ordinal) == true
+			&& LauncherControlBindings.InputName(key) is string rawKey) {
+			string validated = MobileKeyboardBindings.Validate(rawKey);
+			if (validated.Length > 0) MobileKeyboardBindings.Hold(validated);
+		}
 		foreach (string trigger in LauncherControlBindings.Resolve(key)) HoldLauncherTrigger(trigger);
 	}
 	private static void HoldLauncherTrigger(string trigger)

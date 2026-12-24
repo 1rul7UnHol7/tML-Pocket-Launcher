@@ -25,9 +25,18 @@ import org.json.JSONObject
 /** The launcher reads this journal after :game dies; no fatal-signal handler is replaced. */
 internal object GameCrashReports {
     private const val TAG = "tMLPocketLauncher"
+    internal const val STAGE_RUNNING = "游戏运行中"
     private const val LIMIT = 512 * 1024
+
+    internal fun rendererSupportsAstc(renderer: String, fna3dVersion: String): Boolean {
+        val isAngle = renderer == "angle" || renderer.endsWith(":angle")
+        return renderer == "native" || isAngle ||
+            (renderer == "vulkan" && (Fna3dVersion.find(fna3dVersion) ?: Fna3dVersion.CURRENT).supportsVulkanAstc)
+    }
     private const val LOGCAT_FLUSH_BYTES = 4096
     private const val LOGCAT_FLUSH_INTERVAL_MS = 1000L
+    private const val LOGCAT_POSTMORTEM_STALE_MS = 5_000L
+    private const val LOGCAT_POSTMORTEM_LINES = 4000
     private val SESSION_REGEX = Regex("[a-f0-9-]{36}")
     private var capture: java.lang.Process? = null
     private var capturedSession: String? = null
@@ -41,6 +50,7 @@ internal object GameCrashReports {
     }
 
     private val writeLock = Any()
+    @Volatile private var stages: StartupStageJournal? = null
 
     private fun write(file: File, text: String) = synchronized(writeLock) {
         file.parentFile?.mkdirs()
@@ -58,6 +68,9 @@ internal object GameCrashReports {
     private fun read(file: File): String = runCatching {
         AtomicFile(file).openRead().bufferedReader().use { it.readText() }
     }.getOrDefault("")
+
+    internal fun readSession(folder: File): JSONObject =
+        CrashDiagnostics.metadata(read(File(folder, "session.json")))
 
     // Owned by the launcher process. The game reads its immutable session metadata instead.
     private fun diagnosticsState(context: Context) =
@@ -135,8 +148,7 @@ internal object GameCrashReports {
                         "astc",
                         GameRuntime.resolveTextureMemorySaving(
                             preferences = prefs,
-                            supportsAstc = renderer == "native" || renderer == "angle" ||
-                                (renderer == "vulkan" && (Fna3dVersion.find(fna3dVersion) ?: Fna3dVersion.CURRENT).supportsVulkanAstc),
+                            supportsAstc = rendererSupportsAstc(renderer, fna3dVersion),
                             recommendedTier = recommendedTier,
                             totalRamMiB = totalRamMiB,
                             is64Bit = is64Bit,
@@ -227,6 +239,56 @@ internal object GameCrashReports {
         }.onFailure { Log.w(TAG, "Game log capture unavailable", it) }
     }
 
+    internal fun shouldCapturePostMortemLogcat(
+        liveCaptureAlive: Boolean,
+        logcatLastModifiedMs: Long,
+        exitTimestampMs: Long?,
+    ): Boolean {
+        if (!liveCaptureAlive) return true
+        if (exitTimestampMs == null) return false
+        return logcatLastModifiedMs <= 0L || (exitTimestampMs - logcatLastModifiedMs) > LOGCAT_POSTMORTEM_STALE_MS
+    }
+
+    private fun capturePostMortemLogcat(context: Context, folder: File) {
+        val output = File(folder, "logcat-postmortem.log")
+        if (output.isFile && output.length() > 0L) return
+        runCatching {
+            val command = buildList {
+                addAll(listOf("logcat", "-d", "-b", "main", "-b", "crash", "-v", "threadtime"))
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) add("--uid=${context.applicationInfo.uid}")
+                addAll(listOf("-t", LOGCAT_POSTMORTEM_LINES.toString()))
+            }
+            val process = ProcessBuilder(command).redirectErrorStream(true).start()
+            val staging = File(folder, "logcat-postmortem.tmp")
+            var written = 0
+            val reader = Thread({
+                runCatching {
+                    process.inputStream.use { input ->
+                        staging.outputStream().buffered(8192).use { out ->
+                            val buffer = ByteArray(8192)
+                            while (written < LIMIT) {
+                                val count = input.read(buffer, 0, minOf(buffer.size, LIMIT - written))
+                                if (count <= 0) break
+                                out.write(buffer, 0, count)
+                                written += count
+                            }
+                        }
+                    }
+                }
+            }, "GameLogPostMortem").apply { isDaemon = true; start() }
+            if (!process.waitFor(3, java.util.concurrent.TimeUnit.SECONDS)) {
+                process.destroyForcibly()
+            }
+            reader.join(500)
+            if (written > 0 && staging.isFile) {
+                output.delete()
+                if (!staging.renameTo(output)) staging.delete()
+            } else {
+                staging.delete()
+            }
+        }.onFailure { Log.w(TAG, "Post-mortem logcat capture unavailable", it) }
+    }
+
     private fun stopCapture() {
         capture?.destroy()
         capture = null
@@ -234,14 +296,18 @@ internal object GameCrashReports {
     }
 
     fun started(context: Context, session: String) {
-        write(File(directory(context, session), "process.json"), JSONObject()
+        val folder = directory(context, session)
+        stages?.close()
+        val file = File(folder, "stage")
+        stages = StartupStageJournal(session) { write(file, it) }
+        write(File(folder, "process.json"), JSONObject()
             .put("pid", Process.myPid()).put("started", System.currentTimeMillis()).toString())
         stage(context, session, "正在加载 SDL、FNA3D 和原生运行库")
     }
 
     fun startGameLog(context: Context, session: String): Boolean {
         val folder = directory(context, session)
-        val diagnose = runCatching { JSONObject(read(File(folder, "session.json"))).optBoolean("renderDiagnostics") }.getOrDefault(false)
+        val diagnose = readSession(folder).optBoolean("renderDiagnostics")
         val file = File(folder, "game-process.log")
         if (!app.com.tmlpocket.core.platform.NativeCoreClr.nativeStartGameLog(file.absolutePath, diagnose))
             Log.w(TAG, "Could not open game process log")
@@ -252,21 +318,27 @@ internal object GameCrashReports {
         runCatching { write(File(directory(context, session), "stage"), detail.take(2000)) }
     }
 
+    fun progress(session: String) = stages?.takeIf { it.session == session }
+
     fun firstFrame(context: Context, session: String) {
+        progress(session)?.flush()
         runCatching { write(File(directory(context, session), "first-frame"), "presented") }
     }
 
     fun failed(context: Context, session: String, failure: Throwable) {
+        progress(session)?.close()
         runCatching {
             write(File(directory(context, session), "exception.log"), failure.stackTraceToString().take(64000))
         }.onFailure { Log.e(TAG, "Could not save game exception", it) }
     }
 
     fun normalExit(context: Context, session: String) {
+        progress(session)?.close()
         runCatching { write(File(directory(context, session), "normal-exit"), "returned") }
     }
 
     fun userExit(context: Context, session: String) {
+        progress(session)?.close()
         runCatching { write(File(directory(context, session), "user-exit"), "exited") }
     }
 
@@ -283,29 +355,33 @@ internal object GameCrashReports {
     fun hasPendingSession(context: Context): Boolean {
         val session = read(File(root(context), "current")).trim()
         if (session.isBlank() || !session.matches(SESSION_REGEX)) return false
-        return !File(directory(context, session), "handled").exists()
+        val folder = directory(context, session)
+        return folder.isDirectory && !File(folder, "handled").exists()
     }
 
     /** Called on a launcher worker, including after the launcher itself was recreated. */
     fun collect(context: Context): Report? = (collectResult(context) as? CollectResult.Found)?.report
 
     fun collectResult(context: Context): CollectResult {
-        val session = read(File(root(context), "current")).trim()
+        val current = File(root(context), "current")
+        val session = read(current).trim()
         if (session.isBlank() || !session.matches(SESSION_REGEX)) return CollectResult.NoPendingSession
         val folder = directory(context, session)
-        if (File(folder, "handled").exists()) return CollectResult.NoPendingSession
-        val metadata = JSONObject(read(File(folder, "session.json")))
+        if (!folder.isDirectory || File(folder, "handled").exists()) return CollectResult.NoPendingSession
         val manager = context.getSystemService(Context.ACTIVITY_SERVICE) as ActivityManager
         if (manager.runningAppProcesses?.any { it.processName == "${context.packageName}:game" } == true)
             return CollectResult.PendingExitInfo
-        // Give ActivityManager time to publish exit info and avoid racing a new Activity launch.
-        if (System.currentTimeMillis() - metadata.getLong("started") < 3000) return CollectResult.PendingExitInfo
-        val process = read(File(folder, "process.json")).takeIf { it.isNotBlank() }?.let(::JSONObject)
-        val pid = process?.optInt("pid") ?: 0
-        val exit = if (Build.VERSION.SDK_INT >= 30) runCatching {
+        val metadata = readSession(folder)
+        val process = CrashDiagnostics.metadata(read(File(folder, "process.json")))
+        val now = System.currentTimeMillis()
+        val started = CrashDiagnostics.startTime(metadata, process, now)
+        // A journal timestamp can give the game time to start, but cannot identify an Android exit.
+        if (now - (started ?: current.lastModified()) in 0L until 3000L) return CollectResult.PendingExitInfo
+        val pid = process.optLong("pid").takeIf { it in 1L..Int.MAX_VALUE.toLong() }?.toInt() ?: 0
+        val exit = if (Build.VERSION.SDK_INT >= 30 && started != null) runCatching {
             manager.getHistoricalProcessExitReasons(context.packageName, pid, 16).firstOrNull {
                 it.processName == "${context.packageName}:game" &&
-                    it.timestamp >= metadata.getLong("started") && (pid == 0 || it.pid == pid)
+                    it.timestamp >= started && (pid == 0 || it.pid == pid)
             }
         }.onFailure { Log.w(TAG, "System exit history unavailable", it) }.getOrNull() else null
         val exception = read(File(folder, "exception.log"))
@@ -326,11 +402,21 @@ internal object GameCrashReports {
             return CollectResult.NoPendingSession
         }
         val gamePid = if (Build.VERSION.SDK_INT >= 30 && exit != null) exit.pid else pid
+        val liveLogcat = File(folder, "logcat.log")
+        val liveCaptureAlive = capturedSession == session && capture?.isAlive == true
+        if (shouldCapturePostMortemLogcat(
+                liveCaptureAlive = liveCaptureAlive,
+                logcatLastModifiedMs = if (liveLogcat.isFile) liveLogcat.lastModified() else 0L,
+                exitTimestampMs = if (Build.VERSION.SDK_INT >= 30) exit?.timestamp else null,
+            )
+        ) {
+            capturePostMortemLogcat(context, folder)
+        }
         val summary = buildString {
             appendLine(if (File(folder, "first-frame").exists()) "游戏进程异常退出" else "游戏启动失败：进程在首帧前退出")
-            appendLine("tML: ${metadata.optString("version")}；渲染器: ${metadata.optString("renderer")}")
-            if (metadata.has("device")) appendLine("设备: ${metadata.getString("device")}；启动器: ${metadata.optString("launcher")}")
-            appendLine("PID: $gamePid；启动时间: ${java.util.Date(metadata.getLong("started"))}")
+            appendLine("tML: ${metadata.optString("version", "未知")}；渲染器: ${metadata.optString("renderer", "未知")}")
+            if (metadata.has("device")) appendLine("设备: ${metadata.optString("device")}；启动器: ${metadata.optString("launcher")}")
+            appendLine("PID: $gamePid；启动时间: ${started?.let { java.util.Date(it) } ?: "未知"}")
             appendLine("最后阶段: ${read(File(folder, "stage")).ifBlank { "正在创建游戏进程" }}")
             if (Build.VERSION.SDK_INT >= 30 && exit != null) {
                 appendLine("退出时间: ${java.util.Date(exit.timestamp)}")
@@ -400,7 +486,7 @@ internal object GameCrashReports {
                 appendLine(CrashDiagnostics.processLog(directLogs))
             }
             appendLine("\n--- 游戏进程异常与近期日志 ---")
-            appendLine(CrashDiagnostics.gameLog(listOf(File(folder, "logcat-previous.log"), File(folder, "logcat.log")), gamePid))
+            appendLine(CrashDiagnostics.gameLog(listOf(File(folder, "logcat-previous.log"), File(folder, "logcat.log"), File(folder, "logcat-postmortem.log")), gamePid))
             appendLine("\n报告目录: ${folder.absolutePath}")
         }
         write(File(folder, "report.log"), summary)
@@ -512,7 +598,7 @@ internal object GameCrashReports {
 
     private fun writeSessionLogs(zip: ZipOutputStream, folder: File) {
         for (name in listOf("report.log", "session.json", "process.json", "stage", "first-frame", "normal-exit", "user-exit",
-            "render-device.log", "exception.log", "game-process.log.1", "game-process.log", "logcat-previous.log", "logcat.log", "system-exit-trace.bin")) {
+            "render-device.log", "exception.log", "game-process.log.1", "game-process.log", "logcat-previous.log", "logcat.log", "logcat-postmortem.log", "system-exit-trace.bin")) {
             // An active session can append or rotate its logs during export.
             val input = try { File(folder, name).inputStream() } catch (_: java.io.FileNotFoundException) { continue }
             input.use {

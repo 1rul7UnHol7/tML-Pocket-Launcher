@@ -12,6 +12,9 @@ import app.com.tmlpocket.feature.renderers.Fna3dVersion
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
+import java.nio.file.Files
+import java.nio.file.LinkOption
+import app.com.tmlpocket.feature.installation.GameInstances
 import java.util.Locale
 
 internal fun resolveLauncherThemeStyle(style: String?): String = when (style) {
@@ -75,7 +78,16 @@ class LauncherSettings(private val context: Context) {
                 }
                 // Clear legacy mirrored fastModLoad (skip-eager-JIT); no UI toggle exists for it.
                 result.put("fastModLoad", false)
-                if (RESOLUTION_FIELDS.none(result::has)) {
+                val savedSize = runCatching {
+                    readGameResolution(GameInstances.renderResolutionFile(GameStorage(context).instances().userData()))
+                }.getOrNull()
+                if (savedSize != null) {
+                    val fixed = savedSize == (2400 to 1080)
+                    result.put("fixed1080p", fixed)
+                    result.put("customResolutionEnabled", !fixed)
+                    result.put("customResolutionWidth", savedSize.first)
+                    result.put("customResolutionHeight", savedSize.second)
+                } else if (RESOLUTION_FIELDS.none(result::has)) {
                     result.put("customResolutionEnabled", true)
                     result.put("customResolutionWidth", DEFAULT_CUSTOM_RESOLUTION_WIDTH)
                     result.put("customResolutionHeight", DEFAULT_CUSTOM_RESOLUTION_HEIGHT)
@@ -113,12 +125,13 @@ class LauncherSettings(private val context: Context) {
         return context.createConfigurationContext(configuration)
     }
 
+    @Synchronized
     fun save(patch: JSONObject): JSONObject {
         val result = read()
         for (key in patch.keys()) {
             val value = patch.get(key)
             when (key) {
-                "controlTextureSource" -> require(value in listOf("drawn", "pe"))
+                "controlTextureSource" -> require(value in GameInstances.CONTROL_TEXTURE_SOURCES)
                 "dotnetRuntime" -> require(DotnetRuntime.supported.any { it.major == value })
                 "componentRuntime" -> require(value == DotnetRuntime.FOLLOW_GAME || DotnetRuntime.supported.any { it.major == value })
                 "cpuScheduling" -> require(value in listOf("system", "performance"))
@@ -126,6 +139,10 @@ class LauncherSettings(private val context: Context) {
                     (value.length <= 512 && value.split(',').all { it.toIntOrNull() in 0..1023 })))
                 "steadyCores", "gpuHighClock", "turnipSysmem" -> require(value is Boolean)
                 "performanceProfile" -> require(value in PERFORMANCE_PROFILES)
+                PerfCustomConfig.KEY_CPU,
+                PerfCustomConfig.KEY_ADPF,
+                PerfCustomConfig.KEY_THERMAL,
+                PerfCustomConfig.KEY_GC -> require(PerfCustomConfig.isValidPref(key, value))
                 "gameFrameRateCap" -> require(value in FRAME_RATE_CAPS)
                 "language" -> require(value in listOf("system", "zh-CN", "en", "ru", "es", "pt"))
                 "theme" -> require(value in listOf("dark", "light", "system", "tml"))
@@ -170,6 +187,7 @@ class LauncherSettings(private val context: Context) {
                 "shaderLowPrecision",
                 "fixed1080p",
                 "customResolutionEnabled",
+                "keepAspectRatio",
                 "decoupledWorldScale",
                 "dynamicResolutionScale",
                 "adpfEnabled",
@@ -226,12 +244,15 @@ class LauncherSettings(private val context: Context) {
             }
             val normalized = when (key) {
                 "fna3dSdl" -> "sdl3"
-                "renderResolutionPercent", "customResolutionWidth", "customResolutionHeight", "managedHeapLimitMiB" -> (value as Number).toInt()
+                "renderResolutionPercent", "uiResolutionPercent", "customResolutionWidth", "customResolutionHeight", "managedHeapLimitMiB" -> (value as Number).toInt()
                 else -> value
             }
             result.put(key, normalized)
             if (key == "performanceProfile") {
-                result.put("cpuScheduling", if (normalized == "high" || normalized == "max") "performance" else "system")
+                val prof = normalized as String
+                result.put("cpuScheduling", PerfCustomConfig.resolveEffectiveCpuScheduling(result, prof))
+            } else if (key == PerfCustomConfig.KEY_CPU && result.optString("performanceProfile") == PerfCustomConfig.PROFILE_CUSTOM) {
+                result.put("cpuScheduling", PerfCustomConfig.resolveEffectiveCpuScheduling(result, PerfCustomConfig.PROFILE_CUSTOM))
             } else if (key == "cpuScheduling" && !patch.has("performanceProfile")) {
                 result.put("performanceProfile", if (normalized == "performance") "high" else "balanced")
             }
@@ -273,12 +294,14 @@ class LauncherSettings(private val context: Context) {
                 if (result.has("customResolutionWidth")) scoped.put("customResolutionWidth", result.optInt("customResolutionWidth"))
                 if (result.has("customResolutionHeight")) scoped.put("customResolutionHeight", result.optInt("customResolutionHeight"))
             }
-            if (patch.has("performanceProfile")) {
+            if (patch.has("performanceProfile") || patch.has(PerfCustomConfig.KEY_CPU)) {
                 scoped.put("cpuScheduling", result.getString("cpuScheduling"))
             } else if (patch.has("cpuScheduling")) {
                 scoped.put("performanceProfile", result.getString("performanceProfile"))
             }
             instances.savePreferences(scoped)
+            // Only an explicit launcher resolution change supersedes the in-game choice.
+            if (resolutionTouched) Files.deleteIfExists(GameInstances.renderResolutionFile(instances.userData()).toPath())
         }
         val global = runCatching { JSONObject(storage.getString("preferences", "{}") ?: "{}") }.getOrDefault(JSONObject())
         for (key in patch.keys()) if (key !in INSTANCE_FIELDS) global.put(key, result.get(key))
@@ -288,6 +311,17 @@ class LauncherSettings(private val context: Context) {
     }
 
     companion object {
+        internal fun readGameResolution(file: File): Pair<Int, Int>? {
+            if (!Files.isRegularFile(file.toPath(), LinkOption.NOFOLLOW_LINKS) || file.length() !in 1L..32L) return null
+            val parts = file.readText().trim().split('x')
+            if (parts.size != 2) return null
+            val width = parts[0].toIntOrNull() ?: return null
+            val height = parts[1].toIntOrNull() ?: return null
+            if (width !in MIN_CUSTOM_RESOLUTION_WIDTH..MAX_CUSTOM_RESOLUTION_WIDTH ||
+                height !in MIN_CUSTOM_RESOLUTION_HEIGHT..MAX_CUSTOM_RESOLUTION_HEIGHT || width < height) return null
+            return width to height
+        }
+
         internal const val DEFAULT_CUSTOM_RESOLUTION_WIDTH = 1600
         internal const val DEFAULT_CUSTOM_RESOLUTION_HEIGHT = 720
         // Decoupled World Scale renders the world into its own target, so the custom size is a world
@@ -302,7 +336,7 @@ class LauncherSettings(private val context: Context) {
         const val MAX_UI_RESOLUTION_PERCENT = 100
         const val MIN_MANAGED_HEAP_LIMIT_MIB = 512
         const val MAX_MANAGED_HEAP_LIMIT_MIB = 12288
-        val PERFORMANCE_PROFILES = listOf("power-saving", "balanced", "high", "max")
+        val PERFORMANCE_PROFILES = listOf("power-saving", "balanced", "high", "max", "ultra", "custom")
         private val FRAME_RATE_CAPS = setOf(60, 120, 0)
 
         private fun legacyPerformanceProfile(preferences: JSONObject) =
@@ -319,9 +353,9 @@ class LauncherSettings(private val context: Context) {
         val INSTANCE_FIELDS = RESOLUTION_FIELDS + setOf(
             "fna3dSdl", "fna3dVersion", "rendererPlugin", "vulkanDriver",
             "gameFrameRateCap", "highRefreshRate", "vulkanDiagnostics",
-            "glesDiscardTargets", "textureMemorySaving", "textureOriginalsOnDisk", "worldUpscaleFilter", "decoupledWorldScale", "dynamicResolutionScale", "uiResolutionPercent", "shaderLowPrecision", "managedMemoryMode", "managedHeapLimitMiB",
+            "glesDiscardTargets", "textureMemorySaving", "textureOriginalsOnDisk", "worldUpscaleFilter", "keepAspectRatio", "decoupledWorldScale", "dynamicResolutionScale", "uiResolutionPercent", "shaderLowPrecision", "managedMemoryMode", "managedHeapLimitMiB",
             "gameCores", "steadyCores", "gpuHighClock", "turnipSysmem",
-            "dotnetRuntime", "cpuScheduling", "performanceProfile", "adpfEnabled", "swappyEnabled", "fastModLoad", "modLoadFastPath", "backgroundModLoading",
+            "dotnetRuntime", "cpuScheduling", "performanceProfile", "perfCustomCpu", "perfCustomAdpf", "perfCustomThermal", "perfCustomGc", "adpfEnabled", "swappyEnabled", "fastModLoad", "modLoadFastPath", "backgroundModLoading",
             "launchArguments", "autoBackup", "controlTextureSource",
         )
     }

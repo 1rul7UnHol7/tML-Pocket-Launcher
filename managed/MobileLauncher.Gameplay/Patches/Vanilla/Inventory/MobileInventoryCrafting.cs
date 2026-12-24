@@ -6,6 +6,7 @@ using Terraria;
 using Terraria.GameContent;
 using Terraria.GameContent.Creative;
 using Terraria.GameContent.UI.States;
+using Terraria.Localization;
 using Terraria.UI;
 
 namespace MobileJoystick;
@@ -31,8 +32,12 @@ public partial class MobileInventorySystem
 	private int RecipeStride => craftingExpanded ? 5 : 1;
 	private int LastRecipeStart => Math.Max(0, (craftingRecipes.Count - CraftPageSize + RecipeStride - 1) / RecipeStride) * RecipeStride;
 	private int cachedCraftNumAvailable = -1, cachedCraftCategory = -1, cachedCraftGuideHash = -1;
-	private ulong cachedCraftAvailableHash;
+	private static int recipeRefreshGeneration;
+	private int cachedCraftGeneration;
+	private int[] cachedCraftSource;
+	private ulong cachedCraftAvailableHash, cachedCraftHashTick;
 	private string cachedCraftSearch;
+	private GameCulture cachedCraftSearchCulture;
 	private bool cachedCraftGuideSession, cachedCraftGuideQuery, cachedCraftGuideAir;
 
 	private static string CraftCategoryName(int index) => index switch {
@@ -53,33 +58,52 @@ public partial class MobileInventorySystem
 		return true;
 	}
 
+	private static void TrackRecipeRefresh(On_Recipe.orig_FindRecipes orig, bool canDelayCheck)
+	{
+		orig(canDelayCheck);
+		// Delayed requests call FindRecipes(false) when the game actually updates the list.
+		if (!canDelayCheck) recipeRefreshGeneration++;
+	}
+
 	private void RefreshCraftingRecipes()
 	{
 		bool guideAir = guideSession && guideQuery && guideSlot[0].IsAir;
 		int numAvailable = Main.numAvailableRecipes;
-		ulong availableHash = 14695981039346656037UL;
-		if (!guideAir) {
-			for (int i = 0; i < numAvailable; i++) {
-				availableHash ^= (uint)Main.availableRecipe[i];
-				availableHash *= 1099511628211UL;
-			}
-		}
+		GameCulture searchCulture = craftingSearch.Length == 0 ? null : Language.ActiveCulture;
 		int guideHash = guideSession && guideQuery && !guideAir ? (guideSlot[0].type * 397) ^ guideSlot[0].stack : 0;
 		bool dirty = numAvailable != cachedCraftNumAvailable
-			|| availableHash != cachedCraftAvailableHash
 			|| craftingCategory != cachedCraftCategory
 			|| !string.Equals(craftingSearch, cachedCraftSearch, StringComparison.Ordinal)
+			|| searchCulture != cachedCraftSearchCulture
 			|| guideSession != cachedCraftGuideSession
 			|| guideQuery != cachedCraftGuideQuery
 			|| guideAir != cachedCraftGuideAir
 			|| guideHash != cachedCraftGuideHash;
 
+		// A refresh can return identical IDs. Keep the current gesture and filtered list in that case.
+		// Also check on interaction and every 250 ms for mods that edit the array outside FindRecipes.
+		ulong now = InventoryUiTick;
+		if (!guideAir && (dirty || cachedCraftGeneration != recipeRefreshGeneration
+			|| !ReferenceEquals(cachedCraftSource, Main.availableRecipe)
+			|| pointerPressed || pointerReleased || now - cachedCraftHashTick >= 15)) {
+			ulong availableHash = 14695981039346656037UL;
+			for (int i = 0; i < numAvailable; i++) {
+				availableHash ^= (uint)Main.availableRecipe[i];
+				availableHash *= 1099511628211UL;
+			}
+			dirty |= availableHash != cachedCraftAvailableHash;
+			cachedCraftAvailableHash = availableHash;
+			cachedCraftGeneration = recipeRefreshGeneration;
+			cachedCraftSource = Main.availableRecipe;
+			cachedCraftHashTick = now;
+		}
+
 		if (dirty) {
 			EndRecipeTouch();
 			cachedCraftNumAvailable = numAvailable;
-			cachedCraftAvailableHash = availableHash;
 			cachedCraftCategory = craftingCategory;
 			cachedCraftSearch = craftingSearch;
+			cachedCraftSearchCulture = searchCulture;
 			cachedCraftGuideSession = guideSession;
 			cachedCraftGuideQuery = guideQuery;
 			cachedCraftGuideAir = guideAir;

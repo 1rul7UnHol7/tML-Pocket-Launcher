@@ -30,6 +30,7 @@ public sealed class MobileLauncherControl
 		Vector2 local = Local(point, center);
 		Vector2 uv = local / dimensions + new Vector2(.5f);
 		if (uv.X < 0 || uv.Y < 0 || uv.X > 1 || uv.Y > 1) return false;
+		if (GameSurface && Type == "button" && UiTextureAssets.UseCalamityTextures) return true;
 		if (GameArtwork && Type == "button" && String("shape") == "CIRCLE")
 			return Vector2.DistanceSquared(uv, new Vector2(.5f)) <= .25f;
 		if (String("shape") == "CIRCLE" || Type is "joystick" or "radialmenu")

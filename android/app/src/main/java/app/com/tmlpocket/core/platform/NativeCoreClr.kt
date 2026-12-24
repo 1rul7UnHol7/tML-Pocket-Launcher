@@ -2,7 +2,7 @@ package app.com.tmlpocket.core.platform
 
 object NativeCoreClr {
     init {
-        System.loadLibrary("main")
+        loadNativeLibrary("main")
     }
 
     @JvmStatic

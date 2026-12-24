@@ -223,14 +223,15 @@ internal static class WorkshopService
             await gate.WaitAsync(ct);
             try
             {
-                if (name.Length is < 1 or > 128 ||
-                    !ulong.TryParse(mod["workshopId"]?.GetValue<string>(), out var sourceId) || sourceId == 0)
-                    return (name, (JsonObject?)null);
-                var item = await GetDetailsAsync(client, 1281930, sourceId, ct);
-                if (item.banned || !item.kvtags.Any(tag =>
+                if (name.Length is < 1 or > 128) return (name, new JsonObject { ["status"] = "unmatched" });
+                var bound = ulong.TryParse(mod["workshopId"]?.GetValue<string>(), out var sourceId) && sourceId != 0;
+                // Unbound imports need an exact, unique match. Revalidate it when the update is downloaded.
+                var item = bound ? await GetDetailsAsync(client, 1281930, sourceId, ct)
+                    : await FindModAsync(client, name, ct);
+                if (item == null || item.banned || !item.kvtags.Any(tag =>
                     tag.key.Equals("name", StringComparison.OrdinalIgnoreCase) &&
                     tag.value.Equals(name, StringComparison.OrdinalIgnoreCase)))
-                    return (name, (JsonObject?)null);
+                    return (name, new JsonObject { ["status"] = "unmatched" });
 
                 string? Tag(string key) => item.kvtags.FirstOrDefault(tag => tag.key.Equals(key, StringComparison.OrdinalIgnoreCase))?.value;
                 var summary = Tag("versionsummary");
@@ -271,6 +272,8 @@ internal static class WorkshopService
                 {
                     ["id"] = item.publishedfileid.ToString(),
                     ["version"] = latest?.ToString() ?? Tag("version") ?? "",
+                    ["status"] = latest == null || !hasInstalled ? "incompatible" : "checked",
+                    ["bound"] = bound,
                     ["update"] = canUpdate,
                     ["previewUrl"] = item.preview_url ?? "",
                     ["bannerUrl"] = bannerUrl,
@@ -280,10 +283,18 @@ internal static class WorkshopService
                     ["votesUp"] = item.vote_data?.votes_up ?? 0,
                     ["modSide"] = Tag("modside") ?? "",
                 };
+                if (!bound && canUpdate)
+                {
+                    payload["localRevision"] = new JsonObject {
+                        ["version"] = mod["version"]!.DeepClone(),
+                        ["changed"] = mod["changed"]?.DeepClone(),
+                        ["size"] = mod["size"]?.DeepClone()
+                    };
+                }
                 return (name, payload);
             }
             catch (OperationCanceledException) { throw; }
-            catch { return (name, (JsonObject?)null); }
+            catch (Exception) { return (name, new JsonObject { ["status"] = "failed" }); }
             finally { gate.Release(); }
         }).ToArray();
 

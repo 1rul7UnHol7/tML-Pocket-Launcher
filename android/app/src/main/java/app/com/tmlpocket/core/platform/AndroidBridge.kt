@@ -105,9 +105,6 @@ object AndroidBridge {
         return app.com.tmlpocket.core.runtime.DedicatedServerService.launch(activity, arguments)
     }
 
-    @JvmStatic fun pickDocuments(directory: String, limitMiB: Int): Int =
-        (currentActivity() as? GameHostActivity)?.pickDocuments(directory, limitMiB) ?: -1
-
     @JvmStatic fun pickInventoryPng(buffer: ByteArray): Int =
         (currentActivity() as? GameHostActivity)?.pickInventoryPng(buffer) ?: -1
 
@@ -191,10 +188,17 @@ object AndroidBridge {
     private var lastAppliedMode: Int? = null
 
     @Volatile private var performanceProfile = "balanced"
+    @Volatile private var thermalProfile = "balanced"
     @Volatile private var adpfEnabled = true
 
     fun setPerformanceProfile(profile: String) {
-        performanceProfile = profile.ifBlank { "balanced" }
+        val normalized = profile.ifBlank { "balanced" }
+        performanceProfile = normalized
+        thermalProfile = normalized
+    }
+
+    fun setThermalProfile(profile: String) {
+        thermalProfile = profile.ifBlank { "balanced" }
     }
 
     fun setAdpfEnabled(enabled: Boolean) {
@@ -352,8 +356,15 @@ object AndroidBridge {
     internal fun classifyThermalPressure(
         headroom: Float,
         thermalStatus: Int,
-        profile: String = performanceProfile,
+        profile: String = thermalProfile,
     ): Int {
+        if (profile == "ultra") {
+            return if (thermalStatus >= PowerManager.THERMAL_STATUS_EMERGENCY) {
+                THERMAL_PRESSURE_THROTTLING
+            } else {
+                THERMAL_PRESSURE_NORMAL
+            }
+        }
         if (profile == "max") {
             return when {
                 thermalStatus >= PowerManager.THERMAL_STATUS_EMERGENCY -> THERMAL_PRESSURE_THROTTLING
@@ -441,6 +452,7 @@ object AndroidBridge {
             }
         val pressure = classifyThermalPressure(headroom, status)
         NativeCoreClr.nativeUpdateThermalState(pressure, headroom)
+        app.com.tmlpocket.feature.renderers.TurnipDriver.onThermalPressure(pressure)
         val previous = synchronized(thermalLock) {
             val prev = lastThermalPressure
             lastThermalPressure = pressure
@@ -510,6 +522,12 @@ object AndroidBridge {
             if (snapshot == null) return 0
             if (snapshot.active) {
                 (activity as? GameHostActivity)?.recordStartupStatus(snapshot.readableDetail())
+            } else {
+                val gameActivity = activity as? GameHostActivity
+                if (!snapshot.error) {
+                    gameActivity?.recordStartupStatus(app.com.tmlpocket.feature.game.GameCrashReports.STAGE_RUNNING)
+                }
+                gameActivity?.flushStartupStatus()
             }
             activity.runOnUiThread {
                 if (activity.isFinishing || activity.isDestroyed) return@runOnUiThread
@@ -679,7 +697,16 @@ object AndroidBridge {
                 activity.windowManager.defaultDisplay.getRealMetrics(metrics)
                 metrics.widthPixels to metrics.heightPixels
             }
-        return (width.toLong() shl 32) or (height.toLong() and 0xffffffffL)
+        val (effectiveWidth, effectiveHeight) =
+            (activity as? GameHostActivity)?.activeSurfaceDisplaySize(width, height) ?: (width to height)
+        return (effectiveWidth.toLong() shl 32) or (effectiveHeight.toLong() and 0xffffffffL)
+    }
+
+    @JvmStatic
+    fun setRenderAspect(width: Int, height: Int): Int {
+        val game = currentActivity() as? GameHostActivity ?: return 0
+        game.runOnUiThread { game.updateSurfaceAspect(width, height) }
+        return 0
     }
 
     @JvmStatic

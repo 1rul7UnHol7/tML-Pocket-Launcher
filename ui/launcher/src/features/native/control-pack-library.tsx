@@ -110,7 +110,8 @@ function Library() {
   );
   const selected = packs[index];
   const hasPeArt = nativeState?.installedTerraria?.some((edition) => edition.hasPeTextures);
-  const textureSource = hasPeArt && nativeState?.preferences.controlTextureSource === 'pe' ? 'pe' : 'drawn';
+  const savedSource = nativeState?.preferences.controlTextureSource;
+  const textureSource = savedSource === 'calamity' || (hasPeArt && savedSource === 'pe') ? savedSource : 'drawn';
 
   async function selectTextureSource(source: string) {
     setRunning(true);
@@ -364,7 +365,8 @@ function Library() {
                 {t('控件纹理')}
                 <select aria-label={t('控件纹理')} value={textureSource} disabled={busy}
                   onChange={(event) => void selectTextureSource(event.target.value)}>
-                  <option value="drawn">{t('默认纹理')}</option>
+                  <option value="drawn">{t('PC 纹理')}</option>
+                  <option value="calamity">{t('灾厄纹理')}</option>
                   <option value="pe" disabled={!hasPeArt}>{t(hasPeArt ? 'PE 纹理' : 'PE 纹理（需先转换）')}</option>
                 </select>
               </label>

@@ -163,9 +163,11 @@ internal fun SteamSurface(content: @Composable () -> Unit) {
     }
 }
 
+internal val gogColors = steamTheme.copy(background = Color(0xff181f29), surfaceVariant = Color(0xff303945), onBackground = steamText)
+
 @Composable
 internal fun GogSurface(content: @Composable () -> Unit) {
-    val colors = steamTheme.copy(background = Color(0xff181f29), surfaceVariant = Color(0xff303945), onBackground = steamText)
+    val colors = gogColors
     MaterialTheme(colorScheme = colors, typography = MaterialTheme.typography) {
         CompositionLocalProvider(LocalContentColor provides colors.onBackground) {
             Box(Modifier.fillMaxSize().clip(RoundedCornerShape(16.dp)).background(colors.background)) { content() }

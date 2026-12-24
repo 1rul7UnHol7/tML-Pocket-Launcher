@@ -18,6 +18,7 @@ import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.LocaleList;
+import android.os.Looper;
 import android.os.Message;
 import android.os.ParcelFileDescriptor;
 import android.util.DisplayMetrics;
@@ -40,6 +41,7 @@ import java.io.FileNotFoundException;
 import java.util.ArrayList;
 import java.util.Hashtable;
 import java.util.Locale;
+import java.util.function.BooleanSupplier;
 
 
 /**
@@ -462,6 +464,7 @@ public abstract class SDLActivity extends app.com.tmlpocket.feature.game.GameHos
         mSurface = createSDLSurface(this);
 
         mLayout = new RelativeLayout(this);
+        mLayout.setBackgroundColor(android.graphics.Color.BLACK);
         mLayout.addView(mSurface);
 
         // Get our current screen orientation and pass it down.
@@ -489,7 +492,8 @@ public abstract class SDLActivity extends app.com.tmlpocket.feature.game.GameHos
 
         setContentView(mLayout);
 
-        setWindowStyle(false);
+        // Start immersive, just like GameHostActivity. Later SDL requests can leave fullscreen.
+        setWindowStyle(true);
 
         getWindow().getDecorView().setOnSystemUiVisibilityChangeListener(this);
 
@@ -899,8 +903,6 @@ public abstract class SDLActivity extends app.com.tmlpocket.feature.game.GameHos
     protected static final int COMMAND_SET_KEEP_SCREEN_ON = 5;
     protected static final int COMMAND_USER = 0x8000;
 
-    protected static boolean mFullscreenModeActive;
-
     /**
      * This method is called by SDL if SDL did not handle a message itself.
      * This happens if a received message contains an unsupported command.
@@ -935,39 +937,15 @@ public abstract class SDLActivity extends app.com.tmlpocket.feature.game.GameHos
                 }
                 break;
             case COMMAND_CHANGE_WINDOW_STYLE:
-                if (Build.VERSION.SDK_INT >= 19 /* Android 4.4 (KITKAT) */) {
-                    if (context instanceof Activity) {
-                        Window window = ((Activity) context).getWindow();
-                        if (window != null) {
-                            if ((msg.obj instanceof Integer) && ((Integer) msg.obj != 0)) {
-                                int flags = View.SYSTEM_UI_FLAG_FULLSCREEN |
-                                        View.SYSTEM_UI_FLAG_HIDE_NAVIGATION |
-                                        View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY |
-                                        View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN |
-                                        View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION |
-                                        View.SYSTEM_UI_FLAG_LAYOUT_STABLE | View.INVISIBLE;
-                                window.getDecorView().setSystemUiVisibility(flags);
-                                window.addFlags(WindowManager.LayoutParams.FLAG_FULLSCREEN);
-                                window.clearFlags(WindowManager.LayoutParams.FLAG_FORCE_NOT_FULLSCREEN);
-                                SDLActivity.mFullscreenModeActive = true;
-                            } else {
-                                int flags = View.SYSTEM_UI_FLAG_LAYOUT_STABLE | View.SYSTEM_UI_FLAG_VISIBLE;
-                                window.getDecorView().setSystemUiVisibility(flags);
-                                window.addFlags(WindowManager.LayoutParams.FLAG_FORCE_NOT_FULLSCREEN);
-                                window.clearFlags(WindowManager.LayoutParams.FLAG_FULLSCREEN);
-                                SDLActivity.mFullscreenModeActive = false;
-                            }
-                            if (Build.VERSION.SDK_INT >= 28 /* Android 9 (Pie) */) {
-                                window.getAttributes().layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS;
-                            }
-                            if (Build.VERSION.SDK_INT >= 30 /* Android 11 (R) */ &&
-                                Build.VERSION.SDK_INT < 35 /* Android 15 */) {
-                                SDLActivity.onNativeInsetsChanged(0, 0, 0, 0);
-                            }
-                        }
-                    } else {
-                        Log.e(TAG, "error handling message, getContext() returned no Activity");
+                if (context instanceof SDLActivity) {
+                    SDLActivity activity = (SDLActivity) context;
+                    activity.applySdlWindowStyle(msg.obj instanceof Integer && (Integer) msg.obj != 0);
+                    if (Build.VERSION.SDK_INT >= 30 /* Android 11 (R) */ &&
+                        Build.VERSION.SDK_INT < 35 /* Android 15 */) {
+                        SDLActivity.onNativeInsetsChanged(0, 0, 0, 0);
                     }
+                } else {
+                    Log.e(TAG, "error handling message, getContext() returned no SDLActivity");
                 }
                 break;
             case COMMAND_TEXTEDIT_HIDE:
@@ -1013,61 +991,36 @@ public abstract class SDLActivity extends app.com.tmlpocket.feature.game.GameHos
     // Handler for the messages
     Handler commandHandler = new SDLCommandHandler();
 
-    // Send a message from the SDLMain thread
+    // The UI thread must be free to dispatch the message and deliver surfaceChanged().
+    static boolean shouldWaitForResize(boolean onMainThread, int style, BooleanSupplier fullscreenLayout) {
+        return !onMainThread && (style != 0) != fullscreenLayout.getAsBoolean();
+    }
+
+    private boolean hasFullscreenLayout() {
+        Display display = ((WindowManager) getSystemService(Context.WINDOW_SERVICE)).getDefaultDisplay();
+        DisplayMetrics realMetrics = new DisplayMetrics();
+        display.getRealMetrics(realMetrics);
+        View target = mLayout != null ? mLayout : mSurface;
+        return target != null && realMetrics.widthPixels == target.getWidth() && realMetrics.heightPixels == target.getHeight();
+    }
+
     protected boolean sendCommand(int command, Object data) {
-        if (command == COMMAND_CHANGE_WINDOW_STYLE) data = 1;
         Message msg = commandHandler.obtainMessage();
         msg.arg1 = command;
         msg.obj = data;
         boolean result = commandHandler.sendMessage(msg);
 
-        if (Build.VERSION.SDK_INT >= 19 /* Android 4.4 (KITKAT) */) {
-            if (command == COMMAND_CHANGE_WINDOW_STYLE) {
-                // Ensure we don't return until the resize has actually happened,
-                // or 500ms have passed.
-
-                boolean bShouldWait = false;
-
-                if (data instanceof Integer) {
-                    // Let's figure out if we're already laid out fullscreen or not.
-                    Display display = ((WindowManager) getSystemService(Context.WINDOW_SERVICE)).getDefaultDisplay();
-                    DisplayMetrics realMetrics = new DisplayMetrics();
-                    display.getRealMetrics(realMetrics);
-
-                    boolean bFullscreenLayout = ((realMetrics.widthPixels == mSurface.getWidth()) &&
-                            (realMetrics.heightPixels == mSurface.getHeight()));
-
-                    if ((Integer) data == 1) {
-                        // If we aren't laid out fullscreen or actively in fullscreen mode already, we're going
-                        // to change size and should wait for surfaceChanged() before we return, so the size
-                        // is right back in native code.  If we're already laid out fullscreen, though, we're
-                        // not going to change size even if we change decor modes, so we shouldn't wait for
-                        // surfaceChanged() -- which may not even happen -- and should return immediately.
-                        bShouldWait = !bFullscreenLayout;
-                    } else {
-                        // If we're laid out fullscreen (even if the status bar and nav bar are present),
-                        // or are actively in fullscreen, we're going to change size and should wait for
-                        // surfaceChanged before we return, so the size is right back in native code.
-                        bShouldWait = bFullscreenLayout;
-                    }
-                }
-
-                if (bShouldWait && (SDLActivity.getContext() != null)) {
-                    // We'll wait for the surfaceChanged() method, which will notify us
-                    // when called.  That way, we know our current size is really the
-                    // size we need, instead of grabbing a size that's still got
-                    // the navigation and/or status bars before they're hidden.
-                    //
-                    // We'll wait for up to half a second, because some devices
-                    // take a surprisingly long time for the surface resize, but
-                    // then we'll just give up and return.
-                    //
-                    synchronized (SDLActivity.getContext()) {
-                        try {
-                            SDLActivity.getContext().wait(500);
-                        } catch (InterruptedException ie) {
-                            ie.printStackTrace();
-                        }
+        if (result && command == COMMAND_CHANGE_WINDOW_STYLE && data instanceof Integer && mSurface != null &&
+                shouldWaitForResize(Looper.myLooper() == Looper.getMainLooper(), (Integer) data, this::hasFullscreenLayout)) {
+            // SDLMain needs the new surface size before returning to native code. Some devices
+            // never send a resize, so keep SDL's bounded wait for that thread.
+            Context context = SDLActivity.getContext();
+            if (context != null) {
+                synchronized (context) {
+                    try {
+                        context.wait(500);
+                    } catch (InterruptedException ie) {
+                        Thread.currentThread().interrupt();
                     }
                 }
             }
@@ -1647,24 +1600,10 @@ public abstract class SDLActivity extends app.com.tmlpocket.feature.game.GameHos
 
 
 
-    private final Runnable rehideSystemUi = new Runnable() {
-        @Override
-        public void run() {
-            if (Build.VERSION.SDK_INT >= 19 /* Android 4.4 (KITKAT) */) {
-                int flags = View.SYSTEM_UI_FLAG_FULLSCREEN |
-                        View.SYSTEM_UI_FLAG_HIDE_NAVIGATION |
-                        View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY |
-                        View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN |
-                        View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION |
-                        View.SYSTEM_UI_FLAG_LAYOUT_STABLE | View.INVISIBLE;
-
-                SDLActivity.this.getWindow().getDecorView().setSystemUiVisibility(flags);
-            }
-        }
-    };
+    private final Runnable rehideSystemUi = this::enterImmersiveMode;
 
     public void onSystemUiVisibilityChange(int visibility) {
-        if (SDLActivity.mFullscreenModeActive && ((visibility & View.SYSTEM_UI_FLAG_FULLSCREEN) == 0 || (visibility & View.SYSTEM_UI_FLAG_HIDE_NAVIGATION) == 0)) {
+        if (isSdlFullscreen() && ((visibility & View.SYSTEM_UI_FLAG_FULLSCREEN) == 0 || (visibility & View.SYSTEM_UI_FLAG_HIDE_NAVIGATION) == 0)) {
 
             Handler handler = getWindow().getDecorView().getHandler();
             if (handler != null) {

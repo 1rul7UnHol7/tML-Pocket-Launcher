@@ -59,7 +59,7 @@ internal sealed class MobileTitleSettingsSystem : MobileSystem
 		// The touch editor is an in-world overlay and cannot run from the title screen.
 		if (index == 5) result.RemoveAt(0);
 		if (index == 1) result.Insert(0, new MobileSetting {
-			LabelText = () => T("GameMainMenu"), Kind = MobileSettingKind.Action,
+			LabelKey = "GameMainMenu", Kind = MobileSettingKind.Action,
 			Activate = () => { SaveChanges(); Close(); MobileTitleEditor.Open(); }
 		});
 		return result;
@@ -208,12 +208,7 @@ internal sealed class MobileTitleSettingsSystem : MobileSystem
 			device.ScissorRectangle = old;
 			Main.spriteBatch.Begin(SpriteSortMode.Deferred, BlendState.AlphaBlend, SamplerState.LinearClamp, DepthStencilState.None, RasterizerState.CullCounterClockwise);
 		}
-		if (maximum > 0) {
-			Rectangle track = layout.At(521, 84, 4, layout.ListHeight);
-			Main.spriteBatch.Draw(TextureAssets.MagicPixel.Value, track, Color.Black * .5f);
-			int thumb = Math.Max((int)(25 * layout.Scale), track.Height * layout.ListHeight / (items.Count * 52));
-			Main.spriteBatch.Draw(TextureAssets.MagicPixel.Value, new Rectangle(track.X, track.Y + (int)((track.Height - thumb) * scroll / maximum), track.Width, thumb), new Color(126, 151, 215));
-		}
+		MobileMenuFrame.SettingsScroll(Main.spriteBatch, layout, items.Count, scroll, maximum, new Color(126, 151, 215));
 	}
 
 	private static void DrawRow(MobileSetting item, Rectangle r)
@@ -221,22 +216,23 @@ internal sealed class MobileTitleSettingsSystem : MobileSystem
 		float s = layout.Scale;
 		var viewport = category == 9 ? layout.Viewport : layout.ListViewport;
 		bool canInput = dropdown == null && viewport.Contains(pointer.ToPoint()) && viewport.Contains(pressPosition.ToPoint());
-		MobileMenuFrame.DrawSettingsRow(Main.spriteBatch, r, s);
-		Label(item.Label, new Rectangle(r.X + (int)(11 * s), r.Y, (int)((item.Kind == MobileSettingKind.Slider ? 210 : 265) * s), r.Height), .9f, false);
+		Label(item.Label, MobileMenuFrame.DrawSettingsRow(Main.spriteBatch, item, r, s), .9f, false);
 		Rectangle control = new(r.Right - (int)(208 * s), r.Y + (int)(7 * s), (int)(197 * s), r.Height - (int)(14 * s));
 		switch (item.Kind) {
 			case MobileSettingKind.Toggle:
 				bool on = item.Read() > .5f;
 				MobileMenuFrame.ToggleBounds(r, s, out Rectangle off, out Rectangle yes);
-				MobileMenuFrame.Toggle(Main.spriteBatch, Texture("Button"), Texture("SwitchOn"), off, yes, on, s);
-				Label(T("Off"), off, .7f); Label(T("On"), yes, .7f);
+				MobileMenuFrame.Toggle(Main.spriteBatch, off, yes, on, s);
+				Label(T("Off"), MobileMenuFrame.ToggleLabel(off, !on, s), .7f, color: on && !UiTextureAssets.UseMobileTextures ? Color.Silver : Color.White);
+				Label(T("On"), MobileMenuFrame.ToggleLabel(yes, on, s), .7f, color: !on && !UiTextureAssets.UseMobileTextures ? Color.Silver : Color.White);
 				if (canInput && Hit(off)) Change(item, 0); if (canInput && Hit(yes)) Change(item, 1);
 				break;
 			case MobileSettingKind.Slider:
 				Rectangle bar = MobileMenuFrame.SliderTrack(r, s);
 				float fraction = MathHelper.Clamp((item.Read() - item.Min) / Math.Max(.0001f, item.Max - item.Min), 0, 1);
 				MobileMenuFrame.Slider(Main.spriteBatch, Texture("PlayerSliderKnob"), bar, fraction, s, item);
-				Label(item.Display?.Invoke() ?? "", new Rectangle(r.X + (int)(225 * s), r.Y, (int)(68 * s), r.Height), .8f);
+				Label(item.Display?.Invoke() ?? "", MobileMenuFrame.DrawSliderValue(Main.spriteBatch, r, s), .8f,
+					color: UiTextureAssets.UseMobileTextures ? Color.White : MobileMenuFrame.SettingsValue);
 				Rectangle sliderHit = new(bar.X - (int)(12 * s), r.Y, bar.Width + (int)(24 * s), r.Height);
 				if (canInput && !consumed && pressed && sliderHit.Contains(pointer.ToPoint())) { slider = item; sliderBounds = bar; consumed = true; Change(item, MathHelper.Lerp(item.Min, item.Max, MathHelper.Clamp((pointer.X - bar.X) / (float)Math.Max(1, bar.Width), 0, 1))); }
 				break;
@@ -245,9 +241,8 @@ internal sealed class MobileTitleSettingsSystem : MobileSystem
 				if (canInput && Hit(r)) dropdown = item;
 				break;
 			case MobileSettingKind.Choice:
-				Label(item.Choices[Math.Clamp((int)item.Read(), 0, item.Choices.Length - 1)], new Rectangle(control.X, control.Y, control.Width - (int)(35 * s), control.Height), .7f);
-				MobileMenuFrame.DropdownDivider(Main.spriteBatch, r, s);
-				Main.spriteBatch.Draw(Texture("WorldDropdown"), new Rectangle(r.Right - (int)(37 * s), r.Center.Y - (int)(9 * s), (int)(24 * s), (int)(18 * s)), Color.White);
+				Label(item.Choices[Math.Clamp((int)item.Read(), 0, item.Choices.Length - 1)],
+					MobileMenuFrame.DrawChoiceField(Main.spriteBatch, control, r, s), .7f);
 				if (canInput && Hit(control)) dropdown = item;
 				break;
 			case MobileSettingKind.Action:
@@ -270,7 +265,7 @@ internal sealed class MobileTitleSettingsSystem : MobileSystem
 	private static void DrawDropdown()
 	{
 		MobileSetting item = dropdown;
-		Main.spriteBatch.Draw(TextureAssets.MagicPixel.Value, layout.Panel, Color.Black * .6f);
+		MobileMenuFrame.DimSettings(Main.spriteBatch, layout);
 		if (item.Kind == MobileSettingKind.CursorStyle) {
 			var picked = MobileMenuFrame.CursorStylePicker(Main.spriteBatch, layout, (MobileCursorStyle)(int)item.Read(),
 				bounds => Label(item.Label, bounds, .8f), Hit, out Rectangle picker);
@@ -289,8 +284,8 @@ internal sealed class MobileTitleSettingsSystem : MobileSystem
 		for (int i = 0; i < item.Choices.Length; i++) {
 			Rectangle r = new(panel.X + (int)(10 * layout.Scale), panel.Y + (int)((50 + i * rowStep) * layout.Scale), panel.Width - (int)(20 * layout.Scale), (int)((rowStep - 6) * layout.Scale));
 			bool enabled = item.ChoiceEnabled?.Invoke(i) ?? true;
-			Nine((int)item.Read() == i ? "CreationOptionSelected" : "CreationOption", r, enabled ? Color.White : Color.Gray, 8);
-			Label(item.Choices[i], r, .8f);
+			var label = MobileMenuFrame.DrawSettingsOption(Main.spriteBatch, r, layout.Scale, (int)item.Read() == i, enabled);
+			Label(item.Choices[i], label, .8f, color: enabled || UiTextureAssets.UseMobileTextures ? Color.White : Color.Silver);
 			if (enabled && Hit(r)) { Change(item, i); dropdown = null; break; }
 		}
 		if (dropdown != null && !consumed && released && !panel.Contains(pointer.ToPoint())) { dropdown = null; consumed = true; }
@@ -327,7 +322,11 @@ internal sealed class MobileTitleSettingsSystem : MobileSystem
 		return true;
 	}
 
-	private static void Heading(string text) { Nine("Title", layout.Title, Color.White, 20); Label(text, layout.Title, 1f, display: true); }
+	private static void Heading(string text)
+	{
+		Nine("Title", layout.Title, Color.White, 20);
+		Label(text, MobileMenuFrame.SettingsHeadingText(Main.spriteBatch, layout), 1f, display: true);
+	}
 	private static void ButtonText(string text, Rectangle r, float size) { Nine("Button", r, r.Contains(pointer.ToPoint()) ? new Color(230, 238, 255) : Color.White, 8); Label(text, r, size); }
 	private static void Label(string text, Rectangle r, float size, bool center = true, Color? color = null, bool display = false)
 	{
@@ -348,6 +347,7 @@ internal sealed class MobileTitleSettingsSystem : MobileSystem
 	private static Texture2D Texture(string name) => MobileMenuFrame.MenuTexture(name);
 	private static void Nine(string name, Rectangle destination, Color tint, int border)
 	{
+		if (ResourcePackUi.TryDrawPanel(Main.spriteBatch, name, destination, tint, layout.Scale)) return;
 		Texture2D tex = Texture(name); int src = Math.Min(border, Math.Min(tex.Width, tex.Height) / 2); int b = Math.Min(Math.Max(1, (int)(src * layout.Scale)), Math.Min(destination.Width, destination.Height) / 2);
 		int[] sx = { 0, src, tex.Width - src, tex.Width }, sy = { 0, src, tex.Height - src, tex.Height }; int[] dx = { destination.Left, destination.Left + b, destination.Right - b, destination.Right }, dy = { destination.Top, destination.Top + b, destination.Bottom - b, destination.Bottom };
 		for (int y = 0; y < 3; y++) for (int x = 0; x < 3; x++) if (dx[x + 1] > dx[x] && dy[y + 1] > dy[y]) Main.spriteBatch.Draw(tex, new Rectangle(dx[x], dy[y], dx[x + 1] - dx[x], dy[y + 1] - dy[y]), new Rectangle(sx[x], sy[y], sx[x + 1] - sx[x], sy[y + 1] - sy[y]), tint);

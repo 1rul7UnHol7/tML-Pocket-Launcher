@@ -30,6 +30,7 @@ constexpr int kSeverityWarning = 3;
 struct Api {
     void (*runCallbacks)();
     void (*clientInit)(Handle*);
+    void (*clientConnect)(Handle*);
     void (*clientDisconnect)(Handle*);
     void (*clientDrop)(Handle*);
     void (*clientSetApplicationId)(Handle*, uint64_t);
@@ -91,6 +92,7 @@ bool load_api() {
     resolve(lib, "Discord_Client_Drop", a.clientDrop, false);
     return resolve(lib, "Discord_RunCallbacks", a.runCallbacks)
         && resolve(lib, "Discord_Client_Init", a.clientInit)
+        && resolve(lib, "Discord_Client_Connect", a.clientConnect)
         && resolve(lib, "Discord_Client_SetApplicationId", a.clientSetApplicationId)
         && resolve(lib, "Discord_Client_AddLogCallback", a.clientAddLogCallback)
         && resolve(lib, "Discord_Client_UpdateRichPresence", a.clientUpdateRichPresence)
@@ -172,8 +174,11 @@ Java_app_com_tmlpocket_feature_game_DiscordPresence_nativeStart(
     g_api.clientInit(&g_client);
     g_api.clientAddLogCallback(&g_client, on_sdk_log, nullptr, nullptr, kSeverityWarning);
     g_api.clientSetApplicationId(&g_client, static_cast<uint64_t>(application_id));
+    // Client_Init only creates the SDK object. Connect starts the asynchronous
+    // Discord session that is required before rich-presence updates can arrive.
+    g_api.clientConnect(&g_client);
     g_ready = true;
-    mobile_launcher::log_info("discord: client ready");
+    mobile_launcher::log_info("discord: client connecting");
     return JNI_TRUE;
 }
 
@@ -255,7 +260,8 @@ extern "C" JNIEXPORT void JNICALL
 Java_app_com_tmlpocket_feature_game_DiscordPresence_nativeStop(JNIEnv*, jobject) {
     if (!g_ready) return;
     if (g_api.clientDisconnect) g_api.clientDisconnect(&g_client);
-    if (g_api.clientDrop) g_api.clientDrop(&g_client);
+    // Skip Discord_Client_Drop: GameHostActivity.onDestroy kills the process right after stop(),
+    // and dropping while the SDK's async disconnect thread is running aborts in cdiscord.cpp.
     g_client = Handle{};
     g_ready = false;
     g_last_update_state.store(0, std::memory_order_release);

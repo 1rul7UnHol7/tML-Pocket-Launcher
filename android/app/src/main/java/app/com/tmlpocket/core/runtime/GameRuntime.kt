@@ -2,6 +2,7 @@ package app.com.tmlpocket.core.runtime
 
 import android.app.ActivityManager
 import android.content.Context
+import android.content.pm.PackageManager
 import android.hardware.display.DisplayManager
 import android.os.Build
 import android.system.Os
@@ -17,6 +18,7 @@ import app.com.tmlpocket.core.platform.AndroidBridge
 import app.com.tmlpocket.core.platform.NativeCoreClr
 import app.com.tmlpocket.feature.launcher.EngineEffectsConfig
 import app.com.tmlpocket.feature.launcher.LauncherSettings
+import app.com.tmlpocket.feature.launcher.PerfCustomConfig
 import app.com.tmlpocket.feature.mods.ModDevelopmentPack
 import app.com.tmlpocket.feature.patches.PatchRepository
 import app.com.tmlpocket.feature.renderers.CombinedRendererPluginPackageSource
@@ -151,31 +153,52 @@ object GameRuntime {
         setEnvironment("TML_CONTROL_TEXTURE_SOURCE", controlTextureSource)
         setEnvironment("TML_CONTROL_TEXTURE_SOURCE_PATH", GameInstances.controlTextureSourceFile(File(prepared.userDataDirectory)).absolutePath)
         setEnvironment("TML_DRAWN_CONTROL_ART", TouchDrawings.load(context).prepareGame(context).absolutePath)
+        // Both built-in sets can be selected in game, including on PC-only installs.
+        val calamity = try {
+            TouchDrawings.calamity(context).prepareGame(context).absolutePath
+        } catch (error: Exception) {
+            if (controlTextureSource == "calamity") throw error
+            Log.w(TAG, "Calamity interface assets unavailable", error)
+            ""
+        }
+        setEnvironment("TML_CALAMITY_CONTROL_ART", calamity)
         setEnvironment("TML_ANDROID_CACHE", context.cacheDir.absolutePath)
         val performanceProfile = preferences.optString("performanceProfile")
             .takeIf { it in LauncherSettings.PERFORMANCE_PROFILES }
             ?: if (preferences.optString("cpuScheduling") == "performance") "high" else "balanced"
-        val cpuScheduling = if (performanceProfile == "high" || performanceProfile == "max") "performance" else "system"
-        val adpfEnabled = preferences.optBoolean("adpfEnabled", true)
+        val effectiveNativeProfile = PerfCustomConfig.resolveEffectiveNativeProfile(preferences, performanceProfile)
+        val effectiveCpuProfile = PerfCustomConfig.effectiveCpu(preferences, performanceProfile)
+        val effectiveThermalProfile = PerfCustomConfig.effectiveThermal(preferences, performanceProfile)
+        val effectiveGcProfile = PerfCustomConfig.effectiveGc(preferences, performanceProfile)
+        val cpuScheduling = PerfCustomConfig.resolveEffectiveCpuScheduling(preferences, performanceProfile)
+        val adpfEnabled = PerfCustomConfig.resolveEffectiveAdpfEnabled(
+            preferences,
+            performanceProfile,
+            preferences.optBoolean("adpfEnabled", true),
+        )
         val swappyEnabled = preferences.optBoolean("swappyEnabled", true)
-        setEnvironment("TML_PERFORMANCE_PROFILE", performanceProfile)
+        val extremePerf = PerfCustomConfig.isExtremePerformance(preferences, performanceProfile)
+        setEnvironment("TML_PERFORMANCE_PROFILE", effectiveNativeProfile)
+        // Keep CPU scheduling independent from ADPF in custom performance mode.
+        setEnvironment("TML_CPU_PROFILE", effectiveCpuProfile)
         setEnvironment("TML_CPU_SCHEDULING", cpuScheduling)
         setEnvironment("TML_GAME_CORES", preferences.optString("gameCores", "profile"))
-        setEnvironment("TML_STEADY_CORES", if (preferences.optBoolean("steadyCores")) "1" else "0")
-        setEnvironment("TML_GPU_HIGH_CLOCK", if (preferences.optBoolean("gpuHighClock")) "1" else "0")
+        setEnvironment("TML_STEADY_CORES", if (preferences.optBoolean("steadyCores") && !extremePerf) "1" else "0")
+        setEnvironment("TML_GPU_HIGH_CLOCK", if (preferences.optBoolean("gpuHighClock") || extremePerf) "1" else "0")
         setEnvironment("TML_PERF_ADPF", if (adpfEnabled) "1" else "0")
         setEnvironment("TML_PERF_SWAPPY", if (swappyEnabled) "1" else "0")
         setEnvironment("TML_PERF_SWAPPY_VK", "1")
         val fasterModLoading = preferences.optBoolean("modLoadFastPath", true)
         setEnvironment("TML_FAST_MOD_LOAD", "0")
         setEnvironment("TML_PERF_MOD_LOAD", if (fasterModLoading) "1" else "0")
-        AndroidBridge.setPerformanceProfile(performanceProfile)
+        AndroidBridge.setPerformanceProfile(effectiveNativeProfile)
+        AndroidBridge.setThermalProfile(effectiveThermalProfile)
         AndroidBridge.setAdpfEnabled(adpfEnabled)
         val managedMemoryMode = preferences.optString("managedMemoryMode", "default")
         val gcConserveMemory = when (managedMemoryMode) {
             "balanced" -> "5"
             "aggressive" -> "7"
-            else -> if (performanceProfile == "power-saving") "3" else "0"
+            else -> if (effectiveGcProfile == "power-saving") "3" else "0"
         }
         setEnvironment("DOTNET_GCConserveMemory", gcConserveMemory)
         // CoreCLR parses this setting as a hexadecimal byte count before creating managed threads.
@@ -188,7 +211,7 @@ object GameRuntime {
         setEnvironment("DOTNET_gcServer", "0")
         setEnvironment("DOTNET_gcConcurrent", "1")
         val managedHeapLimitMiB = preferences.optInt("managedHeapLimitMiB", 0)
-        configureManagedGcLimits(context, gcConserveMemory, performanceProfile, managedHeapLimitMiB)
+        configureManagedGcLimits(context, gcConserveMemory, effectiveGcProfile, managedHeapLimitMiB)
         // Recompiling a hooked method on ARMv7 can leave its Thumb entry invalid.
         val tiering = if (android.os.Process.is64Bit()) "1" else "0"
         setEnvironment("DOTNET_TieredCompilation", tiering)
@@ -198,7 +221,7 @@ object GameRuntime {
         setEnvironment("DOTNET_TieredPGO", tiering)
         val frameRateCap = preferences.getInt("gameFrameRateCap")
         val hyperOs = isHyperOs()
-        val useVulkanMailbox = frameRateCap == 0 || hyperOs || !swappyEnabled
+        val useVulkanMailbox = frameRateCap == 0 || hyperOs || !swappyEnabled || extremePerf
         val forceVulkanMailboxVsync = shouldForceVulkanMailboxVsync(
             frameRateCap = frameRateCap,
             swappyEnabled = swappyEnabled,
@@ -211,6 +234,7 @@ object GameRuntime {
         if (useVulkanMailbox || forceVulkanMailboxVsync) {
             Log.i(TAG, "Vulkan MAILBOX enabled (frameRateCap=$frameRateCap, swappy=$swappyEnabled, vsyncMailbox=$forceVulkanMailboxVsync, hyperOs=$hyperOs, model=${Build.MODEL}, SDK=${Build.VERSION.SDK_INT})")
         }
+        setEnvironment("TML_RENDER_RESOLUTION_PATH", GameInstances.renderResolutionFile(File(prepared.userDataDirectory)).absolutePath)
         val renderResolution = preferences.optInt("renderResolutionPercent", 100)
             .coerceIn(LauncherSettings.MIN_RENDER_RESOLUTION_PERCENT, LauncherSettings.MAX_RENDER_RESOLUTION_PERCENT)
         val customWidth = preferences.optInt("customResolutionWidth", 0)
@@ -221,6 +245,7 @@ object GameRuntime {
                 customHeight in LauncherSettings.MIN_CUSTOM_RESOLUTION_HEIGHT..LauncherSettings.MAX_CUSTOM_RESOLUTION_HEIGHT &&
                 customWidth >= customHeight
         val fixed1080p = !useCustomResolution && preferences.optBoolean("fixed1080p")
+        val keepAspectRatio = preferences.optBoolean("keepAspectRatio", false)
         val decoupledWorldScale = preferences.optBoolean("decoupledWorldScale", false)
         val dynamicResolutionScale = preferences.optBoolean("dynamicResolutionScale", false)
         // Only consulted while Decoupled World Scale is on: it becomes the BackBuffer percentage so
@@ -247,7 +272,7 @@ object GameRuntime {
                     renderResolution < 100 -> "scale(${renderResolution}%)"
                     else -> "native(100%)"
                 }
-            }",
+            }${if (keepAspectRatio && !decoupledWorldScale) " [keepAspect]" else ""}",
         )
         // The game's FNA.dll calls the SDL2 ABI provided by sdl2-compat on SDL3.
         setEnvironment("FNA_PLATFORM_BACKEND", "SDL2")
@@ -256,7 +281,8 @@ object GameRuntime {
         setEnvironment("FNA3D_MOJOSHADER_PROFILE", "glsles3")
         // A renderer can fall back to GLES after selection. The driver checks ES3 support.
         setEnvironment("TML_RENDER_DIAGNOSTICS", if (diagnose) "1" else "0")
-        val supportsAstc = applyRendererSelection(context, preferences, performanceProfile, diagnose, engine)
+        val rendererPerfProfile = if (extremePerf) PerfCustomConfig.PROFILE_ULTRA else effectiveCpuProfile
+        val supportsAstc = applyRendererSelection(context, preferences, rendererPerfProfile, diagnose, engine)
         val supportsCas = engine == Fna3dVersion.CURRENT && supportsAstc
         val worldUpscaleFilter = if (requestedUpscaleFilter == "cas" && !supportsCas) "smooth" else requestedUpscaleFilter
         val backbufferCasEnabled = shouldEnableBackbufferCas(
@@ -437,6 +463,12 @@ object GameRuntime {
         val tenGbClass = 9216L * mib
         return when (gcConserveMemory) {
             "0" -> when (performanceProfile) {
+                "ultra" -> when {
+                    totalMemBytes >= tenGbClass -> "2000000"  // 32 MiB Gen0 floor on 12-16 GB devices
+                    totalMemBytes >= sixGbClass -> "1400000"  // 20 MiB Gen0 floor
+                    totalMemBytes >= fourGbClass -> "a00000"  // 10 MiB Gen0 floor
+                    else -> "400000"                          // 4 MiB Gen0 floor on < 3.3 GB devices
+                }
                 "max" -> when {
                     totalMemBytes >= tenGbClass -> "1800000"  // 24 MiB Gen0 floor on 12-16 GB devices
                     totalMemBytes >= sixGbClass -> "1000000"  // 16 MiB Gen0 floor
@@ -455,7 +487,10 @@ object GameRuntime {
                     else -> "400000"                          // 4 MiB Gen0 floor on <= 4 GB devices
                 }
             }
-            "7" -> "200000" // 2 MiB Gen0 floor (prevents Gen0 thrashing in aggressive mode on all tiers)
+            "7" -> when {
+                totalMemBytes >= sixGbClass -> "400000"  // 4 MiB Gen0 floor on >= 6 GB devices (prevents Gen0->Gen1 promotion storm in aggressive mode)
+                else -> "200000"                         // 2 MiB Gen0 floor on <= 4 GB devices
+            }
             else -> when {
                 totalMemBytes >= sixGbClass -> "400000"  // 4 MiB Gen0 floor (balanced / power-saving)
                 else -> "200000"                         // 2 MiB Gen0 floor on <= 4 GB devices
@@ -478,7 +513,7 @@ object GameRuntime {
     private fun configureManagedGcLimits(
         context: Context,
         gcConserveMemory: String,
-        performanceProfile: String,
+        gcProfile: String,
         requestedHeapLimitMiB: Int,
     ) {
         val activityManager = context.getSystemService(ActivityManager::class.java) ?: return
@@ -509,20 +544,20 @@ object GameRuntime {
         // GCs/sec. Always configure a mode-appropriate high-memory threshold and Gen0 floor so
         // balanced/aggressive/power-saving modes conserve memory without Gen0 thrashing.
         val highMemHex = when (gcConserveMemory) {
-            "0" -> "62"  // 0x62 = 98%
+            "0" -> if (gcProfile == "ultra") "63" else "62"  // 0x63 = 99% (ultra), 0x62 = 98%
             "7" -> "5a"  // 0x5a = 90%
             else -> "5f" // 0x5f = 95% (power-saving / balanced)
         }
         setEnvironment("DOTNET_GCHighMemPercent", highMemHex)
 
-        val gen0 = resolveGcGen0SizeHex(totalMem, gcConserveMemory, performanceProfile)
+        val gen0 = resolveGcGen0SizeHex(totalMem, gcConserveMemory, gcProfile)
         val gen0Hex = if (gen0 != null) {
             setEnvironment("DOTNET_GCgen0size", gen0)
             gen0
         } else {
             "default"
         }
-        Log.i(TAG, "CoreCLR GC limits: profile=$performanceProfile conserve=$gcConserveMemory hardLimit=$hardLimit ($hardLimitSource) highMemPct=$highMemHex gen0Size=$gen0Hex")
+        Log.i(TAG, "CoreCLR GC limits: profile=$gcProfile conserve=$gcConserveMemory hardLimit=$hardLimit ($hardLimitSource) highMemPct=$highMemHex gen0Size=$gen0Hex")
     }
 
     internal fun loadAndroidCryptoProvider(runtimeRoot: String, runtime: DotnetRuntime) {
@@ -641,10 +676,35 @@ object GameRuntime {
         }
     }
 
-    private fun needsAdreno740UbwcFlagHint(): Boolean {
-        if (Build.VERSION.SDK_INT < 35) return false
-        val soc = Build.SOC_MODEL.orEmpty().trim().uppercase()
-        return soc.startsWith("SM8550") || soc.startsWith("QCS8550") || soc == "KALAMA"
+    private const val VULKAN_API_1_3 = 0x00403000
+
+    internal data class TurnipUbwcPolicy(
+        val disableUbwc: Boolean,
+        val enableTpUbwcFlagHint: Boolean,
+    )
+
+    internal fun supportsSystemVulkan13(context: Context): Boolean = runCatching {
+        context.packageManager.hasSystemFeature(PackageManager.FEATURE_VULKAN_HARDWARE_VERSION, VULKAN_API_1_3)
+    }.getOrDefault(false)
+
+    internal fun shouldBlockSystemDxvk(effectiveDriver: String, hasSystemVulkan13: Boolean): Boolean =
+        effectiveDriver == "system" && !hasSystemVulkan13
+
+    internal fun resolveTurnipUbwcPolicy(
+        dxvk: Boolean,
+        sdkInt: Int,
+        socModel: String,
+        gpuRenderer: String,
+    ): TurnipUbwcPolicy {
+        if (dxvk) return TurnipUbwcPolicy(disableUbwc = true, enableTpUbwcFlagHint = false)
+        val soc = socModel.trim().uppercase()
+        val isAdreno740 = soc.startsWith("SM8550") || soc.startsWith("QCS8550") || soc == "KALAMA"
+        if (isAdreno740 && sdkInt >= 35) {
+            return TurnipUbwcPolicy(disableUbwc = false, enableTpUbwcFlagHint = true)
+        }
+        // Keep UBWC enabled on Vulkan/ANGLE (including Adreno 8xx): forcing TU_DEBUG=noubwc with sysmem
+        // cuts Adreno 830 world FPS by ~34% without overriding Android 16 aimapper UBWC swapchains.
+        return TurnipUbwcPolicy(disableUbwc = false, enableTpUbwcFlagHint = false)
     }
 
     private fun enableTurnip(
@@ -654,18 +714,25 @@ object GameRuntime {
         dxvk: Boolean,
     ): Boolean {
         configureTurnipEnvironment(context, selectedDriver)
-        val options = System.getenv("TU_DEBUG").orEmpty().split(',').filterTo(linkedSetOf()) { it.isNotBlank() }
-        // Keep noubwc for DXVK's tiled-frame workaround; Vulkan/ANGLE keep full UBWC speed.
-        if (dxvk) options.add("noubwc")
-        if (preferences.optBoolean("turnipSysmem")) options.add("sysmem")
-        if (options.isNotEmpty()) setEnvironment("TU_DEBUG", options.joinToString(","))
-        if (!dxvk && needsAdreno740UbwcFlagHint()) {
-            // Android 15+ SM8550/Adreno 740 firmware sets TP_UBWC_FLAG_HINT=1 in SurfaceFlinger; match it without disabling UBWC.
-            val devFeatures = System.getenv("FD_DEV_FEATURES").orEmpty().split(':').filterTo(linkedSetOf()) { it.isNotBlank() }
-            if (devFeatures.none { it.startsWith("enable_tp_ubwc_flag_hint=") }) {
-                devFeatures.add("enable_tp_ubwc_flag_hint=1")
+        if (TurnipDriver.isAdrenoDevice) {
+            val ubwcPolicy = resolveTurnipUbwcPolicy(
+                dxvk = dxvk,
+                sdkInt = Build.VERSION.SDK_INT,
+                socModel = Build.SOC_MODEL.orEmpty(),
+                gpuRenderer = EngineEffectsConfig.readCachedGpuRenderer(context),
+            )
+            val options = System.getenv("TU_DEBUG").orEmpty().split(',').filterTo(linkedSetOf()) { it.isNotBlank() }
+            if (ubwcPolicy.disableUbwc) options.add("noubwc")
+            if (preferences.optBoolean("turnipSysmem")) options.add("sysmem")
+            if (options.isNotEmpty()) setEnvironment("TU_DEBUG", options.joinToString(","))
+            if (ubwcPolicy.enableTpUbwcFlagHint) {
+                // Android 15+ SM8550/Adreno 740 firmware sets TP_UBWC_FLAG_HINT=1 in SurfaceFlinger; match it without disabling UBWC.
+                val devFeatures = System.getenv("FD_DEV_FEATURES").orEmpty().split(':').filterTo(linkedSetOf()) { it.isNotBlank() }
+                if (devFeatures.none { it.startsWith("enable_tp_ubwc_flag_hint=") }) {
+                    devFeatures.add("enable_tp_ubwc_flag_hint=1")
+                }
+                setEnvironment("FD_DEV_FEATURES", devFeatures.joinToString(":"))
             }
-            setEnvironment("FD_DEV_FEATURES", devFeatures.joinToString(":"))
         }
         val enabled = TurnipDriver.enable(context, selectedDriver)
         if (!enabled) {
@@ -696,9 +763,11 @@ object GameRuntime {
         }
         val selectedDriver = preferences.optString("vulkanDriver", "system")
         val safeDriverId = selectedDriver.ifBlank { "system" }.replace(Regex("[^A-Za-z0-9._-]"), "_")
-        // adrenotools_set_turbo uses KGSL_PROP_PWRCTRL (distinct from gpu_clock_pin's PWR_CONSTRAINT).
-        val wantTurbo = preferences.optBoolean("gpuHighClock") ||
-            performanceProfile == "high" || performanceProfile == "max"
+        // adrenotools_set_turbo uses KGSL_PROP_PWRCTRL (distinct from gpu_clock_pin's PWR_CONSTRAINT) and is Adreno-only.
+        val wantTurbo = TurnipDriver.isAdrenoDevice && (
+            preferences.optBoolean("gpuHighClock") ||
+                PerfCustomConfig.isHighPerformance(performanceProfile)
+            )
         if (identity == RendererSelection.VULKAN) {
             if (selectedDriver != "system") {
                 if (enableTurnip(context, preferences, selectedDriver, dxvk = false)) {
@@ -760,6 +829,9 @@ object GameRuntime {
                     } else Log.w(TAG, "DXVK Vulkan driver '$selectedDriver' unavailable; requesting system Vulkan")
                 }
                 setEnvironment("TML_VULKAN_DRIVER_ID", effectiveDriver)
+                check(!shouldBlockSystemDxvk(effectiveDriver, supportsSystemVulkan13(context))) {
+                    "DXVK requires Vulkan 1.3+ (system driver is older); use OpenGL/ANGLE or Turnip on Adreno"
+                }
                 val dxvkCacheDir = File(File(context.cacheDir, "dxvk-state-cache"), effectiveDriver)
                 if (dxvkCacheDir.isDirectory || dxvkCacheDir.mkdirs()) {
                     setEnvironment("DXVK_STATE_CACHE_PATH", dxvkCacheDir.absolutePath)
