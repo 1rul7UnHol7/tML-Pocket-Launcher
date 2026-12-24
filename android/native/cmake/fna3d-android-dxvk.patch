@@ -1,7 +1,7 @@
 diff --git a/src/FNA3D_Driver_D3D11.c b/src/FNA3D_Driver_D3D11.c
 --- a/src/FNA3D_Driver_D3D11.c
 +++ b/src/FNA3D_Driver_D3D11.c
-@@ -65,6 +65,516 @@
+@@ -65,6 +65,546 @@
  #endif
  
  #include <dxgi.h>
@@ -9,6 +9,7 @@ diff --git a/src/FNA3D_Driver_D3D11.c b/src/FNA3D_Driver_D3D11.c
 +#include <dlfcn.h>
 +#include <stdatomic.h>
 +#include <stdint.h>
++#include <time.h>
 +
 +/* Desktop DXVK creates swapchains with preTransform=IDENTITY; Android landscape WSI
 + * returns VK_SUBOPTIMAL_KHR (1000001003) on every frame, causing DXVK to recreate
@@ -21,6 +22,7 @@ diff --git a/src/FNA3D_Driver_D3D11.c b/src/FNA3D_Driver_D3D11.c
 +#define TML_DXVK_MAX_DEVICES 16
 +#define TML_DXVK_MAX_QUEUES 32
 +#define TML_DXVK_MAX_SWAPCHAINS 32
++#define TML_DXVK_CAPS_CACHE_NS 250000000ULL
 +
 +typedef struct {
 +	uint32_t width;
@@ -135,6 +137,8 @@ diff --git a/src/FNA3D_Driver_D3D11.c b/src/FNA3D_Driver_D3D11.c
 +	uint32_t created_w;
 +	uint32_t created_h;
 +	uint32_t pre_transform;
++	uint64_t last_caps_check_ns;
++	int last_caps_match;
 +} tml_dxvk_sc_entry_t;
 +
 +static atomic_flag tml_dxvk_lock = ATOMIC_FLAG_INIT;
@@ -149,6 +153,12 @@ diff --git a/src/FNA3D_Driver_D3D11.c b/src/FNA3D_Driver_D3D11.c
 +}
 +static inline void tml_dxvk_spin_unlock(void) {
 +	atomic_flag_clear_explicit(&tml_dxvk_lock, memory_order_release);
++}
++
++static uint64_t tml_dxvk_monotonic_ns(void) {
++	struct timespec ts;
++	if (clock_gettime(CLOCK_MONOTONIC, &ts) != 0) return 0;
++	return (uint64_t)ts.tv_sec * 1000000000ULL + (uint64_t)ts.tv_nsec;
 +}
 +
 +static tml_dxvk_inst_entry_t *tml_dxvk_find_inst(void *inst) {
@@ -206,6 +216,7 @@ diff --git a/src/FNA3D_Driver_D3D11.c b/src/FNA3D_Driver_D3D11.c
 +	uint64_t surface = 0;
 +	tml_vk_get_caps_t get_caps = NULL;
 +	uint32_t created_transform = 0, created_w = 0, created_h = 0, pre_transform = 0;
++	uint64_t now_ns = tml_dxvk_monotonic_ns();
 +	tml_dxvk_spin_lock();
 +	for (int i = 0; i < TML_DXVK_MAX_SWAPCHAINS; i++) {
 +		if (tml_dxvk_scs[i].swapchain == sc && sc != 0) {
@@ -216,6 +227,14 @@ diff --git a/src/FNA3D_Driver_D3D11.c b/src/FNA3D_Driver_D3D11.c
 +			created_w = tml_dxvk_scs[i].created_w;
 +			created_h = tml_dxvk_scs[i].created_h;
 +			pre_transform = tml_dxvk_scs[i].pre_transform;
++			if (pre_transform == TML_VK_SURFACE_TRANSFORM_IDENTITY_BIT &&
++				now_ns != 0 && tml_dxvk_scs[i].last_caps_check_ns != 0 &&
++				now_ns >= tml_dxvk_scs[i].last_caps_check_ns &&
++				(now_ns - tml_dxvk_scs[i].last_caps_check_ns) < TML_DXVK_CAPS_CACHE_NS) {
++				int cached = tml_dxvk_scs[i].last_caps_match;
++				tml_dxvk_spin_unlock();
++				return cached;
++			}
 +			break;
 +		}
 +	}
@@ -225,12 +244,20 @@ diff --git a/src/FNA3D_Driver_D3D11.c b/src/FNA3D_Driver_D3D11.c
 +	}
 +	tml_vk_surface_caps_t caps;
 +	SDL_memset(&caps, 0, sizeof(caps));
-+	if (get_caps(phys_dev, surface, &caps) != 0) {
-+		return 0;
-+	}
-+	return caps.currentTransform == created_transform &&
++	int match = (get_caps(phys_dev, surface, &caps) == 0 &&
++		caps.currentTransform == created_transform &&
 +		caps.currentExtent.width == created_w &&
-+		caps.currentExtent.height == created_h;
++		caps.currentExtent.height == created_h);
++	tml_dxvk_spin_lock();
++	for (int i = 0; i < TML_DXVK_MAX_SWAPCHAINS; i++) {
++		if (tml_dxvk_scs[i].swapchain == sc && sc != 0) {
++			tml_dxvk_scs[i].last_caps_check_ns = now_ns;
++			tml_dxvk_scs[i].last_caps_match = match;
++			break;
++		}
++	}
++	tml_dxvk_spin_unlock();
++	return match;
 +}
 +
 +static int32_t tml_dxvk_create_device_wrap(void *phys_dev, const void *ci, const void *alloc, void **dev_out) {
@@ -334,6 +361,7 @@ diff --git a/src/FNA3D_Driver_D3D11.c b/src/FNA3D_Driver_D3D11.c
 +	int have_caps = (ci && phys_dev && get_caps && get_caps(phys_dev, ci->surface, &caps) == 0);
 +	int32_t res = real_fn(dev, ci, alloc, sc_out);
 +	if (res == 0 && ci && sc_out && *sc_out) {
++		uint64_t created_ns = have_caps ? tml_dxvk_monotonic_ns() : 0;
 +		tml_dxvk_spin_lock();
 +		int free_idx = -1;
 +		for (int i = 0; i < TML_DXVK_MAX_SWAPCHAINS; i++) {
@@ -350,6 +378,8 @@ diff --git a/src/FNA3D_Driver_D3D11.c b/src/FNA3D_Driver_D3D11.c
 +		tml_dxvk_scs[slot].created_w = have_caps ? caps.currentExtent.width : ci->imageExtent.width;
 +		tml_dxvk_scs[slot].created_h = have_caps ? caps.currentExtent.height : ci->imageExtent.height;
 +		tml_dxvk_scs[slot].pre_transform = ci->preTransform;
++		tml_dxvk_scs[slot].last_caps_check_ns = created_ns;
++		tml_dxvk_scs[slot].last_caps_match = have_caps ? 1 : 0;
 +		tml_dxvk_spin_unlock();
 +	}
 +	return res;
