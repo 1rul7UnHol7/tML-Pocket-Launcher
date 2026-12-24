@@ -1,6 +1,7 @@
 package app.com.tmlpocket.feature.releases
 
 import android.os.Build
+import app.com.tmlpocket.BuildConfig
 import java.io.File
 import java.io.FileOutputStream
 import java.io.InterruptedIOException
@@ -29,7 +30,8 @@ internal object LauncherRelease {
             val htmlUrl = release.optString("html_url").ifBlank { "https://github.com/$REPOSITORY/releases/tag/$tag" }
             val abis = runCatching { Build.SUPPORTED_ABIS?.toList().orEmpty() }.getOrDefault(emptyList())
             val isInferFlavor = packageName.endsWith(".infer")
-            val asset = selectApkAsset(release.optJSONArray("assets"), abis, isInferFlavor)
+            val isAntutuFlavor = packageName == "com.antutu.ABenchMark" || BuildConfig.ANTUTU_COMPAT
+            val asset = selectApkAsset(release.optJSONArray("assets"), abis, isInferFlavor, isAntutuFlavor)
             return JSONObject()
                 .put("tag", tag)
                 .put("title", release.optString("name", tag))
@@ -44,7 +46,12 @@ internal object LauncherRelease {
         }
     }
 
-    internal fun selectApkAsset(assets: JSONArray?, abis: List<String>, isInferFlavor: Boolean): JSONObject? {
+    internal fun selectApkAsset(
+        assets: JSONArray?,
+        abis: List<String>,
+        isInferFlavor: Boolean,
+        isAntutuFlavor: Boolean = false,
+    ): JSONObject? {
         if (assets == null || assets.length() == 0) return null
         val primaryAbi = abis.firstOrNull().orEmpty().lowercase()
         val wantsArm64 = primaryAbi.contains("arm64") || abis.any { it.equals("arm64-v8a", ignoreCase = true) }
@@ -77,6 +84,8 @@ internal object LauncherRelease {
 
             val isInferAsset = "infer" in lower || "tester" in lower
             score += if (isInferFlavor == isInferAsset) 40 else -15
+            val isAntutuAsset = "antutu" in lower
+            score += if (isAntutuFlavor == isAntutuAsset) 40 else -15
             if ("release" in lower) score += 10
             if ("debug" in lower) score -= 25
 

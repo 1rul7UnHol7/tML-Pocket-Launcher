@@ -37,61 +37,127 @@ internal data class ChannelReleasesCatalog(
 )
 
 internal object ChannelReleaseRepository {
-    private const val REPOSITORY = "Khuraie/tML-Pocket-Launcher"
+    internal const val STABLE_REPOSITORY = "FireworkSky/tML-Pocket-Launcher"
+    internal const val PREVIEW_REPOSITORY = "Khuraie/tML-Pocket-Launcher"
     private const val CACHE_FILE = "channel-releases-cache.json"
+    private const val CACHE_VERSION = 2
     private const val CACHE_TTL_MS = 20L * 60L * 1000L // 20 min disk cache
+
+    private data class CachedFeeds(
+        val fetchedAtMs: Long,
+        val stableReleases: JSONArray,
+        val previewReleases: JSONArray,
+    )
+
+    private fun readCache(cacheFile: File): CachedFeeds? {
+        if (!cacheFile.isFile) return null
+        return runCatching {
+            val cached = JSONObject(cacheFile.readText())
+            if (cached.optInt("version") != CACHE_VERSION) return null
+            CachedFeeds(
+                fetchedAtMs = cached.optLong("fetchedAtMs", 0L),
+                stableReleases = cached.getJSONArray("stableReleases"),
+                previewReleases = cached.getJSONArray("previewReleases"),
+            )
+        }.getOrNull()
+    }
+
+    private fun fetchRepositoryReleases(repository: String): JSONArray {
+        val url = URL("https://api.github.com/repos/$repository/releases?per_page=25")
+        val connection = url.openConnection() as HttpURLConnection
+        connection.connectTimeout = 10_000
+        connection.readTimeout = 15_000
+        connection.setRequestProperty("Accept", "application/vnd.github+json")
+        connection.setRequestProperty("User-Agent", "tML-Pocket-Launcher/${BuildConfig.VERSION_NAME}")
+        try {
+            val status = connection.responseCode
+            check(status == 200) { "GitHub API HTTP $status" }
+            val raw = connection.inputStream.bufferedReader().use { it.readText() }
+            return JSONArray(raw)
+        } finally {
+            connection.disconnect()
+        }
+    }
 
     fun fetch(context: Context, forceRefresh: Boolean = false): ChannelReleasesCatalog {
         val cacheFile = File(context.cacheDir, CACHE_FILE)
         val now = System.currentTimeMillis()
-        if (!forceRefresh && cacheFile.isFile) {
+        val cached = readCache(cacheFile)
+        if (!forceRefresh && cached != null && now - cached.fetchedAtMs in 0..CACHE_TTL_MS) {
+            return parseChannelCatalog(
+                stableArray = cached.stableReleases,
+                previewArray = cached.previewReleases,
+                fromCache = true,
+                fetchedAtMs = cached.fetchedAtMs,
+            )
+        }
+
+        val stableResult = runCatching { fetchRepositoryReleases(STABLE_REPOSITORY) }
+        val previewResult = runCatching { fetchRepositoryReleases(PREVIEW_REPOSITORY) }
+
+        if (stableResult.isFailure && previewResult.isFailure) {
+            if (cached != null) {
+                return parseChannelCatalog(
+                    stableArray = cached.stableReleases,
+                    previewArray = cached.previewReleases,
+                    fromCache = true,
+                    fetchedAtMs = cached.fetchedAtMs,
+                )
+            }
+            throw previewResult.exceptionOrNull() ?: stableResult.exceptionOrNull()!!
+        }
+
+        val stableArray = stableResult.getOrNull() ?: cached?.stableReleases ?: JSONArray()
+        val previewArray = previewResult.getOrNull() ?: cached?.previewReleases ?: JSONArray()
+        val bothFresh = stableResult.isSuccess && previewResult.isSuccess
+
+        if (bothFresh) {
             runCatching {
-                val cached = JSONObject(cacheFile.readText())
-                val fetchedAt = cached.optLong("fetchedAtMs", 0L)
-                if (now - fetchedAt in 0..CACHE_TTL_MS) {
-                    val catalog = parseReleasesArray(cached.getJSONArray("releases"), fromCache = true, fetchedAtMs = fetchedAt)
-                    return catalog
+                val wrapper = JSONObject()
+                    .put("version", CACHE_VERSION)
+                    .put("fetchedAtMs", now)
+                    .put("stableReleases", stableArray)
+                    .put("previewReleases", previewArray)
+                val tmp = File(context.cacheDir, "$CACHE_FILE.tmp")
+                tmp.writeText(wrapper.toString())
+                if (!tmp.renameTo(cacheFile)) {
+                    tmp.copyTo(cacheFile, overwrite = true)
+                    tmp.delete()
                 }
             }
         }
 
-        return try {
-            val url = URL("https://api.github.com/repos/$REPOSITORY/releases?per_page=25")
-            val connection = url.openConnection() as HttpURLConnection
-            connection.connectTimeout = 10_000
-            connection.readTimeout = 15_000
-            connection.setRequestProperty("Accept", "application/vnd.github+json")
-            connection.setRequestProperty("User-Agent", "tML-Pocket-Launcher/${BuildConfig.VERSION_NAME}")
-            try {
-                val status = connection.responseCode
-                check(status == 200) { "GitHub API HTTP $status" }
-                val raw = connection.inputStream.bufferedReader().use { it.readText() }
-                val array = JSONArray(raw)
-                runCatching {
-                    val wrapper = JSONObject().put("fetchedAtMs", now).put("releases", array)
-                    val tmp = File(context.cacheDir, "$CACHE_FILE.tmp")
-                    tmp.writeText(wrapper.toString())
-                    tmp.renameTo(cacheFile)
-                }
-                val catalog = parseReleasesArray(array, fromCache = false, fetchedAtMs = now)
-                catalog
-            } finally {
-                connection.disconnect()
-            }
-        } catch (err: Throwable) {
-            if (cacheFile.isFile) {
-                runCatching {
-                    val cached = JSONObject(cacheFile.readText())
-                    val catalog = parseReleasesArray(
-                        cached.getJSONArray("releases"),
-                        fromCache = true,
-                        fetchedAtMs = cached.optLong("fetchedAtMs", now),
-                    )
-                    return catalog
-                }
-            }
-            throw err
-        }
+        return parseChannelCatalog(
+            stableArray = stableArray,
+            previewArray = previewArray,
+            fromCache = !bothFresh,
+            fetchedAtMs = now,
+        )
+    }
+
+    internal fun parseChannelCatalog(
+        stableArray: JSONArray,
+        previewArray: JSONArray,
+        fromCache: Boolean,
+        fetchedAtMs: Long,
+        abis: List<String> = runCatching { Build.SUPPORTED_ABIS?.toList().orEmpty() }.getOrDefault(emptyList()),
+        isAntutuFlavor: Boolean = BuildConfig.ANTUTU_COMPAT,
+    ): ChannelReleasesCatalog {
+        val stable = parseFeed(
+            array = stableArray,
+            repository = STABLE_REPOSITORY,
+            expectPrerelease = false,
+            abis = abis,
+            isAntutuFlavor = isAntutuFlavor,
+        )
+        val preview = parseFeed(
+            array = previewArray,
+            repository = PREVIEW_REPOSITORY,
+            expectPrerelease = true,
+            abis = abis,
+            isAntutuFlavor = false,
+        )
+        return ChannelReleasesCatalog(stable, preview, fromCache, fetchedAtMs)
     }
 
     internal fun parseReleasesArray(
@@ -99,39 +165,80 @@ internal object ChannelReleaseRepository {
         fromCache: Boolean,
         fetchedAtMs: Long,
         abis: List<String> = runCatching { Build.SUPPORTED_ABIS?.toList().orEmpty() }.getOrDefault(emptyList()),
+        isAntutuFlavor: Boolean = false,
     ): ChannelReleasesCatalog {
         val stable = mutableListOf<ChannelRelease>()
         val preview = mutableListOf<ChannelRelease>()
 
         for (i in 0 until array.length()) {
             val obj = array.optJSONObject(i) ?: continue
-            if (obj.optBoolean("draft")) continue
-            val tag = obj.optString("tag_name").trim()
-            if (tag.isEmpty()) continue
+            val tag = obj.stringOrEmpty("tag_name").trim()
+            if (obj.optBoolean("draft") || tag.isEmpty()) continue
             val isPre = obj.optBoolean("prerelease") || tag.contains("preview", ignoreCase = true)
-            val body = obj.optString("body")
-
-            val asset = LauncherRelease.selectApkAsset(obj.optJSONArray("assets"), abis, isInferFlavor = false)
-            val apkName = asset?.optString("name")?.ifBlank { null }
-            val apkUrl = asset?.optString("browser_download_url")?.ifBlank { null }
-            val apkSize = asset?.optLong("size", 0L) ?: 0L
-
-            val release = ChannelRelease(
-                tag = tag,
-                title = obj.optString("name", tag).ifBlank { tag },
-                isPrerelease = isPre,
-                publishedAt = obj.optString("published_at"),
-                body = body,
-                notes = formatNotes(body),
-                apkName = apkName,
-                apkUrl = apkUrl,
-                apkSizeBytes = apkSize,
-                htmlUrl = obj.optString("html_url", "https://github.com/$REPOSITORY/releases/tag/$tag"),
-            )
+            val repo = if (isPre) PREVIEW_REPOSITORY else STABLE_REPOSITORY
+            val release = parseReleaseEntry(obj, repo, isPre, abis, if (isPre) false else isAntutuFlavor) ?: continue
             if (isPre) preview += release else stable += release
         }
         return ChannelReleasesCatalog(stable, preview, fromCache, fetchedAtMs)
     }
+
+    private fun parseFeed(
+        array: JSONArray,
+        repository: String,
+        expectPrerelease: Boolean,
+        abis: List<String>,
+        isAntutuFlavor: Boolean,
+    ): List<ChannelRelease> {
+        val out = mutableListOf<ChannelRelease>()
+        for (i in 0 until array.length()) {
+            val obj = array.optJSONObject(i) ?: continue
+            val tag = obj.stringOrEmpty("tag_name").trim()
+            if (obj.optBoolean("draft") || tag.isEmpty()) continue
+            val isPre = obj.optBoolean("prerelease") || tag.contains("preview", ignoreCase = true)
+            if (isPre != expectPrerelease) continue
+            parseReleaseEntry(obj, repository, isPre, abis, isAntutuFlavor)?.let(out::add)
+        }
+        return out
+    }
+
+    private fun parseReleaseEntry(
+        obj: JSONObject,
+        repository: String,
+        isPrerelease: Boolean,
+        abis: List<String>,
+        isAntutuFlavor: Boolean,
+    ): ChannelRelease? {
+        if (obj.optBoolean("draft")) return null
+        val tag = obj.stringOrEmpty("tag_name").trim()
+        if (tag.isEmpty()) return null
+        val body = obj.stringOrEmpty("body")
+
+        val asset = LauncherRelease.selectApkAsset(
+            assets = obj.optJSONArray("assets"),
+            abis = abis,
+            isInferFlavor = false,
+            isAntutuFlavor = isAntutuFlavor,
+        )
+        val apkName = asset?.stringOrEmpty("name")?.ifBlank { null }
+        val apkUrl = asset?.stringOrEmpty("browser_download_url")?.ifBlank { null }
+        val apkSize = asset?.optLong("size", 0L) ?: 0L
+
+        return ChannelRelease(
+            tag = tag,
+            title = obj.stringOrEmpty("name").ifBlank { tag },
+            isPrerelease = isPrerelease,
+            publishedAt = obj.stringOrEmpty("published_at"),
+            body = body,
+            notes = formatNotes(body),
+            apkName = apkName,
+            apkUrl = apkUrl,
+            apkSizeBytes = apkSize,
+            htmlUrl = obj.stringOrEmpty("html_url").ifBlank { "https://github.com/$repository/releases/tag/$tag" },
+        )
+    }
+
+    private fun JSONObject.stringOrEmpty(key: String): String =
+        if (isNull(key)) "" else optString(key)
 
     private fun formatNotes(body: String): List<String> =
         body.lineSequence()
@@ -221,54 +328,24 @@ internal object ChannelReleaseRepository {
         targetUri: Uri,
         onProgress: (downloadedBytes: Long, totalBytes: Long) -> Unit,
     ) {
-        var currentUrl = apkUrl
-        var redirects = 0
-        var connection: HttpURLConnection
-        while (true) {
-            connection = URL(currentUrl).openConnection() as HttpURLConnection
-            connection.connectTimeout = 15_000
-            connection.readTimeout = 30_000
-            connection.instanceFollowRedirects = true
-            connection.setRequestProperty("User-Agent", "tML-Pocket-Launcher/${BuildConfig.VERSION_NAME}")
-            val code = connection.responseCode
-            if (code in 301..308 && redirects < 5) {
-                val loc = connection.getHeaderField("Location") ?: throw IOException("Redirect without Location")
-                connection.disconnect()
-                currentUrl = loc
-                redirects++
-                continue
-            }
-            if (code != 200) {
-                connection.disconnect()
-                throw IOException("Download HTTP $code")
-            }
-            break
-        }
+        val staged = File(File(context.cacheDir, "apk-updates"), "export-${System.nanoTime()}.apk")
         try {
-            val total = connection.contentLengthLong
+            LauncherRelease.downloadApk(
+                url = apkUrl,
+                destFile = staged,
+                onProgress = onProgress,
+                isCancelled = { Thread.currentThread().isInterrupted },
+            )
             val out = context.contentResolver.openOutputStream(targetUri)
                 ?: throw IOException("无法写入所选文件位置")
             out.use { output ->
-                connection.inputStream.use { input ->
-                    val buf = ByteArray(64 * 1024)
-                    var copied = 0L
-                    var lastReport = 0L
-                    while (true) {
-                        val n = input.read(buf)
-                        if (n < 0) break
-                        output.write(buf, 0, n)
-                        copied += n
-                        val now = System.currentTimeMillis()
-                        if (now - lastReport >= 120L || (total > 0 && copied >= total)) {
-                            lastReport = now
-                            onProgress(copied, total)
-                        }
-                    }
-                    onProgress(copied, if (total > 0) total else copied)
+                staged.inputStream().use { input ->
+                    input.copyTo(output, bufferSize = 64 * 1024)
                 }
+                output.flush()
             }
         } finally {
-            connection.disconnect()
+            runCatching { staged.delete() }
         }
     }
 
@@ -278,66 +355,14 @@ internal object ChannelReleaseRepository {
         fileName: String,
         onProgress: (downloadedBytes: Long, totalBytes: Long) -> Unit,
     ): File {
-        val dir = File(context.cacheDir, "apk-updates").apply { mkdirs() }
-        // Clean stale cached APKs so cache doesn't grow unbounded
-        dir.listFiles()?.forEach { old -> runCatching { old.delete() } }
+        val dir = File(context.cacheDir, "apk-updates")
         val safeName = fileName.replace(Regex("[^A-Za-z0-9._-]"), "_").ifBlank { "update.apk" }
         val target = File(dir, safeName)
-        val tmp = File(dir, "$safeName.tmp")
-        var currentUrl = apkUrl
-        var redirects = 0
-        var connection: HttpURLConnection
-        while (true) {
-            connection = URL(currentUrl).openConnection() as HttpURLConnection
-            connection.connectTimeout = 15_000
-            connection.readTimeout = 30_000
-            connection.instanceFollowRedirects = true
-            connection.setRequestProperty("User-Agent", "tML-Pocket-Launcher/${BuildConfig.VERSION_NAME}")
-            val code = connection.responseCode
-            if (code in 301..308 && redirects < 5) {
-                val loc = connection.getHeaderField("Location") ?: throw IOException("Redirect without Location")
-                connection.disconnect()
-                currentUrl = loc
-                redirects++
-                continue
-            }
-            if (code != 200) {
-                connection.disconnect()
-                throw IOException("Download HTTP $code")
-            }
-            break
-        }
-        try {
-            val total = connection.contentLengthLong
-            tmp.outputStream().use { output ->
-                connection.inputStream.use { input ->
-                    val buf = ByteArray(64 * 1024)
-                    var copied = 0L
-                    var lastReport = 0L
-                    while (true) {
-                        val n = input.read(buf)
-                        if (n < 0) break
-                        output.write(buf, 0, n)
-                        copied += n
-                        val now = System.currentTimeMillis()
-                        if (now - lastReport >= 120L || (total > 0 && copied >= total)) {
-                            lastReport = now
-                            onProgress(copied, total)
-                        }
-                    }
-                    onProgress(copied, if (total > 0) total else copied)
-                }
-            }
-            if (!tmp.renameTo(target)) {
-                tmp.copyTo(target, overwrite = true)
-                tmp.delete()
-            }
-            return target
-        } catch (t: Throwable) {
-            runCatching { tmp.delete() }
-            throw t
-        } finally {
-            connection.disconnect()
-        }
+        return LauncherRelease.downloadApk(
+            url = apkUrl,
+            destFile = target,
+            onProgress = onProgress,
+            isCancelled = { Thread.currentThread().isInterrupted },
+        )
     }
 }
