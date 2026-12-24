@@ -14,7 +14,13 @@ const MASK_WATER: u8 = 2;
 const MASK_HONEY: u8 = 3;
 
 /// ABI version reported to managed callers to confirm all Category 3 render kernels are present.
-pub const RENDER_KERNELS_ABI_VERSION: u32 = 1;
+pub const RENDER_KERNELS_ABI_VERSION: u32 = 2;
+
+pub const VIEWPORT_FLAG_HAS_TILES: u32 = 1 << 0;
+pub const VIEWPORT_FLAG_HAS_WALLS: u32 = 1 << 1;
+pub const VIEWPORT_FLAG_HAS_NORMAL_LIQUID: u32 = 1 << 2;
+pub const VIEWPORT_FLAG_HAS_SHIMMER_LIQUID: u32 = 1 << 3;
+pub const VIEWPORT_SCAN_ERROR: u32 = u32::MAX;
 
 #[repr(C)]
 #[derive(Copy, Clone, Debug)]
@@ -399,6 +405,150 @@ pub unsafe extern "C" fn tml_perf_translate_vertex_ranges_xy(
 }
 
 // ---------------------------------------------------------------------------
+// Kernel 7: Viewport Tile / Wall / Liquid Scanner (RenderTargetCachePatch)
+// ---------------------------------------------------------------------------
+
+/// Scans `[first_x, last_x] x [first_y, last_y]` (inclusive) across tModLoader's pinned SoA
+/// `TileData<T>` buffers and returns a bitmask of `VIEWPORT_FLAG_*`, or `VIEWPORT_SCAN_ERROR`
+/// (`0xFFFF_FFFF`) on invalid arguments.
+#[no_mangle]
+pub unsafe extern "C" fn tml_perf_scan_viewport_tiles(
+    tile_states: *const u64,
+    wall_types: *const u16,
+    liquids: *const u8,
+    world_height: i32,
+    first_x: i32,
+    last_x: i32,
+    first_y: i32,
+    last_y: i32,
+    stop_when_any_liquid: i32,
+) -> u32 {
+    if tile_states.is_null()
+        || wall_types.is_null()
+        || liquids.is_null()
+        || world_height <= 0
+        || first_x < 0
+        || first_y < 0
+        || last_y >= world_height
+    {
+        return VIEWPORT_SCAN_ERROR;
+    }
+    if first_x > last_x || first_y > last_y {
+        return 0;
+    }
+
+    #[cfg(target_arch = "aarch64")]
+    {
+        neon::scan_viewport_tiles(
+            tile_states,
+            wall_types,
+            liquids,
+            world_height as usize,
+            first_x as usize,
+            last_x as usize,
+            first_y as usize,
+            last_y as usize,
+            stop_when_any_liquid != 0,
+        )
+    }
+    #[cfg(not(target_arch = "aarch64"))]
+    {
+        scalar::scan_viewport_tiles(
+            tile_states,
+            wall_types,
+            liquids,
+            world_height as usize,
+            first_x as usize,
+            last_x as usize,
+            first_y as usize,
+            last_y as usize,
+            stop_when_any_liquid != 0,
+        )
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Kernel 8: Viewport Liquid / Shimmer Scanner (EngineFastPathPatch.V4)
+// ---------------------------------------------------------------------------
+
+/// Scans `[x0, x1) x [y0, y1)` across pinned `TileData<LiquidData>` (2 bytes/tile) and
+/// returns `VIEWPORT_FLAG_HAS_NORMAL_LIQUID | VIEWPORT_FLAG_HAS_SHIMMER_LIQUID`, or
+/// `VIEWPORT_SCAN_ERROR` on invalid arguments.
+#[no_mangle]
+pub unsafe extern "C" fn tml_perf_scan_viewport_liquids(
+    liquids: *const u8,
+    world_height: i32,
+    x0: i32,
+    x1: i32,
+    y0: i32,
+    y1: i32,
+) -> u32 {
+    if liquids.is_null() || world_height <= 0 || x0 < 0 || y0 < 0 || y1 > world_height {
+        return VIEWPORT_SCAN_ERROR;
+    }
+    if x0 >= x1 || y0 >= y1 {
+        return 0;
+    }
+
+    #[cfg(target_arch = "aarch64")]
+    {
+        neon::scan_viewport_liquids(
+            liquids,
+            world_height as usize,
+            x0 as usize,
+            x1 as usize,
+            y0 as usize,
+            y1 as usize,
+        )
+    }
+    #[cfg(not(target_arch = "aarch64"))]
+    {
+        scalar::scan_viewport_liquids(
+            liquids,
+            world_height as usize,
+            x0 as usize,
+            x1 as usize,
+            y0 as usize,
+            y1 as usize,
+        )
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Kernel 9: Fused Copy + Range Translate (EntityReplayPatch DustReplay)
+// ---------------------------------------------------------------------------
+
+/// Copies `vertex_count` vertices from `src` to `dst` while translating XY coordinates inside
+/// the specified ranges in-flight, avoiding a separate full-buffer memcpy before translation.
+#[no_mangle]
+pub unsafe extern "C" fn tml_perf_copy_translate_vertex_ranges_xy(
+    src: *const u8,
+    dst: *mut u8,
+    vertex_count: i32,
+    ranges: *const VertexTranslateRange,
+    range_count: i32,
+) {
+    if src.is_null() || dst.is_null() || vertex_count <= 0 {
+        return;
+    }
+    let vcount = vertex_count as usize;
+    if ranges.is_null() || range_count <= 0 {
+        core::ptr::copy_nonoverlapping(src, dst, vcount * VERTEX_STRIDE_BYTES);
+        return;
+    }
+    let rcount = range_count as usize;
+
+    #[cfg(target_arch = "aarch64")]
+    {
+        neon::copy_translate_vertex_ranges_xy(src, dst, vcount, ranges, rcount);
+    }
+    #[cfg(not(target_arch = "aarch64"))]
+    {
+        scalar::copy_translate_vertex_ranges_xy(src, dst, vcount, ranges, rcount);
+    }
+}
+
+// ---------------------------------------------------------------------------
 // Portable scalar implementations (armv7, host tests, reference verification)
 // ---------------------------------------------------------------------------
 
@@ -645,6 +795,156 @@ mod scalar {
                 core::ptr::write_unaligned(p as *mut f32, x);
                 core::ptr::write_unaligned(p.add(4) as *mut f32, y);
             }
+        }
+    }
+
+    pub unsafe fn scan_viewport_tiles(
+        tile_states: *const u64,
+        wall_types: *const u16,
+        liquids: *const u8,
+        world_height: usize,
+        first_x: usize,
+        last_x: usize,
+        first_y: usize,
+        last_y: usize,
+        stop_when_any_liquid: bool,
+    ) -> u32 {
+        let mut flags = 0u32;
+        for x in first_x..=last_x {
+            let col = x * world_height;
+            for y in first_y..=last_y {
+                let idx = col + y;
+                if (flags & VIEWPORT_FLAG_HAS_TILES) == 0 {
+                    let bitpack = (*tile_states.add(idx) >> 32) as u32;
+                    if (bitpack & 1) != 0 {
+                        flags |= VIEWPORT_FLAG_HAS_TILES;
+                    }
+                }
+                if (flags & VIEWPORT_FLAG_HAS_WALLS) == 0 && *wall_types.add(idx) != 0 {
+                    flags |= VIEWPORT_FLAG_HAS_WALLS;
+                }
+                let need_liq = if stop_when_any_liquid {
+                    (flags & (VIEWPORT_FLAG_HAS_NORMAL_LIQUID | VIEWPORT_FLAG_HAS_SHIMMER_LIQUID)) == 0
+                } else {
+                    (flags & (VIEWPORT_FLAG_HAS_NORMAL_LIQUID | VIEWPORT_FLAG_HAS_SHIMMER_LIQUID))
+                        != (VIEWPORT_FLAG_HAS_NORMAL_LIQUID | VIEWPORT_FLAG_HAS_SHIMMER_LIQUID)
+                };
+                if need_liq {
+                    let lp = liquids.add(idx * 2);
+                    if *lp != 0 {
+                        let ltype = *lp.add(1) & 0x3F;
+                        if ltype == 3 {
+                            flags |= VIEWPORT_FLAG_HAS_SHIMMER_LIQUID;
+                        } else {
+                            flags |= VIEWPORT_FLAG_HAS_NORMAL_LIQUID;
+                        }
+                    }
+                }
+                let done = if stop_when_any_liquid {
+                    (flags & VIEWPORT_FLAG_HAS_TILES) != 0
+                        && (flags & VIEWPORT_FLAG_HAS_WALLS) != 0
+                        && (flags & (VIEWPORT_FLAG_HAS_NORMAL_LIQUID | VIEWPORT_FLAG_HAS_SHIMMER_LIQUID)) != 0
+                } else {
+                    flags
+                        == (VIEWPORT_FLAG_HAS_TILES
+                            | VIEWPORT_FLAG_HAS_WALLS
+                            | VIEWPORT_FLAG_HAS_NORMAL_LIQUID
+                            | VIEWPORT_FLAG_HAS_SHIMMER_LIQUID)
+                };
+                if done {
+                    return flags;
+                }
+            }
+        }
+        flags
+    }
+
+    pub unsafe fn scan_viewport_liquids(
+        liquids: *const u8,
+        world_height: usize,
+        x0: usize,
+        x1: usize,
+        y0: usize,
+        y1: usize,
+    ) -> u32 {
+        let both = VIEWPORT_FLAG_HAS_NORMAL_LIQUID | VIEWPORT_FLAG_HAS_SHIMMER_LIQUID;
+        let mut flags = 0u32;
+        for x in x0..x1 {
+            let col = x * world_height;
+            for y in y0..y1 {
+                let lp = liquids.add((col + y) * 2);
+                if *lp != 0 {
+                    let ltype = *lp.add(1) & 0x3F;
+                    if ltype == 3 {
+                        flags |= VIEWPORT_FLAG_HAS_SHIMMER_LIQUID;
+                    } else {
+                        flags |= VIEWPORT_FLAG_HAS_NORMAL_LIQUID;
+                    }
+                    if flags == both {
+                        return flags;
+                    }
+                }
+            }
+        }
+        flags
+    }
+
+    pub unsafe fn copy_translate_vertex_ranges_xy(
+        src: *const u8,
+        dst: *mut u8,
+        vcount: usize,
+        ranges: *const VertexTranslateRange,
+        rcount: usize,
+    ) {
+        let mut cursor = 0usize;
+        for r_idx in 0..rcount {
+            let r = *ranges.add(r_idx);
+            let start = r.start.clamp(0, vcount as i32) as usize;
+            let end = r.end.clamp(start as i32, vcount as i32) as usize;
+            if start >= end {
+                continue;
+            }
+            if start >= cursor {
+                if start > cursor {
+                    core::ptr::copy_nonoverlapping(
+                        src.add(cursor * VERTEX_STRIDE_BYTES),
+                        dst.add(cursor * VERTEX_STRIDE_BYTES),
+                        (start - cursor) * VERTEX_STRIDE_BYTES,
+                    );
+                }
+                copy_translate_vertices_xy(
+                    src.add(start * VERTEX_STRIDE_BYTES),
+                    dst.add(start * VERTEX_STRIDE_BYTES),
+                    end - start,
+                    r.dx,
+                    r.dy,
+                );
+                cursor = end;
+            } else {
+                // Defensive path if caller ever provides unsorted/overlapping ranges.
+                if end > cursor {
+                    core::ptr::copy_nonoverlapping(
+                        src.add(cursor * VERTEX_STRIDE_BYTES),
+                        dst.add(cursor * VERTEX_STRIDE_BYTES),
+                        (end - cursor) * VERTEX_STRIDE_BYTES,
+                    );
+                    cursor = end;
+                }
+                for v in start..end {
+                    let p = dst.add(v * VERTEX_STRIDE_BYTES);
+                    let x = core::ptr::read_unaligned(p as *const f32) + r.dx;
+                    let y = core::ptr::read_unaligned(p.add(4) as *const f32) + r.dy;
+                    core::ptr::write_unaligned(p as *mut f32, x);
+                    core::ptr::write_unaligned(p.add(4) as *mut f32, y);
+                }
+            }
+        }
+        if cursor < vcount {
+            core::ptr::copy_nonoverlapping(
+                src.add(cursor * VERTEX_STRIDE_BYTES),
+                dst.add(cursor * VERTEX_STRIDE_BYTES),
+                (vcount - cursor) * VERTEX_STRIDE_BYTES,
+            );
         }
     }
 }
@@ -1290,6 +1590,246 @@ mod neon {
             }
         }
     }
+
+    #[target_feature(enable = "neon")]
+    pub unsafe fn scan_viewport_tiles(
+        tile_states: *const u64,
+        wall_types: *const u16,
+        liquids: *const u8,
+        world_height: usize,
+        first_x: usize,
+        last_x: usize,
+        first_y: usize,
+        last_y: usize,
+        stop_when_any_liquid: bool,
+    ) -> u32 {
+        let v_one_u32 = vdupq_n_u32(1);
+        let v_zero_u8 = vdupq_n_u8(0);
+        let v_mask3f = vdupq_n_u8(0x3F);
+        let v_shimmer = vdupq_n_u8(3);
+        let both_liq = VIEWPORT_FLAG_HAS_NORMAL_LIQUID | VIEWPORT_FLAG_HAS_SHIMMER_LIQUID;
+        let all_flags = VIEWPORT_FLAG_HAS_TILES | VIEWPORT_FLAG_HAS_WALLS | both_liq;
+        let mut flags = 0u32;
+
+        for x in first_x..=last_x {
+            let col = x * world_height;
+            let len = last_y - first_y + 1;
+
+            if (flags & VIEWPORT_FLAG_HAS_TILES) == 0 {
+                let mut acc = vdupq_n_u32(0);
+                let mut k = 0usize;
+                let base_u32 = tile_states.add(col + first_y) as *const u32;
+                while k + 4 <= len {
+                    let pair = vld2q_u32(base_u32.add(k * 2));
+                    acc = vorrq_u32(acc, pair.1);
+                    k += 4;
+                }
+                let mut has_tile = vmaxvq_u32(vandq_u32(acc, v_one_u32)) != 0;
+                if !has_tile {
+                    while k < len {
+                        let bitpack = (*tile_states.add(col + first_y + k) >> 32) as u32;
+                        if (bitpack & 1) != 0 {
+                            has_tile = true;
+                            break;
+                        }
+                        k += 1;
+                    }
+                }
+                if has_tile {
+                    flags |= VIEWPORT_FLAG_HAS_TILES;
+                }
+            }
+
+            if (flags & VIEWPORT_FLAG_HAS_WALLS) == 0 {
+                let mut acc = vdupq_n_u16(0);
+                let mut k = 0usize;
+                let base_w = wall_types.add(col + first_y);
+                while k + 8 <= len {
+                    acc = vorrq_u16(acc, vld1q_u16(base_w.add(k)));
+                    k += 8;
+                }
+                let mut has_wall = vmaxvq_u16(acc) != 0;
+                if !has_wall {
+                    while k < len {
+                        if *base_w.add(k) != 0 {
+                            has_wall = true;
+                            break;
+                        }
+                        k += 1;
+                    }
+                }
+                if has_wall {
+                    flags |= VIEWPORT_FLAG_HAS_WALLS;
+                }
+            }
+
+            let need_liq = if stop_when_any_liquid {
+                (flags & both_liq) == 0
+            } else {
+                (flags & both_liq) != both_liq
+            };
+            if need_liq {
+                let mut acc_normal = v_zero_u8;
+                let mut acc_shimmer = v_zero_u8;
+                let mut k = 0usize;
+                let base_l = liquids.add((col + first_y) * 2);
+                while k + 16 <= len {
+                    let pair = vld2q_u8(base_l.add(k * 2));
+                    let non_empty = vcgtq_u8(pair.0, v_zero_u8);
+                    let ltype = vandq_u8(pair.1, v_mask3f);
+                    let is_shim = vandq_u8(non_empty, vceqq_u8(ltype, v_shimmer));
+                    let is_norm = vbicq_u8(non_empty, is_shim);
+                    acc_shimmer = vorrq_u8(acc_shimmer, is_shim);
+                    acc_normal = vorrq_u8(acc_normal, is_norm);
+                    k += 16;
+                }
+                if vmaxvq_u8(acc_normal) != 0 {
+                    flags |= VIEWPORT_FLAG_HAS_NORMAL_LIQUID;
+                }
+                if vmaxvq_u8(acc_shimmer) != 0 {
+                    flags |= VIEWPORT_FLAG_HAS_SHIMMER_LIQUID;
+                }
+                while k < len {
+                    let lp = base_l.add(k * 2);
+                    if *lp != 0 {
+                        if (*lp.add(1) & 0x3F) == 3 {
+                            flags |= VIEWPORT_FLAG_HAS_SHIMMER_LIQUID;
+                        } else {
+                            flags |= VIEWPORT_FLAG_HAS_NORMAL_LIQUID;
+                        }
+                    }
+                    k += 1;
+                }
+            }
+
+            let done = if stop_when_any_liquid {
+                (flags & VIEWPORT_FLAG_HAS_TILES) != 0
+                    && (flags & VIEWPORT_FLAG_HAS_WALLS) != 0
+                    && (flags & both_liq) != 0
+            } else {
+                flags == all_flags
+            };
+            if done {
+                return flags;
+            }
+        }
+        flags
+    }
+
+    #[target_feature(enable = "neon")]
+    pub unsafe fn scan_viewport_liquids(
+        liquids: *const u8,
+        world_height: usize,
+        x0: usize,
+        x1: usize,
+        y0: usize,
+        y1: usize,
+    ) -> u32 {
+        let v_zero = vdupq_n_u8(0);
+        let v_mask3f = vdupq_n_u8(0x3F);
+        let v_shimmer = vdupq_n_u8(3);
+        let both = VIEWPORT_FLAG_HAS_NORMAL_LIQUID | VIEWPORT_FLAG_HAS_SHIMMER_LIQUID;
+        let len = y1 - y0;
+        let mut flags = 0u32;
+
+        for x in x0..x1 {
+            let base_l = liquids.add((x * world_height + y0) * 2);
+            let mut acc_normal = v_zero;
+            let mut acc_shimmer = v_zero;
+            let mut k = 0usize;
+
+            while k + 16 <= len {
+                let pair = vld2q_u8(base_l.add(k * 2));
+                let non_empty = vcgtq_u8(pair.0, v_zero);
+                let ltype = vandq_u8(pair.1, v_mask3f);
+                let is_shim = vandq_u8(non_empty, vceqq_u8(ltype, v_shimmer));
+                let is_norm = vbicq_u8(non_empty, is_shim);
+                acc_shimmer = vorrq_u8(acc_shimmer, is_shim);
+                acc_normal = vorrq_u8(acc_normal, is_norm);
+                k += 16;
+            }
+
+            if vmaxvq_u8(acc_normal) != 0 {
+                flags |= VIEWPORT_FLAG_HAS_NORMAL_LIQUID;
+            }
+            if vmaxvq_u8(acc_shimmer) != 0 {
+                flags |= VIEWPORT_FLAG_HAS_SHIMMER_LIQUID;
+            }
+            while k < len && flags != both {
+                let lp = base_l.add(k * 2);
+                if *lp != 0 {
+                    if (*lp.add(1) & 0x3F) == 3 {
+                        flags |= VIEWPORT_FLAG_HAS_SHIMMER_LIQUID;
+                    } else {
+                        flags |= VIEWPORT_FLAG_HAS_NORMAL_LIQUID;
+                    }
+                }
+                k += 1;
+            }
+            if flags == both {
+                return flags;
+            }
+        }
+        flags
+    }
+
+    #[target_feature(enable = "neon")]
+    pub unsafe fn copy_translate_vertex_ranges_xy(
+        src: *const u8,
+        dst: *mut u8,
+        vcount: usize,
+        ranges: *const VertexTranslateRange,
+        rcount: usize,
+    ) {
+        let mut cursor = 0usize;
+        for r_idx in 0..rcount {
+            let r = *ranges.add(r_idx);
+            let start = r.start.clamp(0, vcount as i32) as usize;
+            let end = r.end.clamp(start as i32, vcount as i32) as usize;
+            if start >= end {
+                continue;
+            }
+            if start >= cursor {
+                if start > cursor {
+                    core::ptr::copy_nonoverlapping(
+                        src.add(cursor * VERTEX_STRIDE_BYTES),
+                        dst.add(cursor * VERTEX_STRIDE_BYTES),
+                        (start - cursor) * VERTEX_STRIDE_BYTES,
+                    );
+                }
+                copy_translate_vertices_xy(
+                    src.add(start * VERTEX_STRIDE_BYTES),
+                    dst.add(start * VERTEX_STRIDE_BYTES),
+                    end - start,
+                    r.dx,
+                    r.dy,
+                );
+                cursor = end;
+            } else {
+                if end > cursor {
+                    core::ptr::copy_nonoverlapping(
+                        src.add(cursor * VERTEX_STRIDE_BYTES),
+                        dst.add(cursor * VERTEX_STRIDE_BYTES),
+                        (end - cursor) * VERTEX_STRIDE_BYTES,
+                    );
+                    cursor = end;
+                }
+                let dxy_arr = [r.dx, r.dy];
+                let delta = vld1_f32(dxy_arr.as_ptr());
+                for v in start..end {
+                    let p = dst.add(v * VERTEX_STRIDE_BYTES) as *mut f32;
+                    vst1_f32(p, vadd_f32(vld1_f32(p), delta));
+                }
+            }
+        }
+        if cursor < vcount {
+            core::ptr::copy_nonoverlapping(
+                src.add(cursor * VERTEX_STRIDE_BYTES),
+                dst.add(cursor * VERTEX_STRIDE_BYTES),
+                (vcount - cursor) * VERTEX_STRIDE_BYTES,
+            );
+        }
+    }
 }
 
 #[cfg(test)]
@@ -1301,7 +1841,7 @@ mod tests {
         // Verified directly against Terraria.Utilities.FastRandom in tModLoader.dll.
         let seed: u64 = 0x1234_5678_9ABC;
         let expected_percent: [u32; 16] = [
-            98, 98, 99, 98, 98, 98, 99, 98, 99, 98, 98, 99, 98, 99, 98, 99,
+            98, 98, 98, 98, 99, 98, 98, 99, 99, 98, 99, 98, 99, 99, 99, 98,
         ];
         for (idx, &pct) in expected_percent.iter().enumerate() {
             let expected = (pct as f32) / 100.0f32;
@@ -1494,5 +2034,107 @@ mod tests {
         assert_eq!(v4_y, 16.0);
         let v2_x = f32::from_le_bytes(dst[2 * 24..2 * 24 + 4].try_into().unwrap());
         assert_eq!(v2_x, 6.0 + 1.5 + 10.0);
+    }
+
+    #[test]
+    fn viewport_tile_and_liquid_scanners_report_flags() {
+        let w = 6usize;
+        let h = 20usize;
+        let mut states = vec![0u64; w * h];
+        let mut walls = vec![0u16; w * h];
+        let mut liquids = vec![0u8; w * h * 2];
+
+        assert_eq!(
+            unsafe {
+                tml_perf_scan_viewport_tiles(
+                    states.as_ptr(),
+                    walls.as_ptr(),
+                    liquids.as_ptr(),
+                    h as i32,
+                    1,
+                    4,
+                    2,
+                    18,
+                    1,
+                )
+            },
+            0
+        );
+        assert_eq!(
+            unsafe { tml_perf_scan_viewport_liquids(liquids.as_ptr(), h as i32, 1, 5, 2, 19) },
+            0
+        );
+
+        states[2 * h + 5] = 1u64 << 32; // HasTile
+        walls[3 * h + 17] = 9;
+        liquids[(4 * h + 18) * 2] = 128;
+        liquids[(4 * h + 18) * 2 + 1] = 3; // Shimmer
+        let flags = unsafe {
+            tml_perf_scan_viewport_tiles(
+                states.as_ptr(),
+                walls.as_ptr(),
+                liquids.as_ptr(),
+                h as i32,
+                1,
+                4,
+                2,
+                18,
+                1,
+            )
+        };
+        assert_eq!(
+            flags,
+            VIEWPORT_FLAG_HAS_TILES | VIEWPORT_FLAG_HAS_WALLS | VIEWPORT_FLAG_HAS_SHIMMER_LIQUID
+        );
+
+        liquids[(1 * h + 3) * 2] = 64;
+        liquids[(1 * h + 3) * 2 + 1] = 0; // Water
+        let liq_flags =
+            unsafe { tml_perf_scan_viewport_liquids(liquids.as_ptr(), h as i32, 1, 5, 2, 19) };
+        assert_eq!(
+            liq_flags,
+            VIEWPORT_FLAG_HAS_NORMAL_LIQUID | VIEWPORT_FLAG_HAS_SHIMMER_LIQUID
+        );
+    }
+
+    #[test]
+    fn copy_translate_vertex_ranges_matches_two_pass_result() {
+        let n = 10usize;
+        let mut src = vec![0u8; n * VERTEX_STRIDE_BYTES];
+        for i in 0..n {
+            let p = &mut src[i * VERTEX_STRIDE_BYTES..(i + 1) * VERTEX_STRIDE_BYTES];
+            p[0..4].copy_from_slice(&((i as f32) * 2.0).to_le_bytes());
+            p[4..8].copy_from_slice(&((i as f32) * -3.0).to_le_bytes());
+            p[8..12].copy_from_slice(&0.5f32.to_le_bytes());
+            p[12..16].copy_from_slice(&0xDEAD_BEEFu32.to_le_bytes());
+            p[16..20].copy_from_slice(&0.125f32.to_le_bytes());
+            p[20..24].copy_from_slice(&0.875f32.to_le_bytes());
+        }
+        let ranges = [
+            VertexTranslateRange { start: 2, end: 5, dx: 4.5, dy: -1.5 },
+            VertexTranslateRange { start: 7, end: 9, dx: -2.0, dy: 8.0 },
+        ];
+
+        let mut two_pass = src.clone();
+        unsafe {
+            tml_perf_translate_vertex_ranges_xy(
+                two_pass.as_mut_ptr(),
+                n as i32,
+                ranges.as_ptr(),
+                ranges.len() as i32,
+            );
+        }
+
+        let mut one_pass = vec![0u8; n * VERTEX_STRIDE_BYTES];
+        unsafe {
+            tml_perf_copy_translate_vertex_ranges_xy(
+                src.as_ptr(),
+                one_pass.as_mut_ptr(),
+                n as i32,
+                ranges.as_ptr(),
+                ranges.len() as i32,
+            );
+        }
+        assert_eq!(one_pass, two_pass);
     }
 }

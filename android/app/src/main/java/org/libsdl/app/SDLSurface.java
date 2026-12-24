@@ -231,18 +231,17 @@ public class SDLSurface extends SurfaceView implements SurfaceHolder.Callback,
     }
 
     // Touch events
-    static boolean isMousePointer(MotionEvent event, int index) {
-        int tool = event.getToolType(index);
-        if (tool == MotionEvent.TOOL_TYPE_MOUSE) {
-            return true;
-        }
-        if (!event.isFromSource(InputDevice.SOURCE_MOUSE) || tool != MotionEvent.TOOL_TYPE_UNKNOWN) {
-            return false;
-        }
-        InputDevice device = event.getDevice();
-        return device != null && !device.isVirtual() &&
-            (device.getSources() & InputDevice.SOURCE_MOUSE) == InputDevice.SOURCE_MOUSE &&
-            (device.getSources() & InputDevice.SOURCE_TOUCHSCREEN) != InputDevice.SOURCE_TOUCHSCREEN;
+    public static boolean isMousePointer(MotionEvent event, int index) {
+        return isMouseSource(event.getSource(), event.getToolType(index));
+    }
+
+    public static boolean isMouseSource(int source, int tool) {
+        if (tool == MotionEvent.TOOL_TYPE_STYLUS || tool == MotionEvent.TOOL_TYPE_ERASER) return false;
+        // Trackpads can report a finger or an unknown tool, including on combined
+        // mouse/touchscreen sources. Route the entire gesture through SDL mouse.
+        return tool == MotionEvent.TOOL_TYPE_MOUSE
+            || (source & InputDevice.SOURCE_MOUSE) == InputDevice.SOURCE_MOUSE
+            || (source & InputDevice.SOURCE_MOUSE_RELATIVE) == InputDevice.SOURCE_MOUSE_RELATIVE;
     }
 
     void recordMouse(MotionEvent event, int index, boolean relative) {
@@ -396,6 +395,7 @@ public class SDLSurface extends SurfaceView implements SurfaceHolder.Callback,
         int pointerCount = event.getPointerCount();
 
         for (int i = 0; i < pointerCount; i++) {
+            if (!isMousePointer(event, i)) continue;
             recordMouse(event, i, true);
             float x, y;
             switch (action) {

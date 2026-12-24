@@ -118,10 +118,11 @@ class LauncherSettings(private val context: Context) {
 
     fun localizedContext(preferences: JSONObject = read()): Context {
         val selected = preferences.optString("language", "system")
-        val tag = if (selected == "system") context.resources.configuration.locales[0].language else selected
-        val language = when (tag) {
-            "zh", "zh-CN" -> Locale.SIMPLIFIED_CHINESE
-            "ru", "es", "pt" -> Locale.forLanguageTag(tag)
+        val tag = if (selected == "system") context.resources.configuration.locales[0].toLanguageTag() else selected
+        val normalized = tag.substringBefore('-').substringBefore('_').lowercase(Locale.ROOT)
+        val language = when (normalized) {
+            "zh" -> Locale.SIMPLIFIED_CHINESE
+            "ru", "es", "pt" -> Locale.forLanguageTag(normalized)
             else -> Locale.ENGLISH
         }
         val configuration = Configuration(context.resources.configuration).apply { setLocale(language) }

@@ -158,6 +158,12 @@ abstract class GameHostActivity : Activity(), InputManager.InputDeviceListener {
 
     override fun dispatchGenericMotionEvent(event: MotionEvent): Boolean {
         observePointer(event)
+        // Hover and wheel events bypass dispatchTouchEvent. Send physical mouse
+        // motion to SDL directly while Android overlays are not interactive.
+        if (!startupVisible && !failed && overlay?.interactive != true && event.pointerCount > 0 &&
+            org.libsdl.app.SDLSurface.isMousePointer(event, 0)) {
+            sdlSurface()?.let { return it.dispatchGenericMotionEvent(event) }
+        }
         return super.dispatchGenericMotionEvent(event)
     }
 

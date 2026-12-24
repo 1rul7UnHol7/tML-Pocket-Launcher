@@ -179,8 +179,11 @@ internal static class MobileTrackpad
                 if (touch.Id == directPointerFinger || !otherTouch.HasValue && touch.State == TouchLocationState.Pressed
                     && !MobileJoystickInput.StartsOnDirectControl(touch)) otherTouch = touch;
             }
-            if (MobileTouchInput.UsingKeyboardMouse || PlayerInput.UsingGamepad ||
-                (pointerControlFingers.Count == 0 && !InputDeviceHud.CapturedThisSample && !InputDeviceHud.MouseVisible)) {
+            if (MobileTouchInput.UsingKeyboardMouse || PlayerInput.UsingGamepad) {
+                pointerControlFingers.Clear();
+                directPointerFinger = NoContact;
+                parkDirectPointer = false;
+            } else if (pointerControlFingers.Count == 0 && !InputDeviceHud.CapturedThisSample && !InputDeviceHud.MouseVisible) {
                 parkDirectPointer = false;
             }
             if (parkDirectPointer && otherTouch is { } other) {
