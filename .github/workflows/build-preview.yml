@@ -33,10 +33,6 @@ jobs:
             suffix: arm64
             gradle_args: ""
             rust_target: aarch64-linux-android
-          - abi: armeabi-v7a
-            suffix: arm32
-            gradle_args: "-Parm32"
-            rust_target: armv7-linux-androideabi
 
     steps:
       - name: Checkout launcher
