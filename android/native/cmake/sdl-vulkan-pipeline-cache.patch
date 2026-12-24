@@ -53,7 +53,7 @@ index f030b02..6487738 100644
  #define VULKAN_INSTANCE_FUNCTION(func) \
      PFN_##func func;
  #define VULKAN_DEVICE_FUNCTION(func) \
-@@ -4922,6 +4959,491 @@ static bool VULKAN_INTERNAL_EndCommandBuffer(
+@@ -4922,6 +4959,541 @@ static bool VULKAN_INTERNAL_EndCommandBuffer(
      return true;
  }
  
@@ -313,8 +313,11 @@ index f030b02..6487738 100644
 +
 +    SDL_AddAtomicInt(&renderer->pipelineCacheDirtyCount, 1);
 +    if (renderer->pipelineCacheThreadLock != NULL) {
++        Uint64 now = SDL_GetTicks();
 +        SDL_LockMutex(renderer->pipelineCacheThreadLock);
-+        renderer->pipelineCacheLastDirtyTicks = SDL_GetTicks();
++        if (now > renderer->pipelineCacheLastDirtyTicks) {
++            renderer->pipelineCacheLastDirtyTicks = now;
++        }
 +        SDL_UnlockMutex(renderer->pipelineCacheThreadLock);
 +    }
 +}
@@ -383,6 +386,53 @@ index f030b02..6487738 100644
 +    SDL_UnlockMutex(renderer->pipelineCacheThreadLock);
 +}
 +
++static void VULKAN_INTERNAL_TriggerAsyncPipelineCacheSave(VulkanRenderer *renderer)
++{
++    SDL_Thread *finishedThread = NULL;
++
++    if (renderer->pipelineCache == VK_NULL_HANDLE ||
++        renderer->pipelineCachePath == NULL ||
++        renderer->pipelineCacheThreadLock == NULL) {
++        return;
++    }
++
++    if (SDL_GetAtomicInt(&renderer->pipelineCacheDirtyCount) <= 0 ||
++        SDL_GetAtomicInt(&renderer->pipelineCacheSaveActive)) {
++        return;
++    }
++
++    SDL_LockMutex(renderer->pipelineCacheThreadLock);
++    if (renderer->pipelineCacheShutdown) {
++        SDL_UnlockMutex(renderer->pipelineCacheThreadLock);
++        return;
++    }
++
++    if (renderer->pipelineCacheSaveThread != NULL && !SDL_GetAtomicInt(&renderer->pipelineCacheSaveActive)) {
++        finishedThread = renderer->pipelineCacheSaveThread;
++        renderer->pipelineCacheSaveThread = NULL;
++    }
++    SDL_UnlockMutex(renderer->pipelineCacheThreadLock);
++
++    if (finishedThread != NULL) {
++        SDL_WaitThread(finishedThread, NULL);
++    }
++
++    SDL_LockMutex(renderer->pipelineCacheThreadLock);
++    if (!renderer->pipelineCacheShutdown &&
++        !SDL_GetAtomicInt(&renderer->pipelineCacheSaveActive) &&
++        SDL_GetAtomicInt(&renderer->pipelineCacheDirtyCount) > 0) {
++        SDL_SetAtomicInt(&renderer->pipelineCacheSaveActive, 1);
++        renderer->pipelineCacheSaveThread = SDL_CreateThread(
++            VULKAN_INTERNAL_PipelineCacheSaveThread,
++            "SDLVkPipeCache",
++            renderer);
++        if (renderer->pipelineCacheSaveThread == NULL) {
++            SDL_SetAtomicInt(&renderer->pipelineCacheSaveActive, 0);
++        }
++    }
++    SDL_UnlockMutex(renderer->pipelineCacheThreadLock);
++}
++
 +static bool SDLCALL VULKAN_INTERNAL_PipelineCacheEventWatch(void *userdata, SDL_Event *event)
 +{
 +    VulkanRenderer *renderer = (VulkanRenderer *)userdata;
@@ -390,7 +440,7 @@ index f030b02..6487738 100644
 +        event->type == SDL_EVENT_DID_ENTER_BACKGROUND ||
 +        event->type == SDL_EVENT_TERMINATING) {
 +        if (SDL_GetAtomicInt(&renderer->pipelineCacheDirtyCount) > 0) {
-+            VULKAN_INTERNAL_SavePipelineCacheNow(renderer);
++            VULKAN_INTERNAL_TriggerAsyncPipelineCacheSave(renderer);
 +        }
 +    }
 +    return true;

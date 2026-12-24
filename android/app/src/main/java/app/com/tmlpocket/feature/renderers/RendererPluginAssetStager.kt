@@ -49,11 +49,31 @@ class RendererPluginAssetStager(private val root: File) {
                 require(actual == library.sha256) { "SHA-256 mismatch for ${library.fileName}" }
                 lockLibraryPermissions(output)
             }
-            if (!target.exists()) require(temporary.renameTo(target)) { "Unable to publish renderer libraries" }
+            if (!target.exists()) {
+                if (!temporary.renameTo(target) && !target.isDirectory) {
+                    error("Unable to publish renderer libraries")
+                }
+            }
+            if (temporary.exists()) {
+                temporary.deleteRecursively()
+            }
+            pruneStaleSiblings(versionDirectory, target)
             return StagedRenderer(plugin.identity, plugin.backend, target)
         } catch (failure: Throwable) {
             temporary.deleteRecursively()
             throw failure
+        }
+    }
+
+    private fun pruneStaleSiblings(versionDirectory: File, keep: File) {
+        val now = System.currentTimeMillis()
+        versionDirectory.listFiles().orEmpty().forEach { sibling ->
+            if (sibling == keep) return@forEach
+            val isStaleTemp = sibling.name.startsWith(".stage-") && (now - sibling.lastModified()) > 60_000L
+            val isOldDigest = !sibling.name.startsWith(".")
+            if (isStaleTemp || isOldDigest) {
+                runCatching { sibling.deleteRecursively() }
+            }
         }
     }
 

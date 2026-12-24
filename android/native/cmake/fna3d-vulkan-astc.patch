@@ -10,22 +10,25 @@ index a3842c8..f0888b2 100644
  
  #define MAX_FRAMES_IN_FLIGHT 3
  #define MAX_UPLOAD_CYCLE_COUNT 4
-@@ -342,6 +343,9 @@ typedef struct SDLGPU_TextureHandle /* Cast from FNA3D_Texture* */
+@@ -342,6 +343,11 @@ typedef struct SDLGPU_TextureHandle /* Cast from FNA3D_Texture* */
  #ifdef SDL_PLATFORM_ANDROID
  	SDL_AtomicInt hasBeenSampled;
  #endif
++	uint32_t astcBusy;
++	uint8_t pendingFree;
 +	uint8_t tryAstc;
 +	uint8_t isRawSwapTombstone;
 +	TmlAstcOriginal *astcOriginal;
  } SDLGPU_TextureHandle;
  
  typedef struct SDLGPU_Renderbuffer /* Cast from FNA3D_Renderbuffer* */
-@@ -553,6 +556,9 @@ typedef struct SDLGPU_Renderer
+@@ -553,6 +556,10 @@ typedef struct SDLGPU_Renderer
  	SDL_GPUCopyPass *copyPass;
  	SDL_Mutex *copyPassMutex;
  	SDLGPU_TextureHandle *pendingTextureDisposals;
 +	TmlAstcEncoder *astcEncoder;
 +	SDL_Mutex *astcMutex;
++	SDL_Condition *astcCond;
 +	uint8_t loggedAstcUpload;
  	/* Readbacks and resets may replace the render command buffer during presentation. */
  	SDL_Mutex *presentMutex;
@@ -66,7 +69,7 @@ index a3842c8..f0888b2 100644
 +	renderer->boundFragmentTextureHandles[index] = textureHandle;
  
  	gpuSampler = SDLGPU_INTERNAL_FetchSamplerState(
-@@ -3245,6 +3257,48 @@ static void SDLGPU_INTERNAL_FreeTextureHandle(
+@@ -3245,6 +3257,63 @@ static void SDLGPU_INTERNAL_FreeTextureHandle(
  	SDLGPU_TextureHandle *handle
  ) {
  	uint32_t i;
@@ -112,6 +115,21 @@ index a3842c8..f0888b2 100644
 +		SDL_free(handle);
 +		return;
 +	}
++	if (renderer->astcMutex != NULL)
++	{
++		SDL_LockMutex(renderer->astcMutex);
++		if (handle->astcBusy > 0)
++		{
++			handle->pendingFree = 1;
++			if (renderer->astcCond != NULL)
++			{
++				SDL_BroadcastCondition(renderer->astcCond);
++			}
++			SDL_UnlockMutex(renderer->astcMutex);
++			return;
++		}
++		SDL_UnlockMutex(renderer->astcMutex);
++	}
  	if (handle->boundAsRenderTarget)
  	{
  		for (i = 0; i < renderer->boundRenderTargetCount; i += 1)
@@ -123,10 +141,12 @@ index a3842c8..f0888b2 100644
  	SDL_free(handle);
  }
  
-@@ -3399,6 +3412,9 @@ static SDLGPU_TextureHandle* SDLGPU_INTERNAL_CreateTextureWithHandle(
+@@ -3399,6 +3412,11 @@ static SDLGPU_TextureHandle* SDLGPU_INTERNAL_CreateTextureWithHandle(
  #ifdef SDL_PLATFORM_ANDROID
  	SDL_SetAtomicInt(&textureHandle->hasBeenSampled, 0);
  #endif
++	textureHandle->astcBusy = 0;
++	textureHandle->pendingFree = 0;
 +	textureHandle->tryAstc = 0;
 +	textureHandle->isRawSwapTombstone = 0;
 +	textureHandle->astcOriginal = NULL;
@@ -166,7 +186,7 @@ index a3842c8..f0888b2 100644
  }
  
  static FNA3D_Texture* SDLGPU_CreateTexture3D(
-@@ -3941,6 +3964,209 @@ static void SDLGPU_INTERNAL_SetTextureData(
+@@ -3941,6 +3964,219 @@ static void SDLGPU_INTERNAL_SetTextureData(
  	SDL_UnlockMutex(renderer->copyPassMutex);
  }
  
@@ -259,6 +279,16 @@ index a3842c8..f0888b2 100644
 +	{
 +		uint8_t shouldLog = 0;
 +		SDL_LockMutex(renderer->astcMutex);
++		if (textureHandle->pendingFree
++#ifdef SDL_PLATFORM_ANDROID
++			|| SDL_GetAtomicInt(&textureHandle->hasBeenSampled)
++#endif
++		) {
++			SDL_UnlockMutex(renderer->astcMutex);
++			TmlAstc_FreeOriginal(original);
++			SDLGPU_INTERNAL_QueueRawTextureDisposal(renderer, astcTexture);
++			return 0;
++		}
 +		oldTexture = textureHandle->texture;
 +		textureHandle->createInfo.format = SDL_GPU_TEXTUREFORMAT_ASTC_6x6_UNORM;
 +		textureHandle->astcOriginal = original;
@@ -301,7 +331,7 @@ index a3842c8..f0888b2 100644
 +			return 0;
 +		}
 +		SDL_LockMutex(renderer->astcMutex);
-+		if (textureHandle->astcOriginal == NULL)
++		if (textureHandle->pendingFree || textureHandle->astcOriginal == NULL)
 +		{
 +			SDL_UnlockMutex(renderer->astcMutex);
 +			SDL_free(original);
@@ -354,7 +384,7 @@ index a3842c8..f0888b2 100644
 +	{
 +		TmlAstcOriginal *oldOriginal;
 +		SDL_LockMutex(renderer->astcMutex);
-+		if (textureHandle->astcOriginal == NULL)
++		if (textureHandle->pendingFree || textureHandle->astcOriginal == NULL)
 +		{
 +			SDL_UnlockMutex(renderer->astcMutex);
 +			SDLGPU_INTERNAL_QueueRawTextureDisposal(renderer, rgbaTexture);
@@ -376,7 +406,7 @@ index a3842c8..f0888b2 100644
  static void SDLGPU_SetTextureData2D(
  	FNA3D_Renderer *driverData,
  	FNA3D_Texture *texture,
-@@ -3952,8 +4177,58 @@ static void SDLGPU_SetTextureData2D(
+@@ -3952,8 +4189,93 @@ static void SDLGPU_SetTextureData2D(
  	void* data,
  	int32_t dataLength
  ) {
@@ -388,15 +418,30 @@ index a3842c8..f0888b2 100644
 +		uint8_t hasOriginal;
 +		uint8_t shouldTryAstc;
 +		SDL_LockMutex(renderer->astcMutex);
++		while (!textureHandle->pendingFree && textureHandle->astcBusy > 0 && renderer->astcCond != NULL)
++		{
++			SDL_WaitCondition(renderer->astcCond, renderer->astcMutex);
++		}
++		if (textureHandle->pendingFree)
++		{
++			SDL_UnlockMutex(renderer->astcMutex);
++			return;
++		}
 +		hasOriginal = textureHandle->astcOriginal != NULL;
 +		shouldTryAstc = !hasOriginal && textureHandle->tryAstc;
 +		if (shouldTryAstc)
 +		{
 +			textureHandle->tryAstc = 0;
 +		}
++		if (hasOriginal || shouldTryAstc)
++		{
++			textureHandle->astcBusy += 1;
++		}
 +		SDL_UnlockMutex(renderer->astcMutex);
 +		if (hasOriginal || shouldTryAstc)
 +		{
++			uint8_t earlyReturn = 0;
++			uint8_t deferFree = 0;
 +			uint8_t fullImage = level == 0 && x == 0 && y == 0 &&
 +				w == (int32_t) textureHandle->createInfo.width &&
 +				h == (int32_t) textureHandle->createInfo.height &&
@@ -412,20 +457,40 @@ index a3842c8..f0888b2 100644
 +					dataLength < 0 || (size_t) w * (size_t) h > (size_t) dataLength / 4)
 +				{
 +					FNA3D_LogError("Vulkan ASTC texture update exceeds the image or source buffer");
-+					return;
++					earlyReturn = 1;
 +				}
-+				restoreResult = SDLGPU_INTERNAL_RestoreWritableAstcTexture(renderer, textureHandle, fullImage ? data : NULL);
-+				if (restoreResult == 0)
++				else
 +				{
-+					FNA3D_LogError("Could not restore writable Vulkan RGBA8 texture");
-+					return;
-+				}
-+				if (restoreResult == 1 && fullImage)
-+				{
-+					return;
++					restoreResult = SDLGPU_INTERNAL_RestoreWritableAstcTexture(renderer, textureHandle, fullImage ? data : NULL);
++					if (restoreResult == 0)
++					{
++						FNA3D_LogError("Could not restore writable Vulkan RGBA8 texture");
++						earlyReturn = 1;
++					}
++					else if (restoreResult == 1 && fullImage)
++					{
++						earlyReturn = 1;
++					}
 +				}
 +			}
 +			else if (fullImage && SDLGPU_INTERNAL_TryUploadAstc(renderer, textureHandle, data, (size_t) dataLength))
++			{
++				earlyReturn = 1;
++			}
++			SDL_LockMutex(renderer->astcMutex);
++			textureHandle->astcBusy -= 1;
++			deferFree = (textureHandle->astcBusy == 0 && textureHandle->pendingFree);
++			if (renderer->astcCond != NULL)
++			{
++				SDL_BroadcastCondition(renderer->astcCond);
++			}
++			SDL_UnlockMutex(renderer->astcMutex);
++			if (deferFree)
++			{
++				SDLGPU_INTERNAL_QueueTextureDisposal(renderer, textureHandle);
++				return;
++			}
++			if (earlyReturn)
 +			{
 +				return;
 +			}
@@ -446,7 +511,7 @@ index a3842c8..f0888b2 100644
  		textureHandle->createInfo.format,
  		(uint32_t) x,
  		(uint32_t) y,
-@@ -4696,11 +4971,40 @@ static void SDLGPU_GetTextureData2D(
+@@ -4696,11 +4971,44 @@ static void SDLGPU_GetTextureData2D(
  	void* data,
  	int32_t dataLength
  ) {
@@ -456,6 +521,10 @@ index a3842c8..f0888b2 100644
 +	if (renderer->astcMutex != NULL)
 +	{
 +		SDL_LockMutex(renderer->astcMutex);
++		while (!textureHandle->pendingFree && textureHandle->astcBusy > 0 && renderer->astcCond != NULL)
++		{
++			SDL_WaitCondition(renderer->astcCond, renderer->astcMutex);
++		}
 +		if (textureHandle->astcOriginal != NULL)
 +		{
 +			int readOk = 0;
@@ -489,11 +558,15 @@ index a3842c8..f0888b2 100644
  		(uint32_t) x,
  		(uint32_t) y,
  		0,
-@@ -5477,6 +5781,11 @@ static void SDLGPU_DestroyDevice(FNA3D_Device *device)
+@@ -5477,6 +5781,15 @@ static void SDLGPU_DestroyDevice(FNA3D_Device *device)
  	SDL_UnlockMutex(renderer->presentMutex);
  	SDL_DestroyMutex(renderer->copyPassMutex);
  	SDL_DestroyMutex(renderer->presentMutex);
 +	TmlAstc_DestroyEncoder(renderer->astcEncoder);
++	if (renderer->astcCond != NULL)
++	{
++		SDL_DestroyCondition(renderer->astcCond);
++	}
 +	if (renderer->astcMutex != NULL)
 +	{
 +		SDL_DestroyMutex(renderer->astcMutex);
@@ -501,12 +574,13 @@ index a3842c8..f0888b2 100644
  
  	if (renderer->textureDownloadBuffer != NULL)
  	{
-@@ -5799,6 +6108,35 @@ static FNA3D_Device* SDLGPU_CreateDevice(
+@@ -5799,6 +6108,45 @@ static FNA3D_Device* SDLGPU_CreateDevice(
  		SDL_GPU_TEXTURETYPE_2D,
  		SDL_GPU_TEXTUREUSAGE_DEPTH_STENCIL_TARGET
  	);
 +	renderer->astcEncoder = NULL;
 +	renderer->astcMutex = NULL;
++	renderer->astcCond = NULL;
 +	renderer->loggedAstcUpload = 0;
 +	if (SDL_GetHintBoolean("TML_TEXTURE_MEMORY_SAVING", false))
 +	{
@@ -517,17 +591,26 @@ index a3842c8..f0888b2 100644
 +			SDL_GPU_TEXTUREUSAGE_SAMPLER
 +		)) {
 +			renderer->astcMutex = SDL_CreateMutex();
-+			if (renderer->astcMutex != NULL)
++			renderer->astcCond = SDL_CreateCondition();
++			if (renderer->astcMutex != NULL && renderer->astcCond != NULL)
 +			{
 +				renderer->astcEncoder = TmlAstc_CreateEncoder(
 +					SDL_GetHint("TML_ASTC_CACHE"),
 +					SDL_GetHintBoolean("TML_ASTC_ORIGINALS_ON_DISK", false)
 +				);
 +			}
-+			if (renderer->astcEncoder == NULL && renderer->astcMutex != NULL)
++			if (renderer->astcEncoder == NULL)
 +			{
-+				SDL_DestroyMutex(renderer->astcMutex);
-+				renderer->astcMutex = NULL;
++				if (renderer->astcCond != NULL)
++				{
++					SDL_DestroyCondition(renderer->astcCond);
++					renderer->astcCond = NULL;
++				}
++				if (renderer->astcMutex != NULL)
++				{
++					SDL_DestroyMutex(renderer->astcMutex);
++					renderer->astcMutex = NULL;
++				}
 +			}
 +		}
 +		FNA3D_LogInfo(renderer->astcEncoder != NULL
@@ -537,11 +620,15 @@ index a3842c8..f0888b2 100644
  	renderer->supportsBaseVertex = 1; /* FIXME: moltenVK fix */
  
  	/* Set up dummy resources */
-@@ -5945,6 +6283,11 @@ fail:
+@@ -5945,6 +6283,15 @@ fail:
  	SDL_DestroyGPUDevice(device);
  	SDL_DestroyMutex(renderer->copyPassMutex);
  	SDL_DestroyMutex(renderer->presentMutex);
 +	TmlAstc_DestroyEncoder(renderer->astcEncoder);
++	if (renderer->astcCond != NULL)
++	{
++		SDL_DestroyCondition(renderer->astcCond);
++	}
 +	if (renderer->astcMutex != NULL)
 +	{
 +		SDL_DestroyMutex(renderer->astcMutex);

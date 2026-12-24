@@ -8,11 +8,14 @@ layout(set = 1, binding = 0, std140) uniform Blit {
 } blit;
 
 layout(location = 0) out vec3 uvLod;
+layout(location = 1) flat out vec4 srcBounds;
 
 void main() {
     // Keep UVs attached to the four logical corners, including for cropped blits.
     vec2 corner = vec2(gl_VertexIndex & 1, gl_VertexIndex >> 1);
     uvLod = vec3(blit.source.xy + corner * blit.source.zw, blit.mipLevel);
+    vec2 srcEnd = blit.source.xy + blit.source.zw;
+    srcBounds = vec4(min(blit.source.xy, srcEnd), max(blit.source.xy, srcEnd));
 
     vec2 p = blit.destination.xy + corner * blit.destination.zw;
     // VkSurfaceTransformFlagBitsKHR, clockwise in top-left image coordinates.

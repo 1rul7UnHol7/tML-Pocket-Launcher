@@ -60,6 +60,7 @@ internal class RustSettingsState(
     private var loadedControlsInstance = ""
     private var loadedStorageKey = ""
     private var rendererCatalogRequested = false
+    private var turnipCatalogRequested = false
 
     // ---- Control Pack Library state ----
     var controlListing by mutableStateOf<JSONObject?>(null)
@@ -151,6 +152,7 @@ internal class RustSettingsState(
     // ---- Transient Compose Overlays (Phase 3 specialized dialogs/pickers) ----
     var appearanceSheet by mutableStateOf<String?>(null)
     var overlayRendererPlugins by mutableStateOf(false)
+    var overlayTurnipDrivers by mutableStateOf(false)
     var overlayCustomResolution by mutableStateOf(false)
     var overlaySpritesheetBg by mutableStateOf<Boolean?>(null)
     var overlayTintDialog by mutableStateOf(false)
@@ -162,7 +164,7 @@ internal class RustSettingsState(
     var overlayPreviewUnlock by mutableStateOf(false)
 
     val hasComposeOverlay: Boolean
-        get() = appearanceSheet != null || overlayRendererPlugins ||
+        get() = appearanceSheet != null || overlayRendererPlugins || overlayTurnipDrivers ||
             overlayCustomResolution ||
             overlaySpritesheetBg != null ||
             overlayTintDialog ||
@@ -198,6 +200,10 @@ internal class RustSettingsState(
                         if (!rendererCatalogRequested) {
                             rendererCatalogRequested = true
                             scope.launch { runCatching { ui.request("renderers.catalog", params("force" to false)) } }
+                        }
+                        if (!turnipCatalogRequested) {
+                            turnipCatalogRequested = true
+                            scope.launch { runCatching { ui.request("turnip.catalog", params("force" to false)) } }
                         }
                     }
                     "控制", "触控与输入", "游戏补丁" -> {

@@ -754,3 +754,140 @@ internal fun RendererPluginsSheet(
         }
     }
 }
+
+@Composable
+internal fun TurnipDriversSheet(
+    ui: LauncherUi,
+    drivers: List<JSONObject>,
+    close: () -> Unit,
+) {
+    var refreshing by remember { mutableStateOf(false) }
+    val anyDownloading = drivers.any { it.optBoolean("downloading") }
+    val colors = MaterialTheme.colorScheme
+    SettingsSheet(
+        ui,
+        "开源 Turnip 驱动库",
+        "精选开源 Mesa Turnip（MIT）驱动，全部通过 16 KiB 页对齐与 SHA-256 校验，直连上游 GitHub Release。",
+        close,
+    ) {
+        Row(
+            Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            TextButton(
+                enabled = !refreshing && !anyDownloading,
+                onClick = {
+                    refreshing = true
+                    ui.run {
+                        try {
+                            ui.request("turnip.catalog", params("force" to true))
+                        } finally {
+                            refreshing = false
+                        }
+                    }
+                },
+            ) { Text(ui.t(if (refreshing) "刷新中…" else "刷新列表"), fontSize = 12.sp) }
+        }
+        if (drivers.isEmpty()) {
+            Text(ui.t("暂无可用 Turnip 驱动，点击刷新列表重试。"), fontSize = 12.sp, color = colors.onSurfaceVariant)
+        }
+        drivers.forEach { driver ->
+            val id = driver.optString("id")
+            val installedDriverId = driver.optString("installedDriverId")
+            val name = driver.optString("name", id)
+            val vulkanVersion = driver.optString("vulkanVersion")
+            val minApi = driver.optInt("minApi", 28)
+            val compatible = driver.optBoolean("compatible", true)
+            val sizeBytes = driver.optLong("sizeBytes", 0L)
+            val tier = driver.optString("tier")
+            val note = driver.optString("note")
+            val translatedNote = if (note.isNotEmpty()) ui.t(note) else ""
+            val subtitle = when {
+                translatedNote.isNotEmpty() && (translatedNote != note || ui.t("需要") == "需要" || tier.isEmpty()) -> translatedNote
+                else -> tier
+            }
+            val installed = driver.optBoolean("installed")
+            val active = driver.optBoolean("active")
+            val downloading = driver.optBoolean("downloading")
+            val progress = driver.optInt("progress", -1).coerceIn(0, 100)
+            val shape = RoundedCornerShape(12.dp)
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .clip(shape)
+                    .background(colors.surfaceVariant.copy(alpha = 0.35f))
+                    .border(
+                        1.dp,
+                        if (active) colors.primary else colors.outlineVariant.copy(alpha = 0.6f),
+                        shape,
+                    )
+                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            name,
+                            Modifier.weight(1f, fill = false),
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        if (vulkanVersion.isNotEmpty()) {
+                            Text("Vk $vulkanVersion", fontSize = 11.sp, color = colors.onSurfaceVariant)
+                        }
+                        if (sizeBytes > 0L) {
+                            Text(librarySize(sizeBytes), fontSize = 11.sp, color = colors.onSurfaceVariant)
+                        }
+                        if (active) SettingsBadge(ui.t("使用中"))
+                        else if (installed) SettingsBadge(ui.t("已安装"))
+                    }
+                    if (subtitle.isNotEmpty()) {
+                        Text(subtitle, fontSize = 11.sp, color = colors.onSurfaceVariant)
+                    }
+                    if (!compatible) {
+                        Text(
+                            "${ui.t("需要")} Android API $minApi+",
+                            fontSize = 11.sp,
+                            color = colors.error,
+                        )
+                    }
+                    if (downloading) {
+                        LinearProgressIndicator(
+                            progress = { progress / 100f },
+                            modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
+                        )
+                    }
+                }
+                when {
+                    downloading -> Text("${progress}%", fontSize = 12.sp, color = colors.primary)
+                    installed -> {
+                        if (!active) {
+                            SettingAction(ui, "使用") { ui.save("vulkanDriver", installedDriverId) }
+                        }
+                        SettingAction(ui, "删除") {
+                            ui.run {
+                                ui.request("turnip.delete", params("key" to installedDriverId))
+                                ui.notify(ui.t("已删除自定义驱动。"))
+                            }
+                        }
+                    }
+                    compatible -> {
+                        SettingAction(ui, "下载") {
+                            ui.run {
+                                ui.request("turnip.download", params("id" to id))
+                                ui.notify(ui.t("已下载并启用 Turnip 驱动") + "：$name")
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

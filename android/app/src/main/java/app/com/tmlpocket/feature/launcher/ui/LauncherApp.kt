@@ -385,6 +385,11 @@ private fun RustTransientOverlays(
                 cfg.overlayRendererPlugins = false
             }
         }
+        if (cfg.overlayTurnipDrivers) {
+            TurnipDriversSheet(ui, ui.state.optJSONArray("turnipDriverCatalog").objects()) {
+                cfg.overlayTurnipDrivers = false
+            }
+        }
         if (cfg.overlayCustomResolution) {
             RustCustomResolutionDialog(ui) { cfg.overlayCustomResolution = false }
         }

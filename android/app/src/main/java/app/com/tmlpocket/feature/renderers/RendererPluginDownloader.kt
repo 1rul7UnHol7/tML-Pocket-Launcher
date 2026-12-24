@@ -26,23 +26,32 @@ data class RemoteRendererPlugin(
 )
 
 class RendererPluginDownloader(
-    private val context: Context,
-    private val packagesDirectory: File = File(context.filesDir, DownloadedRendererPluginPackageSource.PACKAGES_DIR_NAME),
-    private val cacheFile: File = File(context.cacheDir, "renderer-plugins-catalog.json"),
+    private val context: Context? = null,
+    private val packagesDirectory: File = File(
+        requireNotNull(context) { "context or packagesDirectory is required" }.filesDir,
+        DownloadedRendererPluginPackageSource.PACKAGES_DIR_NAME,
+    ),
+    private val cacheFile: File = File(
+        requireNotNull(context) { "context or cacheFile is required" }.cacheDir,
+        "renderer-plugins-catalog.json",
+    ),
+    private val sdkInt: Int = Build.VERSION.SDK_INT,
+    private val supportedAbisProvider: () -> List<String> = { RendererPluginRepository.processAbis() },
 ) {
     fun cachedOrDefaultCatalog(): List<RemoteRendererPlugin> {
-        val supportedAbis = RendererPluginRepository.processAbis()
+        val supportedAbis = supportedAbisProvider()
         val cached = readCachedCatalog(ignoreExpiry = true)
-        return filterForAbis(cached ?: fallbackCatalog(), supportedAbis)
+        val base = cached?.takeIf { it.isNotEmpty() } ?: fallbackCatalog()
+        return filterForAbis(base, supportedAbis)
     }
 
     fun fetchCatalog(
         forceRefresh: Boolean = false,
         cancelled: () -> Boolean = { false },
     ): List<RemoteRendererPlugin> {
-        val supportedAbis = RendererPluginRepository.processAbis()
+        val supportedAbis = supportedAbisProvider()
         if (!forceRefresh) {
-            readCachedCatalog(ignoreExpiry = false)?.let {
+            readCachedCatalog(ignoreExpiry = false)?.takeIf { it.isNotEmpty() }?.let {
                 return filterForAbis(it, supportedAbis)
             }
         }
@@ -51,7 +60,7 @@ class RendererPluginDownloader(
             writeCachedCatalog(fetched)
             return filterForAbis(fetched, supportedAbis)
         }
-        val stale = readCachedCatalog(ignoreExpiry = true)
+        val stale = readCachedCatalog(ignoreExpiry = true)?.takeIf { it.isNotEmpty() }
         return filterForAbis(stale ?: fallbackCatalog(), supportedAbis)
     }
 
@@ -61,57 +70,185 @@ class RendererPluginDownloader(
         cancelled: () -> Boolean = { false },
         onProgress: (Int) -> Unit = {},
     ): RendererPluginOption {
+        requireValidExpectedSha256(plugin)
         packagesDirectory.mkdirs()
-        val target = File(packagesDirectory, plugin.assetName)
         val temp = File(packagesDirectory, ".${plugin.assetName}.${System.nanoTime()}.tmp")
 
         try {
-            val actualSha = streamDownload(plugin.downloadUrl, temp, plugin.sizeBytes, cancelled, onProgress)
-            if (!plugin.sha256.isNullOrBlank()) {
-                check(actualSha.equals(plugin.sha256, ignoreCase = true)) {
-                    "SHA-256 校验失败（${plugin.name}）"
-                }
-            }
-
-            // Validate descriptor inside downloaded APK before publishing it.
-            val descriptor = DownloadedRendererPluginPackageSource.openZipAsset(
-                temp,
-                AndroidRendererPluginPackageSource.DESCRIPTOR_ASSET,
-            ).bufferedReader().use { JSONObject(it.readText()) }
-            val parsed = RendererPluginDescriptorParser.parse(
-                plugin.packageName,
-                plugin.tag.removePrefix("v"),
-                1L,
-                descriptor,
+            val (actualSha, downloadedBytes) = streamDownload(plugin.downloadUrl, temp, plugin.sizeBytes, cancelled, onProgress)
+            return verifyAndPublishTempApk(
+                temp = temp,
+                actualSha = actualSha,
+                downloadedBytes = downloadedBytes,
+                plugin = plugin,
+                repository = repository,
+                onProgress = onProgress,
             )
-            val entry = parsed.plugins.firstOrNull()
-                ?: error("渲染器插件包缺少有效的 manifest 声明")
-            check(entry.minAndroidApi <= Build.VERSION.SDK_INT) {
-                "此渲染器插件需要 Android API ${entry.minAndroidApi}+"
-            }
-
-            if (target.exists()) target.delete()
-            check(temp.renameTo(target)) { "无法保存渲染器插件文件" }
-
-            val catalog = repository.discover()
-            val option = catalog.options.firstOrNull {
-                it.rendererId.equals(plugin.id, ignoreCase = true) ||
-                    it.packageName.equals(plugin.packageName, ignoreCase = true)
-            } ?: error("下载完成但插件校验未通过")
-
-            // Pre-stage native libraries right away so first game launch is instant.
-            runCatching { repository.stage(option.identity) }
-            onProgress(100)
-            return option
         } catch (failure: Throwable) {
             temp.delete()
             throw failure
         }
     }
 
+    internal fun verifyAndPublishTempApk(
+        temp: File,
+        actualSha: String,
+        downloadedBytes: Long,
+        plugin: RemoteRendererPlugin,
+        repository: RendererPluginRepository,
+        onProgress: (Int) -> Unit = {},
+    ): RendererPluginOption {
+        val expectedSha = requireValidExpectedSha256(plugin)
+        if (plugin.sizeBytes > 0L) {
+            check(downloadedBytes == plugin.sizeBytes) {
+                "下载文件大小不匹配（${plugin.name}）"
+            }
+        }
+        check(actualSha.equals(expectedSha, ignoreCase = true)) {
+            "SHA-256 校验失败（${plugin.name}）"
+        }
+
+        // Validate manifest, ABI, API level, plugin ID, and embedded library SHA-256s on temp
+        // BEFORE replacing any existing working APK on disk.
+        validateTempApk(temp, plugin)
+
+        packagesDirectory.mkdirs()
+        val target = File(packagesDirectory, plugin.assetName)
+        val backup = if (target.exists()) {
+            File(packagesDirectory, ".${plugin.assetName}.${System.nanoTime()}.bak").also { bak ->
+                check(target.renameTo(bak)) { "无法备份旧版渲染器插件文件" }
+            }
+        } else {
+            null
+        }
+        try {
+            check(temp.renameTo(target)) { "无法保存渲染器插件文件" }
+        } catch (failure: Throwable) {
+            if (backup != null && backup.exists() && !target.exists()) {
+                backup.renameTo(target)
+            }
+            throw failure
+        }
+        backup?.delete()
+        cleanupSupersededApks(target, plugin.packageName)
+
+        val catalog = repository.discover()
+        val option = catalog.options.firstOrNull {
+            it.rendererId.equals(plugin.id, ignoreCase = true) ||
+                it.packageName.equals(plugin.packageName, ignoreCase = true)
+        } ?: error("下载完成但插件校验未通过")
+
+        // Pre-stage native libraries right away so first game launch is instant.
+        runCatching { repository.stage(option.identity) }
+        onProgress(100)
+        return option
+    }
+
+    internal fun validateTempApk(apk: File, plugin: RemoteRendererPlugin): RendererPluginOption {
+        val tempSource = object : RendererPluginPackageSource {
+            override fun queryInstalled(): List<InstalledRendererPackage> = listOf(
+                InstalledRendererPackage(
+                    packageName = plugin.packageName,
+                    versionName = plugin.tag.removePrefix("v").ifBlank { "1.0.0" },
+                    versionCode = 1L,
+                    openAsset = { assetPath -> DownloadedRendererPluginPackageSource.openZipAsset(apk, assetPath) },
+                ),
+            )
+        }
+        val validator = RendererPluginRepository(
+            source = tempSource,
+            stager = RendererPluginAssetStager(File(packagesDirectory, ".validate-unused")),
+            sdkInt = sdkInt,
+            supportedAbis = supportedAbisProvider(),
+        )
+        val catalog = validator.discover()
+        return catalog.options.firstOrNull {
+            it.rendererId.equals(plugin.id, ignoreCase = true) &&
+                it.packageName.equals(plugin.packageName, ignoreCase = true)
+        } ?: error(
+            catalog.diagnostics.firstOrNull()
+                ?: "渲染器插件校验未通过（${plugin.name}）",
+        )
+    }
+
+    private fun cleanupSupersededApks(keepFile: File, packageName: String) {
+        val files = packagesDirectory.listFiles { file ->
+            file.isFile &&
+                file.name.endsWith(".apk", ignoreCase = true) &&
+                !file.name.startsWith(".") &&
+                file.name != keepFile.name
+        }.orEmpty()
+        for (candidate in files) {
+            val inferredPkg = inferPackageNameFromZip(candidate)
+            if (inferredPkg.equals(packageName, ignoreCase = true)) {
+                candidate.delete()
+            }
+        }
+    }
+
+    private fun inferPackageNameFromZip(apk: File): String? = runCatching {
+        DownloadedRendererPluginPackageSource.openZipAsset(
+            apk,
+            AndroidRendererPluginPackageSource.DESCRIPTOR_ASSET,
+        ).bufferedReader().use { reader ->
+            val first = JSONObject(reader.readText()).optJSONArray("renderers")?.optJSONObject(0)
+            val id = first?.optString("id")?.takeIf { it.isNotBlank() } ?: return@use null
+            "dev.tml.renderer.$id"
+        }
+    }.getOrNull()
+
+    private fun requireValidExpectedSha256(plugin: RemoteRendererPlugin): String {
+        val expected = plugin.sha256?.trim()?.lowercase(Locale.ROOT)
+        check(!expected.isNullOrBlank() && SHA256_REGEX.matches(expected)) {
+            "缺少有效的 SHA-256 校验值（${plugin.name}）"
+        }
+        return expected
+    }
+
     private fun fetchRemoteReleaseCatalog(cancelled: () -> Boolean): List<RemoteRendererPlugin> {
-        val body = readText(LATEST_RELEASE_API, "application/vnd.github+json", cancelled)
-        val release = JSONObject(body)
+        val primaryItems = runCatching { fetchReleaseItemsFromRepo(PRIMARY_REPO, cancelled) }
+            .getOrDefault(emptyList())
+        val byId = linkedMapOf<String, RemoteRendererPlugin>()
+        primaryItems.forEach { byId.putIfAbsent(it.id, it) }
+
+        // Fall back to FireworkSky for any allowed plugin missing a verified release on Khuraie.
+        if (ALLOWED_IDS.any { it !in byId }) {
+            val fallbackItems = runCatching { fetchReleaseItemsFromRepo(ANGLE_FALLBACK_REPO, cancelled) }
+                .getOrDefault(emptyList())
+            for (item in fallbackItems) {
+                byId.putIfAbsent(item.id, item)
+            }
+        }
+        return sortAndFilterAllowed(byId.values.toList())
+    }
+
+    private fun fetchReleaseItemsFromRepo(
+        repo: String,
+        cancelled: () -> Boolean,
+    ): List<RemoteRendererPlugin> {
+        val latestUrl = "https://api.github.com/repos/$repo/releases/latest"
+        val latestItems = runCatching {
+            parseReleaseObject(JSONObject(readText(latestUrl, "application/vnd.github+json", cancelled)), cancelled)
+        }.getOrDefault(emptyList())
+        if (latestItems.isNotEmpty()) return latestItems
+
+        // Prereleases (e.g. v1.2.0-preview) are excluded from /releases/latest; inspect recent releases.
+        val listUrl = "https://api.github.com/repos/$repo/releases?per_page=10"
+        val arr = JSONArray(readText(listUrl, "application/vnd.github+json", cancelled))
+        for (i in 0 until arr.length()) {
+            val rel = arr.optJSONObject(i) ?: continue
+            if (rel.optBoolean("draft", false)) continue
+            val parsed = parseReleaseObject(rel, cancelled)
+            if (parsed.isNotEmpty()) return parsed
+        }
+        return emptyList()
+    }
+
+    internal fun parseReleaseObject(
+        release: JSONObject,
+        cancelled: () -> Boolean,
+        checksumsOverride: Map<String, String>? = null,
+    ): List<RemoteRendererPlugin> {
         val tag = release.optString("tag_name", FALLBACK_TAG).ifBlank { FALLBACK_TAG }
         val assets = release.optJSONArray("assets") ?: return emptyList()
 
@@ -128,7 +265,7 @@ class RendererPluginDownloader(
             }
         }
 
-        val checksums = if (sumsUrl != null) {
+        val checksums = checksumsOverride ?: if (sumsUrl != null) {
             runCatching { parseSha256Sums(readText(sumsUrl, "*/*", cancelled)) }.getOrDefault(emptyMap())
         } else {
             emptyMap()
@@ -139,7 +276,14 @@ class RendererPluginDownloader(
             val url = asset.optString("browser_download_url")
             val size = asset.optLong("size", 0L)
             if (assetName.isBlank() || url.isBlank()) return@mapNotNull null
+            if (isArm32Asset(assetName)) return@mapNotNull null
             val id = parseRendererId(assetName) ?: return@mapNotNull null
+            if (id !in ALLOWED_IDS) return@mapNotNull null
+            val sha256 = (checksums[assetName] ?: fallbackSha256(assetName, tag))
+                ?.trim()
+                ?.lowercase(Locale.ROOT)
+                ?.takeIf { SHA256_REGEX.matches(it) }
+                ?: return@mapNotNull null
             val meta = KNOWN_METADATA[id]
             RemoteRendererPlugin(
                 id = id,
@@ -149,11 +293,11 @@ class RendererPluginDownloader(
                 tag = tag,
                 sizeBytes = size,
                 downloadUrl = url,
-                sha256 = checksums[assetName] ?: fallbackSha256(assetName, tag),
+                sha256 = sha256,
                 note = meta?.note ?: "",
             )
         }
-        return items.sortedBy { KNOWN_ORDER.indexOf(it.id).let { idx -> if (idx < 0) 99 else idx } }
+        return sortAndFilterAllowed(items)
     }
 
     private fun streamDownload(
@@ -162,14 +306,15 @@ class RendererPluginDownloader(
         expectedBytes: Long,
         cancelled: () -> Boolean,
         onProgress: (Int) -> Unit,
-    ): String {
+    ): Pair<String, Long> {
         val connection = openFollowingRedirects(rawUrl, "*/*", cancelled)
         try {
             val status = connection.responseCode
             if (status !in 200..299) {
                 throw IOException("HTTP $status")
             }
-            val total = connection.contentLengthLong.takeIf { it > 0L } ?: expectedBytes
+            val contentLength = connection.contentLengthLong
+            val total = contentLength.takeIf { it > 0L } ?: expectedBytes
             val digest = MessageDigest.getInstance("SHA-256")
             var downloaded = 0L
             var lastPercent = -1
@@ -194,7 +339,14 @@ class RendererPluginDownloader(
                     }
                 }
             }
-            return digest.digest().joinToString("") { "%02x".format(it.toInt() and 0xff) }
+            if (contentLength > 0L && downloaded != contentLength) {
+                throw IOException("下载不完整（预期 $contentLength 字节，实际 $downloaded 字节）")
+            }
+            if (expectedBytes > 0L && downloaded != expectedBytes) {
+                throw IOException("下载大小不匹配（预期 $expectedBytes 字节，实际 $downloaded 字节）")
+            }
+            val sha = digest.digest().joinToString("") { "%02x".format(it.toInt() and 0xff) }
+            return sha to downloaded
         } finally {
             connection.disconnect()
         }
@@ -261,19 +413,24 @@ class RendererPluginDownloader(
         val list = mutableListOf<RemoteRendererPlugin>()
         for (i in 0 until arr.length()) {
             val o = arr.optJSONObject(i) ?: continue
+            val id = o.getString("id").lowercase(Locale.ROOT)
+            val assetName = o.getString("assetName")
+            if (id !in ALLOWED_IDS || isArm32Asset(assetName)) continue
+            val sha256 = o.optString("sha256").trim().lowercase(Locale.ROOT)
+                .takeIf { SHA256_REGEX.matches(it) } ?: continue
             list += RemoteRendererPlugin(
-                id = o.getString("id"),
+                id = id,
                 name = o.getString("name"),
                 packageName = o.getString("packageName"),
-                assetName = o.getString("assetName"),
+                assetName = assetName,
                 tag = o.optString("tag", FALLBACK_TAG),
                 sizeBytes = o.optLong("sizeBytes", 0L),
                 downloadUrl = o.getString("downloadUrl"),
-                sha256 = o.optString("sha256").takeIf { it.isNotBlank() },
+                sha256 = sha256,
                 note = o.optString("note", ""),
             )
         }
-        list.takeIf { it.isNotEmpty() }
+        sortAndFilterAllowed(list).takeIf { it.isNotEmpty() }
     }.getOrNull()
 
     private fun writeCachedCatalog(items: List<RemoteRendererPlugin>) {
@@ -306,16 +463,20 @@ class RendererPluginDownloader(
         supportedAbis: List<String>,
     ): List<RemoteRendererPlugin> {
         val is64 = "arm64-v8a" in supportedAbis
-        val is32 = "armeabi-v7a" in supportedAbis
-        return items.filter { item ->
+        return sortAndFilterAllowed(items).filter { item ->
             val lower = item.assetName.lowercase(Locale.ROOT)
             when {
+                isArm32Asset(lower) -> false
                 "arm64" in lower -> is64
-                "armeabi" in lower || "armv7" in lower -> is32
-                else -> true
+                else -> is64
             }
         }
     }
+
+    private fun sortAndFilterAllowed(items: List<RemoteRendererPlugin>): List<RemoteRendererPlugin> =
+        items
+            .filter { it.id.lowercase(Locale.ROOT) in ALLOWED_IDS && !isArm32Asset(it.assetName) }
+            .sortedBy { KNOWN_ORDER.indexOf(it.id.lowercase(Locale.ROOT)).let { idx -> if (idx < 0) 99 else idx } }
 
     private fun parseSha256Sums(text: String): Map<String, String> {
         val map = linkedMapOf<String, String>()
@@ -329,53 +490,52 @@ class RendererPluginDownloader(
         return map
     }
 
-    private fun parseRendererId(assetName: String): String? {
-        val lower = assetName.lowercase(Locale.ROOT).removeSuffix(".apk")
-        val trimmed = lower.removePrefix("tml-")
-        val id = trimmed
-            .removeSuffix("-arm64-v8a")
-            .removeSuffix("-arm64")
-            .removeSuffix("-armeabi-v7a")
-            .removeSuffix("-armv7")
-            .removeSuffix("-universal")
-        return id.takeIf { it.isNotBlank() && it.all { ch -> ch in 'a'..'z' || ch in '0'..'9' } }
-    }
-
     private fun fallbackSha256(assetName: String, tag: String): String? =
         if (tag == FALLBACK_TAG) fallbackCatalog().firstOrNull { it.assetName == assetName }?.sha256 else null
 
     private data class RendererMeta(val displayName: String, val note: String)
 
     companion object {
-        private const val LATEST_RELEASE_API =
-            "https://api.github.com/repos/FireworkSky/tML-Pocket-Renderers/releases/latest"
+        internal const val PRIMARY_REPO = "Khuraie/tML-Pocket-Renderers"
+        internal const val ANGLE_FALLBACK_REPO = "FireworkSky/tML-Pocket-Renderers"
         private const val FALLBACK_TAG = "v1.1.0"
         private const val FALLBACK_BASE =
-            "https://github.com/FireworkSky/tML-Pocket-Renderers/releases/download/$FALLBACK_TAG"
+            "https://github.com/$ANGLE_FALLBACK_REPO/releases/download/$FALLBACK_TAG"
         private const val CACHE_TTL_MS = 15L * 60L * 1000L
+        private val SHA256_REGEX = Regex("^[0-9a-f]{64}$")
+        private val VERSION_SUFFIX_REGEX = Regex("-v?\\d+(?:\\.\\d+)*(?:-[0-9a-z.]+)*$")
 
-        private val KNOWN_ORDER = listOf("angle", "dxvk", "gl4es", "mobileglues", "mobilegl")
+        internal val KNOWN_ORDER = listOf("dxvk", "angle")
+        internal val ALLOWED_IDS = setOf("dxvk", "angle")
 
         private val KNOWN_METADATA = mapOf(
-            "angle" to RendererMeta("ANGLE", "OpenGL ES → Vulkan 转换层"),
             "dxvk" to RendererMeta("DXVK", "Vulkan 渲染（Adreno + Turnip 推荐）"),
-            "gl4es" to RendererMeta("GL4ES", "轻量 OpenGL → GLES 转换层"),
-            "mobileglues" to RendererMeta("MobileGlues", "OpenGL 4.x 兼容层"),
-            "mobilegl" to RendererMeta("MobileGL", "完整桌面 OpenGL 翻译层"),
+            "angle" to RendererMeta("ANGLE", "OpenGL ES → Vulkan 转换层"),
         )
 
+        private fun isArm32Asset(assetName: String): Boolean {
+            val lower = assetName.lowercase(Locale.ROOT)
+            return "armeabi" in lower || "armv7" in lower
+        }
+
+        private fun stripAbiSuffix(name: String): String = name
+            .removeSuffix("-arm64-v8a")
+            .removeSuffix("-arm64")
+            .removeSuffix("-armeabi-v7a")
+            .removeSuffix("-armv7")
+            .removeSuffix("-universal")
+
+        internal fun parseRendererId(assetName: String): String? {
+            val lower = assetName.lowercase(Locale.ROOT)
+            if (!lower.endsWith(".apk")) return null
+            val trimmed = lower.removeSuffix(".apk").removePrefix("tml-")
+            val withoutAbi = stripAbiSuffix(trimmed)
+            val withoutVersion = withoutAbi.replace(VERSION_SUFFIX_REGEX, "")
+            val normalized = stripAbiSuffix(withoutVersion)
+            return normalized.takeIf { it.isNotBlank() && it.all { ch -> ch in 'a'..'z' || ch in '0'..'9' } }
+        }
+
         fun fallbackCatalog(): List<RemoteRendererPlugin> = listOf(
-            RemoteRendererPlugin(
-                id = "angle",
-                name = "ANGLE",
-                packageName = "dev.tml.renderer.angle",
-                assetName = "tml-angle-arm64.apk",
-                tag = FALLBACK_TAG,
-                sizeBytes = 8_145_126L,
-                downloadUrl = "$FALLBACK_BASE/tml-angle-arm64.apk",
-                sha256 = "ae0d894ede35d8f7df5a5924d7471826715718ce8081b30a5bb3a38682d67efc",
-                note = KNOWN_METADATA["angle"]!!.note,
-            ),
             RemoteRendererPlugin(
                 id = "dxvk",
                 name = "DXVK",
@@ -388,37 +548,15 @@ class RendererPluginDownloader(
                 note = KNOWN_METADATA["dxvk"]!!.note,
             ),
             RemoteRendererPlugin(
-                id = "gl4es",
-                name = "GL4ES",
-                packageName = "dev.tml.renderer.gl4es",
-                assetName = "tml-gl4es-arm64.apk",
+                id = "angle",
+                name = "ANGLE",
+                packageName = "dev.tml.renderer.angle",
+                assetName = "tml-angle-arm64.apk",
                 tag = FALLBACK_TAG,
-                sizeBytes = 3_526_783L,
-                downloadUrl = "$FALLBACK_BASE/tml-gl4es-arm64.apk",
-                sha256 = "0bfb9d7832cced2dd3cdbedf9820ec4b302b3fb9ff09a8c28b3faab5a9b86232",
-                note = KNOWN_METADATA["gl4es"]!!.note,
-            ),
-            RemoteRendererPlugin(
-                id = "mobileglues",
-                name = "MobileGlues",
-                packageName = "dev.tml.renderer.mobileglues",
-                assetName = "tml-mobileglues-arm64.apk",
-                tag = FALLBACK_TAG,
-                sizeBytes = 8_285_144L,
-                downloadUrl = "$FALLBACK_BASE/tml-mobileglues-arm64.apk",
-                sha256 = "b5b12907c623f25d00025e07e75ce00fbdd84f78dcbffa56156e1f387415e1b0",
-                note = KNOWN_METADATA["mobileglues"]!!.note,
-            ),
-            RemoteRendererPlugin(
-                id = "mobilegl",
-                name = "MobileGL",
-                packageName = "dev.tml.renderer.mobilegl",
-                assetName = "tml-mobilegl-arm64.apk",
-                tag = FALLBACK_TAG,
-                sizeBytes = 19_378_466L,
-                downloadUrl = "$FALLBACK_BASE/tml-mobilegl-arm64.apk",
-                sha256 = "73569b47afec338c11a07c0d3b9d9e6171c6d08d1d37726db518af63cbf31566",
-                note = KNOWN_METADATA["mobilegl"]!!.note,
+                sizeBytes = 8_145_126L,
+                downloadUrl = "$FALLBACK_BASE/tml-angle-arm64.apk",
+                sha256 = "ae0d894ede35d8f7df5a5924d7471826715718ce8081b30a5bb3a38682d67efc",
+                note = KNOWN_METADATA["angle"]!!.note,
             ),
         )
     }

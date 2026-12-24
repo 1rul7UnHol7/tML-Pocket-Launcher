@@ -12,6 +12,7 @@ import app.com.tmlpocket.feature.launcher.EngineEffectsConfig
 import app.com.tmlpocket.feature.launcher.LauncherSettings
 import app.com.tmlpocket.feature.patches.PatchRepository
 import app.com.tmlpocket.feature.renderers.Fna3dVersion
+import app.com.tmlpocket.feature.renderers.RendererBackend
 import android.os.Build
 import android.os.Process
 import android.util.AtomicFile
@@ -29,8 +30,8 @@ internal object GameCrashReports {
     private const val LIMIT = 512 * 1024
 
     internal fun rendererSupportsAstc(renderer: String, fna3dVersion: String): Boolean {
-        val isAngle = renderer == "angle" || renderer.endsWith(":angle")
-        return renderer == "native" || isAngle ||
+        val backend = RendererBackend.fromId(renderer.substringAfterLast(':'))
+        return renderer == "native" || backend == RendererBackend.ANGLE ||
             (renderer == "vulkan" && (Fna3dVersion.find(fna3dVersion) ?: Fna3dVersion.CURRENT).supportsVulkanAstc)
     }
     private const val LOGCAT_FLUSH_BYTES = 4096

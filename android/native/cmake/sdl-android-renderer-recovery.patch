@@ -43,10 +43,10 @@ diff --git a/src/gpu/vulkan/SDL_gpu_vulkan.c b/src/gpu/vulkan/SDL_gpu_vulkan.c
      SDL_free(renderer->submittedCommandBuffers);
 
      for (Uint32 i = 0; i < renderer->uniformBufferPoolCount; i += 1) {
-@@ -12105,37 +12111,39 @@
-
+@@ -12105,36 +12111,39 @@
+ 
  static void VULKAN_INTERNAL_ReleaseCommandBuffer(VulkanCommandBuffer *vulkanCommandBuffer);
-
+ 
 -static bool VULKAN_INTERNAL_FlushPendingSubmitsLocked(VulkanRenderer *renderer)
 -{
 -    VulkanCommandBuffer *batchObjs[17];
@@ -54,8 +54,7 @@ diff --git a/src/gpu/vulkan/SDL_gpu_vulkan.c b/src/gpu/vulkan/SDL_gpu_vulkan.c
 -    Uint32 batchCount = 0;
 -    VulkanCommandBuffer *extraInitCmd = NULL;
 -
--    if (renderer->pendingInitBarrierCmdBuf != NULL &&
--        SDL_GetCurrentThreadID() == renderer->createDeviceThreadId) {
+-    if (renderer->pendingInitBarrierCmdBuf != NULL) {
 -        VulkanCommandBuffer *initCmd = renderer->pendingInitBarrierCmdBuf;
 -        renderer->pendingInitBarrierCmdBuf = NULL;
 -        renderer->pendingInitBarrierCount = 0;
@@ -147,7 +146,7 @@ diff --git a/src/gpu/vulkan/SDL_gpu_vulkan.c b/src/gpu/vulkan/SDL_gpu_vulkan.c
 +        return SDL_SetError("Cannot submit to a lost Vulkan device");
 +    }
 +    VulkanCommandBuffer *initCmd = renderer->pendingInitBarrierCmdBuf;
-+    if (!initCmd || SDL_GetCurrentThreadID() != renderer->createDeviceThreadId) {
++    if (!initCmd) {
 +        return true;
 +    }
 +
@@ -173,13 +172,12 @@ diff --git a/src/gpu/vulkan/SDL_gpu_vulkan.c b/src/gpu/vulkan/SDL_gpu_vulkan.c
  }
 
  static bool VULKAN_Wait(
-@@ -12288,19 +12333,12 @@
+@@ -12288,18 +12333,12 @@
          return false;
      }
-
+ 
 -    VulkanCommandBuffer *initCmd = NULL;
--    if (renderer->pendingInitBarrierCmdBuf != NULL &&
--        SDL_GetCurrentThreadID() == renderer->createDeviceThreadId) {
+-    if (renderer->pendingInitBarrierCmdBuf != NULL) {
 -        initCmd = renderer->pendingInitBarrierCmdBuf;
 -        renderer->pendingInitBarrierCmdBuf = NULL;
 -        renderer->pendingInitBarrierCount = 0;
@@ -413,7 +411,7 @@ diff --git a/src/video/SDL_egl.c b/src/video/SDL_egl.c
 +        }
 +        return;
 +    }
-+    if (st.st_size < 14 || st.st_size > 12 + 256 * 1024 + 4 * 1024 * 1024) {
++    if (st.st_size < 18 || st.st_size > 16 + 256 * 1024 + 4 * 1024 * 1024) {
 +        unlink(path);
 +        return;
 +    }
@@ -452,7 +450,17 @@ diff --git a/src/video/SDL_egl.c b/src/video/SDL_egl.c
          return;
      }
      FILE *fp = fopen(tmpPath, "wb");
-@@ -609,10 +744,9 @@
+@@ -602,60 +738,99 @@
+     if (fp) {
+-        Uint32 magic = 0x424C4745u; // 'EGLB'
++        Uint32 magic = 0x324C4745u; // 'EGL2'
+         Uint32 ks = (Uint32)keySize;
+         Uint32 vs = (Uint32)valueSize;
++        Uint32 crc = SDL_crc32(0, value, (size_t)vs);
+         bool ok = fwrite(&magic, 4, 1, fp) == 1 &&
+                   fwrite(&ks, 4, 1, fp) == 1 &&
+                   fwrite(&vs, 4, 1, fp) == 1 &&
++                  fwrite(&crc, 4, 1, fp) == 1 &&
                    fwrite(key, 1, (size_t)ks, fp) == (size_t)ks &&
                    fwrite(value, 1, (size_t)vs, fp) == (size_t)vs;
          if (fclose(fp) == 0 && ok) {
@@ -460,13 +468,13 @@ diff --git a/src/video/SDL_egl.c b/src/video/SDL_egl.c
 -                if (!existed) {
 -                    tml_egl_blob_file_count++;
 -                }
-+            const Uint64 size = 12 + ks + vs;
++            const Uint64 size = 16ULL + (Uint64)ks + (Uint64)vs;
 +            if (tml_egl_make_room(name, size) && rename(tmpPath, path) == 0) {
 +                tml_egl_record_blob(name, size, time(NULL), ++tml_egl_blob_order);
              } else {
                  remove(tmpPath);
              }
-@@ -620,17 +754,18 @@
+         } else {
              remove(tmpPath);
          }
      }
@@ -486,14 +494,57 @@ diff --git a/src/video/SDL_egl.c b/src/video/SDL_egl.c
 -    if (tml_egl_blob_mutex) SDL_LockMutex(tml_egl_blob_mutex);
      FILE *fp = fopen(path, "rb");
      if (fp) {
-         Uint32 magic = 0, ks = 0, vs = 0;
-@@ -654,8 +789,25 @@
+-        Uint32 magic = 0, ks = 0, vs = 0;
+-        if (fread(&magic, 4, 1, fp) == 1 &&
++        struct stat st;
++        Uint32 magic = 0, ks = 0, vs = 0, expectedCrc = 0;
++        bool corrupt = true;
++        if (fstat(fileno(fp), &st) == 0 &&
++            S_ISREG(st.st_mode) &&
++            fread(&magic, 4, 1, fp) == 1 &&
+             fread(&ks, 4, 1, fp) == 1 &&
+             fread(&vs, 4, 1, fp) == 1 &&
+-            magic == 0x424C4745u &&
++            fread(&expectedCrc, 4, 1, fp) == 1 &&
++            magic == 0x324C4745u &&
+             ks == (Uint32)keySize &&
+-            vs > 0 && vs <= (4 * 1024 * 1024)) {
++            vs > 0 && vs <= (4 * 1024 * 1024) &&
++            (Uint64)st.st_size == 16ULL + (Uint64)ks + (Uint64)vs) {
+             void *keyBuf = SDL_malloc(ks);
+             if (keyBuf) {
+                 if (fread(keyBuf, 1, ks, fp) == ks && SDL_memcmp(keyBuf, key, ks) == 0) {
+-                    result = (EGLsizeiANDROID)vs;
+                     if (value && valueSize >= (EGLsizeiANDROID)vs) {
+-                        if (fread(value, 1, vs, fp) != vs) {
+-                            result = 0;
++                        if (fread(value, 1, vs, fp) == vs &&
++                            SDL_crc32(0, value, (size_t)vs) == expectedCrc) {
++                            result = (EGLsizeiANDROID)vs;
++                            corrupt = false;
+                         }
++                    } else {
++                        result = (EGLsizeiANDROID)vs;
++                        corrupt = false;
+                     }
++                } else {
++                    corrupt = false;
+                 }
+                 SDL_free(keyBuf);
++            } else {
++                corrupt = false;
              }
          }
          fclose(fp);
 -    }
 -    if (tml_egl_blob_mutex) SDL_UnlockMutex(tml_egl_blob_mutex);
-+        if (result && value && valueSize >= result) {
++        if (corrupt) {
++            unlink(path);
++            int i = tml_egl_find_blob(path + SDL_strlen(tml_egl_blob_dir) + 1);
++            if (i >= 0) {
++                tml_egl_forget_blob(i);
++            }
++        } else if (result && value && valueSize >= result) {
 +            int i = tml_egl_find_blob(path + SDL_strlen(tml_egl_blob_dir) + 1);
 +            if (i >= 0) {
 +                TmlEglBlob *entry = &tml_egl_blobs[i];

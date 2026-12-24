@@ -7,7 +7,9 @@ import android.content.pm.PackageInfo
 import android.content.res.Resources
 import android.telephony.TelephonyManager
 import app.com.tmlpocket.feature.renderers.ImportedVulkanDrivers
+import app.com.tmlpocket.feature.renderers.RemoteVulkanDriver
 import app.com.tmlpocket.feature.renderers.TurnipDriver
+import app.com.tmlpocket.feature.renderers.VulkanDriverCatalogDownloader
 import android.net.Uri
 import android.os.Build
 import android.os.Handler
@@ -103,6 +105,7 @@ internal class LauncherController(private val context: Context) {
     private val externalRendererSource = AndroidRendererPluginPackageSource(context)
     private val downloadedRendererSource = DownloadedRendererPluginPackageSource(context)
     private val rendererDownloader = RendererPluginDownloader(context)
+    private val turnipCatalogDownloader = VulkanDriverCatalogDownloader(context)
     private val rendererDownloadWorker = Executors.newSingleThreadExecutor()
     private val rendererRepository = RendererPluginRepository(
         CombinedRendererPluginPackageSource(externalRendererSource, downloadedRendererSource),
@@ -141,6 +144,8 @@ internal class LauncherController(private val context: Context) {
     @Volatile private var downloadedRendererPackages = emptySet<String>()
     @Volatile private var remoteRendererCatalog: List<RemoteRendererPlugin> = rendererDownloader.cachedOrDefaultCatalog()
     private val rendererDownloadProgress = java.util.concurrent.ConcurrentHashMap<String, Int>()
+    @Volatile private var remoteTurnipCatalog: List<RemoteVulkanDriver> = turnipCatalogDownloader.cachedOrDefaultCatalog()
+    private val turnipDownloadProgress = java.util.concurrent.ConcurrentHashMap<String, Int>()
     @Volatile private var cachedPreferences: JSONObject? = null
     private val preferencesVersion = AtomicLong(0L)
     @Volatile private var cachedMemInfo: ActivityManager.MemoryInfo? = null
@@ -201,7 +206,7 @@ internal class LauncherController(private val context: Context) {
     private fun recommendedEngineTier(memInfo: ActivityManager.MemoryInfo = readMemoryInfo()): String =
         EngineEffectsConfig.recommendTier(
             soc = EngineEffectsConfig.currentSocName(),
-            gpu = EngineEffectsConfig.cachedGpuRenderer,
+            gpu = EngineEffectsConfig.readCachedGpuRenderer(context),
             cpuCores = Runtime.getRuntime().availableProcessors(),
             totalRamMiB = memInfo.totalMem.coerceAtLeast(0L) / (1024L * 1024L),
             is64Bit = android.os.Process.is64Bit(),
@@ -238,15 +243,23 @@ internal class LauncherController(private val context: Context) {
             else -> "$manufacturer $rawModel"
         }
         val soc = EngineEffectsConfig.currentSocName()
-        val gpu = EngineEffectsConfig.cachedGpuRenderer
+        val gpu = EngineEffectsConfig.readCachedGpuRenderer(context)
+        val glesVersion = EngineEffectsConfig.readCachedGlesVersion(context)
+        val vulkanVersion = EngineEffectsConfig.queryVulkanVersion(context)
+        val pageSizeKiB = EngineEffectsConfig.pageSizeKiB()
         val cpuCores = Runtime.getRuntime().availableProcessors()
         val is64Bit = android.os.Process.is64Bit()
         val totalRamMiB = totalBytes / (1024L * 1024L)
         val recommendedTier = EngineEffectsConfig.recommendTier(soc, gpu, cpuCores, totalRamMiB, is64Bit)
+        val recommendedRenderer = EngineEffectsConfig.recommendRenderer(gpu, is64Bit)
         return JSONObject()
             .put("model", model)
             .put("soc", soc)
             .put("gpu", gpu)
+            .put("glesVersion", glesVersion)
+            .put("vulkanVersion", vulkanVersion)
+            .put("pageSizeKiB", pageSizeKiB)
+            .put("recommendedRenderer", recommendedRenderer)
             .put("cpuCores", cpuCores)
             .put("cpuIds", JSONArray(cpuIds))
             .put("kgslAvailable", hasKgsl)
@@ -325,6 +338,7 @@ internal class LauncherController(private val context: Context) {
             .put("dotnetRuntimes", JSONArray(DotnetRuntime.supported.map { it.major }))
             .put("renderers", rendererOptionsJson())
             .put("rendererPlugins", rendererPluginsCatalogJson(preferences))
+            .put("turnipDriverCatalog", turnipDriversCatalogJson(preferences))
             .put("deviceTotalRamMiB", deviceTotalRamMiB)
             .put("discordPresenceAvailable", app.com.tmlpocket.BuildConfig.DISCORD_APP_ID != 0L)
             .put("deviceInfo", deviceInfoJson(memInfo))
@@ -716,7 +730,7 @@ internal class LauncherController(private val context: Context) {
                         installedDotnetRuntimes = installedRuntimes,
                         downloadableDotnetRuntimes = downloadableRuntimes,
                         recommendedEngineTier = recommended,
-                        bundledTurnipSupported = TurnipDriver.isAdrenoDevice,
+                        bundledTurnipSupported = TurnipDriver.isAdrenoDevice(context),
                     )
                     val plan = SettingsTransfer.parseImport(rawJson, capabilities)
                     if (plan.preferencesPatch.length() > 0) {
@@ -724,7 +738,7 @@ internal class LauncherController(private val context: Context) {
                         try {
                             settings.save(plan.preferencesPatch).also {
                                 cachedPreferences = it
-                                if (plan.preferencesPatch.has("vulkanDriver")) {
+                                if (plan.preferencesPatch.has("vulkanDriver") && "vulkan-driver-fallback" !in plan.notes) {
                                     TurnipDriver.clearCrashFallback(context, plan.preferencesPatch.getString("vulkanDriver"))
                                 }
                             }
@@ -761,9 +775,118 @@ internal class LauncherController(private val context: Context) {
                 emit()
                 return
             }
+            "turnip.catalog" -> {
+                val force = params.optBoolean("force", false)
+                if (!closed) {
+                    rendererDownloadWorker.execute {
+                        val result = runCatching {
+                            val fetched = turnipCatalogDownloader.fetchCatalog(forceRefresh = force) { closed }
+                            remoteTurnipCatalog = fetched
+                            fetched.size
+                        }
+                        main.post {
+                            if (!closed) {
+                                emit()
+                                reply(result)
+                            }
+                        }
+                    }
+                }
+                return
+            }
+            "turnip.download" -> {
+                if (gameRunning()) {
+                    reply(Result.failure(IllegalStateException("游戏正在运行，请返回并关闭游戏后修改安装或模组")))
+                    return
+                }
+                val targetId = params.optString("id").trim()
+                if (!closed) {
+                    rendererDownloadWorker.execute {
+                        val result = runCatching {
+                            var catalog = turnipCatalogDownloader.fetchCatalog(forceRefresh = false) { closed }
+                            remoteTurnipCatalog = catalog
+                            var entry = catalog.firstOrNull { it.id.equals(targetId, ignoreCase = true) }
+                            if (entry == null) {
+                                catalog = turnipCatalogDownloader.fetchCatalog(forceRefresh = true) { closed }
+                                remoteTurnipCatalog = catalog
+                                entry = catalog.firstOrNull { it.id.equals(targetId, ignoreCase = true) }
+                            }
+                            checkNotNull(entry) { "未找到对应的 Turnip 驱动" }
+                            turnipDownloadProgress[entry.id] = 0
+                            main.post { if (!closed) emit() }
+                            var lastEmitMs = 0L
+                            try {
+                                val installer = ImportedVulkanDrivers(context)
+                                val installed = turnipCatalogDownloader.downloadAndInstall(
+                                    driver = entry,
+                                    installer = installer,
+                                    cancelled = { closed },
+                                ) { pct ->
+                                    turnipDownloadProgress[entry.id] = pct
+                                    val now = SystemClock.elapsedRealtime()
+                                    if (pct == 100 || now - lastEmitMs >= 150L) {
+                                        lastEmitMs = now
+                                        main.post { if (!closed) emit() }
+                                    }
+                                }
+                                TurnipDriver.clearCrashFallback(context, installed.id)
+                                val allDrivers = JSONArray(installer.list().map { driver ->
+                                    JSONObject().put("id", driver.id).put("name", driver.name)
+                                })
+                                preferencesVersion.incrementAndGet()
+                                var saveVersion = 0L
+                                val updatedPrefs = try {
+                                    settings.save(JSONObject().put("vulkanDriver", installed.id))
+                                } finally {
+                                    saveVersion = preferencesVersion.incrementAndGet()
+                                }
+                                main.post {
+                                    if (!closed) {
+                                        if (preferencesVersion.get() == saveVersion) {
+                                            cachedPreferences = updatedPrefs
+                                        }
+                                        data.put("customVulkanDrivers", allDrivers)
+                                        emit()
+                                    }
+                                }
+                                JSONObject().put("id", installed.id).put("name", installed.name)
+                            } finally {
+                                turnipDownloadProgress.remove(entry.id)
+                                main.post { if (!closed) emit() }
+                            }
+                        }
+                        main.post {
+                            if (!closed) {
+                                emit()
+                                reply(result)
+                            }
+                        }
+                    }
+                }
+                return
+            }
+            "cache.clearShaders" -> {
+                if (gameRunning()) {
+                    reply(Result.failure(IllegalStateException("游戏正在运行，请先关闭游戏再清理着色器缓存")))
+                    return
+                }
+                if (!closed) {
+                    filesWorker.execute {
+                        val result = runCatching {
+                            val (deleted, freedBytes) = clearShaderCaches(context.cacheDir)
+                            JSONObject().put("deleted", deleted).put("freedBytes", freedBytes)
+                        }
+                        main.post {
+                            if (!closed) reply(result)
+                        }
+                    }
+                }
+                return
+            }
             "turnip.delete" -> {
                 reply(runCatching {
                     check(!busy) { "已有任务正在执行，请等待或取消" }
+                    check(!gameRunning()) { "游戏正在运行，请返回并关闭游戏后修改安装或模组" }
                     val key = params.getString("key")
                     TurnipDriver.clearCrashFallback(context, key)
                     val deleted = ImportedVulkanDrivers(context).delete(key)
@@ -804,6 +927,10 @@ internal class LauncherController(private val context: Context) {
                 return
             }
             "renderers.download" -> {
+                if (gameRunning()) {
+                    reply(Result.failure(IllegalStateException("游戏正在运行，请返回并关闭游戏后修改安装或模组")))
+                    return
+                }
                 val targetId = params.optString("id").trim()
                 val targetPackage = params.optString("packageName").trim()
                 val selectIdentity = params.optString("selectIdentity").trim()
@@ -890,6 +1017,10 @@ internal class LauncherController(private val context: Context) {
                 return
             }
             "renderers.delete" -> {
+                if (gameRunning()) {
+                    reply(Result.failure(IllegalStateException("游戏正在运行，请返回并关闭游戏后修改安装或模组")))
+                    return
+                }
                 val packageName = params.optString("packageName").trim()
                 if (!closed) {
                     rendererDownloadWorker.execute {
@@ -1878,7 +2009,7 @@ internal class LauncherController(private val context: Context) {
             .put("anyRuntimeInstalled", anyRuntimeInstalled)
             .put("modDevelopmentInstalled", modDevelopment.installed)
             .put("customVulkanSupported", TurnipDriver.compatible)
-            .put("bundledTurnipSupported", TurnipDriver.isAdrenoDevice)
+            .put("bundledTurnipSupported", TurnipDriver.isAdrenoDevice(context))
             .put("customVulkanDrivers", JSONArray(ImportedVulkanDrivers(context).list().map { driver ->
                 JSONObject().put("id", driver.id).put("name", driver.name)
             }))
@@ -2019,6 +2150,44 @@ internal class LauncherController(private val context: Context) {
         return result
     }
 
+    private fun turnipDriversCatalogJson(preferences: JSONObject): JSONArray {
+        val selectedDriver = preferences.optString("vulkanDriver", "system")
+        val installedIds = hashSetOf<String>()
+        val installed = data.optJSONArray("customVulkanDrivers")
+        if (installed != null) {
+            for (i in 0 until installed.length()) {
+                val id = installed.optJSONObject(i)?.optString("id").orEmpty()
+                if (id.isNotEmpty()) installedIds += id
+            }
+        }
+        val sdkInt = Build.VERSION.SDK_INT
+        val result = JSONArray()
+        remoteTurnipCatalog.forEach { driver ->
+            val driverId = driver.installedDriverId
+            val progressVal = turnipDownloadProgress[driver.id]
+            val isInstalled = driverId in installedIds
+            result.put(
+                JSONObject()
+                    .put("id", driver.id)
+                    .put("installedDriverId", driverId)
+                    .put("name", driver.name)
+                    .put("tier", driver.tier)
+                    .put("vulkanVersion", driver.vulkanVersion)
+                    .put("minApi", driver.minApi)
+                    .put("compatible", driver.minApi <= sdkInt)
+                    .put("license", driver.license)
+                    .put("pageSizeAligned16k", driver.pageSizeAligned16k)
+                    .put("sizeBytes", driver.sizeBytes)
+                    .put("note", driver.note)
+                    .put("installed", isInstalled)
+                    .put("active", isInstalled && selectedDriver == driverId)
+                    .put("downloading", progressVal != null)
+                    .put("progress", progressVal ?: -1),
+            )
+        }
+        return result
+    }
+
     private fun rendererPluginsCatalogJson(preferences: JSONObject): JSONArray {
         val selectedIdentity = preferences.optString("rendererPlugin", "native")
         val externalPkgs = externalRendererPackages
@@ -2088,4 +2257,49 @@ internal class LauncherController(private val context: Context) {
         (context.getSystemService(Context.ACTIVITY_SERVICE) as android.app.ActivityManager)
             .runningAppProcesses
             ?.any { it.processName == context.packageName + ":game" } == true
+
+    companion object {
+        private val SHADER_CACHE_DIRS = listOf(
+            "egl-blob-cache",
+            "angle-blob-cache",
+            "turnip-shader-cache",
+            "dxvk-state-cache",
+            "gl-program-cache",
+            "dxbc-cache",
+        )
+
+        private fun fileTreeBytes(file: File): Long {
+            if (!file.exists()) return 0L
+            if (file.isFile) return file.length()
+            return file.listFiles().orEmpty().sumOf(::fileTreeBytes)
+        }
+
+        internal fun clearShaderCaches(cacheDir: File): Pair<Int, Long> {
+            var deleted = 0
+            var freedBytes = 0L
+            for (dirName in SHADER_CACHE_DIRS) {
+                val dir = File(cacheDir, dirName)
+                if (dir.exists()) {
+                    val bytes = fileTreeBytes(dir)
+                    if (dir.deleteRecursively()) {
+                        deleted++
+                        freedBytes += bytes
+                    }
+                }
+            }
+            cacheDir.listFiles()?.forEach { file ->
+                if (file.isFile &&
+                    file.name.startsWith("vk_pipeline") &&
+                    (file.name.endsWith(".bin") || file.name.endsWith(".bin.tmp"))
+                ) {
+                    val bytes = file.length()
+                    if (file.delete()) {
+                        deleted++
+                        freedBytes += bytes
+                    }
+                }
+            }
+            return deleted to freedBytes
+        }
+    }
 }

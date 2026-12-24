@@ -35,6 +35,7 @@ internal object SettingsTransfer {
     )
     private val FRAME_RATE_CAPS = setOf(60, 120, 0)
     private val UPSCALE_FILTERS = setOf("smooth", "crisp", "cas")
+    private val RENDERER_MODES = setOf("fast", "compatible")
     private val MEMORY_MODES = setOf("default", "balanced", "aggressive")
 
     private val PERF_CONFIG_BOOL_KEYS = listOf(
@@ -166,12 +167,16 @@ internal object SettingsTransfer {
             .put("rendererPlugin", preferences.optString("rendererPlugin", "native"))
             .put("fna3dVersion", preferences.optString("fna3dVersion", Fna3dVersion.CURRENT.id))
             .put("vulkanDriver", preferences.optString("vulkanDriver", "system"))
+            .put("glesMode", preferences.optString("glesMode", "fast").takeIf { it in RENDERER_MODES } ?: "fast")
+            .put("vulkanMode", preferences.optString("vulkanMode", "fast").takeIf { it in RENDERER_MODES } ?: "fast")
             .put("turnipSysmem", preferences.optBoolean("turnipSysmem", false))
             .put("vulkanDiagnostics", preferences.optBoolean("vulkanDiagnostics", false))
-            .put("textureMemorySaving", preferences.optBoolean("textureMemorySaving", false))
             .put("textureOriginalsOnDisk", preferences.optBoolean("textureOriginalsOnDisk", true))
             .put("shaderLowPrecision", preferences.optBoolean("shaderLowPrecision", false))
             .put("glesDiscardTargets", preferences.optBoolean("glesDiscardTargets", true))
+        if (preferences.has("textureMemorySaving")) {
+            rendering.put("textureMemorySaving", preferences.optBoolean("textureMemorySaving", false))
+        }
 
         val effectsOut = JSONObject()
             .put("enabled", mobilePerfEnabled)
@@ -554,6 +559,12 @@ internal object SettingsTransfer {
         val engine = Fna3dVersion.find(renderIn.optString("fna3dVersion"))
         if (engine != null) prefPatch.put("fna3dVersion", engine.id)
 
+        val glesMode = renderIn.optString("glesMode")
+        if (glesMode in RENDERER_MODES) prefPatch.put("glesMode", glesMode)
+
+        val vulkanMode = renderIn.optString("vulkanMode")
+        if (vulkanMode in RENDERER_MODES) prefPatch.put("vulkanMode", vulkanMode)
+
         var pendingRenderer: String? = null
         if (renderIn.has("rendererPlugin") && renderIn.opt("rendererPlugin") is String) {
             val plugin = renderIn.optString("rendererPlugin").trim()
@@ -577,7 +588,7 @@ internal object SettingsTransfer {
                 drv == "turnip" && allowTurnip -> prefPatch.put("vulkanDriver", "turnip")
                 device.customVulkanSupported && drv in device.installedVulkanDrivers -> prefPatch.put("vulkanDriver", drv)
                 else -> {
-                    prefPatch.put("vulkanDriver", if (allowTurnip) "turnip" else "system")
+                    prefPatch.put("vulkanDriver", "system")
                     notes.add("vulkan-driver-fallback")
                 }
             }

@@ -3,6 +3,7 @@
 extern "C" {
 bool rs_turnip_prepare(const char* native_dir, const char* driver_dir, const char* library_name);
 bool rs_turnip_set_turbo(bool enabled);
+void rs_turnip_clear_hint(void);
 }
 
 extern "C" JNIEXPORT jboolean JNICALL
@@ -40,4 +41,9 @@ Java_app_com_tmlpocket_feature_renderers_TurnipDriver_prepare(
 extern "C" JNIEXPORT jboolean JNICALL
 Java_app_com_tmlpocket_feature_renderers_TurnipDriver_setTurbo(JNIEnv*, jobject, jboolean enabled) {
     return rs_turnip_set_turbo(enabled != JNI_FALSE) ? JNI_TRUE : JNI_FALSE;
+}
+
+extern "C" JNIEXPORT void JNICALL
+Java_app_com_tmlpocket_feature_renderers_TurnipDriver_clearHint(JNIEnv*, jobject) {
+    rs_turnip_clear_hint();
 }

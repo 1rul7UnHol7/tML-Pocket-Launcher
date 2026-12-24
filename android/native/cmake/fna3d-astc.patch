@@ -22,7 +22,9 @@
  };
  
  static OpenGLTexture NullTexture =
-@@ -263,6 +271,9 @@
+@@ -263,6 +271,11 @@
++	GLint astcMaxTextureSize;
++	uint8_t astcNoErrorContext;
  	GLuint currentReadFramebuffer;
  	GLuint currentDrawFramebuffer;
  	GLuint targetFramebuffer;
@@ -66,7 +68,7 @@
  	SDL_free(texture);
  }
  
-@@ -4272,6 +4289,60 @@
+@@ -4272,6 +4289,94 @@
  		LinkedList_Add(renderer->disposeTextures, glTexture, curr);
  		SDL_UnlockMutex(renderer->disposeTexturesLock);
  	}
@@ -75,19 +77,44 @@
 +static uint8_t TryUploadAstc(
 +	OpenGLRenderer *renderer, OpenGLTexture *texture, const void *rgba, size_t size
 +) {
-+	uint8_t *blocks;
-+	size_t blockSize;
-+	TmlAstcOriginal *original = TmlAstc_Encode(
-+		renderer->astcEncoder, texture->twod.width, texture->twod.height, rgba, size,
++	uint8_t *blocks = NULL;
++	size_t blockSize = 0;
++	int32_t width = texture->twod.width;
++	int32_t height = texture->twod.height;
++	size_t expectedBlockSize;
++	TmlAstcOriginal *original;
++
++	/* Validate dimensions & buffer upfront so GL_KHR_no_error never hits UB. */
++	if (width <= 0 || height <= 0 ||
++		width > renderer->astcMaxTextureSize ||
++		height > renderer->astcMaxTextureSize ||
++		size != (size_t) width * (size_t) height * 4u)
++	{
++		return 0;
++	}
++
++	original = TmlAstc_Encode(
++		renderer->astcEncoder, width, height, rgba, size,
 +		&blocks, &blockSize
 +	);
 +	if (!original) return 0;
 +
-+	for (int i = 0; i < 8 && renderer->astcGetError() != 0; ++i) {}
++	expectedBlockSize = (size_t) ((width + 5) / 6) * (size_t) ((height + 5) / 6) * 16u;
++	if (!blocks || blockSize != expectedBlockSize || blockSize == 0 || blockSize > (size_t) INT32_MAX)
++	{
++		TmlAstc_FreeBlocks(blocks);
++		TmlAstc_FreeOriginal(original);
++		return 0;
++	}
++
++	if (!renderer->astcNoErrorContext)
++	{
++		for (int i = 0; i < 8 && renderer->astcGetError() != 0; ++i) {}
++	}
 +	renderer->glCompressedTexImage2D(GL_TEXTURE_2D, 0, TML_GL_COMPRESSED_RGBA_ASTC_6x6,
-+		texture->twod.width, texture->twod.height, 0, (GLsizei) blockSize, blocks);
++		width, height, 0, (GLsizei) blockSize, blocks);
 +	TmlAstc_FreeBlocks(blocks);
-+	if (renderer->astcGetError() != 0)
++	if (!renderer->astcNoErrorContext && renderer->astcGetError() != 0)
 +	{
 +		TmlAstc_FreeOriginal(original);
 +		return 0;
@@ -107,6 +134,12 @@
 +	int32_t width = texture->twod.width, height = texture->twod.height;
 +	size_t size = (size_t) width * height * 4;
 +	void *original = NULL;
++	if (width <= 0 || height <= 0 ||
++		width > renderer->astcMaxTextureSize ||
++		height > renderer->astcMaxTextureSize)
++	{
++		return 0;
++	}
 +	if (!completeReplacement)
 +	{
 +		original = SDL_malloc(size);
@@ -116,11 +149,14 @@
 +			return 0;
 +		}
 +	}
-+	for (int i = 0; i < 8 && renderer->astcGetError() != 0; ++i) {}
++	if (!renderer->astcNoErrorContext)
++	{
++		for (int i = 0; i < 8 && renderer->astcGetError() != 0; ++i) {}
++	}
 +	renderer->glTexImage2D(GL_TEXTURE_2D, 0, XNAToGL_TextureInternalFormat[FNA3D_SURFACEFORMAT_COLOR],
 +		width, height, 0, GL_RGBA, GL_UNSIGNED_BYTE, completeReplacement ? completeReplacement : original);
 +	SDL_free(original);
-+	if (renderer->astcGetError() != 0) return 0;
++	if (!renderer->astcNoErrorContext && renderer->astcGetError() != 0) return 0;
 +	TmlAstc_FreeOriginal(texture->astcOriginal);
 +	texture->astcOriginal = NULL;
 +	return 1;
@@ -211,7 +247,7 @@
  	textureWidth = glTexture->twod.width >> level;
  	textureHeight = glTexture->twod.height >> level;
  	BindTexture(renderer, glTexture);
-@@ -6765,6 +6886,21 @@
+@@ -6765,6 +6886,35 @@
  		);
  	}
  
@@ -219,8 +255,22 @@
 +	renderer->loggedAstcUpload = 0;
 +	if (SDL_GetHintBoolean("TML_TEXTURE_MEMORY_SAVING", 0))
 +	{
-+		if (SDL_GL_ExtensionSupported("GL_KHR_texture_compression_astc_ldr") ||
-+			SDL_GL_ExtensionSupported("GL_KHR_texture_compression_astc_hdr"))
++		int noErrAttr = 0;
++		GLint maxTex = 0;
++		renderer->astcMaxTextureSize = 2048;
++		renderer->astcNoErrorContext = 0;
++		if (SDL_GL_GetAttribute(SDL_GL_CONTEXT_NO_ERROR, &noErrAttr) && noErrAttr)
++		{
++			renderer->astcNoErrorContext = 1;
++		}
++		renderer->glGetIntegerv(0x0D33 /* GL_MAX_TEXTURE_SIZE */, &maxTex);
++		if (maxTex > 0)
++		{
++			renderer->astcMaxTextureSize = maxTex;
++		}
++		if (renderer->glCompressedTexImage2D != NULL &&
++			(SDL_GL_ExtensionSupported("GL_KHR_texture_compression_astc_ldr") ||
++			 SDL_GL_ExtensionSupported("GL_KHR_texture_compression_astc_hdr")))
 +		{
 +			renderer->astcGetError = (TmlGetGlError) SDL_GL_GetProcAddress("glGetError");
 +			if (renderer->astcGetError)

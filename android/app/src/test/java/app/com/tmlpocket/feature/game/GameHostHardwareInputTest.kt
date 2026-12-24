@@ -1,12 +1,36 @@
 package app.com.tmlpocket.feature.game
 
+import android.view.InputDevice
 import android.view.KeyEvent
+import android.view.MotionEvent
+import org.libsdl.app.SDLSurface
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class GameHostHardwareInputTest {
+    @Test fun mouseAndTrackpadEventsBypassTouchRegardlessOfToolReporting() {
+        for (source in listOf(
+            InputDevice.SOURCE_MOUSE,
+            InputDevice.SOURCE_MOUSE_RELATIVE,
+            InputDevice.SOURCE_MOUSE or InputDevice.SOURCE_TOUCHSCREEN,
+        )) {
+            for (tool in listOf(
+                MotionEvent.TOOL_TYPE_MOUSE,
+                MotionEvent.TOOL_TYPE_UNKNOWN,
+                MotionEvent.TOOL_TYPE_FINGER,
+            )) {
+                assertTrue(SDLSurface.isMouseSource(source, tool))
+            }
+        }
+        assertTrue(SDLSurface.isMouseSource(InputDevice.SOURCE_TOUCHSCREEN, MotionEvent.TOOL_TYPE_MOUSE))
+        assertFalse(SDLSurface.isMouseSource(InputDevice.SOURCE_TOUCHSCREEN, MotionEvent.TOOL_TYPE_FINGER))
+        assertFalse(SDLSurface.isMouseSource(InputDevice.SOURCE_TOUCHSCREEN, MotionEvent.TOOL_TYPE_UNKNOWN))
+        assertFalse(SDLSurface.isMouseSource(InputDevice.SOURCE_MOUSE, MotionEvent.TOOL_TYPE_STYLUS))
+        assertFalse(SDLSurface.isMouseSource(InputDevice.SOURCE_STYLUS, MotionEvent.TOOL_TYPE_ERASER))
+    }
+
     @Test fun ignoresMediaHeadsetAndSystemKeyCodesForHardwareKbm() {
         val ignored = listOf(
             KeyEvent.KEYCODE_UNKNOWN,

@@ -55,7 +55,11 @@ internal class LauncherStrings(private val resources: Resources) {
             for (template in nativeMessages) {
                 if (!source.startsWith(template.prefix)) continue
                 val match = template.pattern.matchEntire(source) ?: continue
-                val translated = catalog[template.key] ?: b.english[template.key] ?: extraEnglish[template.key] ?: continue
+                val translated = catalog[template.key]
+                    ?: (if (language == "ru") extraRussian[template.key] else null)
+                    ?: b.english[template.key]
+                    ?: extraEnglish[template.key]
+                    ?: continue
                 return fields.replace(translated) { match.groupValues[template.names.indexOf(it.value) + 1] }
             }
         }
@@ -374,6 +378,43 @@ internal class LauncherStrings(private val resources: Resources) {
             "PC 模式不显示屏幕触控按键" to "No on-screen touch controls in PC mode",
             "RAL 布局" to "RAL layout",
             "适配 RAL / 直触模式的起始键鼠虚拟布局：含移动与鼠标摇杆、Shift/Alt/Ctrl、触控板与右键。" to "Starter RAL / Direct virtual layout with WASD & mouse sticks, Shift/Alt/Ctrl, touchpad, and right-click.",
+
+            // Renderer modes, GPU recommendations, Turnip catalog & shader cache
+            "OpenGL ES 3、SDL GPU Vulkan、DXVK 或 ANGLE 渲染插件" to "OpenGL ES 3, SDL GPU Vulkan, DXVK, or ANGLE renderer plugins",
+            "推荐：Vulkan + Turnip（重度着色器模组包可选 DXVK + Turnip）" to "Recommended: Vulkan + Turnip (or DXVK + Turnip for heavy shaders)",
+            "推荐：系统原生 OpenGL ES 3" to "Recommended: Native OpenGL ES 3",
+            "GLES 模式" to "GLES Mode",
+            "Vulkan 模式" to "Vulkan Mode",
+            "极速（默认）" to "Fast (Default)",
+            "兼容安全模式" to "Compatible (Safe)",
+            "在极速优化与兼容安全模式（GLES 3.0）之间切换" to "Switch between Fast optimizations and Compatible Safe Mode (GLES 3.0)",
+            "在极速优化与兼容安全模式（严格 FIFO）之间切换" to "Switch between Fast optimizations and Compatible Safe Mode (strict FIFO)",
+            "极速模式开启无错误上下文、纹理存储与 TBDR 优化；若遇 Mali / PowerVR / 老 Adreno 花屏或闪退请切到兼容安全模式（GLES 3.0）。" to "Fast mode enables no-error context, texture storage, and TBDR optimizations. Switch to Compatible (GLES 3.0) if Mali, PowerVR, or older Adreno drivers glitch or crash.",
+            "兼容安全模式关闭 UMA 直写、批量初始化屏障、单次提交、预旋转与 MAILBOX（强制严格 FIFO），可缓解闪烁、贴图异常或设备丢失。" to "Compatible mode disables UMA direct writes, batched init barriers, single-submit, pre-rotation, and MAILBOX (forces strict FIFO) to fix flicker, corrupted textures, or device-lost hangs.",
+            "开启 mediump 半精度（FP16），在 Mali 及中低端 GPU 上可提升最高约 2 倍着色器吞吐；若模组着色器出现色带或异常请关闭。" to "Enables mediump (FP16) shader math for up to 2× ALU throughput on Mali and low-end GPUs. Disable if mod shaders show banding or artifacts.",
+            "下载驱动" to "Download Driver",
+            "开源 Turnip 驱动库" to "Open-Source Turnip Drivers",
+            "一键下载经 16 KiB 与 SHA-256 校验的开源 Mesa Turnip 驱动" to "One-tap download of 16 KiB aligned, SHA-256 verified open-source Mesa Turnip drivers",
+            "精选开源 Mesa Turnip（MIT）驱动，全部通过 16 KiB 页对齐与 SHA-256 校验，直连上游 GitHub Release。" to "Curated 100% open-source Mesa Turnip (MIT) builds — all 16 KiB page-aligned and SHA-256 verified, downloaded directly from upstream GitHub releases.",
+            "暂无可用 Turnip 驱动，点击刷新列表重试。" to "No Turnip drivers available. Tap Refresh to retry.",
+            "已下载并启用 Turnip 驱动" to "Downloaded and enabled Turnip driver",
+            "未找到对应的 Turnip 驱动" to "Matching Turnip driver not found",
+            "通用整合版（Adreno 6xx / 7xx / 8xx）" to "All-in-One Adreno (6xx / 7xx / 8xx)",
+            "旗舰/中高端 Adreno 7xx（A725–A750）" to "Flagship / High-end Adreno 7xx (A725–A750)",
+            "三星骁龙 8 Gen 2 / One UI 专用（修复 S23 / A740 UBWC）" to "Samsung SD 8 Gen 2 / One UI (S23 / A740 UBWC fix)",
+            "旗舰 Adreno 8xx（骁龙 8 至尊版 / 8s Gen 4，A810–A840）" to "Flagship Adreno 8xx (SD 8 Elite / 8s Gen 4, A810–A840)",
+            "中低端 Adreno 6xx 稳定版（A610–A660）" to "Budget / Mid Adreno 6xx stable (A610–A660)",
+            "Adreno 710 / 720 兼容版（GMEM 模式）" to "Budget / Mid Adreno 710 / 720 (GMEM compat)",
+            "备用整合版（Adreno 6xx / 7xx / 8xx，Android 11+）" to "Alternate Unified (Adreno 6xx / 7xx / 8xx, Android 11+)",
+            "着色器缓存" to "Shader Cache",
+            "清理着色器缓存" to "Clear Shader Cache",
+            "清理 GLES / ANGLE / Turnip / DXVK / Vulkan 着色器与管线缓存" to "Clear GLES, ANGLE, Turnip, DXVK, and Vulkan shader & pipeline caches",
+            "清理 GLES / ANGLE / Turnip / DXVK / Vulkan 管线与着色器缓存，不影响存档、模组或已安装驱动。" to "Wipes GLES, ANGLE, Turnip, DXVK, and Vulkan shader & pipeline caches without touching saves, mods, or installed drivers.",
+            "着色器缓存已清理。" to "Shader cache cleared.",
+            "游戏正在运行，请先关闭游戏再清理着色器缓存" to "Close the game before clearing shader cache",
+            "需要" to "Requires",
+            "此渲染器插件需要 Android API {detail}+" to "This renderer plugin requires Android API {detail}+",
+            "此 Vulkan 驱动需要 Android API {detail}+" to "This Vulkan driver requires Android API {detail}+",
         )
 
         private val extraRussian: Map<String, String> = mapOf(
@@ -388,6 +429,43 @@ internal class LauncherStrings(private val resources: Resources) {
             "PC 模式不显示屏幕触控按键" to "В режиме ПК экранные кнопки не отображаются",
             "RAL 布局" to "Раскладка RAL",
             "适配 RAL / 直触模式的起始键鼠虚拟布局：含移动与鼠标摇杆、Shift/Alt/Ctrl、触控板与右键。" to "Стартовая раскладка RAL: стики WASD и мыши, Shift/Alt/Ctrl, тачпад и ПКМ.",
+
+            // Renderer modes, GPU recommendations, Turnip catalog & shader cache
+            "OpenGL ES 3、SDL GPU Vulkan、DXVK 或 ANGLE 渲染插件" to "Плагины OpenGL ES 3, SDL GPU Vulkan, DXVK или ANGLE",
+            "推荐：Vulkan + Turnip（重度着色器模组包可选 DXVK + Turnip）" to "Рекомендуется: Vulkan + Turnip (или DXVK + Turnip для тяжёлых шейдеров)",
+            "推荐：系统原生 OpenGL ES 3" to "Рекомендуется: встроенный OpenGL ES 3",
+            "GLES 模式" to "Режим GLES",
+            "Vulkan 模式" to "Режим Vulkan",
+            "极速（默认）" to "Быстрый (по умолчанию)",
+            "兼容安全模式" to "Совместимый (безопасный)",
+            "在极速优化与兼容安全模式（GLES 3.0）之间切换" to "Переключение между быстрым и совместимым режимом (GLES 3.0)",
+            "在极速优化与兼容安全模式（严格 FIFO）之间切换" to "Переключение между быстрым и совместимым режимом Vulkan (строгий FIFO)",
+            "极速模式开启无错误上下文、纹理存储与 TBDR 优化；若遇 Mali / PowerVR / 老 Adreno 花屏或闪退请切到兼容安全模式（GLES 3.0）。" to "Быстрый режим включает контекст без проверок, хранение текстур и оптимизации TBDR. При артефактах или вылетах на Mali / PowerVR / старых Adreno выберите совместимый режим (GLES 3.0).",
+            "兼容安全模式关闭 UMA 直写、批量初始化屏障、单次提交、预旋转与 MAILBOX（强制严格 FIFO），可缓解闪烁、贴图异常或设备丢失。" to "Совместимый режим отключает прямую запись UMA, пакетные барьеры, single-submit, пре-ротацию и MAILBOX (строгий FIFO) — помогает от мерцания, артефактов и зависаний.",
+            "开启 mediump 半精度（FP16），在 Mali 及中低端 GPU 上可提升最高约 2 倍着色器吞吐；若模组着色器出现色带或异常请关闭。" to "Включает полуточность mediump (FP16) — до 2× выше скорость шейдеров на Mali и бюджетных GPU. Отключите при артефактах в модах.",
+            "下载驱动" to "Скачать драйвер",
+            "开源 Turnip 驱动库" to "Открытые драйверы Turnip",
+            "一键下载经 16 KiB 与 SHA-256 校验的开源 Mesa Turnip 驱动" to "Загрузка проверенных драйверов Mesa Turnip (16 KiB, SHA-256)",
+            "精选开源 Mesa Turnip（MIT）驱动，全部通过 16 KiB 页对齐与 SHA-256 校验，直连上游 GitHub Release。" to "Проверенные открытые сборки Mesa Turnip (MIT) с выравниванием 16 KiB и проверкой SHA-256 напрямую из GitHub Releases.",
+            "暂无可用 Turnip 驱动，点击刷新列表重试。" to "Нет доступных драйверов Turnip. Нажмите «Обновить».",
+            "已下载并启用 Turnip 驱动" to "Драйвер Turnip загружен и выбран",
+            "未找到对应的 Turnip 驱动" to "Подходящий драйвер Turnip не найден",
+            "通用整合版（Adreno 6xx / 7xx / 8xx）" to "Универсальный для Adreno (6xx / 7xx / 8xx)",
+            "旗舰/中高端 Adreno 7xx（A725–A750）" to "Флагманские Adreno 7xx (A725–A750)",
+            "三星骁龙 8 Gen 2 / One UI 专用（修复 S23 / A740 UBWC）" to "Samsung SD 8 Gen 2 / One UI (исправление UBWC для S23 / A740)",
+            "旗舰 Adreno 8xx（骁龙 8 至尊版 / 8s Gen 4，A810–A840）" to "Флагманские Adreno 8xx (SD 8 Elite / 8s Gen 4, A810–A840)",
+            "中低端 Adreno 6xx 稳定版（A610–A660）" to "Стабильный для Adreno 6xx (A610–A660)",
+            "Adreno 710 / 720 兼容版（GMEM 模式）" to "Совместимый для Adreno 710 / 720 (режим GMEM)",
+            "备用整合版（Adreno 6xx / 7xx / 8xx，Android 11+）" to "Альтернативный универсальный (Adreno 6xx / 7xx / 8xx, Android 11+)",
+            "着色器缓存" to "Кэш шейдеров",
+            "清理着色器缓存" to "Очистить кэш шейдеров",
+            "清理 GLES / ANGLE / Turnip / DXVK / Vulkan 着色器与管线缓存" to "Очистка кэша шейдеров и конвейеров GLES / ANGLE / Turnip / DXVK / Vulkan",
+            "清理 GLES / ANGLE / Turnip / DXVK / Vulkan 管线与着色器缓存，不影响存档、模组或已安装驱动。" to "Удаляет кэш шейдеров и конвейеров GLES / ANGLE / Turnip / DXVK / Vulkan, не затрагивая сохранения, моды и драйверы.",
+            "着色器缓存已清理。" to "Кэш шейдеров очищен.",
+            "游戏正在运行，请先关闭游戏再清理着色器缓存" to "Закройте игру перед очисткой кэша шейдеров",
+            "需要" to "Требуется",
+            "此渲染器插件需要 Android API {detail}+" to "Для этого плагина рендерера требуется Android API {detail}+",
+            "此 Vulkan 驱动需要 Android API {detail}+" to "Для этого драйвера Vulkan требуется Android API {detail}+",
         )
 
         private fun loadBundle(resources: Resources): Bundle {

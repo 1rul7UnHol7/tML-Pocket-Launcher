@@ -420,6 +420,9 @@ set(TML_SWAPPY_EXPORTS
     "-Wl,-u,tml_perf_copy_translate_vertices_xy"
     "-Wl,-u,tml_perf_copy_vertices_max_dist_sq"
     "-Wl,-u,tml_perf_translate_vertex_ranges_xy"
+    "-Wl,-u,tml_perf_scan_viewport_tiles"
+    "-Wl,-u,tml_perf_scan_viewport_liquids"
+    "-Wl,-u,tml_perf_copy_translate_vertex_ranges_xy"
     "-Wl,-u,tml_cpu_pin_loader_thread"
     "-Wl,-u,tml_cpu_restore_thread_affinity"
 )

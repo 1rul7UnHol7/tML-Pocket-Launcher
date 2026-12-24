@@ -9,12 +9,26 @@ object RendererLaunchEnvironment {
     private const val DEFAULT_MOBILEGLUES_CONFIG =
         """{"enableANGLE":0,"enableNoError":0,"maxGlslCacheSize":64}"""
 
-    fun dxvkTurnipConfig(): String = TURNIP_DXVK_CONFIG
+    fun dxvkConfig(
+        useTurnip: Boolean,
+        cpuCores: Int = Runtime.getRuntime().availableProcessors(),
+    ): String = buildList {
+        val compilerThreads = if (cpuCores <= 6) 2 else 3
+        add("dxvk.numCompilerThreads = $compilerThreads")
+        add("dxvk.enableGraphicsPipelineLibrary = Auto")
+        if (useTurnip) {
+            add(TURNIP_DXVK_CONFIG)
+        }
+    }.joinToString("; ")
+
+    fun dxvkTurnipConfig(cpuCores: Int = Runtime.getRuntime().availableProcessors()): String =
+        dxvkConfig(useTurnip = true, cpuCores = cpuCores)
 
     fun forRenderer(
         renderer: StagedRenderer?,
         cacheRoot: File? = null,
         diagnostics: Boolean = false,
+        driverId: String? = "system",
     ): Map<String, String> =
         if (renderer == null) emptyMap()
         else buildMap {
@@ -23,8 +37,8 @@ object RendererLaunchEnvironment {
                 put("DXVK_D3D11_PATH", File(renderer.libraryDirectory, "libdxvk_d3d11.so").absolutePath)
                 put("DXVK_LOG_PATH", "none")
                 put("DXVK_LOG_LEVEL", if (diagnostics) "info" else "warn")
-                if (cacheRoot != null) {
-                    val stateCache = File(File(cacheRoot, "dxvk-state-cache"), "system")
+                if (cacheRoot != null && !driverId.isNullOrBlank()) {
+                    val stateCache = File(File(cacheRoot, "dxvk-state-cache"), driverId)
                     if (stateCache.isDirectory || stateCache.mkdirs()) {
                         put("DXVK_STATE_CACHE_PATH", stateCache.absolutePath)
                     }
@@ -75,8 +89,8 @@ object RendererLaunchEnvironment {
                     // Keep glMapBufferRange disabled on Vulkan-translated ANGLE to prevent
                     // unsynchronized dynamic buffer hazards / Adreno KGSL GPU faults on NOOVERWRITE.
                     put("FNA3D_OPENGL_USE_MAP_BUFFER_RANGE", "0")
-                    if (cacheRoot != null) {
-                        val blobDir = File(File(cacheRoot, "angle-blob-cache"), "system")
+                    if (cacheRoot != null && !driverId.isNullOrBlank()) {
+                        val blobDir = File(File(cacheRoot, "angle-blob-cache"), driverId)
                         if (blobDir.isDirectory || blobDir.mkdirs()) {
                             put("TML_EGL_BLOB_CACHE_DIR", blobDir.absolutePath)
                         }

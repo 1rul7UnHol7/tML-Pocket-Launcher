@@ -26,12 +26,19 @@ internal object RenderDiagnosticReport {
             }
         }.distinct()
         val frames = linkedSetOf<String>()
-        fun addFrame(line: String) {
+        var effectiveDriver: String? = null
+        fun inspectLine(line: String) {
             if ("[MobilePerfStats] state=" in line) frames.add(line.substringAfter("[MobilePerfStats] "))
+            if ("Effective Vulkan driver:" in line) {
+                effectiveDriver = line.substringAfter("Effective Vulkan driver:")
+                    .substringBefore(" (")
+                    .trim()
+                    .takeIf { it.isNotEmpty() }
+            }
         }
-        evidence.forEach(::addFrame)
+        evidence.forEach(::inspectLine)
         for (name in listOf("game-process.log.1", "game-process.log")) {
-            CrashDiagnostics.readLog(File(folder, name)) { it.forEach(::addFrame) }
+            CrashDiagnostics.readLog(File(folder, name)) { it.forEach(::inspectLine) }
         }
         val exit = when {
             File(folder, "user-exit").isFile -> R.string.render_report_user_exit
@@ -46,7 +53,13 @@ internal object RenderDiagnosticReport {
             val firstFrame = if (File(folder, "first-frame").isFile) strings.getString(R.string.render_report_presented) else unknown
             appendLine(strings.getString(R.string.render_report_first_frame, firstFrame))
             appendLine(strings.getString(R.string.render_report_renderer, session.optString("renderer", unknown)))
-            appendLine(strings.getString(R.string.render_report_driver, session.optJSONObject("settings")?.optString("vulkanDriver", unknown) ?: unknown))
+            val requestedDriver = session.optJSONObject("settings")?.optString("vulkanDriver", unknown) ?: unknown
+            val reportedDriver = when {
+                effectiveDriver == null -> requestedDriver
+                effectiveDriver == requestedDriver || requestedDriver == unknown -> effectiveDriver!!
+                else -> "$effectiveDriver (requested: $requestedDriver)"
+            }
+            appendLine(strings.getString(R.string.render_report_driver, reportedDriver))
             appendLine(strings.getString(R.string.render_report_backend, backend))
             for ((marker, label) in listOf(
                 "OpenGL Renderer:" to R.string.render_report_gl_renderer,

@@ -26,7 +26,25 @@ index 9fc4d2f..076288a 100644
  
  #ifdef SDL_PLATFORM_APPLE
      windowData->width = swapchainSupportDetails.capabilities.currentExtent.width;
-@@ -4988,8 +4996,16 @@ static Uint32 VULKAN_INTERNAL_CreateSwapchain(
+@@ -4962,7 +4970,16 @@ static Uint32 VULKAN_INTERNAL_CreateSwapchain(
+          * images, it's not real mailbox support, so let it fail hard.
+          * -flibit
+          */
+-        requestedImageCount = SDL_max(requestedImageCount, 3);
++        if (swapchainSupportDetails.capabilities.maxImageCount > 0 &&
++            swapchainSupportDetails.capabilities.maxImageCount < 3) {
++            SDL_LogWarn(
++                SDL_LOG_CATEGORY_GPU,
++                "Driver advertises MAILBOX with maxImageCount=%u < 3; falling back to FIFO",
++                swapchainSupportDetails.capabilities.maxImageCount);
++            windowData->presentMode = SDL_GPU_PRESENTMODE_VSYNC;
++        } else {
++            requestedImageCount = SDL_max(requestedImageCount, 3);
++        }
+     }
+ 
+     swapchainCreateInfo.sType = VK_STRUCTURE_TYPE_SWAPCHAIN_CREATE_INFO_KHR;
+@@ -4988,8 +5005,16 @@ static Uint32 VULKAN_INTERNAL_CreateSwapchain(
      windowData->surfaceTransform = caps->currentTransform;
      bool swapAxes = caps->currentTransform == VK_SURFACE_TRANSFORM_ROTATE_90_BIT_KHR ||
                      caps->currentTransform == VK_SURFACE_TRANSFORM_ROTATE_270_BIT_KHR;

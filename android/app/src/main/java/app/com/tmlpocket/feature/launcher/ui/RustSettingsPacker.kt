@@ -45,7 +45,11 @@ internal object RustSettingsPacker {
         SearchHit("游戏渲染", "保持画面比例", "自定义分辨率与屏幕比例不同时居中加黑边防拉伸（如 800×600、1280×720）", "aspect ratio letterbox pillarbox stretch fit 4:3 16:9 800x600 black bars"),
         SearchHit("游戏渲染", "游戏帧率上限", "按实例保存，重启游戏后生效。", "fps cap frame rate 60 120 unlimited"),
         SearchHit("游戏渲染", "解锁高刷新率", "请求屏幕支持的最高刷新率", "refresh rate 90hz 120hz 120fps"),
-        SearchHit("游戏渲染", "渲染模式", "OpenGL ES 3、SDL GPU Vulkan 或 MobileGlues 渲染插件", "renderer fna3d sdl3 vulkan opengl gles mobileglues plugin"),
+        SearchHit("游戏渲染", "渲染模式", "OpenGL ES 3、SDL GPU Vulkan、DXVK 或 ANGLE 渲染插件", "renderer fna3d sdl3 vulkan opengl gles dxvk angle plugin"),
+        SearchHit("游戏渲染", "GLES 模式", "在极速优化与兼容安全模式（GLES 3.0）之间切换", "gles mode fast compatible safe opengl es3"),
+        SearchHit("游戏渲染", "Vulkan 模式", "在极速优化与兼容安全模式（严格 FIFO）之间切换", "vulkan mode fast compatible safe fifo uma prerotate"),
+        SearchHit("游戏渲染", "开源 Turnip 驱动库", "一键下载经 16 KiB 与 SHA-256 校验的开源 Mesa Turnip 驱动", "turnip driver adreno mesa download vulkan"),
+        SearchHit("游戏渲染", "清理着色器缓存", "清理 GLES / ANGLE / Turnip / DXVK / Vulkan 着色器与管线缓存", "clear shader cache pipeline blob egl turnip dxvk"),
         SearchHit("性能与运行", ".NET 堆内存上限", "自定义 CoreCLR 托管堆内存上限（仅 64 位）", "heap limit ram allocator memory xmx dotnet coreclr"),
         SearchHit("性能与运行", "游戏特效与流畅度", "按手机配置选择低配、中配、高配、旗舰或超极限，自定义粒子上限、光照速度、4x 极限缓存与流畅度开关", "game effects speed preset low mid high flagship ultra particles dust 250 lighting 4x thermal cull custom perfconfig", flag = "effects"),
         SearchHit("性能与运行", "配置预设", "导出或导入性能与游戏渲染设置", "import export settings preset json performance rendering dotnet angle low mid high custom"),
@@ -412,6 +416,27 @@ internal object RustSettingsPacker {
         dispPanel.blocks.add(BlockOut.ToggleRow(ui.t("解锁高刷新率"), ui.t("请求屏幕支持的最高刷新率"), highHz, action = "pref.bool:highRefreshRate=${if (highHz) 0 else 1}"))
 
         val plugins = ui.state.optJSONArray("rendererPlugins").objects()
+        val deviceInfo = ui.state.optJSONObject("deviceInfo")
+        val gpuRenderer = deviceInfo?.optString("gpu").orEmpty().trim()
+        val rawGles = deviceInfo?.optString("glesVersion").orEmpty().trim()
+        val shortGles = Regex("OpenGL ES(?:\\s+[0-9.]+)?").find(rawGles)?.value ?: rawGles.take(24)
+        val vulkanVer = deviceInfo?.optString("vulkanVersion").orEmpty().trim()
+        val pageKiB = deviceInfo?.optInt("pageSizeKiB", 0) ?: 0
+        val recommendedRenderer = deviceInfo?.optString("recommendedRenderer").orEmpty()
+        val hwSummary = listOfNotNull(
+            gpuRenderer.takeIf { it.isNotEmpty() },
+            shortGles.takeIf { it.isNotEmpty() },
+            vulkanVer.takeIf { it.isNotEmpty() },
+            pageKiB.takeIf { it > 0 }?.let { "${it} KiB" },
+        ).joinToString(" · ")
+        val recText = if (recommendedRenderer == "vulkan_turnip") {
+            ui.t("推荐：Vulkan + Turnip（重度着色器模组包可选 DXVK + Turnip）")
+        } else {
+            ui.t("推荐：系统原生 OpenGL ES 3")
+        }
+        val bannerText = if (hwSummary.isNotEmpty()) "$hwSummary\n$recText" else recText
+        dispPanel.blocks.add(BlockOut.Banner(bannerText))
+
         val rendererChips = renderers.map { (id, lbl) -> ChipOut(ui.t(lbl), "pref.set:rendererPlugin=$id", renderer == id) }
         val selectedVulkanDriver = p.optString("vulkanDriver", "system")
         val dxvkWarning = if (dxvk && selectedVulkanDriver == "system" && !GameRuntime.supportsSystemVulkan13(context)) {
@@ -443,7 +468,6 @@ internal object RustSettingsPacker {
             )
         }
         if (supportsAstc) {
-            val deviceInfo = ui.state.optJSONObject("deviceInfo")
             val totalRamMiB = deviceInfo?.optLong("totalRamMiB", ui.state.optLong("deviceTotalRamMiB", 0L))
                 ?: ui.state.optLong("deviceTotalRamMiB", 0L)
             val recommendedTier = deviceInfo?.optString("recommendedEngineTier").orEmpty().ifBlank { "mid" }
@@ -460,15 +484,52 @@ internal object RustSettingsPacker {
             driversPanel.blocks.add(BlockOut.ToggleRow(ui.t("纹理备份存到磁盘（实验）"), checked = disk, action = "pref.bool:textureOriginalsOnDisk=${if (disk) 0 else 1}"))
         }
         if (renderer == "native" || isAngle) {
+            val glesMode = p.optString("glesMode", "fast").takeIf { it in LauncherSettings.RENDERER_MODES } ?: "fast"
+            driversPanel.blocks.add(
+                BlockOut.ChipsRow(
+                    title = ui.t("GLES 模式"),
+                    detail = ui.t("极速模式开启无错误上下文、纹理存储与 TBDR 优化；若遇 Mali / PowerVR / 老 Adreno 花屏或闪退请切到兼容安全模式（GLES 3.0）。"),
+                    chips = listOf(
+                        ChipOut(ui.t("极速（默认）"), "pref.set:glesMode=fast", glesMode == "fast"),
+                        ChipOut(ui.t("兼容安全模式"), "pref.set:glesMode=compatible", glesMode == "compatible"),
+                    ),
+                ),
+            )
             if (engine == Fna3dVersion.CURRENT) {
                 val low = p.optBoolean("shaderLowPrecision", false)
-                driversPanel.blocks.add(BlockOut.ToggleRow(ui.t("低精度着色器 mediump（实验，省 GPU）"),
-                    checked = low, action = "pref.bool:shaderLowPrecision=${if (low) 0 else 1}"))
+                driversPanel.blocks.add(
+                    BlockOut.ToggleRow(
+                        ui.t("低精度着色器 mediump（实验，省 GPU）"),
+                        ui.t("开启 mediump 半精度（FP16），在 Mali 及中低端 GPU 上可提升最高约 2 倍着色器吞吐；若模组着色器出现色带或异常请关闭。"),
+                        checked = low,
+                        action = "pref.bool:shaderLowPrecision=${if (low) 0 else 1}",
+                    ),
+                )
             }
             val gles = p.optBoolean("glesDiscardTargets", true)
-            driversPanel.blocks.add(BlockOut.ToggleRow(ui.t("GLES 离屏渲染优化（实验）"), checked = gles, action = "pref.bool:glesDiscardTargets=${if (gles) 0 else 1}"))
+            driversPanel.blocks.add(
+                BlockOut.ToggleRow(
+                    ui.t("GLES 离屏渲染优化（实验）"),
+                    checked = gles && glesMode != "compatible",
+                    enabled = glesMode != "compatible",
+                    action = "pref.bool:glesDiscardTargets=${if (gles) 0 else 1}",
+                ),
+            )
         }
         if (renderer == "vulkan" || dxvk || isAngle) {
+            if (renderer == "vulkan") {
+                val vulkanMode = p.optString("vulkanMode", "fast").takeIf { it in LauncherSettings.RENDERER_MODES } ?: "fast"
+                driversPanel.blocks.add(
+                    BlockOut.ChipsRow(
+                        title = ui.t("Vulkan 模式"),
+                        detail = ui.t("兼容安全模式关闭 UMA 直写、批量初始化屏障、单次提交、预旋转与 MAILBOX（强制严格 FIFO），可缓解闪烁、贴图异常或设备丢失。"),
+                        chips = listOf(
+                            ChipOut(ui.t("极速（默认）"), "pref.set:vulkanMode=fast", vulkanMode == "fast"),
+                            ChipOut(ui.t("兼容安全模式"), "pref.set:vulkanMode=compatible", vulkanMode == "compatible"),
+                        ),
+                    ),
+                )
+            }
             val compat = ui.state.optBoolean("customVulkanSupported")
             val adrenoTurnip = ui.state.optBoolean("bundledTurnipSupported")
             val drivers = linkedMapOf("system" to ui.t("系统驱动（默认）"))
@@ -481,7 +542,10 @@ internal object RustSettingsPacker {
                 driversPanel.blocks.add(BlockOut.ToggleRow(ui.t("Turnip 系统内存渲染（实验）"), checked = sysmem, action = "pref.bool:turnipSysmem=${if (sysmem) 0 else 1}"))
             }
             if (compat) {
-                val btns = mutableListOf(BtnOut(ui.t("导入驱动 ZIP"), "import:vulkan-driver", enabled = !ui.state.optBoolean("busy")))
+                val btns = mutableListOf(
+                    BtnOut(ui.t("下载驱动"), "settings.turnipDrivers", enabled = !ui.state.optBoolean("busy")),
+                    BtnOut(ui.t("导入驱动 ZIP"), "import:vulkan-driver", enabled = !ui.state.optBoolean("busy")),
+                )
                 if (selDrv != "system" && selDrv != "turnip") btns.add(BtnOut(ui.t("删除"), "turnip.delete:$selDrv", style = 3))
                 driversPanel.blocks.add(BlockOut.ActionRow(ui.t("自定义 Vulkan 驱动"), buttons = btns))
             }
@@ -490,6 +554,13 @@ internal object RustSettingsPacker {
                 driversPanel.blocks.add(BlockOut.ToggleRow(ui.t("Vulkan 性能日志"), checked = vdiag, action = "pref.bool:vulkanDiagnostics=${if (vdiag) 0 else 1}"))
             }
         }
+        driversPanel.blocks.add(
+            BlockOut.ActionRow(
+                title = ui.t("着色器缓存"),
+                detail = ui.t("清理 GLES / ANGLE / Turnip / DXVK / Vulkan 管线与着色器缓存，不影响存档、模组或已安装驱动。"),
+                buttons = listOf(BtnOut(ui.t("清理着色器缓存"), "cache.clearShaders", enabled = !ui.state.optBoolean("busy"))),
+            ),
+        )
         val armed = ui.state.optBoolean("renderDiagnosticsArmed")
         driversPanel.blocks.add(BlockOut.ToggleRow(ui.t("仅诊断下次游戏启动"), checked = armed, action = "renderDiag.arm:${if (armed) 0 else 1}"))
         if (ui.state.optBoolean("hasRenderReport")) {

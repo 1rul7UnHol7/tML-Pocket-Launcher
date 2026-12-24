@@ -2,6 +2,8 @@ package app.com.tmlpocket.feature.renderers
 
 import android.content.Context
 import android.os.Build
+import android.system.Os
+import android.system.OsConstants
 import java.io.DataInputStream
 import java.io.File
 import java.io.InterruptedIOException
@@ -11,15 +13,27 @@ import java.util.zip.CRC32
 import java.util.zip.ZipFile
 import org.json.JSONObject
 
-internal class ImportedVulkanDrivers(context: Context) {
-    private val root = File(context.noBackupFilesDir, "vulkan-drivers")
+internal class ImportedVulkanDrivers(
+    private val root: File,
+    private val pageSizeBytes: Long = defaultPageSizeBytes(),
+    private val sdkInt: Int = Build.VERSION.SDK_INT,
+) {
+    constructor(context: Context) : this(File(context.noBackupFilesDir, "vulkan-drivers"))
 
     data class Driver(val id: String, val name: String, val library: File)
 
     companion object {
         const val MAX_BYTES = 256L * 1024 * 1024
+        private const val DISPLAY_NAME_FILE = "catalog-name.txt"
         private val idPattern = Regex("custom-[0-9a-f]{64}")
         internal val libraryPattern = Regex("[A-Za-z0-9_][A-Za-z0-9_.+@-]{0,159}\\.so(?:\\.[0-9]+)*")
+
+        private fun defaultPageSizeBytes(): Long = runCatching {
+            Os.sysconf(OsConstants._SC_PAGESIZE)
+        }.getOrDefault(4096L)
+
+        internal fun JSONObject.optCleanString(key: String): String =
+            if (!has(key) || isNull(key)) "" else optString(key, "").trim()
     }
 
     fun find(id: String): Driver? {
@@ -27,11 +41,20 @@ internal class ImportedVulkanDrivers(context: Context) {
         val directory = File(root, id)
         return runCatching {
             val meta = JSONObject(File(directory, "meta.json").readText())
-            val libraryName = meta.getString("libraryName")
+            val libraryName = meta.optCleanString("libraryName")
             require(libraryPattern.matches(libraryName))
             val library = File(directory, libraryName)
             check(library.isFile)
-            val name = listOf(meta.getString("name"), meta.optString("driverVersion")).filter { it.isNotBlank() }.joinToString(" · ")
+            val overrideName = File(directory, DISPLAY_NAME_FILE)
+                .takeIf { it.isFile }
+                ?.runCatching { readText().trim() }
+                ?.getOrNull()
+                ?.takeIf { it.isNotEmpty() }
+            val name = overrideName ?: listOf(
+                meta.optCleanString("name"),
+                meta.optCleanString("driverVersion"),
+            ).filter { it.isNotBlank() }.joinToString(" · ")
+            require(name.isNotBlank())
             Driver(id, name, library)
         }.getOrNull()
     }
@@ -44,7 +67,11 @@ internal class ImportedVulkanDrivers(context: Context) {
         return directory.isDirectory && directory.deleteRecursively()
     }
 
-    fun install(archive: File, cancelled: () -> Boolean): Driver {
+    fun install(
+        archive: File,
+        cancelled: () -> Boolean,
+        displayNameOverride: String? = null,
+    ): Driver {
         require(archive.length() in 1..MAX_BYTES) { "驱动包过大或为空" }
         val hash = MessageDigest.getInstance("SHA-256")
         val buffer = ByteArray(64 * 1024)
@@ -57,7 +84,19 @@ internal class ImportedVulkanDrivers(context: Context) {
             }
         }
         val id = "custom-" + hash.digest().joinToString("") { "%02x".format(it) }
-        find(id)?.let { return it }
+        val cleanOverride = displayNameOverride?.trim()?.takeIf { it.isNotEmpty() }
+        find(id)?.let { existing ->
+            if (cleanOverride != null && existing.name != cleanOverride) {
+                runCatching {
+                    val file = File(File(root, id), DISPLAY_NAME_FILE)
+                    file.setWritable(true)
+                    file.writeText(cleanOverride)
+                    file.setReadOnly()
+                }
+                return find(id) ?: existing
+            }
+            return existing
+        }
         check(root.isDirectory || root.mkdirs())
         val stage = Files.createTempDirectory(root.toPath(), ".import-").toFile()
         try {
@@ -94,6 +133,11 @@ internal class ImportedVulkanDrivers(context: Context) {
                         require(header.copyOfRange(0, 6).contentEquals(byteArrayOf(127, 69, 76, 70, 2, 1)) &&
                             header[16] == 3.toByte() && header[17] == 0.toByte() &&
                             header[18] == 183.toByte() && header[19] == 0.toByte()) { "驱动必须是 ARM64 共享库" }
+                        if (pageSizeBytes > 4096L) {
+                            require(TurnipDriver.isElfAlignedForPageSize(dest, pageSizeBytes)) {
+                                "驱动库 $name 不支持 ${pageSizeBytes / 1024} KiB 页大小"
+                            }
+                        }
                     }
                     check(dest.setReadOnly())
                     remaining -= copied
@@ -102,10 +146,16 @@ internal class ImportedVulkanDrivers(context: Context) {
             val metaFile = File(stage, "meta.json")
             require(metaFile.isFile) { "驱动 ZIP 根目录需要 meta.json" }
             val meta = JSONObject(metaFile.readText())
-            require(meta.optInt("schemaVersion", 1) == 1 && meta.optString("name").isNotBlank()) { "无效的 Vulkan 驱动包" }
-            require(meta.optInt("minApi", 0) <= Build.VERSION.SDK_INT) { "驱动需要更高的 Android 版本" }
-            val library = meta.optString("libraryName")
+            val metaName = meta.optCleanString("name")
+            require(meta.optInt("schemaVersion", 1) == 1 && metaName.isNotBlank()) { "无效的 Vulkan 驱动包" }
+            require(meta.optInt("minApi", 0) <= sdkInt) { "驱动需要更高的 Android 版本" }
+            val library = meta.optCleanString("libraryName")
             require(libraryPattern.matches(library) && File(stage, library).isFile) { "找不到驱动清单指定的入口库" }
+            if (cleanOverride != null) {
+                val overrideFile = File(stage, DISPLAY_NAME_FILE)
+                overrideFile.writeText(cleanOverride)
+                check(overrideFile.setReadOnly())
+            }
             if (cancelled()) throw InterruptedIOException("已取消")
             val installed = File(root, id)
             if (installed.exists() && find(id) == null) installed.deleteRecursively()

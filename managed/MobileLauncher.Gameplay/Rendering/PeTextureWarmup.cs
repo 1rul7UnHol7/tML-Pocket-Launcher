@@ -22,6 +22,9 @@ internal sealed class PeTextureWarmup : MobileSystem
     private Timer flush;
     private bool dirty;
 
+    private static bool IsBackgroundTexture(string path) =>
+        path.StartsWith("Images/Background_", StringComparison.OrdinalIgnoreCase);
+
     public override void PostSetupContent()
     {
         string cache = Environment.GetEnvironmentVariable("TML_PE_TEXTURE_CACHE");
@@ -33,7 +36,8 @@ internal sealed class PeTextureWarmup : MobileSystem
         try
         {
             if (File.Exists(historyPath) && new FileInfo(historyPath).Length <= 65536)
-                previous = File.ReadLines(historyPath).Take(MaxEntries).Where(path => source.GetRawLength(path) > 0).ToArray();
+                previous = File.ReadLines(historyPath).Take(MaxEntries)
+                    .Where(path => !IsBackgroundTexture(path) && source.GetRawLength(path) > 0).ToArray();
         }
         catch (IOException error) { MobileControlsSession.Logger.Debug("PE texture history unavailable", error); }
         catch (UnauthorizedAccessException error) { MobileControlsSession.Logger.Debug("PE texture history unavailable", error); }
@@ -51,6 +55,7 @@ internal sealed class PeTextureWarmup : MobileSystem
         int remaining = MaxBytes;
         foreach (string path in starter.Concat(previous).Distinct(StringComparer.Ordinal))
         {
+            if (IsBackgroundTexture(path)) continue;
             int size = source.GetRawLength(path);
             if (size <= 0 || size > MaxTextureBytes || size > remaining) continue;
             Main.Assets.Request<Texture2D>(path, AssetRequestMode.AsyncLoad);
@@ -62,11 +67,12 @@ internal sealed class PeTextureWarmup : MobileSystem
     internal static void Record(string path)
     {
         if (Main.gameMenu) return;
+        path = path.Replace('\\', '/');
+        if (IsBackgroundTexture(path)) return;
         lock (Sync)
         {
             var session = active;
             if (session == null) return;
-            path = path.Replace('\\', '/');
             if (!session.names.Add(path)) return;
             session.recent.AddFirst(path);
             if (session.recent.Count > MaxEntries)
