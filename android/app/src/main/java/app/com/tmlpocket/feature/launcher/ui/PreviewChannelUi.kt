@@ -79,68 +79,28 @@ private fun cacheApkFileUri(context: Context, file: File): Uri =
     FileProvider.getUriForFile(context, "${context.packageName}.controlpacks", file)
 
 @Composable
-internal fun PreviewKeyCheckingScreen(ui: LauncherUi) {
-    val colors = MaterialTheme.colorScheme
-    Box(
-        Modifier
-            .fillMaxSize()
-            .background(colors.background)
-            .padding(24.dp),
-        contentAlignment = Alignment.Center,
-    ) {
-        Column(
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(12.dp),
-        ) {
-            CircularProgressIndicator(Modifier.size(30.dp), strokeWidth = 2.5.dp)
-            Text(
-                ui.t("正在验证测试密钥…"),
-                fontSize = 13.sp,
-                color = colors.onSurfaceVariant,
-            )
-        }
-    }
-}
-
-@Composable
 internal fun PreviewKeyGateScreen(
     ui: LauncherUi,
-    initialNotice: String? = null,
     onUnlocked: () -> Unit,
 ) {
     val context = LocalContext.current
     val colors = MaterialTheme.colorScheme
     val shape = MaterialTheme.shapes.small
-    val scope = rememberCoroutineScope()
     var keyDraft by rememberSaveable { mutableStateOf("") }
-    var feedback by remember { mutableStateOf(initialNotice ?: "") }
-    var isError by remember { mutableStateOf(initialNotice != null) }
-    var verifying by remember { mutableStateOf(false) }
+    var feedback by remember { mutableStateOf(ui.t("ECDSA P-256 离线签名校验 · 无需联网")) }
+    var isError by remember { mutableStateOf(false) }
     val stableInstalled = remember { isPackageInstalled(context, PreviewKeyManager.STABLE_PACKAGE) }
 
     fun submit() {
-        if (verifying) return
-        if (keyDraft.isBlank()) {
-            isError = true
-            feedback = ui.t("请输入测试密钥")
-            return
-        }
-        verifying = true
-        isError = false
-        feedback = ui.t("正在验证测试密钥…")
-        scope.launch {
-            val res = PreviewKeyManager.unlock(context, keyDraft)
-            verifying = false
-            when (res) {
-                is PreviewKeyManager.VerifyResult.Valid -> {
-                    isError = false
-                    feedback = ui.t("已解锁测试版") + " · ${res.key.displayLabel}"
-                    onUnlocked()
-                }
-                is PreviewKeyManager.VerifyResult.Invalid -> {
-                    isError = true
-                    feedback = ui.t(res.reason)
-                }
+        when (val res = PreviewKeyManager.unlock(context, keyDraft)) {
+            is PreviewKeyManager.VerifyResult.Valid -> {
+                isError = false
+                feedback = ui.t("已解锁测试版") + " · ${res.key.displayLabel}"
+                onUnlocked()
+            }
+            is PreviewKeyManager.VerifyResult.Invalid -> {
+                isError = true
+                feedback = ui.t(res.reason)
             }
         }
     }
@@ -184,7 +144,7 @@ internal fun PreviewKeyGateScreen(
             }
 
             Text(
-                ui.t("预览测试版仅限受邀测试者使用。请输入你的测试密钥；首次验证会绑定当前设备，之后仅该设备可用。"),
+                ui.t("预览测试版仅限受邀测试者使用。请输入签名的测试密钥以解锁启动器。"),
                 fontSize = 13.sp,
                 color = colors.onSurfaceVariant,
                 lineHeight = 19.sp,
@@ -199,7 +159,7 @@ internal fun PreviewKeyGateScreen(
                 modifier = Modifier.fillMaxWidth(),
                 singleLine = true,
                 label = { Text(ui.t("测试密钥")) },
-                placeholder = { Text("TMLP-PV-...", fontFamily = FontFamily.Monospace, fontSize = 12.sp) },
+                placeholder = { Text("TMLP1.eyJrIjoi...", fontFamily = FontFamily.Monospace, fontSize = 12.sp) },
                 textStyle = LocalTextStyle.current.copy(fontFamily = FontFamily.Monospace, fontSize = 12.sp),
                 keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
                 keyboardActions = KeyboardActions(onDone = { submit() }),
@@ -233,7 +193,7 @@ internal fun PreviewKeyGateScreen(
                     }
                 }
                 LauncherButton(onClick = ::submit) {
-                    Text(if (verifying) ui.t("验证中…") else ui.t("解锁"))
+                    Text(ui.t("解锁"))
                 }
             }
         }
@@ -248,34 +208,19 @@ internal fun UnlockPreviewDialog(
 ) {
     val context = LocalContext.current
     val colors = MaterialTheme.colorScheme
-    val scope = rememberCoroutineScope()
     var keyDraft by rememberSaveable { mutableStateOf("") }
-    var feedback by remember { mutableStateOf("") }
+    var feedback by remember { mutableStateOf(ui.t("ECDSA P-256 离线签名校验 · 无需联网")) }
     var isError by remember { mutableStateOf(false) }
-    var verifying by remember { mutableStateOf(false) }
 
     fun submit() {
-        if (verifying) return
-        if (keyDraft.isBlank()) {
-            isError = true
-            feedback = ui.t("请输入测试密钥")
-            return
-        }
-        verifying = true
-        isError = false
-        feedback = ui.t("正在验证测试密钥…")
-        scope.launch {
-            val res = PreviewKeyManager.unlock(context, keyDraft)
-            verifying = false
-            when (res) {
-                is PreviewKeyManager.VerifyResult.Valid -> {
-                    isError = false
-                    onUnlocked(res.key)
-                }
-                is PreviewKeyManager.VerifyResult.Invalid -> {
-                    isError = true
-                    feedback = ui.t(res.reason)
-                }
+        when (val res = PreviewKeyManager.unlock(context, keyDraft)) {
+            is PreviewKeyManager.VerifyResult.Valid -> {
+                isError = false
+                onUnlocked(res.key)
+            }
+            is PreviewKeyManager.VerifyResult.Invalid -> {
+                isError = true
+                feedback = ui.t(res.reason)
             }
         }
     }
@@ -286,7 +231,7 @@ internal fun UnlockPreviewDialog(
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Text(
-                    ui.t("预览测试构建与更新日志仅限测试者访问。请输入测试密钥；首次验证会绑定当前设备，之后仅该设备可用。"),
+                    ui.t("预览测试构建与更新日志仅限测试者访问。请输入签名测试密钥解锁。"),
                     fontSize = 12.sp,
                     color = colors.onSurfaceVariant,
                 )
@@ -298,7 +243,7 @@ internal fun UnlockPreviewDialog(
                     },
                     modifier = Modifier.fillMaxWidth(),
                     singleLine = true,
-                    placeholder = { Text("TMLP-PV-...", fontFamily = FontFamily.Monospace, fontSize = 11.sp) },
+                    placeholder = { Text("TMLP1.eyJrIjoi...", fontFamily = FontFamily.Monospace, fontSize = 11.sp) },
                     textStyle = LocalTextStyle.current.copy(fontFamily = FontFamily.Monospace, fontSize = 12.sp),
                     keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
                     keyboardActions = KeyboardActions(onDone = { submit() }),
@@ -330,7 +275,7 @@ internal fun UnlockPreviewDialog(
             TextButton(onClick = onDismiss) { Text(ui.t("取消")) }
         },
         confirmButton = {
-            LauncherButton(onClick = ::submit) { Text(if (verifying) ui.t("验证中…") else ui.t("解锁")) }
+            LauncherButton(onClick = ::submit) { Text(ui.t("解锁")) }
         },
     )
 }
@@ -363,28 +308,18 @@ internal fun ReleaseChannelSection(
     var latestCatalog by remember { mutableStateOf<ChannelReleasesCatalog?>(null) }
     var checkingLatest by remember { mutableStateOf(true) }
 
-    // Online check of the saved key whenever this section appears. Revoked/invalid keys are
-    // cleared and immediately lock the preview channel; temporary network errors keep the token.
-    LaunchedEffect(Unit) {
-        if (PreviewKeyManager.hasStoredKey(context)) {
-            val result = PreviewKeyManager.validateStored(context)
-            verifiedKey = PreviewKeyManager.currentVerifiedKey(context)
-            if (result is PreviewKeyManager.VerifyResult.Invalid && !result.keepStoredKey) {
-                PreviewGateState.notifyChanged()
-                ui.notify(ui.t(if (result.revoked) "此测试密钥已被吊销" else result.reason))
-                onRevoked()
-            }
-        } else {
-            verifiedKey = null
-        }
-    }
-
     LaunchedEffect(Unit) {
         checkingLatest = true
         val res = withContext(Dispatchers.IO) { runCatching { ChannelReleaseRepository.fetch(context, false) } }
         checkingLatest = false
         res.onSuccess { cat ->
             latestCatalog = cat
+            if (unlocked && !PreviewKeyManager.isUnlocked(context)) {
+                verifiedKey = null
+                PreviewGateState.notifyChanged()
+                ui.notify(ui.t("此测试密钥已被吊销"))
+                onRevoked()
+            }
         }
     }
 
@@ -621,6 +556,12 @@ internal fun ReleaseChannelSection(
             initialTab = sheetTab,
             previewUnlocked = unlocked,
             onRequestUnlock = { showUnlockModal = true },
+            onRevoked = {
+                verifiedKey = null
+                sheetTab = ""
+                PreviewGateState.notifyChanged()
+                onRevoked()
+            },
             onClose = { sheetTab = "" },
         )
     }
@@ -700,6 +641,7 @@ internal fun ReleasesAndLogsSheet(
     initialTab: String,
     previewUnlocked: Boolean,
     onRequestUnlock: () -> Unit,
+    onRevoked: () -> Unit,
     onClose: () -> Unit,
 ) {
     val context = LocalContext.current
@@ -806,6 +748,10 @@ internal fun ReleasesAndLogsSheet(
             loading = false
             res.onSuccess { cat ->
                 catalog = cat
+                if (previewUnlocked && !PreviewKeyManager.isUnlocked(context)) {
+                    ui.notify(ui.t("此测试密钥已被吊销"))
+                    onRevoked()
+                }
             }.onFailure { err ->
                 errorMsg = err.message ?: ui.t("无法获取发布列表")
             }

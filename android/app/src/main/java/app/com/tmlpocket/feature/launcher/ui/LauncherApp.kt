@@ -25,7 +25,6 @@ import app.com.tmlpocket.feature.game.GameCrashReports
 import app.com.tmlpocket.feature.launcher.LauncherSettings
 import app.com.tmlpocket.feature.launcher.LoadingArtwork
 import app.com.tmlpocket.feature.releases.PreviewKeyManager
-import kotlinx.coroutines.delay
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -57,69 +56,13 @@ internal fun LauncherApp(
 ) {
     val context = LocalContext.current
     val gateTick = PreviewGateState.gateVersion
-    var previewGateChecking by rememberSaveable {
-        mutableStateOf(BuildConfig.IS_PREVIEW && PreviewKeyManager.hasStoredKey(context))
-    }
-    var previewGateNotice by rememberSaveable { mutableStateOf<String?>(null) }
     var previewUnlocked by remember(gateTick) {
         mutableStateOf(!BuildConfig.IS_PREVIEW || PreviewKeyManager.isUnlocked(context))
     }
-
-    // Preview builds always verify a saved key with the Worker before exposing any launcher UI.
-    // A cold offline start therefore stays on the gate instead of trusting a cached token.
-    LaunchedEffect(gateTick) {
-        if (!BuildConfig.IS_PREVIEW || PreviewKeyManager.isUnlocked(context)) {
-            previewGateChecking = false
-            return@LaunchedEffect
-        }
-        if (!PreviewKeyManager.hasStoredKey(context)) {
-            previewGateChecking = false
-            return@LaunchedEffect
-        }
-        previewGateChecking = true
-        when (val result = PreviewKeyManager.validateStored(context)) {
-            is PreviewKeyManager.VerifyResult.Valid -> {
-                previewGateNotice = null
-                previewUnlocked = true
-                PreviewGateState.notifyChanged()
-            }
-            is PreviewKeyManager.VerifyResult.Invalid -> {
-                previewGateNotice = result.reason
-                previewUnlocked = false
-            }
-        }
-        previewGateChecking = false
-    }
-
-    // Keep a running preview session honest: the Worker is re-checked every five minutes, and a
-    // revoked/invalid answer immediately sends the whole launcher back to the locked gate.
-    LaunchedEffect(previewUnlocked) {
-        if (!BuildConfig.IS_PREVIEW || !previewUnlocked) return@LaunchedEffect
-        while (true) {
-            delay(5 * 60 * 1000L)
-            val result = PreviewKeyManager.validateStored(context)
-            if (result is PreviewKeyManager.VerifyResult.Invalid && !result.keepStoredKey) {
-                previewGateNotice = result.reason
-                PreviewGateState.notifyChanged()
-                break
-            }
-        }
-    }
-
     LauncherTheme(ui.preferences, ui.launcherFontVersion) {
-        if (BuildConfig.IS_PREVIEW && previewGateChecking) {
-            Surface(Modifier.fillMaxSize()) {
-                PreviewKeyCheckingScreen(ui)
-            }
-            return@LauncherTheme
-        }
         if (BuildConfig.IS_PREVIEW && !previewUnlocked) {
             Surface(Modifier.fillMaxSize()) {
-                PreviewKeyGateScreen(ui, initialNotice = previewGateNotice) {
-                    previewGateNotice = null
-                    previewUnlocked = true
-                    PreviewGateState.notifyChanged()
-                }
+                PreviewKeyGateScreen(ui) { previewUnlocked = true }
             }
             return@LauncherTheme
         }
@@ -473,6 +416,7 @@ private fun RustTransientOverlays(
                 initialTab = if (BuildConfig.IS_PREVIEW && unlocked) "preview" else "stable",
                 previewUnlocked = unlocked,
                 onRequestUnlock = { cfg.overlayPreviewUnlock = true },
+                onRevoked = { PreviewGateState.notifyChanged() },
                 onClose = { cfg.overlayChannelReleases = false },
             )
         }
