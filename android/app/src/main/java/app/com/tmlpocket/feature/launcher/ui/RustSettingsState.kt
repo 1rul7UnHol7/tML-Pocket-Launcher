@@ -545,12 +545,12 @@ internal class RustSettingsState(
                 val info = ui.request("launcher.update") as JSONObject
                 val tag = info.optString("tag")
                 if (tag.isBlank()) return@launch
-                val pub = parseVerParts(tag)
-                val cur = parseVerParts(current)
-                val cmp = (0 until maxOf(pub.size, cur.size)).asSequence()
-                    .map { pub.getOrElse(it) { 0L }.compareTo(cur.getOrElse(it) { 0L }) }
-                    .firstOrNull { it != 0 } ?: 0
-                if (cmp > 0) {
+                if (LauncherRelease.isNewerRelease(
+                    remoteTag = tag,
+                    currentVersion = current,
+                    isPrerelease = info.optBoolean("prerelease", BuildConfig.IS_PREVIEW),
+                    installedIsPreview = BuildConfig.IS_PREVIEW,
+                )) {
                     val htmlUrl = info.optString("htmlUrl").ifBlank { LauncherRelease.RELEASES_PAGE }
                     val apkUrl = info.optString("apkUrl")
                     val apkName = info.optString("apkName")
@@ -681,11 +681,6 @@ internal class RustSettingsState(
     companion object {
         private const val LAUNCHER_SITE = "https://fireworksky.github.io/tML-Pocket-Launcher/"
         private const val NEWS_REFRESH_MS = 60_000L
-
-        private fun parseVerParts(version: String): List<Long> {
-            val clean = version.trim().trimStart('v', 'V').substringBefore('-').substringBefore('+')
-            return clean.split('.').mapNotNull { it.toLongOrNull() }.ifEmpty { listOf(0L) }
-        }
 
         private fun parseNewsJson(body: String): List<JSONObject> {
             val raw = JSONArray(body)
