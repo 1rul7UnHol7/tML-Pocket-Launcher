@@ -18,7 +18,7 @@ import app.com.tmlpocket.feature.installation.GameInstances
 import java.util.Locale
 
 internal fun resolveLauncherThemeStyle(style: String?): String = when (style) {
-    "default", "tml", "liquid" -> style
+    "default", "tml", "liquid", "aero" -> style
     else -> "tml"
 }
 
@@ -153,7 +153,7 @@ class LauncherSettings(private val context: Context) {
                 "gameFrameRateCap" -> require(value in FRAME_RATE_CAPS)
                 "language" -> require(value in listOf("system", "zh-CN", "en", "ru", "es", "pt"))
                 "theme" -> require(value in listOf("dark", "light", "system", "tml"))
-                "themeStyle" -> require(value in listOf("default", "tml", "liquid"))
+                "themeStyle" -> require(value in listOf("default", "tml", "liquid", "aero"))
                 "liquidVariant" -> require(value in listOf("regular", "clear"))
                 "liquidLensing" -> require(value is Boolean)
                 "liquidTint" -> require(value is String && (value.isEmpty() || Regex("^#[0-9a-fA-F]{6}$").matches(value)))

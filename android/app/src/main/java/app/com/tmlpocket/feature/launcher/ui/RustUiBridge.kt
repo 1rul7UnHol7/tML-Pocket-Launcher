@@ -393,6 +393,7 @@ internal object RustUiBridge {
         val skinCode = when (prefs.launcherThemeStyle) {
             "tml" -> 1
             "liquid" -> 0
+            "aero" -> 3
             else -> 2
         }
         val dark = when (prefs.launcherThemeMode) {

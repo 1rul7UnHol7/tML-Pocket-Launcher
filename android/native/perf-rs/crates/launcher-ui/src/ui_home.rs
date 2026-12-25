@@ -681,7 +681,7 @@ impl UiController {
     /// Returns `true` when any continuous animation, spring, scroll fling, text caret,
     /// or download progress indicator requires another VSync frame.
     pub fn needs_continuous_redraw(&self) -> bool {
-        if self.state.skin == Skin::Liquid
+        if (self.state.skin == Skin::Liquid || self.state.skin == Skin::Aero)
             && self.state.motion
             && self.state.flow_speed > 0
             && self.state.flow_fade < 100
@@ -1804,7 +1804,8 @@ impl UiController {
         list: &mut DrawList,
     ) {
         let liquid = state.skin == Skin::Liquid;
-        let radius = if liquid { rect.h * 0.5 } else if state.skin == Skin::Tml { 6.0 * dp } else { 14.0 * dp };
+        let aero = state.skin == Skin::Aero;
+        let radius = if liquid { rect.h * 0.5 } else if state.skin == Skin::Tml { 6.0 * dp } else if aero { 10.0 * dp } else { 14.0 * dp };
         list.glass(glass_spec(state, palette, rect, radius, 2.0, 1.15, Rgba::TRANSPARENT, 0.0));
 
         let wide = !narrow && rect.w >= 760.0 * dp;
@@ -1817,16 +1818,24 @@ impl UiController {
         let play_enabled = state.can_prepare_assets || !state.launch_blocked;
         let play_act = if state.game_ready { "launch" } else { "guidedSetup" };
         let (p_play, play_d) = self.push_hit_bounced(80, play_r, play_act, play_enabled);
-        let play_fill = palette.primary.with_alpha(if play_enabled { 1.0 } else { 0.45 });
+        let play_fill = if aero {
+            Rgba::from_rgb_hex(0x28b33c, if play_enabled { 0.88 } else { 0.40 })
+        } else {
+            palette.primary.with_alpha(if play_enabled { 1.0 } else { 0.45 })
+        };
+        let play_ink = if aero { Rgba::WHITE.with_alpha(if play_enabled { 1.0 } else { 0.72 }) } else { palette.on_primary };
         if liquid {
             list.glass(glass_spec(state, palette, play_d, play_d.h * 0.5, 2.0, 0.65, play_fill.with_alpha(if play_enabled { 0.88 } else { 0.38 }), p_play));
+        } else if aero {
+            list.glass(glass_spec(state, palette, play_d, 8.0 * dp, 2.0, 0.65, play_fill, p_play));
+            list.rect_bordered(play_d, 8.0 * dp, 2.0, Rgba::TRANSPARENT, Rgba::from_rgb_hex(0x7eff93, 0.72), 1.0 * dp);
         } else {
             list.rect_rounded(play_d, 12.0 * dp, 2.0, play_fill);
         }
         let (ptw, pth) = measure_text_w(atlas, &state.s_dock_play_label, 13.5 * dp, true, play_w - 36.0 * dp);
         let cx = play_d.x + (play_d.w - (15.0 * dp + 6.0 * dp + ptw)) * 0.5;
-        list.icon(Rect::new(cx, play_d.y + (play_d.h - 15.0 * dp) * 0.5, 15.0 * dp, 15.0 * dp), icon_id::PLAY, palette.on_primary);
-        list.text(atlas, &state.s_dock_play_label, cx + 21.0 * dp, play_d.y + (play_d.h - pth) * 0.5, 13.5 * dp, true, play_w - 32.0 * dp, 1, 0, palette.on_primary);
+        list.icon(Rect::new(cx, play_d.y + (play_d.h - 15.0 * dp) * 0.5, 15.0 * dp, 15.0 * dp), icon_id::PLAY, play_ink);
+        list.text(atlas, &state.s_dock_play_label, cx + 21.0 * dp, play_d.y + (play_d.h - pth) * 0.5, 13.5 * dp, true, play_w - 32.0 * dp, 1, 0, play_ink);
 
         let inst_w = if narrow {
             (play_r.x - 10.0 * dp - (rect.x + pad_x)).max(90.0 * dp)

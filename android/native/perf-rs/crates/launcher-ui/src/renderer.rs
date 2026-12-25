@@ -1210,6 +1210,7 @@ impl GlRenderer {
                 Skin::Liquid => 0,
                 Skin::Tml => 1,
                 Skin::Default => 2,
+                Skin::Aero => 3,
             };
             glUniform1i(bp.u_mode, mode);
 
@@ -1293,7 +1294,11 @@ impl GlRenderer {
         } else {
             (-9999.0, -9999.0, 0.0)
         };
-        let skin_mode = if state.skin == Skin::Liquid { 0 } else { 1 };
+        let skin_mode = match state.skin {
+            Skin::Liquid => 0,
+            Skin::Aero => 2,
+            _ => 1,
+        };
 
         build_ui_render_cmds(&list.ops, atlas, &mut self.ui_verts, &mut self.render_cmds);
 

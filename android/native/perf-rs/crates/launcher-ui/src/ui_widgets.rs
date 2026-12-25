@@ -130,10 +130,20 @@ pub fn glass_spec(
     };
     let flat_border = if state.skin == Skin::Tml && !state.dark {
         Rgba::from_rgb_hex(0x8b9bb6, 1.0)
+    } else if state.skin == Skin::Aero {
+        if state.dark {
+            Rgba::from_rgb_hex(0x52c4ff, 0.65)
+        } else {
+            Rgba::from_rgb_hex(0x1f66c2, 0.85)
+        }
     } else {
         palette.outline
     };
-    let flat_border_w = if state.skin == Skin::Tml { 2.0 } else { 1.0 };
+    let flat_border_w = match state.skin {
+        Skin::Tml => 2.0,
+        Skin::Aero => 1.3,
+        _ => 1.0,
+    };
     GlassSpec {
         rect,
         radius,
@@ -275,34 +285,51 @@ pub fn draw_pill_button(
     list: &mut DrawList,
 ) {
     let liquid = state.skin == Skin::Liquid;
-    let r = if liquid { rect.h * 0.5 } else { 10.0 * dp };
+    let aero = state.skin == Skin::Aero;
+    let r = if liquid { rect.h * 0.5 } else if aero { 6.0 * dp } else { 10.0 * dp };
     let alpha = if enabled { 1.0 } else { 0.44 };
     let font_px = 12.0 * dp;
 
     let (fill, border, text_col) = match style {
         PillStyle::Primary => (
-            boost_col(palette.primary, press).with_alpha(if liquid { 0.88 * alpha } else { alpha }),
-            Rgba::TRANSPARENT,
-            palette.on_primary.with_alpha(alpha),
+            boost_col(palette.primary, press).with_alpha(if liquid { 0.88 * alpha } else if aero { 0.82 * alpha } else { alpha }),
+            if aero { Rgba::from_rgb_hex(0x74d4ff, 0.78 * alpha) } else { Rgba::TRANSPARENT },
+            if aero { Rgba::WHITE.with_alpha(alpha) } else { palette.on_primary.with_alpha(alpha) },
         ),
         PillStyle::Selected => (
-            palette.primary.with_alpha((if state.dark { 0.24 } else { 0.14 }) * alpha),
+            palette.primary.with_alpha((if state.dark { if aero { 0.42 } else { 0.24 } } else { if aero { 0.30 } else { 0.14 } }) * alpha),
             if liquid {
                 palette.primary.with_alpha(if press > 0.01 { 0.72 * alpha } else { 0.36 * alpha })
+            } else if aero {
+                Rgba::from_rgb_hex(0x6bd0ff, 0.80 * alpha)
             } else {
                 palette.primary.with_alpha(0.65 * alpha)
             },
-            palette.primary.with_alpha(alpha),
+            if aero && state.dark { Rgba::from_rgb_hex(0xeaf8ff, alpha) } else { palette.primary.with_alpha(alpha) },
         ),
         PillStyle::Destructive => (
-            palette.error.with_alpha((if state.dark { 0.18 } else { 0.12 }) * alpha),
-            palette.error.with_alpha(0.42 * alpha),
-            palette.error.with_alpha(alpha),
+            palette.error.with_alpha((if state.dark { if aero { 0.38 } else { 0.18 } } else { if aero { 0.22 } else { 0.12 } }) * alpha),
+            palette.error.with_alpha(0.58 * alpha),
+            if aero && state.dark { Rgba::from_rgb_hex(0xffd7d7, alpha) } else { palette.error.with_alpha(alpha) },
         ),
         PillStyle::Normal => (
-            palette.on_surface.with_alpha((if state.dark { 0.085 } else { 0.055 }) * alpha),
+            if aero {
+                if state.dark {
+                    Rgba::from_rgb_hex(0x0c2e56, 0.56 * alpha)
+                } else {
+                    Rgba::from_rgb_hex(0xeaf5ff, 0.72 * alpha)
+                }
+            } else {
+                palette.on_surface.with_alpha((if state.dark { 0.085 } else { 0.055 }) * alpha)
+            },
             if liquid {
                 Rgba::WHITE.with_alpha((if state.dark { 0.12 } else { 0.45 }) * alpha)
+            } else if aero {
+                if state.dark {
+                    Rgba::from_rgb_hex(0x52c4ff, 0.55 * alpha)
+                } else {
+                    Rgba::from_rgb_hex(0x2870c4, 0.72 * alpha)
+                }
             } else {
                 palette.outline.with_alpha(0.50 * alpha)
             },
@@ -310,15 +337,17 @@ pub fn draw_pill_button(
         ),
     };
 
-    if liquid {
-        // Keep all Liquid Glass buttons persistently in Liquid Glass form at rest and on press.
+    if liquid || aero {
+        // Keep Liquid Glass & Vista Aero buttons persistently in their respective glass shaders.
         let blur_f = match style {
             PillStyle::Primary => 0.72,
             PillStyle::Selected => 0.68,
             _ => 0.65,
         };
         list.glass(glass_spec(state, palette, rect, r, 2.0, blur_f, fill, press));
-        if border.3 > 0.01 {
+        if liquid && border.3 > 0.01 {
+            list.rect_bordered(rect, r, 2.0, Rgba::TRANSPARENT, border, 1.0 * dp);
+        } else if aero && border.3 > 0.01 {
             list.rect_bordered(rect, r, 2.0, Rgba::TRANSPARENT, border, 1.0 * dp);
         }
     } else {
@@ -485,15 +514,24 @@ pub fn draw_toggle_switch(
     list: &mut DrawList,
 ) {
     let liquid = state.skin == Skin::Liquid;
+    let aero = state.skin == Skin::Aero;
     let alpha = if enabled { 1.0 } else { 0.45 };
     let track_fill = if checked {
         if liquid {
             Rgba::from_rgb_hex(0x34c759, alpha)
+        } else if aero {
+            Rgba::from_rgb_hex(0x28b33c, alpha)
         } else {
             palette.primary.with_alpha(alpha)
         }
     } else if liquid {
         palette.on_surface.with_alpha((if state.dark { 0.20 } else { 0.16 }) * alpha)
+    } else if aero {
+        if state.dark {
+            Rgba::from_rgb_hex(0x0b2546, 0.85 * alpha)
+        } else {
+            Rgba::from_rgb_hex(0xc4ddf5, 0.90 * alpha)
+        }
     } else {
         Rgba::from_argb_hex(0xb30f172a).with_alpha(0.70 * alpha)
     };
@@ -502,6 +540,14 @@ pub fn draw_toggle_switch(
             Rgba::TRANSPARENT
         } else {
             Rgba::WHITE.with_alpha((if state.dark { 0.12 } else { 0.40 }) * alpha)
+        }
+    } else if aero {
+        if checked {
+            Rgba::from_rgb_hex(0x88ff9c, 0.80 * alpha)
+        } else if state.dark {
+            Rgba::from_rgb_hex(0x52c4ff, 0.60 * alpha)
+        } else {
+            Rgba::from_rgb_hex(0x2870c4, 0.72 * alpha)
         }
     } else if checked {
         palette.primary.with_alpha(alpha)

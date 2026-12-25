@@ -66,7 +66,7 @@ internal object RustSettingsPacker {
         SearchHit("性能与运行", "Discord 游戏状态", "游玩时在 Discord 显示当前生态、Boss 与联机状态", "discord rpc rich presence", flag = "adv"),
         SearchHit("性能与运行", "启动参数", "高级命令行启动参数", "launch args arguments", flag = "adv"),
         SearchHit("外观", "界面语言", "切换启动器显示语言", "language locale i18n"),
-        SearchHit("外观", "主题模式与样式", "浅色/深色、泰拉风、玻璃风与液态玻璃效果", "theme dark light tml liquid glass skin"),
+        SearchHit("外观", "主题模式与样式", "浅色/深色、泰拉风、玻璃风、液态玻璃与极光 Aero", "theme dark light tml liquid glass aero vista xp frutiger skin"),
         SearchHit("外观", "启动器方向", "横屏或竖屏显示启动器", "orientation landscape portrait"),
         SearchHit("外观", "自定义背景", "纯色、自定义色调、图片或本地视频背景", "wallpaper background tint video image"),
         SearchHit("外观", "游戏加载动画", "自定义启动动画（GIF / WebP / PNG / MP4 / ZIP 帧序列）", "loading animation gif webp mp4 zip frame sequence"),
@@ -1311,7 +1311,7 @@ internal object RustSettingsPacker {
             ),
         )
 
-        val styleChips = listOf("liquid" to "液态玻璃", "tml" to "泰拉风", "default" to "玻璃风").map { (k, v) ->
+        val styleChips = listOf("liquid" to "液态玻璃", "tml" to "泰拉风", "default" to "玻璃风", "aero" to "极光 Aero").map { (k, v) ->
             ChipOut(ui.t(v), "pref.set:themeStyle=$k", skin == k)
         }
         panel.blocks.add(BlockOut.ChipsRow(ui.t("主题样式"), chips = styleChips))
