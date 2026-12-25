@@ -1399,6 +1399,7 @@ internal class LauncherController(private val context: Context) {
                                     it.name.startsWith("workshop-"))
                         }
                         ?.forEach { check(it.delete()) { "无法清理 ${it.name}" } }
+                    updateApkCacheFiles(context.cacheDir).forEach { check(it.delete()) { "无法清理 ${it.name}" } }
                     releaseCacheFiles().forEach { check(it.delete()) { "无法清理 ${it.name}" } }
                     storage()
                 }
@@ -2085,7 +2086,9 @@ internal class LauncherController(private val context: Context) {
                                 it.name.startsWith("tml-") ||
                                 it.name.startsWith("workshop-"))
                     }
-                    ?.sumOf { it.length() } ?: 0L) + releaseCacheFiles().sumOf { it.length() },
+                    ?.sumOf { it.length() } ?: 0L) +
+                    updateApkCacheFiles(context.cacheDir).sumOf { it.length() } +
+                    releaseCacheFiles().sumOf { it.length() },
             )
     }
 
@@ -2267,6 +2270,23 @@ internal class LauncherController(private val context: Context) {
             "gl-program-cache",
             "dxbc-cache",
         )
+
+        private val UPDATE_APK_CACHE_DIRS = listOf(
+            "launcher-updates",
+            "apk-updates",
+        )
+
+        internal fun updateApkCacheFiles(cacheDir: File): List<File> =
+            UPDATE_APK_CACHE_DIRS.flatMap { dirName ->
+                val dir = File(cacheDir, dirName)
+                if (!dir.isDirectory || java.nio.file.Files.isSymbolicLink(dir.toPath())) {
+                    emptyList()
+                } else {
+                    dir.listFiles().orEmpty().filter {
+                        it.isFile && !java.nio.file.Files.isSymbolicLink(it.toPath())
+                    }
+                }
+            }
 
         private fun fileTreeBytes(file: File): Long {
             if (!file.exists()) return 0L

@@ -118,6 +118,7 @@ internal object LauncherRelease {
             installedIsPreview = installedIsPreview,
         ) == ReleaseRelation.NEWER
 
+
     internal fun selectApkAsset(
         assets: JSONArray?,
         abis: List<String>,
