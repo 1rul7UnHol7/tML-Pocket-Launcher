@@ -48,11 +48,15 @@ class GameRuntimeHeapLimitTest {
             assertNotNull("Expected non-null Gen0 floor on 3 GB device ($profile)", gen0)
             assertEquals("400000", gen0)
         }
-        assertEquals("200000", GameRuntime.resolveGcGen0SizeHex(ram3Gb, "5", "balanced"))
-        assertEquals("200000", GameRuntime.resolveGcGen0SizeHex(ram3Gb, "7", "balanced"))
-        assertEquals("200000", GameRuntime.resolveGcGen0SizeHex(3600L * mib, "7", "power-saving"))
+        assertEquals("400000", GameRuntime.resolveGcGen0SizeHex(ram3Gb, "5", "balanced"))
+        assertEquals("400000", GameRuntime.resolveGcGen0SizeHex(ram3Gb, "7", "balanced"))
+        assertEquals("400000", GameRuntime.resolveGcGen0SizeHex(3600L * mib, "7", "power-saving"))
         assertEquals("400000", GameRuntime.resolveGcGen0SizeHex(5717L * mib, "7", "power-saving"))
         assertEquals("400000", GameRuntime.resolveGcGen0SizeHex(11139L * mib, "7", "power-saving"))
+        assertEquals("5f", GameRuntime.resolveGcHighMemPercentHex("7", "balanced"))
+        assertEquals("5f", GameRuntime.resolveGcHighMemPercentHex("5", "balanced"))
+        assertEquals("62", GameRuntime.resolveGcHighMemPercentHex("0", "high"))
+        assertEquals("63", GameRuntime.resolveGcHighMemPercentHex("0", "ultra"))
 
         // Existing higher-RAM tiers keep their tuned Gen0 floors, and Ultra scales above Max.
         assertEquals("600000", GameRuntime.resolveGcGen0SizeHex(3600L * mib, "0", "high"))

@@ -13,9 +13,10 @@
  /* Internal Structures */
  
  typedef struct FNA3D_Command FNA3D_Command; /* See Threading Support section */
-@@ -86,6 +92,8 @@
+@@ -86,6 +92,9 @@
  	};
  	OpenGLTexture *next; /* linked list */
++	int32_t levelCount;
  	uint8_t external;
 +	uint8_t tryAstc;
 +	TmlAstcOriginal *astcOriginal;
@@ -42,9 +43,19 @@
  	if (renderer->useCoreProfile)
  	{
  		renderer->glBindVertexArray(0);
-@@ -3929,6 +3941,8 @@
+@@ -3647,6 +3659,7 @@
+ 	OpenGLRenderer *renderer = (OpenGLRenderer*) driverData;
+ 	OpenGLTexture *texture = (OpenGLTexture*) textureIn;
+-	uint8_t texUnbound = (	renderer->currentDrawBuffers != 1 ||
++	uint8_t texUnbound = (	level != 0 ||
++				renderer->currentDrawBuffers != 1 ||
+ 				renderer->currentAttachments[0] != texture->handle	);
+ 	if (texUnbound && !renderer->useES3)
+ 	{
+@@ -3929,6 +3942,9 @@
  	result->format = format;
  	result->next = NULL;
++	result->levelCount = levelCount;
  	result->external = 0;
 +	result->tryAstc = 0;
 +	result->astcOriginal = NULL;
@@ -207,7 +218,7 @@
  	if (renderer->threadID != SDL_GetCurrentThreadID())
  	{
  		cmd.type = FNA3D_COMMAND_GETTEXTUREDATA2D;
-@@ -4584,6 +4681,31 @@
+@@ -4584,6 +4684,45 @@
  		return;
  	}
  
@@ -223,16 +234,30 @@
 +	}
 +	if (!renderer->supports_NonES3)
 +	{
-+		/* ES 3 has no glGetTexImage. RGBA8 textures can be read through a framebuffer. */
++		/* ES 3 has no glGetTexImage. RGBA8 mip levels can be read through a framebuffer. */
++		uint8_t validLevel = (level == 0);
++		if (level > 0 && level < glTexture->levelCount && level < 31 &&
++			glTexture->twod.width > 0 && glTexture->twod.height > 0)
++		{
++			int32_t mipW = SDL_max(glTexture->twod.width >> level, 1);
++			int32_t mipH = SDL_max(glTexture->twod.height >> level, 1);
++			validLevel = (
++				x >= 0 && y >= 0 &&
++				w > 0 && h > 0 &&
++				w <= mipW && h <= mipH &&
++				x <= mipW - w && y <= mipH - h
++			);
++		}
 +		if (
-+			level == 0 &&
++			validLevel &&
 +			glTexture->format == FNA3D_SURFACEFORMAT_COLOR &&
++			data != NULL && dataLength > 0 &&
 +			w > 0 && h > 0 && w <= dataLength / 4 / h &&
 +			OPENGL_INTERNAL_ReadTargetIfApplicable(driverData, texture, level, data, x, y, w, h)
 +		) {
 +			return;
 +		}
-+		FNA3D_LogError("OpenGL ES GetData requires a level-zero RGBA8 texture and a sufficient destination buffer.");
++		FNA3D_LogError("OpenGL ES GetData requires a valid RGBA8 texture mip level and a sufficient destination buffer.");
 +		return;
 +	}
 +

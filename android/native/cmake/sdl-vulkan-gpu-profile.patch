@@ -1,0 +1,100 @@
+diff --git a/src/gpu/vulkan/SDL_gpu_vulkan.c b/src/gpu/vulkan/SDL_gpu_vulkan.c
+index 059fb07..c97d149 100644
+--- a/src/gpu/vulkan/SDL_gpu_vulkan.c
++++ b/src/gpu/vulkan/SDL_gpu_vulkan.c
+@@ -36,8 +36,20 @@
+ 
+ #ifdef SDL_PLATFORM_ANDROID
+ #include "../../core/android/SDL_android.h"
++#include "FNA3D_GPUProfile.h"
+ #include <dlfcn.h>
+ 
++static const char *TmlVulkan_GetProfileEnv(const char *name, void *userdata)
++{
++    const char *val;
++    (void)userdata;
++    val = SDL_GetHint(name);
++    if (val != NULL && val[0] != '\0') {
++        return val;
++    }
++    return SDL_getenv(name);
++}
++
+ typedef int (*TmlSwappyIsEnabledConfigFn)(void);
+ typedef void (*TmlSwappyVkDetermineDeviceExtensionsFn)(void *, Uint32, void *, Uint32 *, char **);
+ typedef void (*TmlSwappyVkSetQueueFamilyIndexFn)(void *, void *, Uint32);
+@@ -1335,6 +1347,8 @@ struct VulkanRenderer
+     SDL_GPUGraphicsPipeline *presentPipelines[SDL_GPU_TEXTUREFORMAT_MAX_ENUM_VALUE];
+     SDL_GPUGraphicsPipeline *presentCasPipelines[SDL_GPU_TEXTUREFORMAT_MAX_ENUM_VALUE];
+     bool presentCasEnabled;
++    FNA3D_VulkanGPUInfo gpuIdentity;
++    FNA3D_VulkanProfile gpuProfile;
+ #endif
+ 
+     // Wave 3: single-submit batching & batched startup texture layout transitions.
+@@ -6064,6 +6078,13 @@ static void VULKAN_DestroyDevice(
+     SDL_free(renderer->claimedWindows);
+ 
+ #ifdef SDL_PLATFORM_ANDROID
++    {
++        SDL_PropertiesID globalProps = SDL_GetGlobalProperties();
++        if (globalProps != 0 &&
++            SDL_GetPointerProperty(globalProps, FNA3D_VK_IDENTITY_SDL_PROP, NULL) == (void *)&renderer->gpuIdentity) {
++            SDL_ClearProperty(globalProps, FNA3D_VK_IDENTITY_SDL_PROP);
++        }
++    }
+     if (renderer->prerotateDevice) {
+         for (unsigned i = 0; i < SDL_arraysize(renderer->presentPipelines); ++i) {
+             SDL_ReleaseGPUGraphicsPipeline(device, renderer->presentPipelines[i]);
+@@ -13814,8 +13835,51 @@ static SDL_GPUDevice *VULKAN_CreateDevice(bool debugMode, bool preferLowPower, S
+     }
+ #ifdef SDL_PLATFORM_ANDROID
+     {
++        char profileLog[512];
++        const VkPhysicalDeviceProperties *vkProps = &renderer->physicalDeviceProperties.properties;
++        const Uint32 driverId = renderer->supports.KHR_driver_properties
++            ? (Uint32)renderer->physicalDeviceDriverProperties.driverID
++            : 0u;
++        const char *driverName = renderer->supports.KHR_driver_properties
++            ? renderer->physicalDeviceDriverProperties.driverName
++            : NULL;
++        const char *driverInfo = renderer->supports.KHR_driver_properties
++            ? renderer->physicalDeviceDriverProperties.driverInfo
++            : NULL;
+         SDL_PropertiesID globalProps = SDL_GetGlobalProperties();
++
++        FNA3D_GPUIdentification_IdentifyVulkan(
++            vkProps->vendorID,
++            vkProps->deviceID,
++            driverId,
++            vkProps->driverVersion,
++            vkProps->apiVersion,
++            vkProps->deviceName,
++            driverName,
++            driverInfo,
++            renderer->hasUmaCoherentMemory ? 1u : 0u,
++            &renderer->gpuIdentity);
++        FNA3D_VulkanProfile_Resolve(
++            &renderer->gpuIdentity,
++            TmlVulkan_GetProfileEnv,
++            NULL,
++            &renderer->gpuProfile);
++
++        renderer->umaBuffersEnabled = renderer->gpuProfile.allowUmaDirectUpload != 0;
++        renderer->singleSubmitEnabled = renderer->gpuProfile.allowSingleSubmit != 0;
++        renderer->batchInitBarriersEnabled = renderer->gpuProfile.allowBatchInitBarriers != 0;
++        if (!renderer->gpuProfile.allowPrerotate) {
++            renderer->prerotateDevice = NULL;
++        }
++
++        FNA3D_VulkanProfile_FormatLog(&renderer->gpuIdentity, &renderer->gpuProfile, profileLog, sizeof(profileLog));
++        SDL_LogInfo(SDL_LOG_CATEGORY_GPU, "%s", profileLog);
++
+         if (globalProps != 0) {
++            SDL_SetPointerProperty(
++                globalProps,
++                FNA3D_VK_IDENTITY_SDL_PROP,
++                (void *)&renderer->gpuIdentity);
+             SDL_SetPointerProperty(
+                 globalProps,
+                 "tml.gpu.vulkan.direct_buffer_upload_fn",

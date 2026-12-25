@@ -81,6 +81,7 @@ set(SDL_AAUDIO_RECOVERY_FIX_PATCH "${CMAKE_CURRENT_SOURCE_DIR}/cmake/sdl-aaudio-
 set(SDL_ANDROID_EGL_BLOB_CACHE_PATCH "${CMAKE_CURRENT_SOURCE_DIR}/cmake/sdl-android-egl-blob-cache.patch")
 set(SDL_VULKAN_PRESENT_CAS_PATCH "${CMAKE_CURRENT_SOURCE_DIR}/cmake/sdl-vulkan-present-cas.patch")
 set(SDL_RENDERER_RECOVERY_PATCH "${CMAKE_CURRENT_SOURCE_DIR}/cmake/sdl-android-renderer-recovery.patch")
+set(SDL_VULKAN_GPU_PROFILE_PATCH "${CMAKE_CURRENT_SOURCE_DIR}/cmake/sdl-vulkan-gpu-profile.patch")
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
     "${SDL_MOBILEGL_PATCH}"
     "${SDL_PATCH_SCRIPT}"
@@ -100,6 +101,7 @@ set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
     "${SDL_ANDROID_EGL_BLOB_CACHE_PATCH}"
     "${SDL_VULKAN_PRESENT_CAS_PATCH}"
     "${SDL_RENDERER_RECOVERY_PATCH}"
+    "${SDL_VULKAN_GPU_PROFILE_PATCH}"
 )
 FetchContent_Declare(
     SDL3
@@ -224,6 +226,26 @@ execute_process(
     COMMAND_ERROR_IS_FATAL ANY
 )
 
+execute_process(
+    COMMAND "${CMAKE_COMMAND}" "-DGIT_EXECUTABLE=${GIT_EXECUTABLE}" "-DPATCH_FILE=${SDL_VULKAN_GPU_PROFILE_PATCH}" -P "${SDL_PATCH_SCRIPT}"
+    WORKING_DIRECTORY "${SDL3_SOURCE_DIR}"
+    COMMAND_ERROR_IS_FATAL ANY
+)
+
+add_library(tml_gpu_profiles STATIC
+    gpu-profiles/FNA3D_GPUIdentification.c
+    gpu-profiles/FNA3D_OpenGL_Profile.c
+    gpu-profiles/FNA3D_Vulkan_Profile.c
+)
+target_include_directories(tml_gpu_profiles PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/gpu-profiles")
+set_target_properties(tml_gpu_profiles PROPERTIES
+    C_STANDARD 99
+    C_VISIBILITY_PRESET hidden
+    POSITION_INDEPENDENT_CODE ON
+)
+target_compile_options(tml_gpu_profiles PRIVATE -Wall -Wextra -pedantic)
+target_link_libraries(SDL3-shared PRIVATE tml_gpu_profiles)
+
 file(GLOB ndk_shader_tool_dirs "${CMAKE_ANDROID_NDK}/shader-tools/*")
 find_program(TML_GLSLC glslc PATHS ${ndk_shader_tool_dirs} NO_DEFAULT_PATH NO_CMAKE_FIND_ROOT_PATH REQUIRED)
 set(present_shader_dir "${CMAKE_CURRENT_BINARY_DIR}/present-shaders")
@@ -302,7 +324,7 @@ foreach(hot_target ${fna3d_targets} mojoshader FAudio-shared astcenc-neon-static
         )
     endif()
 endforeach()
-foreach(size_target SDL3-shared theorafile)
+foreach(size_target SDL3-shared theorafile tml_gpu_profiles)
     if(TARGET ${size_target})
         target_compile_options(${size_target} PRIVATE
             "$<$<CONFIG:Debug>:-O2>"
