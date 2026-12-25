@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Reflection;
+using System.Reflection.Emit;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using System.Security.Cryptography;
@@ -14,6 +15,8 @@ using MonoMod.RuntimeDetour;
 using Terraria;
 using Terraria.GameInput;
 using Terraria.UI;
+using CecilOpCodes = Mono.Cecil.Cil.OpCodes;
+using EmitOpCodes = System.Reflection.Emit.OpCodes;
 
 namespace MobileJoystick;
 
@@ -24,6 +27,7 @@ internal static class MobileSpriteLayerLayout
 	private const string LayerKey = ".SpriteLayer/";
 	private static readonly Dictionary<(string Mod, string Layer), LayerState> layers = new();
 	private static readonly FieldInfo vertices = typeof(SpriteBatch).GetField("vertexInfo", BindingFlags.Instance | BindingFlags.NonPublic);
+	private static Func<SpriteBatch, Array> getVertexInfo;
 	private static Hook uploadHook;
 	private static ILHook immediateHook;
 	private static bool immediateUnavailable;
@@ -74,6 +78,24 @@ internal static class MobileSpriteLayerLayout
 
 	private delegate int Upload(SpriteBatch batch, int start, int count);
 
+	internal static Func<SpriteBatch, Array> BuildVertexInfoGetter(FieldInfo field)
+	{
+		if (field == null) throw new ArgumentNullException(nameof(field));
+		// SpriteBatch.vertexInfo has private nested element type VertexPositionColorTexture4[], so
+		// emit a one-time DynamicMethod instead of [UnsafeAccessor] (which requires exact field type).
+		var dm = new DynamicMethod(
+			"MobileSpriteLayerLayout_GetVertexInfo",
+			typeof(Array),
+			new[] { typeof(SpriteBatch) },
+			typeof(SpriteBatch),
+			skipVisibility: true);
+		ILGenerator il = dm.GetILGenerator();
+		il.Emit(EmitOpCodes.Ldarg_0);
+		il.Emit(EmitOpCodes.Ldfld, field);
+		il.Emit(EmitOpCodes.Ret);
+		return dm.CreateDelegate<Func<SpriteBatch, Array>>();
+	}
+
 	private static bool EnableCapture()
 	{
 		if (uploadHook != null) return true;
@@ -88,6 +110,7 @@ internal static class MobileSpriteLayerLayout
 				if (Marshal.OffsetOf(quad, "Position" + i).ToInt32() != i * 24 || Marshal.OffsetOf(quad, "Color" + i).ToInt32() != i * 24 + 12)
 					throw new NotSupportedException("Unknown SpriteBatch quad offsets");
 			}
+			getVertexInfo ??= BuildVertexInfoGetter(vertices);
 			var method = typeof(SpriteBatch).GetMethod("UpdateVertexBuffer", BindingFlags.Instance | BindingFlags.NonPublic,
 				null, new[] { typeof(int), typeof(int) }, null);
 			if (method?.ReturnType != typeof(int)) throw new MissingMethodException("SpriteBatch.UpdateVertexBuffer");
@@ -114,8 +137,11 @@ internal static class MobileSpriteLayerLayout
 				if (!cursor.TryGotoNext(MoveType.Before, i => i.Operand is MethodReference call
 					&& call.Name == "SetDataPointerEXT" && call.DeclaringType.Namespace == typeof(SpriteBatch).Namespace))
 					throw new MissingMethodException("SpriteBatch.PushSprite immediate upload");
-				cursor.Emit(OpCodes.Ldarg_0);
-				cursor.EmitDelegate<Action<SpriteBatch>>(batch => CaptureBatch(batch, 0, 1));
+				cursor.Emit(CecilOpCodes.Ldarg_0);
+				cursor.EmitDelegate<Action<SpriteBatch>>(batch => {
+					if (externalObserver != null || active != null)
+						CaptureBatch(batch, 0, 1);
+				});
 			});
 			return true;
 		}
@@ -261,7 +287,8 @@ internal static class MobileSpriteLayerLayout
 
 	private static int UploadBatch(Upload next, SpriteBatch batch, int start, int count)
 	{
-		CaptureBatch(batch, start, count);
+		if (externalObserver != null || active != null)
+			CaptureBatch(batch, start, count);
 		return next(batch, start, count);
 	}
 
@@ -275,7 +302,7 @@ internal static class MobileSpriteLayerLayout
 				|| view.Height != PlayerInput.RealScreenHeight) {
 				if (observer == null) active.Skip();
 			}
-			else if (vertices.GetValue(batch) is Array data && start >= 0 && start <= data.Length - count) {
+			else if ((getVertexInfo?.Invoke(batch)) is Array data && start >= 0 && start <= data.Length - count) {
 				ref byte first = ref MemoryMarshal.GetArrayDataReference(data);
 				var all = MemoryMarshal.CreateSpan(ref Unsafe.As<byte, VertexPositionColorTexture>(ref first), checked(data.Length * 4));
 				var slice = all.Slice(start * 4, count * 4);

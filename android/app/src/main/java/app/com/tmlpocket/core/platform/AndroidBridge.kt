@@ -62,6 +62,40 @@ internal fun <T> runOnDispatcherBlocking(
     }
 }
 
+internal data class GameStateFlags(
+    var startupLoading: Boolean = false,
+    var managedLoading: Boolean = false,
+    var modLoading: Boolean = false,
+    var currentGameMode: Int = AndroidBridge.GAME_STATE_GAMEPLAY_INTERRUPTIBLE,
+) {
+    val isLoading: Boolean
+        get() = startupLoading || managedLoading || modLoading
+
+    fun reset() {
+        startupLoading = false
+        managedLoading = false
+        modLoading = false
+        currentGameMode = AndroidBridge.GAME_STATE_GAMEPLAY_INTERRUPTIBLE
+    }
+
+    /** Returns true when GameHostActivity.setModLoading(modLoading) should be notified. */
+    fun applySetGameState(isLoading: Int, mode: Int): Boolean {
+        val loading = isLoading != 0
+        if (mode == AndroidBridge.GAME_STATE_CONTENT) {
+            modLoading = loading
+            return true
+        }
+        managedLoading = loading
+        currentGameMode = mode
+        if (!loading && modLoading) {
+            // Defensive clear if a caller transitions out of loading without a prior Content(0) call.
+            modLoading = false
+            return true
+        }
+        return false
+    }
+}
+
 /** Android implementation used by the CoreCLR-side JniAndroidBridge. */
 object AndroidBridge {
     private const val STATUS_TAG = "tMLPocketStatus"
@@ -180,10 +214,7 @@ object AndroidBridge {
     @Volatile private var activityReference: WeakReference<Activity>? = null
     private val mainHandler = Handler(Looper.getMainLooper())
     private val gameStateLock = Any()
-    private var startupLoading = false
-    private var managedLoading = false
-    private var modLoading = false
-    private var currentGameMode = GAME_STATE_GAMEPLAY_INTERRUPTIBLE
+    private val gameStateFlags = GameStateFlags()
     private var lastAppliedLoading: Boolean? = null
     private var lastAppliedMode: Int? = null
 
@@ -230,10 +261,7 @@ object AndroidBridge {
     fun attach(activity: Activity) {
         activityReference = WeakReference(activity)
         synchronized(gameStateLock) {
-            startupLoading = false
-            managedLoading = false
-            modLoading = false
-            currentGameMode = GAME_STATE_GAMEPLAY_INTERRUPTIBLE
+            gameStateFlags.reset()
             lastAppliedLoading = null
             lastAppliedMode = null
         }
@@ -254,9 +282,7 @@ object AndroidBridge {
             stopThermalPolling()
             closeJavaHintSession()
             synchronized(gameStateLock) {
-                startupLoading = false
-                managedLoading = false
-                modLoading = false
+                gameStateFlags.reset()
                 lastAppliedLoading = null
                 lastAppliedMode = null
             }
@@ -293,7 +319,7 @@ object AndroidBridge {
     fun setStartupLoading(loading: Boolean) {
         val activity = currentActivity()
         synchronized(gameStateLock) {
-            startupLoading = loading
+            gameStateFlags.startupLoading = loading
             if (activity != null) applyGameStateLocked(activity)
         }
     }
@@ -302,12 +328,9 @@ object AndroidBridge {
     fun setGameState(isLoading: Int, mode: Int): Int {
         val activity = currentActivity() ?: return -1
         synchronized(gameStateLock) {
-            if (mode == GAME_STATE_CONTENT) {
-                modLoading = isLoading != 0
-                (activity as? GameHostActivity)?.setModLoading(modLoading)
-            } else {
-                managedLoading = isLoading != 0
-                currentGameMode = mode
+            val notifyModLoading = gameStateFlags.applySetGameState(isLoading, mode)
+            if (notifyModLoading) {
+                (activity as? GameHostActivity)?.setModLoading(gameStateFlags.modLoading)
             }
             applyGameStateLocked(activity)
         }
@@ -413,9 +436,9 @@ object AndroidBridge {
 
     private fun applyGameStateLocked(activity: Activity) {
         if (!adpfEnabled || Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return
-        val loading = startupLoading || managedLoading || modLoading
+        val loading = gameStateFlags.isLoading
         val platformMode =
-            when (currentGameMode) {
+            when (gameStateFlags.currentGameMode) {
                 GAME_STATE_NONE -> GameState.MODE_NONE
                 GAME_STATE_GAMEPLAY_UNINTERRUPTIBLE -> GameState.MODE_GAMEPLAY_UNINTERRUPTIBLE
                 GAME_STATE_CONTENT -> GameState.MODE_CONTENT

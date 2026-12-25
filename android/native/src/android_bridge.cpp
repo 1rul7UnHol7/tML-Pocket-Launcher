@@ -706,7 +706,8 @@ extern "C" int tml_pocket_bridge_set_game_state(int is_loading, int mode) {
     arguments[1].i = mode;
     const int result = call_int(env, &BridgeMethods::set_game_state, "setGameState", "(II)I", arguments);
     mobile_launcher_detach_current_thread();
-    if (is_loading == 0) {
+    if (is_loading == 0 && mode != 3) {
+        // Skip GAME_STATE_CONTENT (3): mod-load exit immediately follows with the gameplay mode.
         mobile_launcher::swappy_request_reset();
     }
     return result;
