@@ -74,6 +74,11 @@ impl Rect {
     }
 }
 
+/// Aero glass surface role: jewel-glass panel, compact Aqua control sheen, or smoked taskbar.
+pub const GLASS_STYLE_PANEL: u8 = 0;
+pub const GLASS_STYLE_CONTROL: u8 = 1;
+pub const GLASS_STYLE_SMOKED: u8 = 2;
+
 #[derive(Copy, Clone, Debug)]
 pub struct GlassSpec {
     pub rect: Rect,
@@ -85,6 +90,7 @@ pub struct GlassSpec {
     pub flat_fill: Rgba,
     pub flat_border: Rgba,
     pub flat_border_w: f32,
+    pub style: u8,
 }
 
 #[derive(Copy, Clone, Debug)]
@@ -726,6 +732,7 @@ struct GlassProgram {
     u_pointer: GLint,
     u_press_boost: GLint,
     u_skin_mode: GLint,
+    u_glass_style: GLint,
     u_flat_fill: GLint,
     u_flat_border: GLint,
     u_flat_border_w: GLint,
@@ -995,6 +1002,7 @@ impl GlRenderer {
             u_pointer: loc(gp, b"uPointer\0"),
             u_press_boost: loc(gp, b"uPressBoost\0"),
             u_skin_mode: loc(gp, b"uSkinMode\0"),
+            u_glass_style: loc(gp, b"uGlassStyle\0"),
             u_flat_fill: loc(gp, b"uFlatFill\0"),
             u_flat_border: loc(gp, b"uFlatBorder\0"),
             u_flat_border_w: loc(gp, b"uFlatBorderWidth\0"),
@@ -1381,6 +1389,7 @@ impl GlRenderer {
                             spec.tint_override.3,
                         );
                         glUniform1f(gp.u_press_boost, spec.press_boost);
+                        glUniform1i(gp.u_glass_style, spec.style as GLint);
                         glUniform4f(gp.u_flat_fill, spec.flat_fill.0, spec.flat_fill.1, spec.flat_fill.2, spec.flat_fill.3);
                         glUniform4f(gp.u_flat_border, spec.flat_border.0, spec.flat_border.1, spec.flat_border.2, spec.flat_border.3);
                         glUniform1f(gp.u_flat_border_w, spec.flat_border_w);

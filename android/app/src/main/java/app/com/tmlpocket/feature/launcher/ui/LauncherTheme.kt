@@ -25,8 +25,8 @@ internal fun launcherColors(skin: String, dark: Boolean): ColorScheme {
             else listOf(0xe4ecf8,0xf6f9ff,0xdde7f7,0x1d2a47,0x53648a,0xb7c5df,0x4369a6)
         "liquid" -> if (dark) listOf(0x080b13,0x181c28,0x223851,0xe8ecf5,0x98a2b8,0x333743,0x3898ff)
             else listOf(0xeef1f8,0xf7f8fc,0xdbeaff,0x1c1f26,0x586074,0xd3d7e0,0x007aff)
-        "aero" -> if (dark) listOf(0x041226,0x0b2546,0x154473,0xeaf6ff,0x9ac5e8,0x4ca6e6,0x3eb8ff)
-            else listOf(0xd8eeff,0xf2f9ff,0xc9e5ff,0x0d284d,0x395c85,0x3d82d6,0x1470e0)
+        "aero" -> if (dark) listOf(0x020a18,0x071a33,0x1560c4,0xf4faff,0xc4e6ff,0x2f5d8a,0x4db8ff)
+            else listOf(0xd2ecff,0xeaf5ff,0xbcdcff,0x06203f,0x234f7a,0x6fa3d6,0x1463d6)
         else -> if (dark) listOf(0x151c19,0x1d2721,0x2c3c2a,0xeef3e8,0xa1b09f,0x364337,0xb9d497)
             else listOf(0xf3f5f0,0xffffff,0xe9f0e5,0x1c2d25,0x68766d,0xe1e6df,0x2e674d)
     }.map { Color(it or 0xff000000.toInt()) }
@@ -53,7 +53,7 @@ internal fun LauncherTheme(preferences: JSONObject, fontVersion: Int = 0, conten
     val fontFamily = remember(fontStyle, fontVersion) { LauncherFont.resolve(context, fontStyle) }
     fun type(size: Int, height: Int, weight: FontWeight = FontWeight.Normal) =
         TextStyle(fontSize = size.sp, lineHeight = height.sp, fontWeight = weight, fontFamily = fontFamily)
-    val shape = RoundedCornerShape(when (skin) { "tml" -> 6.dp; "aero" -> 8.dp; else -> 16.dp })
+    val shape = RoundedCornerShape(when (skin) { "tml" -> 6.dp; "aero" -> 6.dp; else -> 16.dp })
     // Use a transparent zero-alpha RippleConfiguration instead of null when disabling ripples in
     // Liquid Glass: toggling LocalRippleConfiguration between non-null and null triggers Compose
     // Material3's DelegatingThemeAwareRippleNode.removeRipple() undelegate crash on repeated swaps.

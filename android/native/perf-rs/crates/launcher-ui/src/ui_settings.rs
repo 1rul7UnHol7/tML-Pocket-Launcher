@@ -6,7 +6,7 @@
 //! - Launcher News Feed
 
 use crate::atlas::TextureAtlas;
-use crate::renderer::{DrawList, Rect};
+use crate::renderer::{DrawList, Rect, GLASS_STYLE_CONTROL};
 use crate::state::*;
 use crate::ui_home::{OpenDropdown, UiController};
 use crate::ui_library;
@@ -82,7 +82,8 @@ pub fn build_settings(
     list: &mut DrawList,
 ) -> f32 {
     let liquid = state.skin == Skin::Liquid;
-    let card_r = if liquid { 22.0 * dp } else { 12.0 * dp };
+    let aero = state.skin == Skin::Aero;
+    let card_r = if liquid { 22.0 * dp } else if aero { 6.0 * dp } else { 12.0 * dp };
     let power = if liquid { 4.0 } else { 2.0 };
 
     let show_rail = !settings.standalone && !settings.categories.is_empty();
@@ -153,7 +154,13 @@ pub fn build_settings(
             let target_r = cat_rects[si];
             ctrl.settings_cat_lens.step(target_r, ctrl.last_dt, state.motion);
             let lens_r = ctrl.settings_cat_lens.as_rect().scale_centered(ctrl.settings_cat_bounce.scale);
-            let rad = if liquid { lens_r.h * 0.48 } else { 10.0 * dp };
+            let rad = if liquid {
+                lens_r.h * 0.48
+            } else if aero {
+                5.0 * dp
+            } else {
+                10.0 * dp
+            };
             let active_glass = ctrl.settings_cat_bounce.is_bouncing() || ctrl.is_settings_cat_pressed();
             if liquid {
                 let tint = palette.primary.with_alpha(if active_glass {
@@ -173,6 +180,21 @@ pub fn build_settings(
                     tint,
                     if active_glass { 0.75 } else { 0.0 },
                 ));
+            } else if aero {
+                // Glowing jewel sapphire active category lens.
+                let tint = Rgba::from_rgb_hex(if state.dark { 0x1563d8 } else { 0x1a6bdc }, 0.94);
+                let mut gs = glass_spec(
+                    state,
+                    palette,
+                    lens_r,
+                    rad,
+                    2.0,
+                    0.62,
+                    tint,
+                    if active_glass { 0.55 } else { 0.0 },
+                );
+                gs.style = GLASS_STYLE_CONTROL;
+                list.glass(gs);
             } else {
                 let fill = palette.primary.with_alpha(if state.dark { 0.22 } else { 0.13 });
                 list.rect_rounded(lens_r, rad, 2.0, fill);
@@ -183,11 +205,25 @@ pub fn build_settings(
             let item_r = cat_rects[i];
             let hid = 4010 + i as u32;
             let (p, item_d) = ctrl.push_hit_bounced(hid, item_r, format!("settings.cat:{}", cat.id), true);
-            let rad = if liquid { item_h * 0.48 } else { 9.0 * dp };
+            let rad = if liquid {
+                item_h * 0.48
+            } else if aero {
+                5.0 * dp
+            } else {
+                9.0 * dp
+            };
             if !cat.selected && p > 0.01 {
                 list.rect_rounded(item_d, rad, 2.0, palette.on_surface.with_alpha(0.08));
             }
-            let tint = if cat.selected { palette.primary } else { palette.on_surface_variant };
+            let tint = if cat.selected {
+                if aero {
+                    Rgba::WHITE
+                } else {
+                    palette.primary
+                }
+            } else {
+                palette.on_surface_variant
+            };
             let ico_sz = (item_h * 0.44).clamp(14.0 * dp, 17.0 * dp);
             list.icon(Rect::new(item_d.x + 11.0 * dp, item_d.y + (item_d.h - ico_sz) * 0.5, ico_sz, ico_sz), cat.icon, tint);
             let badge_w = if cat.badge.is_empty() { 0.0 } else { 26.0 * dp };
@@ -195,7 +231,16 @@ pub fn build_settings(
             let tw = (item_d.right() - tx - badge_w - 6.0 * dp).max(40.0 * dp);
             let font_px = if item_h < 33.0 * dp { 11.5 * dp } else { 12.5 * dp };
             let (_, th) = measure_text_w(atlas, &cat.label, font_px, cat.selected, tw);
-            list.text(atlas, &cat.label, tx, item_d.y + (item_d.h - th) * 0.5, font_px, cat.selected, tw, 1, 0, if cat.selected { palette.primary } else { palette.on_surface });
+            let label_col = if cat.selected {
+                if aero {
+                    Rgba::WHITE
+                } else {
+                    palette.primary
+                }
+            } else {
+                palette.on_surface
+            };
+            list.text(atlas, &cat.label, tx, item_d.y + (item_d.h - th) * 0.5, font_px, cat.selected, tw, 1, 0, label_col);
             if !cat.badge.is_empty() {
                 let bh = 18.0 * dp;
                 let br = Rect::new(item_d.right() - 26.0 * dp, item_d.y + (item_d.h - bh) * 0.5, 22.0 * dp, bh);
@@ -323,7 +368,8 @@ fn draw_settings_panel(
     list: &mut DrawList,
 ) -> f32 {
     let liquid = state.skin == Skin::Liquid;
-    let card_r = if liquid { 24.0 * dp } else { 12.0 * dp };
+    let aero = state.skin == Skin::Aero;
+    let card_r = if liquid { 24.0 * dp } else if aero { 6.0 * dp } else { 12.0 * dp };
     let power = if liquid { 4.0 } else { 2.0 };
     let pad = if liquid { 18.0 * dp } else { 16.0 * dp };
     let block_gap = if liquid { 12.0 * dp } else { 10.0 * dp };
@@ -377,6 +423,16 @@ fn draw_settings_panel(
 
     // shayann07/liquidglass GlassMaterialDefaults.panel: calm frosted backdrop squircle
     list.glass(glass_spec(state, palette, panel_r, card_r, power, 1.05, Rgba::TRANSPARENT, 0.0));
+    if aero && has_header {
+        let strip_h = (pad + header_h - 4.0 * dp).clamp(24.0 * dp, (panel_r.h - 3.0 * dp).max(24.0 * dp));
+        let strip = Rect::new(
+            panel_r.x + 1.5 * dp,
+            panel_r.y + 1.5 * dp,
+            (panel_r.w - 3.0 * dp).max(4.0 * dp),
+            strip_h,
+        );
+        draw_aero_title_strip(state, strip, 4.5 * dp, dp, list);
+    }
 
     let mut cy = start_y + pad;
     if has_header {

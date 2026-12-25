@@ -4,7 +4,9 @@
 use std::collections::{HashMap, VecDeque};
 
 use crate::atlas::TextureAtlas;
-use crate::renderer::{DrawList, Rect};
+use crate::renderer::{
+    DrawList, Rect, GLASS_STYLE_CONTROL, GLASS_STYLE_SMOKED,
+};
 use crate::state::{
     icon_id, LibraryPayload, ModalKind, Rgba, ScreenMode, SettingChip, Skin, ThemePalette,
     TopTabItem, UiState,
@@ -869,11 +871,17 @@ impl UiController {
             let pill = Rect::new(px, py, pw, ph);
             if state.skin == Skin::Liquid {
                 list.glass(glass_spec(&state, &palette, pill, ph * 0.5, 2.0, 1.0, Rgba::TRANSPARENT, 0.0));
+            } else if state.skin == Skin::Aero {
+                let mut gs = glass_spec(&state, &palette, pill, 6.0 * density, 2.0, 1.0, Rgba::TRANSPARENT, 0.0);
+                gs.style = GLASS_STYLE_SMOKED;
+                list.glass(gs);
             } else {
                 list.rect_rounded(pill, 11.0 * density, 2.0, Rgba::from_rgb_hex(0x243c2d, self.toast_alpha));
             }
             let text_col = if state.skin == Skin::Liquid {
                 palette.on_surface.with_alpha(self.toast_alpha)
+            } else if state.skin == Skin::Aero {
+                Rgba::from_rgb_hex(0xf2f9ff, self.toast_alpha)
             } else {
                 Rgba::from_rgb_hex(0xf1f5ea, self.toast_alpha)
             };
@@ -910,6 +918,7 @@ impl UiController {
         let width_dp = width / dp;
         let portrait = width_dp <= 480.0;
         let liquid = state.skin == Skin::Liquid;
+        let aero = state.skin == Skin::Aero;
         let is_home = state.screen_mode == ScreenMode::Home;
         let in_game_overlay = !state.return_to_game_label.is_empty();
 
@@ -1078,6 +1087,10 @@ impl UiController {
             if tabs_rect.w > 48.0 * dp {
                 if liquid {
                     list.glass(glass_spec(state, palette, tabs_rect, tabs_h * 0.5, 2.0, 1.15, Rgba::TRANSPARENT, 0.0));
+                } else if aero {
+                    let mut gs = glass_spec(state, palette, tabs_rect, 6.0 * dp, 2.0, 1.05, Rgba::TRANSPARENT, 0.0);
+                    gs.style = GLASS_STYLE_CONTROL;
+                    list.glass(gs);
                 } else {
                     list.rect_bordered(tabs_rect, tabs_h * 0.5, 2.0, palette.selected, palette.outline, 1.0 * dp);
                 }
@@ -1121,6 +1134,21 @@ impl UiController {
                         tint,
                         if lens_active { 0.75 } else { 0.0 },
                     ));
+                } else if aero {
+                    // Glowing jewel sapphire active tab.
+                    let tint = Rgba::from_rgb_hex(if state.dark { 0x1563d8 } else { 0x1a6bdc }, 0.94);
+                    let mut gs = glass_spec(
+                        state,
+                        palette,
+                        lens_r,
+                        5.0 * dp,
+                        2.0,
+                        0.60,
+                        tint,
+                        if lens_active { 0.55 } else { 0.0 },
+                    );
+                    gs.style = GLASS_STYLE_CONTROL;
+                    list.glass(gs);
                 } else {
                     list.rect_rounded(lens_r, lens_r.h * 0.5, 2.0, palette.primary);
                 }
@@ -1130,7 +1158,13 @@ impl UiController {
                     let tid = 20 + i as u32;
                     let (_, srd) = self.push_hit_bounced(tid, sr, t.action.as_str(), true);
                     let col = if t.selected {
-                        if liquid { palette.primary } else { palette.on_primary }
+                        if liquid {
+                            palette.primary
+                        } else if aero {
+                            Rgba::WHITE
+                        } else {
+                            palette.on_primary
+                        }
                     } else {
                         palette.on_surface_variant
                     };
@@ -1468,9 +1502,20 @@ impl UiController {
     ) {
         self.rail_rect = rect;
         let liquid = state.skin == Skin::Liquid;
-        let radius = if horizontal { rect.h * 0.5 } else { 30.0 * dp };
-        let power = if horizontal { 2.0 } else { 4.0 };
-        list.glass(glass_spec(state, palette, rect, radius, power, 1.15, Rgba::TRANSPARENT, 0.0));
+        let aero = state.skin == Skin::Aero;
+        let radius = if aero {
+            6.0 * dp
+        } else if horizontal {
+            rect.h * 0.5
+        } else {
+            30.0 * dp
+        };
+        let power = if liquid && !horizontal { 4.0 } else { 2.0 };
+        let mut rail_gs = glass_spec(state, palette, rect, radius, power, 1.15, Rgba::TRANSPARENT, 0.0);
+        if aero {
+            rail_gs.style = GLASS_STYLE_SMOKED;
+        }
+        list.glass(rail_gs);
 
         let inner = if horizontal { rect.inset(6.0 * dp, 4.0 * dp) } else { rect.inset(5.0 * dp, 8.0 * dp) };
         if horizontal {
@@ -1503,7 +1548,13 @@ impl UiController {
         };
         self.rail_lens.step(target, dt, state.motion);
         let lens = self.rail_lens.as_rect().scale_centered(self.rail_lens_bounce.scale);
-        let lens_r = if horizontal { lens.h * 0.5 } else { (22.0 * dp * self.rail_lens_bounce.scale).min(lens.h * 0.5) };
+        let lens_r = if aero {
+            5.0 * dp
+        } else if horizontal {
+            lens.h * 0.5
+        } else {
+            (22.0 * dp * self.rail_lens_bounce.scale).min(lens.h * 0.5)
+        };
         let rail_active = self.rail_dragging || self.rail_lens_bounce.is_bouncing();
         if liquid {
             let tint = palette.primary.with_alpha(if rail_active {
@@ -1523,6 +1574,12 @@ impl UiController {
                 tint,
                 if rail_active { 0.85 } else { 0.0 },
             ));
+        } else if aero {
+            // Glossy jewel sapphire active icon pod on the smoked taskbar rail.
+            let tint = Rgba::from_rgb_hex(if state.dark { 0x1563d8 } else { 0x1a6bdc }, 0.94);
+            let mut gs = glass_spec(state, palette, lens, lens_r, 2.0, 0.60, tint, if rail_active { 0.75 } else { 0.0 });
+            gs.style = GLASS_STYLE_CONTROL;
+            list.glass(gs);
         } else {
             list.rect_rounded(lens, 14.0 * dp, 2.0, palette.selected);
         }
@@ -1530,7 +1587,17 @@ impl UiController {
         let icon_sz = if liquid { 20.0 * dp } else { 21.0 * dp };
         for i in 0..6 {
             let sr = self.rail_slot_rects[i];
-            let ink = if i == shown_idx { palette.primary } else { palette.on_surface_variant };
+            let ink = if aero {
+                if i == shown_idx {
+                    Rgba::WHITE
+                } else {
+                    Rgba::from_rgb_hex(0xd4e8fb, 0.86)
+                }
+            } else if i == shown_idx {
+                palette.primary
+            } else {
+                palette.on_surface_variant
+            };
             let isz = if i == shown_idx { icon_sz * self.rail_lens_bounce.scale } else { icon_sz };
             list.icon(center_square(sr, isz), RAIL_ROUTES[i].1, ink);
         }
@@ -1593,7 +1660,13 @@ impl UiController {
         list: &mut DrawList,
     ) {
         let liquid = state.skin == Skin::Liquid;
-        let radius = if liquid { 28.0 * dp } else if state.skin == Skin::Tml { 6.0 * dp } else { 16.0 * dp };
+        let radius = if liquid {
+            28.0 * dp
+        } else if state.skin == Skin::Tml || state.skin == Skin::Aero {
+            6.0 * dp
+        } else {
+            16.0 * dp
+        };
         let power = if liquid { 4.0 } else { 2.0 };
         list.glass(glass_spec(state, palette, rect, radius, power, 1.15, Rgba::TRANSPARENT, 0.0));
 
@@ -1601,6 +1674,15 @@ impl UiController {
         let text_scale = 1.0 + (scale - 1.0) * 0.65;
         let h_pad = 14.0 * dp * text_scale;
         let header_h = (44.0 * dp * text_scale).min(rect.h * 0.25);
+        if state.skin == Skin::Aero {
+            let strip = Rect::new(
+                rect.x + 1.5 * dp,
+                rect.y + 1.5 * dp,
+                (rect.w - 3.0 * dp).max(4.0 * dp),
+                (header_h - 2.0 * dp).max(0.0),
+            );
+            draw_aero_title_strip(state, strip, 4.5 * dp, dp, list);
+        }
         let available = (rect.w - 2.0 * h_pad).max(1.0);
         let badge_px = 11.0 * dp * text_scale;
         let (bw, bh) = measure_text_w(atlas, &state.s_ready_badge, badge_px, false, available * 0.48);
@@ -1635,7 +1717,8 @@ impl UiController {
             let b_scale = self.bounce_scale(hid);
             if press > 0.0 || (b_scale - 1.0).abs() > 0.006 {
                 let hl = rr.inset(6.0 * dp, 4.0 * dp).scale_centered(b_scale);
-                list.rect_rounded(hl, 16.0 * dp, 2.0, palette.on_surface.with_alpha(if press > 0.0 { 0.10 } else { 0.06 }));
+                let hl_r = if state.skin == Skin::Aero { 5.0 * dp } else { 16.0 * dp };
+                list.rect_rounded(hl, hl_r, 2.0, palette.on_surface.with_alpha(if press > 0.0 { 0.10 } else { 0.06 }));
             }
             let trail_r = Rect::new(rr.right() - h_pad - trail_sz, rr.y + (rr.h - trail_sz) * 0.5, trail_sz, trail_sz);
             list.icon(trail_r, if ok { icon_id::CHECK } else { icon_id::CHEVRON }, if ok { Rgba::from_rgb_hex(0x86bc75, 1.0) } else { palette.primary });
@@ -1667,6 +1750,7 @@ impl UiController {
         list: &mut DrawList,
     ) {
         let liquid = state.skin == Skin::Liquid;
+        let aero = state.skin == Skin::Aero;
         let scale = if compact { 1.0 } else { (rect.h / (270.0 * dp)).clamp(1.0, 1.32) };
         let text_scale = 1.0 + (scale - 1.0) * 0.65;
         let header_h = if compact { 32.0 * dp } else { (30.0 * dp * text_scale).min(38.0 * dp) };
@@ -1684,8 +1768,13 @@ impl UiController {
         let cust_w = cw + cust_pad_l + cust_gap + cust_ico_sz + cust_pad_r;
         let cust_r = Rect::new(rect.right() - cust_w, rect.y, cust_w, header_h);
         let (p_cust, cust_d) = self.push_hit_bounced(50, cust_r, "home.customize", true);
-        if liquid {
-            list.glass(glass_spec(state, palette, cust_d, cust_d.h * 0.5, 2.0, 0.65, Rgba::TRANSPARENT, p_cust));
+        if liquid || aero {
+            let cr = if aero { 5.0 * dp } else { cust_d.h * 0.5 };
+            let mut gs = glass_spec(state, palette, cust_d, cr, 2.0, 0.65, Rgba::TRANSPARENT, p_cust);
+            if aero {
+                gs.style = GLASS_STYLE_CONTROL;
+            }
+            list.glass(gs);
         }
         list.text(atlas, &state.s_customize_btn, cust_d.x + cust_pad_l, cust_d.y + (cust_d.h - ch) * 0.5, cust_px, false, cw + 4.0 * dp, 1, 0, palette.primary);
         list.icon(Rect::new(cust_d.right() - cust_pad_r - cust_ico_sz, cust_d.y + (cust_d.h - cust_ico_sz) * 0.5, cust_ico_sz, cust_ico_sz), icon_id::SLIDERS, palette.primary);
@@ -1694,8 +1783,9 @@ impl UiController {
         let gap = 8.0 * dp * text_scale;
         let card_w = (rect.w - gap) * 0.5;
         let card_h = ((rect.bottom() - grid_top - gap) * 0.5).max(74.0 * dp);
-        let radius = if liquid { 20.0 * dp } else { 14.0 * dp };
+        let radius = if liquid { 20.0 * dp } else if aero { 6.0 * dp } else { 14.0 * dp };
         let power = if liquid { 4.0 } else { 2.0 };
+        let icon_col = if aero { Rgba::WHITE } else { palette.primary };
 
         for i in 0..state.quick_tools.len().min(4) {
             let tool = &state.quick_tools[i];
@@ -1708,9 +1798,14 @@ impl UiController {
             let pad_x = if compact { 13.0 * dp } else { 15.0 * dp * scale };
             let ico_sz = if compact { 19.0 * dp } else { (19.0 * dp * scale).min(28.0 * dp) };
             if compact {
-                let ir = Rect::new(cr.x + pad_x, cr.y + (cr.h - ico_sz) * 0.5, ico_sz, ico_sz);
-                list.icon(ir, tool.icon, palette.primary);
-                let tx = ir.right() + 10.0 * dp;
+                let tile_sz = if aero { ico_sz + 10.0 * dp } else { ico_sz };
+                let tile_r = Rect::new(cr.x + pad_x, cr.y + (cr.h - tile_sz) * 0.5, tile_sz, tile_sz);
+                if aero {
+                    draw_aero_jewel_tile(state, palette, tile_r, press, dp, list);
+                }
+                let ir = center_square(tile_r, ico_sz);
+                list.icon(ir, tool.icon, icon_col);
+                let tx = tile_r.right() + if aero { 8.0 * dp } else { 10.0 * dp };
                 let tw = (cr.right() - pad_x - tx).max(32.0 * dp);
                 let ty = cr.y + (cr.h - 34.0 * dp) * 0.5;
                 list.text(atlas, &tool.title, tx, ty, 12.5 * dp, true, tw, 1, 0, palette.on_surface);
@@ -1723,11 +1818,16 @@ impl UiController {
                 let (_, sh) = measure_text_multiline(atlas, &tool.subtitle, sub_px, false, tw, 2);
                 let gap1 = 7.0 * dp * text_scale;
                 let gap2 = 3.0 * dp * text_scale;
-                let content_h = ico_sz + gap1 + th + gap2 + sh;
+                let tile_sz = if aero { ico_sz + 14.0 * dp } else { ico_sz };
+                let content_h = tile_sz + gap1 + th + gap2 + sh;
                 let ty = cr.y + ((cr.h - content_h) * 0.5).max(10.0 * dp);
-                let ir = Rect::new(cr.x + pad_x, ty, ico_sz, ico_sz);
-                list.icon(ir, tool.icon, palette.primary);
-                let title_y = ir.bottom() + gap1;
+                let tile_r = Rect::new(cr.x + pad_x, ty, tile_sz, tile_sz);
+                if aero {
+                    draw_aero_jewel_tile(state, palette, tile_r, press, dp, list);
+                }
+                let ir = center_square(tile_r, ico_sz);
+                list.icon(ir, tool.icon, icon_col);
+                let title_y = tile_r.bottom() + gap1;
                 list.text(atlas, &tool.title, cr.x + pad_x, title_y, title_px, true, tw, 1, 0, palette.on_surface);
                 list.text(atlas, &tool.subtitle, cr.x + pad_x, title_y + th + gap2, sub_px, false, tw, 2, 0, palette.on_surface_variant);
             }
@@ -1745,7 +1845,14 @@ impl UiController {
         list: &mut DrawList,
     ) -> f32 {
         let liquid = state.skin == Skin::Liquid;
-        let radius = if liquid { 28.0 * dp } else { 16.0 * dp };
+        let aero = state.skin == Skin::Aero;
+        let radius = if liquid {
+            28.0 * dp
+        } else if aero {
+            6.0 * dp
+        } else {
+            16.0 * dp
+        };
         list.glass(glass_spec(state, palette, rect, radius, if liquid { 4.0 } else { 2.0 }, 1.15, Rgba::TRANSPARENT, 0.0));
 
         let pad = 14.0 * dp;
@@ -1777,7 +1884,16 @@ impl UiController {
         for (i, &(hid, act, val_txt, val_ico, label)) in stats.iter().enumerate() {
             let sr_raw = Rect::new(rect.x + pad + (card_w + gap) * (i as f32), card_top, card_w, card_h);
             let (press, sr) = self.push_hit_bounced(hid, sr_raw, act, true);
-            list.glass(glass_spec(state, palette, sr, 20.0 * dp, if liquid { 4.0 } else { 2.0 }, 0.65, Rgba::TRANSPARENT, press));
+            list.glass(glass_spec(
+                state,
+                palette,
+                sr,
+                if aero { 6.0 * dp } else { 20.0 * dp },
+                if liquid { 4.0 } else { 2.0 },
+                0.65,
+                Rgba::TRANSPARENT,
+                press,
+            ));
             let val_h = 26.0 * dp;
             let (_, lbl_h) = measure_text_w(atlas, label, 12.0 * dp, false, sr.w - 28.0 * dp);
             let stack_y = sr.y + (sr.h - (val_h + 10.0 * dp + lbl_h)) * 0.5;
@@ -1805,8 +1921,23 @@ impl UiController {
     ) {
         let liquid = state.skin == Skin::Liquid;
         let aero = state.skin == Skin::Aero;
-        let radius = if liquid { rect.h * 0.5 } else if state.skin == Skin::Tml { 6.0 * dp } else if aero { 10.0 * dp } else { 14.0 * dp };
-        list.glass(glass_spec(state, palette, rect, radius, 2.0, 1.15, Rgba::TRANSPARENT, 0.0));
+        let radius = if liquid {
+            rect.h * 0.5
+        } else if state.skin == Skin::Tml || aero {
+            6.0 * dp
+        } else {
+            14.0 * dp
+        };
+        let mut dock_gs = glass_spec(state, palette, rect, radius, 2.0, 1.15, Rgba::TRANSPARENT, 0.0);
+        if aero {
+            dock_gs.style = GLASS_STYLE_SMOKED;
+        }
+        list.glass(dock_gs);
+
+        // The smoked Vista taskbar keeps light ink in both light and dark themes.
+        let ink = if aero { Rgba::from_rgb_hex(0xf2f9ff, 1.0) } else { palette.on_surface };
+        let muted = if aero { Rgba::from_rgb_hex(0xbfdcf6, 0.94) } else { palette.on_surface_variant };
+        let accent = if aero { Rgba::from_rgb_hex(0x86d8ff, 1.0) } else { palette.primary };
 
         let wide = !narrow && rect.w >= 760.0 * dp;
         let pad_x = if narrow { 14.0 * dp } else { 20.0 * dp };
@@ -1827,8 +1958,9 @@ impl UiController {
         if liquid {
             list.glass(glass_spec(state, palette, play_d, play_d.h * 0.5, 2.0, 0.65, play_fill.with_alpha(if play_enabled { 0.88 } else { 0.38 }), p_play));
         } else if aero {
-            list.glass(glass_spec(state, palette, play_d, 8.0 * dp, 2.0, 0.65, play_fill, p_play));
-            list.rect_bordered(play_d, 8.0 * dp, 2.0, Rgba::TRANSPARENT, Rgba::from_rgb_hex(0x7eff93, 0.72), 1.0 * dp);
+            let mut gs = glass_spec(state, palette, play_d, 5.0 * dp, 2.0, 0.65, play_fill, p_play);
+            gs.style = GLASS_STYLE_CONTROL;
+            list.glass(gs);
         } else {
             list.rect_rounded(play_d, 12.0 * dp, 2.0, play_fill);
         }
@@ -1846,29 +1978,36 @@ impl UiController {
         };
         let inst_r = Rect::new(play_r.x - 10.0 * dp - inst_w, btn_y, inst_w, btn_h);
         let (p_inst, inst_d) = self.push_hit_bounced(81, inst_r, "nav:instances", true);
-        list.glass(glass_spec(state, palette, inst_d, if liquid { inst_d.h * 0.5 } else { 12.0 * dp }, 2.0, 0.65, palette.on_surface.with_alpha(if state.dark { 0.06 } else { 0.04 }), p_inst));
+        if aero {
+            let mut gs = glass_spec(state, palette, inst_d, 5.0 * dp, 2.0, 0.65, Rgba::from_rgb_hex(0x0d3a6c, 0.62), p_inst);
+            gs.style = GLASS_STYLE_CONTROL;
+            list.glass(gs);
+        } else {
+            list.glass(glass_spec(state, palette, inst_d, if liquid { inst_d.h * 0.5 } else { 12.0 * dp }, 2.0, 0.65, palette.on_surface.with_alpha(if state.dark { 0.06 } else { 0.04 }), p_inst));
+        }
         let mut ix = inst_d.x + 12.0 * dp;
         if !narrow {
             list.icon(Rect::new(ix, inst_d.y + (inst_d.h - 26.0 * dp) * 0.5, 26.0 * dp, 26.0 * dp), icon_id::TML_LOGO, Rgba::WHITE);
             ix += 32.0 * dp;
         }
         let chev_x = inst_d.right() - 22.0 * dp;
-        list.icon(Rect::new(chev_x, inst_d.y + (inst_d.h - 13.0 * dp) * 0.5, 13.0 * dp, 13.0 * dp), icon_id::CHEVRON, palette.primary);
+        list.icon(Rect::new(chev_x, inst_d.y + (inst_d.h - 13.0 * dp) * 0.5, 13.0 * dp, 13.0 * dp), icon_id::CHEVRON, accent);
         let itw = (chev_x - 6.0 * dp - ix).max(30.0 * dp);
         if narrow {
-            list.text(atlas, &state.s_dock_instance_name, ix, inst_d.y + (inst_d.h - 16.0 * dp) * 0.5, 12.5 * dp, true, itw, 1, 0, palette.on_surface);
+            list.text(atlas, &state.s_dock_instance_name, ix, inst_d.y + (inst_d.h - 16.0 * dp) * 0.5, 12.5 * dp, true, itw, 1, 0, ink);
         } else {
-            list.text(atlas, &state.s_dock_tml_version, ix, inst_d.y + 6.0 * dp, 10.0 * dp, false, itw, 1, 0, palette.on_surface_variant);
-            list.text(atlas, &state.s_dock_instance_name, ix, inst_d.y + 21.0 * dp, 12.0 * dp, true, itw, 1, 0, palette.on_surface);
+            list.text(atlas, &state.s_dock_tml_version, ix, inst_d.y + 6.0 * dp, 10.0 * dp, false, itw, 1, 0, muted);
+            list.text(atlas, &state.s_dock_instance_name, ix, inst_d.y + 21.0 * dp, 12.0 * dp, true, itw, 1, 0, ink);
         }
 
         if !narrow {
             let log_r = Rect::new(inst_r.x - 10.0 * dp - 40.0 * dp, btn_y + 2.0 * dp, 40.0 * dp, 40.0 * dp);
             let (p_log, log_d) = self.push_hit_bounced(82, log_r, "nav:logs", true);
             if p_log > 0.0 || (self.bounce_scale(82) - 1.0).abs() > 0.008 {
-                list.rect_rounded(log_d, log_d.h * 0.5, 2.0, palette.on_surface.with_alpha(0.10));
+                let log_bg = if aero { Rgba::WHITE.with_alpha(0.12) } else { palette.on_surface.with_alpha(0.10) };
+                list.rect_rounded(log_d, if aero { 5.0 * dp } else { log_d.h * 0.5 }, 2.0, log_bg);
             }
-            list.icon(center_square(log_d, 14.0 * dp * self.bounce_scale(82)), icon_id::FILE, palette.primary);
+            list.icon(center_square(log_d, 14.0 * dp * self.bounce_scale(82)), icon_id::FILE, accent);
 
             let res_max_w = (log_r.x - 12.0 * dp - (rect.x + pad_x)).max(110.0 * dp);
             let badge_sz = 34.0 * dp;
@@ -1879,17 +2018,29 @@ impl UiController {
             let res_r = Rect::new(rect.x + pad_x, btn_y, tight_w.clamp(110.0 * dp, res_max_w.min(300.0 * dp)), btn_h);
             let (p_res, res_d) = self.push_hit_bounced(83, res_r, "nav:games_terraria", true);
             if p_res > 0.0 || (self.bounce_scale(83) - 1.0).abs() > 0.008 {
-                list.rect_rounded(res_d, 18.0 * dp, 2.0, palette.on_surface.with_alpha(0.08));
+                let res_bg = if aero { Rgba::WHITE.with_alpha(0.10) } else { palette.on_surface.with_alpha(0.08) };
+                list.rect_rounded(res_d, if aero { 5.0 * dp } else { 18.0 * dp }, 2.0, res_bg);
             }
             let badge_r = Rect::new(res_d.x, res_d.y + (res_d.h - badge_sz) * 0.5, badge_sz, badge_sz);
-            list.rect_bordered(badge_r, badge_sz * 0.5, 2.0, palette.selected, palette.outline, 1.0 * dp);
+            if aero {
+                list.rect_bordered(
+                    badge_r,
+                    badge_sz * 0.5,
+                    2.0,
+                    Rgba::from_rgb_hex(0x0c3a6a, 0.92),
+                    Rgba::from_rgb_hex(0xa8dcff, 0.60),
+                    1.0 * dp,
+                );
+            } else {
+                list.rect_bordered(badge_r, badge_sz * 0.5, 2.0, palette.selected, palette.outline, 1.0 * dp);
+            }
             list.icon(center_square(badge_r, 24.0 * dp), icon_id::TERRARIA_LOGO, Rgba::WHITE);
             let rtx = badge_r.right() + 8.0 * dp;
             let rtw = (res_d.right() - 24.0 * dp - rtx).max(40.0 * dp);
             let stack_y = res_d.y + (res_d.h - (t1_h + 2.0 * dp + t2_h)) * 0.5;
-            list.text(atlas, &state.s_dock_terraria_title, rtx, stack_y, 13.0 * dp, true, rtw, 1, 0, palette.on_surface);
-            list.text(atlas, &state.s_dock_terraria_sub, rtx, stack_y + t1_h + 2.0 * dp, 10.0 * dp, false, rtw, 1, 0, palette.on_surface_variant);
-            list.icon(Rect::new(res_d.right() - 18.0 * dp, res_d.y + (res_d.h - 13.0 * dp) * 0.5, 13.0 * dp, 13.0 * dp), icon_id::CHEVRON, palette.primary);
+            list.text(atlas, &state.s_dock_terraria_title, rtx, stack_y, 13.0 * dp, true, rtw, 1, 0, ink);
+            list.text(atlas, &state.s_dock_terraria_sub, rtx, stack_y + t1_h + 2.0 * dp, 10.0 * dp, false, rtw, 1, 0, muted);
+            list.icon(Rect::new(res_d.right() - 18.0 * dp, res_d.y + (res_d.h - 13.0 * dp) * 0.5, 13.0 * dp, 13.0 * dp), icon_id::CHEVRON, accent);
         }
     }
 
@@ -2159,6 +2310,7 @@ impl UiController {
             return;
         }
         let liquid = state.skin == Skin::Liquid;
+        let aero = state.skin == Skin::Aero;
         let anim = self.dropdown_anim.clamp(0.0, 1.0);
         self.hit_clip = None;
 
@@ -2199,7 +2351,13 @@ impl UiController {
         let slide = (1.0 - anim) * (if open_up { 6.0 * dp } else { -6.0 * dp });
         let scale = 0.94 + 0.06 * anim;
         let menu_r = Rect::new(menu_x, base_y + slide, menu_w, menu_h).scale_centered(scale);
-        let rad = if liquid { 18.0 * dp } else { 12.0 * dp };
+        let rad = if liquid {
+            18.0 * dp
+        } else if aero {
+            6.0 * dp
+        } else {
+            12.0 * dp
+        };
 
         // Elevated shadow + frosted Liquid Glass dropdown card
         list.rect_rounded(
@@ -2211,6 +2369,17 @@ impl UiController {
         if liquid {
             let tint = palette.surface.with_alpha(if state.dark { 0.56 } else { 0.68 });
             list.glass(glass_spec(state, palette, menu_r, rad, 4.0, 1.35, tint, 0.20));
+        } else if aero {
+            let tint = if state.dark {
+                Rgba::from_rgb_hex(0x0a213e, 0.78)
+            } else {
+                Rgba::from_rgb_hex(0xeaf5ff, 0.80)
+            };
+            let mut gs = glass_spec(state, palette, menu_r, rad, 2.0, 1.35, tint, 0.20);
+            list.glass({
+                gs.style = crate::renderer::GLASS_STYLE_PANEL;
+                gs
+            });
         } else {
             list.rect_bordered(menu_r, rad, 2.0, palette.surface, palette.outline, 1.0 * dp);
         }
@@ -2219,13 +2388,23 @@ impl UiController {
         let mut ry = menu_r.y + pad;
         let row_x = menu_r.x + pad;
         let row_w = (menu_r.w - pad * 2.0).max(40.0 * dp);
-        let row_rad = if liquid { 12.0 * dp } else { 8.0 * dp };
+        let row_rad = if liquid {
+            12.0 * dp
+        } else if aero {
+            4.0 * dp
+        } else {
+            8.0 * dp
+        };
         for (i, item) in dd.items.iter().enumerate() {
             let row_r = Rect::new(row_x, ry, row_w, item_h);
             let hid = 9101 + i as u32;
             let (p, row_d) = self.push_hit_bounced(hid, row_r, format!("dropdown.pick:{}", item.action), item.enabled);
             if item.selected {
-                let sel_fill = palette.primary.with_alpha(if state.dark { 0.24 } else { 0.15 });
+                let sel_fill = if aero {
+                    Rgba::from_rgb_hex(0x1563d8, 0.92)
+                } else {
+                    palette.primary.with_alpha(if state.dark { 0.24 } else { 0.15 })
+                };
                 list.rect_rounded(row_d, row_rad, 2.0, sel_fill);
             } else if p > 0.01 {
                 list.rect_rounded(row_d, row_rad, 2.0, palette.on_surface.with_alpha(0.08));
@@ -2234,7 +2413,11 @@ impl UiController {
             let fg = if !item.enabled {
                 palette.on_surface_variant.with_alpha(0.45)
             } else if item.selected {
-                palette.primary
+                if aero {
+                    Rgba::WHITE
+                } else {
+                    palette.primary
+                }
             } else {
                 palette.on_surface
             };
@@ -2258,7 +2441,7 @@ impl UiController {
                 list.icon(
                     Rect::new(row_d.right() - 10.0 * dp - ico_sz, row_d.y + (row_d.h - ico_sz) * 0.5, ico_sz, ico_sz),
                     icon_id::CHECK,
-                    palette.primary,
+                    if aero { Rgba::WHITE } else { palette.primary },
                 );
             }
             if i + 1 < dd.items.len() {

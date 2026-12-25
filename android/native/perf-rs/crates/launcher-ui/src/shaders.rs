@@ -31,16 +31,6 @@ uniform vec4 uSecondaryColor;
 uniform vec2 uOrbCenters[4];
 uniform vec4 uOrbColors[4]; // rgb + alpha
 
-float aeroBokeh(vec2 uv, vec2 center, float radius) {
-    vec2 d = (uv - center) * vec2(1.0, 0.62);
-    float dist = length(d) / max(radius, 0.001);
-    float body = smoothstep(1.0, 0.65, dist) * 0.22;
-    vec2 spec = (uv - (center + vec2(-0.018, -0.024) * (radius / 0.16))) * vec2(1.0, 0.62);
-    float rim = smoothstep(1.0, 0.88, dist) * smoothstep(0.68, 0.90, dist) * 0.26;
-    float glint = exp(-dot(spec, spec) / max(radius * radius * 0.09, 0.0001)) * 0.24;
-    return body + rim + glint;
-}
-
 void main() {
     vec3 col = uBaseColor.rgb;
     if (uMode == 0) {
@@ -63,42 +53,78 @@ void main() {
         float isDark = dot(uBaseColor.rgb, vec3(0.299, 0.587, 0.114)) < 0.35 ? 1.0 : 0.0;
         float drift = (uOrbCenters[0].x - 0.5) * 2.4;
         if (isDark > 0.5) {
-            vec3 topCol = vec3(0.012, 0.055, 0.145);
-            vec3 midCol = vec3(0.025, 0.145, 0.285);
-            vec3 botCol = vec3(0.010, 0.068, 0.155);
-            col = vUv.y < 0.56
-                ? mix(topCol, midCol, smoothstep(0.0, 0.56, vUv.y))
-                : mix(midCol, botCol, smoothstep(0.56, 1.0, vUv.y));
+            vec3 topCol = vec3(0.008, 0.030, 0.095);
+            vec3 midCol = vec3(0.015, 0.085, 0.200);
+            vec3 botCol = vec3(0.006, 0.040, 0.120);
+            col = vUv.y < 0.52
+                ? mix(topCol, midCol, smoothstep(0.0, 0.52, vUv.y))
+                : mix(midCol, botCol, smoothstep(0.52, 1.0, vUv.y));
 
-            // Soft horizon aqua glow
-            vec2 hDelta = (vUv - vec2(0.52, 0.90)) / vec2(0.75, 0.42);
-            col += vec3(0.03, 0.22, 0.34) * exp(-dot(hDelta, hDelta) * 1.8);
+            // Cobalt horizon glow
+            vec2 hDelta = (vUv - vec2(0.50, 0.94)) / vec2(0.78, 0.42);
+            col += vec3(0.015, 0.085, 0.16) * exp(-dot(hDelta, hDelta) * 1.6);
 
-            // Vista aurora silk ribbons
-            float y1 = 0.62 - 0.30 * vUv.x + 0.075 * sin(vUv.x * 4.4 + drift * 0.7);
-            float d1 = (vUv.y - y1) / 0.13;
-            float r1 = exp(-d1 * d1);
-            float c1d = (vUv.y - y1) / 0.028;
-            float core1 = exp(-(c1d * c1d));
-            col += vec3(0.08, 0.58, 0.85) * r1 * 0.44 + vec3(0.45, 0.95, 1.0) * core1 * 0.24;
+            // Sweeping Vista aurora ribbons (electric cyan + emerald + cobalt) with crisp cores.
+            float x = vUv.x;
+            float y = vUv.y;
+            float drift1 = drift * 0.65;
 
-            float y2 = 0.74 - 0.18 * vUv.x - 0.065 * sin(vUv.x * 3.6 - drift * 0.55 + 1.1);
-            float d2 = (vUv.y - y2) / 0.15;
-            float r2 = exp(-d2 * d2);
-            float c2d = (vUv.y - y2) / 0.032;
-            float core2 = exp(-(c2d * c2d));
-            col += vec3(0.06, 0.62, 0.44) * r2 * 0.36 + vec3(0.46, 1.0, 0.78) * core2 * 0.16;
+            // Ribbon 1: electric cyan / cobalt sweep from lower-left to upper-right.
+            float y1 = 0.86 - 0.56 * x + 0.085 * sin(x * 4.6 + 0.9 + drift1) + 0.025 * sin(x * 10.5 - drift1 * 1.7);
+            float d1 = (y - y1) / 0.105;
+            float g1 = exp(-d1 * d1);
+            float c1 = (y - y1) / 0.022;
+            float core1 = exp(-c1 * c1);
+            float e1 = (y - y1) / 0.012;
+            float edge1 = exp(-e1 * e1);
+            col += vec3(0.05, 0.42, 0.88) * g1 * 0.34;
+            col += vec3(0.12, 0.72, 1.00) * core1 * 0.34;
+            col += vec3(0.55, 0.93, 1.00) * edge1 * 0.22;
 
-            // Subtle sweeping diagonal glass sheen
-            float sd = (vUv.y - (0.18 + 0.34 * vUv.x)) / 0.20;
-            float sweep = exp(-(sd * sd));
-            col += vec3(0.16, 0.46, 0.74) * sweep * 0.14;
+            // Ribbon 2: emerald / teal sweep crossing the upper half.
+            float y2 = 0.16 + 0.52 * x + 0.075 * sin(x * 3.9 + 1.6 - drift1 * 0.8) + 0.020 * sin(x * 9.0 + drift1);
+            float d2 = (y - y2) / 0.115;
+            float g2 = exp(-d2 * d2);
+            float c2 = (y - y2) / 0.026;
+            float core2 = exp(-c2 * c2);
+            float e2 = (y - y2) / 0.013;
+            float edge2 = exp(-e2 * e2);
+            col += vec3(0.03, 0.48, 0.42) * g2 * 0.28;
+            col += vec3(0.10, 0.88, 0.62) * core2 * 0.26;
+            col += vec3(0.58, 1.00, 0.82) * edge2 * 0.16;
 
-            // Floating Frutiger Aero glossy bokeh bubbles
-            float b1 = aeroBokeh(vUv, vec2(0.18 + 0.02 * sin(drift), 0.28 + 0.015 * cos(drift)), 0.10);
-            float b2 = aeroBokeh(vUv, vec2(0.80 - 0.02 * cos(drift * 0.8), 0.22 + 0.02 * sin(drift)), 0.13);
-            float b3 = aeroBokeh(vUv, vec2(0.64 + 0.015 * sin(drift * 1.2), 0.72), 0.09);
-            col += vec3(0.32, 0.82, 1.0) * (b1 + b2 * 0.85) + vec3(0.28, 0.95, 0.72) * (b3 * 0.75);
+            // Ribbon 3: deep cobalt / violet ribbon low across the bottom.
+            float y3 = 0.98 - 0.24 * x + 0.07 * sin(x * 4.2 - 0.8 - drift1 * 0.6);
+            float d3 = (y - y3) / 0.13;
+            float g3 = exp(-d3 * d3);
+            col += vec3(0.12, 0.26, 0.78) * g3 * 0.28;
+
+            // Crisp diagonal glass sheen beams.
+            float beamCoord = y + x * 0.62;
+            float b1 = (beamCoord - 0.42) / 0.030;
+            float b2 = (beamCoord - 0.58) / 0.075;
+            float b3 = (beamCoord - 0.95) / 0.022;
+            float beam1 = exp(-b1 * b1);
+            float beam2 = exp(-b2 * b2);
+            float beam3 = exp(-b3 * b3);
+            float beamEnv = 0.35 + 0.65 * smoothstep(0.0, 0.25, x) * (1.0 - smoothstep(0.55, 1.0, x));
+            col += vec3(0.50, 0.80, 1.00) * (beam1 * 0.15 + beam3 * 0.10) * beamEnv;
+            col += vec3(0.18, 0.46, 0.82) * beam2 * 0.09 * beamEnv;
+
+            // Subtle bright motes (tiny twinkling glints).
+            vec2 m1 = vUv - vec2(0.16 + 0.012 * sin(drift * 0.7), 0.24 + 0.018 * cos(drift * 0.5));
+            vec2 m2 = vUv - vec2(0.82 - 0.015 * cos(drift * 0.6), 0.18 + 0.015 * sin(drift * 0.8));
+            vec2 m3 = vUv - vec2(0.68 + 0.018 * sin(drift * 0.5 + 1.0), 0.34 - 0.012 * cos(drift * 0.6));
+            vec2 m4 = vUv - vec2(0.34 + 0.020 * cos(drift * 0.4 + 2.0), 0.78 + 0.010 * sin(drift * 0.5));
+            vec2 m5 = vUv - vec2(0.90 + 0.010 * sin(drift * 0.65 + 0.4), 0.66 + 0.016 * cos(drift * 0.45));
+            float tw1 = 0.65 + 0.35 * sin(drift * 2.3);
+            float tw2 = 0.65 + 0.35 * cos(drift * 1.9 + 0.8);
+            float mote = exp(-dot(m1, m1) / 0.00016) * tw1
+                       + exp(-dot(m2, m2) / 0.00022) * tw2
+                       + exp(-dot(m3, m3) / 0.00014) * (1.0 - 0.4 * tw1)
+                       + exp(-dot(m4, m4) / 0.00018) * (1.0 - 0.3 * tw2)
+                       + exp(-dot(m5, m5) / 0.00012) * tw1 * tw2;
+            col += vec3(0.72, 0.92, 1.00) * mote * 0.55;
         } else {
             // XP / Aero sunny Bliss daylight sky + soft clouds + rolling green meadow hills
             vec3 skyTop = vec3(0.12, 0.46, 0.88);
@@ -191,7 +217,8 @@ uniform float uTintAmount;
 uniform vec4 uTintOverride;   // rgb + alpha (> 0 adds subtle accent tint, e.g. selected/highlighted)
 uniform vec3 uPointer;        // xy = touch in px, z = smooth slow glow intensity (0..1)
 uniform float uPressBoost;    // 0..1 localized press lift
-uniform int uSkinMode;        // 0 = liquid optical glass, 1 = solid/border (tml/default)
+uniform int uSkinMode;        // 0 = liquid optical glass, 1 = solid/border (tml/default), 2 = vista aero
+uniform int uGlassStyle;      // Aero: 0 = jewel panel, 1 = compact Aqua control, 2 = smoked taskbar
 uniform vec4 uFlatFill;
 uniform vec4 uFlatBorder;
 uniform float uFlatBorderWidth;
@@ -329,6 +356,10 @@ void main() {
     vec2 p = vPixel;
     vec2 local = p - (uRect.xy + halfBox);
     float radius = min(uRadius, min(halfBox.x, halfBox.y));
+    if (uSkinMode == 2) {
+        // Vista / XP crisp rectangular bevels: cap bubbly card radii at ~6.5dp.
+        radius = min(radius, 6.5 * max(uDensity, 0.5));
+    }
     float d = sdRoundRect(local, halfBox, radius, uPower);
     float coverage = clamp(0.5 - d, 0.0, 1.0);
 
@@ -352,64 +383,128 @@ void main() {
 
     // Vista / Frutiger Aero glossy beveled glass skin (uSkinMode == 2).
     if (uSkinMode == 2) {
-        float outerHalo = clamp(1.0 - max(d, 0.0) / max(1.6 * uDensity, 1.0), 0.0, 1.0);
+        float dens = max(uDensity, 1.0);
+        vec3 shadowRgb = vec3(0.0, 0.015, 0.04);
+        float outerHalo = clamp(1.0 - max(d, 0.0) / max(1.7 * dens, 1.0), 0.0, 1.0);
         if (coverage <= 0.001) {
             if (outerHalo <= 0.002) discard;
-            vec3 haloRgb = uIsDark > 0.5 ? vec3(0.18, 0.68, 0.96) : vec3(0.05, 0.25, 0.55);
-            fragColor = vec4(haloRgb, outerHalo * (uIsDark > 0.5 ? 0.24 : 0.14));
+            fragColor = vec4(shadowRgb, outerHalo * (uIsDark > 0.5 ? 0.22 : 0.14));
             return;
         }
         vec2 boxSize = max(uRect.zw - uRect.xy, vec2(1.0));
+        vec2 panelDp = boxSize / dens;
         vec2 uvPanel = clamp((p - uRect.xy) / boxSize, vec2(0.0), vec2(1.0));
-        vec3 bgBlur = scatter9(p, 5.2 * uDensity);
-
+        float maxSideDp = max(panelDp.x, panelDp.y);
+        bool isSmoked = uGlassStyle == 2;
+        bool isCompact = uGlassStyle == 1;
+        bool dark = uIsDark > 0.5;
         bool hasTint = uTintOverride.a > 0.01;
-        vec3 baseTint = hasTint
-            ? uTintOverride.rgb
-            : (uIsDark > 0.5 ? vec3(0.04, 0.15, 0.30) : vec3(0.92, 0.97, 1.0));
-        float tintAlpha = hasTint
-            ? clamp(uTintOverride.a * 0.88 + 0.10, 0.28, 0.92)
-            : (uIsDark > 0.5 ? 0.62 : 0.72);
 
-        // Soft vertical body gradient (brighter top, richer saturated bottom)
-        vec3 col = mix(bgBlur, baseTint, tintAlpha);
-        float bodyGrad = mix(1.12, 0.86, uvPanel.y);
-        col *= bodyGrad;
+        // Deep jewel-glass body: light scatter only, saturated backdrop, low milkiness.
+        vec3 bgBlur = scatter9(p, 4.0 * dens);
+        float bgLum = dot(bgBlur, vec3(0.299, 0.587, 0.114));
+        bgBlur = clamp(mix(vec3(bgLum), bgBlur, 1.18), vec3(0.0), vec3(1.0));
 
-        // Signature two-tone Aero horizontal gloss band across upper ~46%
-        float glossCut = 0.46 + uPressBoost * 0.04;
-        float topMask = 1.0 - smoothstep(glossCut - 0.03, glossCut + 0.015, uvPanel.y);
-        float glossStrength = mix(uIsDark > 0.5 ? 0.30 : 0.48, uIsDark > 0.5 ? 0.09 : 0.16, clamp(uvPanel.y / max(glossCut, 0.01), 0.0, 1.0));
-        col = mix(col, vec3(1.0), topMask * glossStrength * (hasTint ? 0.88 : 0.78));
+        vec3 col;
+        float topWeight = 1.0;
 
-        // Crisp subtle sheen line right at the gloss horizon
-        float sld = (uvPanel.y - (glossCut - 0.01)) / 0.018;
-        float sheenLine = exp(-(sld * sld));
-        col += vec3(0.65, 0.90, 1.0) * sheenLine * (uIsDark > 0.5 ? 0.05 : 0.07);
+        if (isSmoked) {
+            // Smoked obsidian Vista taskbar glass for the rail and launch dock (both themes).
+            vec3 smokedBase = dark ? vec3(0.030, 0.062, 0.108) : vec3(0.048, 0.080, 0.130);
+            col = mix(bgBlur * 0.32, smokedBase, 0.88);
+            col *= mix(1.10, 0.82, smoothstep(0.0, 1.0, uvPanel.y));
+            float dg = uvPanel.x * 0.72 + uvPanel.y;
+            float sk = (dg - 0.42) / 0.11;
+            float streak = exp(-sk * sk);
+            col += vec3(0.30, 0.58, 0.88) * streak * 0.08;
+            // Crisp white glass horizon line near the top edge.
+            float topDp = (p.y - uRect.y) / dens;
+            float hz = (topDp - 2.1) / 0.75;
+            float horizon = exp(-hz * hz);
+            col = mix(col, vec3(0.86, 0.96, 1.00), horizon * 0.58);
+            col += vec3(0.10, 0.42, 0.72) * smoothstep(0.70, 1.0, uvPanel.y) * 0.10;
+            topWeight = mix(0.95, 0.40, smoothstep(0.0, 1.0, uvPanel.y));
+        } else {
+            vec3 baseTint = hasTint
+                ? uTintOverride.rgb
+                : (dark ? vec3(0.020, 0.075, 0.165) : vec3(0.86, 0.94, 1.0));
+            float tintAlpha = hasTint
+                ? clamp(uTintOverride.a * 0.94 + 0.05, 0.24, 0.95)
+                : (dark ? 0.66 : 0.56);
+            col = mix(bgBlur * 0.92, baseTint, tintAlpha);
+            col *= mix(1.10, 0.88, uvPanel.y);
+            // Enrich saturation slightly for jewel-like depth.
+            float lum = dot(col, vec3(0.299, 0.587, 0.114));
+            col = clamp(mix(vec3(lum), col, 1.12), vec3(0.0), vec3(1.0));
+            // Bottom inner aqua glow.
+            float botGlow = smoothstep(0.68, 1.0, uvPanel.y);
+            vec3 botCol = hasTint
+                ? mix(uTintOverride.rgb, vec3(1.0), 0.38)
+                : (dark ? vec3(0.16, 0.62, 0.96) : vec3(0.28, 0.66, 1.0));
+            col = mix(col, botCol, botGlow * (isCompact ? 0.16 : 0.10));
 
-        // Soft bottom inner aqua glow (classic Vista glass depth)
-        float botGlow = smoothstep(0.65, 1.0, uvPanel.y);
-        vec3 botCol = hasTint ? mix(uTintOverride.rgb, vec3(1.0), 0.45) : (uIsDark > 0.5 ? vec3(0.28, 0.82, 1.0) : vec3(0.45, 0.80, 1.0));
-        col = mix(col, botCol, botGlow * (uIsDark > 0.5 ? 0.13 : 0.16));
-
-        // 3D double-bevel frame: outer dark/Luna border + bright inner ice-white specular rim
-        float bw = max(uFlatBorderWidth, 1.0);
-        float outerMask = smoothstep(-bw - 0.5, -bw + 0.5, d);
-        float innerDist = -d - bw;
-        float innerMask = smoothstep(1.3 * uDensity, 0.1, abs(innerDist - 0.6 * uDensity)) * step(0.0, innerDist);
-        vec3 innerSpec = uIsDark > 0.5 ? vec3(0.76, 0.93, 1.0) : vec3(1.0);
-        float topWeight = mix(0.95, 0.42, uvPanel.y);
-        col = mix(col, innerSpec, innerMask * (uIsDark > 0.5 ? 0.46 : 0.72) * topWeight);
-        if (uFlatBorder.a > 0.001) {
-            col = mix(col, uFlatBorder.rgb, outerMask * uFlatBorder.a * 0.88);
+            if (isCompact) {
+                // Punchy two-tone horizontal Aqua/Aero sheen, reserved for controls, tabs, chips & bars.
+                float glossCut = 0.48 + uPressBoost * 0.025;
+                float topMask = 1.0 - smoothstep(glossCut - 0.018, glossCut + 0.018, uvPanel.y);
+                float topSheen = dark ? 0.38 : 0.46;
+                float sheenGrad = mix(topSheen, 0.08, smoothstep(0.0, glossCut, uvPanel.y));
+                col = mix(col, vec3(1.0), topMask * sheenGrad * (hasTint ? 0.86 : 1.0));
+                // Deeper saturated lower half.
+                col *= mix(1.0, 0.86, smoothstep(glossCut, 1.0, uvPanel.y));
+                // Crisp specular cut line + tactile press shine.
+                float cl = (uvPanel.y - glossCut) / 0.016;
+                float cutLine = exp(-cl * cl);
+                col += vec3(0.68, 0.91, 1.0) * cutLine * (dark ? 0.10 : 0.12);
+                col += vec3(0.70, 0.92, 1.0) * uPressBoost * topMask * 0.10;
+            } else {
+                // Large/jewel panels: no milky half-screen fog; subtle top reflection
+                // plus diagonal Vista glass reflection streaks.
+                float largePanel = smoothstep(110.0, 220.0, maxSideDp);
+                float topFade = exp(-(p.y - uRect.y) / (26.0 * dens));
+                col = mix(col, vec3(1.0), topFade * largePanel * (dark ? 0.055 : 0.10));
+                float dg = uvPanel.x * 0.88 + uvPanel.y;
+                float q1 = (dg - 0.56) / 0.050;
+                float q2 = (dg - 0.88) / 0.135;
+                float q3 = (dg - 1.28) / 0.032;
+                float s1 = exp(-q1 * q1);
+                float s2 = exp(-q2 * q2);
+                float s3 = exp(-q3 * q3);
+                float streakEnv = mix(1.0, 0.45, smoothstep(0.0, 1.0, uvPanel.y));
+                float streakAmt = (s1 * 0.075 + s2 * 0.045 + s3 * 0.050) * largePanel * streakEnv;
+                col += vec3(0.52, 0.80, 1.0) * streakAmt * (hasTint ? 0.65 : 1.0);
+                float smallGloss = (1.0 - largePanel) * exp(-uvPanel.y / 0.10) * (dark ? 0.10 : 0.16);
+                col = mix(col, vec3(1.0), smallGloss);
+            }
+            topWeight = mix(0.95, 0.40, uvPanel.y);
         }
 
-        // Tactile press glow
+        // 3-layer Vista window chrome:
+        //   outer dark obsidian hairline -> bright inner ice-white specular bevel -> deep jewel body.
+        float bw = max(uFlatBorderWidth * dens, 1.5);
+        float borderBand = smoothstep(-0.5, 0.5, -d) * (1.0 - smoothstep(bw - 0.5, bw + 0.5, -d));
+        float innerDist = -d - bw;
+        float bevelW = 1.7 * dens;
+        float innerMask = smoothstep(0.0, 0.4 * dens, innerDist)
+            * (1.0 - smoothstep(bevelW, bevelW + 0.6 * dens, innerDist));
+        vec3 innerSpec = dark ? vec3(0.84, 0.95, 1.0) : vec3(1.0);
+        col = mix(col, innerSpec, innerMask * (dark ? 0.58 : 0.76) * topWeight);
+        if (uFlatBorder.a > 0.001) {
+            vec3 hairline = isSmoked
+                ? mix(vec3(0.26, 0.52, 0.82), uFlatBorder.rgb, 0.35)
+                : uFlatBorder.rgb;
+            float hairA = isSmoked ? min(uFlatBorder.a, 0.55) : uFlatBorder.a;
+            col = mix(col, hairline, borderBand * hairA);
+        }
+        // Subtle bottom edge shading for glass thickness.
+        col *= 1.0 - 0.06 * smoothstep(0.86, 1.0, uvPanel.y);
+
+        // Tactile press glow (tighter, glossier).
         if (uPointer.z > 0.002 && uPressBoost > 0.001) {
-            float glowR = 54.0 * uDensity;
+            float glowR = 54.0 * dens;
             float dPx = length(p - uPointer.xy);
             float localGlow = exp(-(dPx * dPx) / (2.0 * glowR * glowR));
-            col = mix(col, vec3(0.82, 0.96, 1.0), localGlow * uPointer.z * uPressBoost * 0.22);
+            col = mix(col, vec3(0.86, 0.97, 1.0), localGlow * uPointer.z * uPressBoost * 0.20);
         }
         fragColor = vec4(clamp(col, 0.0, 1.0), coverage);
         return;

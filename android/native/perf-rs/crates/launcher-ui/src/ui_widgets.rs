@@ -1,7 +1,7 @@
 //! Reusable Optical Liquid Glass UI primitives and shared interaction state for `tml-launcher-ui-rs`.
 
 use crate::atlas::TextureAtlas;
-use crate::renderer::{DrawList, GlassSpec, Rect};
+use crate::renderer::{DrawList, GlassSpec, Rect, GLASS_STYLE_CONTROL};
 use crate::state::{icon_id, Rgba, Skin, ThemePalette, UiState};
 
 #[derive(Clone, Debug)]
@@ -131,17 +131,18 @@ pub fn glass_spec(
     let flat_border = if state.skin == Skin::Tml && !state.dark {
         Rgba::from_rgb_hex(0x8b9bb6, 1.0)
     } else if state.skin == Skin::Aero {
+        // Crisp dark obsidian outer hairline; the shader draws the bright inner bevel.
         if state.dark {
-            Rgba::from_rgb_hex(0x52c4ff, 0.65)
+            Rgba::from_rgb_hex(0x030c19, 0.94)
         } else {
-            Rgba::from_rgb_hex(0x1f66c2, 0.85)
+            Rgba::from_rgb_hex(0x071c38, 0.90)
         }
     } else {
         palette.outline
     };
     let flat_border_w = match state.skin {
         Skin::Tml => 2.0,
-        Skin::Aero => 1.3,
+        Skin::Aero => 1.0,
         _ => 1.0,
     };
     GlassSpec {
@@ -154,6 +155,7 @@ pub fn glass_spec(
         flat_fill,
         flat_border,
         flat_border_w,
+        style: 0,
     }
 }
 
@@ -171,6 +173,45 @@ pub fn boost_col(c: Rgba, press: f32) -> Rgba {
         (c.2 + 0.10 * press).min(1.0),
         c.3,
     )
+}
+
+/// Glossy Frutiger Aqua jewel tile behind Aero shortcut icons.
+pub fn draw_aero_jewel_tile(
+    state: &UiState,
+    palette: &ThemePalette,
+    rect: Rect,
+    press: f32,
+    dp: f32,
+    list: &mut DrawList,
+) {
+    let fill = if state.dark {
+        Rgba::from_rgb_hex(0x0f4f9e, 0.86)
+    } else {
+        Rgba::from_rgb_hex(0x1d78dc, 0.86)
+    };
+    let mut gs = glass_spec(state, palette, rect, 6.0 * dp, 2.0, 0.60, fill, press);
+    gs.style = GLASS_STYLE_CONTROL;
+    list.glass(gs);
+}
+
+/// Subtle glossy Aero title-bar tint strip over the top of large glass cards.
+pub fn draw_aero_title_strip(state: &UiState, rect: Rect, radius: f32, dp: f32, list: &mut DrawList) {
+    if state.skin != Skin::Aero || rect.h <= 2.0 * dp {
+        return;
+    }
+    let fill = if state.dark {
+        Rgba::from_rgb_hex(0x3f8fe6, 0.20)
+    } else {
+        Rgba::from_rgb_hex(0xffffff, 0.34)
+    };
+    list.rect_rounded(rect, radius, 2.0, fill);
+    let line_y = rect.bottom() - 0.5 * dp;
+    list.rect_rounded(
+        Rect::new(rect.x + 8.0 * dp, line_y, (rect.w - 16.0 * dp).max(4.0 * dp), 1.0 * dp),
+        0.5 * dp,
+        2.0,
+        Rgba(0.78, 0.93, 1.0, if state.dark { 0.38 } else { 0.60 }),
+    );
 }
 
 pub fn estimate_text_size(text: &str, font_px: f32, max_w: f32, max_lines: i32) -> (f32, f32) {
@@ -286,26 +327,35 @@ pub fn draw_pill_button(
 ) {
     let liquid = state.skin == Skin::Liquid;
     let aero = state.skin == Skin::Aero;
-    let r = if liquid { rect.h * 0.5 } else if aero { 6.0 * dp } else { 10.0 * dp };
+    let r = if liquid { rect.h * 0.5 } else if aero { 5.0 * dp } else { 10.0 * dp };
     let alpha = if enabled { 1.0 } else { 0.44 };
     let font_px = 12.0 * dp;
 
     let (fill, border, text_col) = match style {
         PillStyle::Primary => (
-            boost_col(palette.primary, press).with_alpha(if liquid { 0.88 * alpha } else if aero { 0.82 * alpha } else { alpha }),
-            if aero { Rgba::from_rgb_hex(0x74d4ff, 0.78 * alpha) } else { Rgba::TRANSPARENT },
+            if aero {
+                // Deep jewel sapphire with crisp white ink.
+                Rgba::from_rgb_hex(0x1563d8, 0.94 * alpha)
+            } else {
+                boost_col(palette.primary, press).with_alpha(if liquid { 0.88 * alpha } else { alpha })
+            },
+            Rgba::TRANSPARENT,
             if aero { Rgba::WHITE.with_alpha(alpha) } else { palette.on_primary.with_alpha(alpha) },
         ),
         PillStyle::Selected => (
-            palette.primary.with_alpha((if state.dark { if aero { 0.42 } else { 0.24 } } else { if aero { 0.30 } else { 0.14 } }) * alpha),
+            if aero {
+                Rgba::from_rgb_hex(if state.dark { 0x1563d8 } else { 0x1a6bdc }, 0.94 * alpha)
+            } else {
+                palette.primary.with_alpha((if state.dark { if aero { 0.42 } else { 0.24 } } else { if aero { 0.30 } else { 0.14 } }) * alpha)
+            },
             if liquid {
                 palette.primary.with_alpha(if press > 0.01 { 0.72 * alpha } else { 0.36 * alpha })
             } else if aero {
-                Rgba::from_rgb_hex(0x6bd0ff, 0.80 * alpha)
+                Rgba::from_rgb_hex(0x8fdcff, 0.80 * alpha)
             } else {
                 palette.primary.with_alpha(0.65 * alpha)
             },
-            if aero && state.dark { Rgba::from_rgb_hex(0xeaf8ff, alpha) } else { palette.primary.with_alpha(alpha) },
+            if aero { Rgba::WHITE.with_alpha(alpha) } else { palette.primary.with_alpha(alpha) },
         ),
         PillStyle::Destructive => (
             palette.error.with_alpha((if state.dark { if aero { 0.38 } else { 0.18 } } else { if aero { 0.22 } else { 0.12 } }) * alpha),
@@ -344,10 +394,12 @@ pub fn draw_pill_button(
             PillStyle::Selected => 0.68,
             _ => 0.65,
         };
-        list.glass(glass_spec(state, palette, rect, r, 2.0, blur_f, fill, press));
+        let mut gs = glass_spec(state, palette, rect, r, 2.0, blur_f, fill, press);
+        if aero {
+            gs.style = GLASS_STYLE_CONTROL;
+        }
+        list.glass(gs);
         if liquid && border.3 > 0.01 {
-            list.rect_bordered(rect, r, 2.0, Rgba::TRANSPARENT, border, 1.0 * dp);
-        } else if aero && border.3 > 0.01 {
             list.rect_bordered(rect, r, 2.0, Rgba::TRANSPARENT, border, 1.0 * dp);
         }
     } else {
@@ -396,7 +448,8 @@ pub fn draw_search_bar(
     list: &mut DrawList,
 ) -> Option<Rect> {
     let liquid = state.skin == Skin::Liquid;
-    let r = if liquid { rect.h * 0.5 } else { 10.0 * dp };
+    let aero = state.skin == Skin::Aero;
+    let r = if liquid { rect.h * 0.5 } else if aero { 6.0 * dp } else { 10.0 * dp };
     let has_text = !query.is_empty();
 
     if liquid {
@@ -425,6 +478,28 @@ pub fn draw_search_bar(
             Rgba::WHITE.with_alpha(if state.dark { 0.14 } else { 0.55 })
         };
         list.rect_bordered(rect, r, 2.0, Rgba::TRANSPARENT, border_col, if focused { 1.5 * dp } else { 1.0 * dp });
+    } else if aero {
+        // Compact glossy Aero search bar with a sapphire focus rim.
+        let mut gs = glass_spec(
+            state,
+            palette,
+            rect,
+            r,
+            2.0,
+            if focused { 0.85 } else { 0.65 },
+            Rgba::TRANSPARENT,
+            if focused { 0.25 } else { press },
+        );
+        gs.style = GLASS_STYLE_CONTROL;
+        list.glass(gs);
+        if focused || has_text {
+            let border_col = if focused {
+                palette.primary.with_alpha(0.90)
+            } else {
+                palette.primary.with_alpha(0.55)
+            };
+            list.rect_bordered(rect, r, 2.0, Rgba::TRANSPARENT, border_col, if focused { 1.4 * dp } else { 1.0 * dp });
+        }
     } else {
         let fill = if focused {
             palette.selected
