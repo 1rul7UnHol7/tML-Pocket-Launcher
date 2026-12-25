@@ -131,8 +131,11 @@ internal readonly struct MobileItemDrawing : IDisposable
 	internal static void InvalidateSpriteBatchCache()
 	{
 		if (!invalidateSpriteBatchCacheResolved) {
-			invalidateSpriteBatchCache = AppContext.GetData("MobileLauncher.InvalidateSpriteBatchCache") as Action;
-			invalidateSpriteBatchCacheResolved = true;
+			Action action = AppContext.GetData("MobileLauncher.InvalidateSpriteBatchCache") as Action;
+			if (action != null) {
+				invalidateSpriteBatchCache = action;
+				invalidateSpriteBatchCacheResolved = true;
+			}
 		}
 		invalidateSpriteBatchCache?.Invoke();
 	}
