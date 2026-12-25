@@ -46,6 +46,8 @@ import app.com.tmlpocket.feature.launcher.LoadingAudio
 import app.com.tmlpocket.feature.launcher.LoadingMusicPlayer
 import app.com.tmlpocket.feature.launcher.SettingsTransfer
 import app.com.tmlpocket.feature.mods.ModRepository.Companion.strings
+import app.com.tmlpocket.feature.mods.TmodArchiveInfo
+import app.com.tmlpocket.feature.mods.TmodExtractor
 import app.com.tmlpocket.feature.stores.GogLoginActivity
 import app.com.tmlpocket.feature.releases.LauncherRelease
 import org.json.JSONArray
@@ -109,6 +111,9 @@ internal fun applyLauncherImmersiveMode(window: android.view.Window) {
 }
 
 private const val WORKSHOP_ACTION = "app.com.tmlpocket.WORKSHOP"
+private const val MAX_TMOD_EXTRACT_BYTES = 1024L * 1024 * 1024
+
+private data class PendingTmodExtract(val file: File, val info: TmodArchiveInfo)
 
 class MainActivity : ComponentActivity() {
     private lateinit var session: LauncherSession
@@ -146,6 +151,8 @@ class MainActivity : ComponentActivity() {
     private var inlineSearchOnSubmit: (() -> Unit)? = null
     private var workshopSearchDebounceJob: Job? = null
     private var saveImportTarget: Pair<String, String>? = null
+    private var pendingTmodExtract: PendingTmodExtract? = null
+    private var tmodExtractBusy = false
     private val savePicker = registerForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
         val target = saveImportTarget
         saveImportTarget = null
@@ -162,6 +169,16 @@ class MainActivity : ComponentActivity() {
     }
     private val modProjectTreePicker = registerForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
         if (uri != null && ::rustStore.isInitialized) rustStore.importModProjectTree(ui, uri)
+    }
+    private val tmodExtractPicker = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) prepareTmodExtraction(uri)
+    }
+    private val tmodZipCreator = registerForActivityResult(ActivityResultContracts.CreateDocument("application/zip")) { uri ->
+        val pending = pendingTmodExtract
+        pendingTmodExtract = null
+        if (pending == null) return@registerForActivityResult
+        if (uri == null) pending.file.delete()
+        else writeTmodExtraction(uri, pending)
     }
     private val studioLauncher = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) {
         if (::rustStore.isInitialized && ui.page == "mod-projects") rustStore.reloadModProjects(ui)
@@ -955,6 +972,85 @@ class MainActivity : ComponentActivity() {
                 settingsTransferBusy = false
             }
         }
+    }
+
+    private fun prepareTmodExtraction(uri: Uri) {
+        if (tmodExtractBusy || pendingTmodExtract != null) return
+        tmodExtractBusy = true
+        ui.run {
+            try {
+                val pending = withContext(Dispatchers.IO) {
+                    val temp = File.createTempFile("tmod-extract-", ".tmp", cacheDir)
+                    try {
+                        var copied = 0L
+                        val source = contentResolver.openInputStream(uri) ?: error("无法读取所选文件")
+                        source.use { input ->
+                            temp.outputStream().use { output ->
+                                val buffer = ByteArray(64 * 1024)
+                                while (true) {
+                                    val read = input.read(buffer)
+                                    if (read < 0) break
+                                    copied += read
+                                    require(copied <= MAX_TMOD_EXTRACT_BYTES) { "文件超过导入上限" }
+                                    output.write(buffer, 0, read)
+                                }
+                            }
+                        }
+                        PendingTmodExtract(temp, TmodExtractor.inspect(temp))
+                    } catch (error: Exception) {
+                        temp.delete()
+                        throw error
+                    }
+                }
+                pendingTmodExtract = pending
+                tmodZipCreator.launch(tmodZipFileName(pending.info.name))
+            } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                pendingTmodExtract?.file?.delete()
+                pendingTmodExtract = null
+                notifyTmodExtractFailure(error)
+            } finally {
+                tmodExtractBusy = false
+            }
+        }
+    }
+
+    private fun writeTmodExtraction(uri: Uri, pending: PendingTmodExtract) {
+        if (tmodExtractBusy) {
+            pending.file.delete()
+            return
+        }
+        tmodExtractBusy = true
+        ui.run {
+            try {
+                withContext(Dispatchers.IO) {
+                    val output = contentResolver.openOutputStream(uri, "wt") ?: error("无法写入所选文件")
+                    output.use { stream -> TmodExtractor.extract(pending.file, stream) }
+                }
+                val name = pending.info.name.ifBlank { "mod" }
+                ui.notify(ui.t("已提取 .tmod：{name}").replace("{name}", name))
+            } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                notifyTmodExtractFailure(error)
+            } finally {
+                pending.file.delete()
+                tmodExtractBusy = false
+            }
+        }
+    }
+
+    private fun notifyTmodExtractFailure(error: Exception) {
+        val raw = error.localizedMessage?.takeIf { it.isNotBlank() } ?: "未知错误"
+        ui.notify(ui.t("提取 .tmod 失败：{detail}").replace("{detail}", ui.t(raw)))
+    }
+
+    private fun tmodZipFileName(name: String): String {
+        val safe = buildString {
+            for (c in name) append(if (c.code < 32 || c in "\\/:*?\"<>|") '_' else c)
+        }.trim().trimEnd('.', ' ').take(80).ifBlank { "mod" }
+        return "$safe.zip"
     }
 
     private fun copyDeviceSpecsFromRust() {
@@ -2297,6 +2393,9 @@ class MainActivity : ComponentActivity() {
                 allowClear = false,
             ) { name -> rustStore.createModProject(ui, name) }
             action == "modproj.import" -> modProjectTreePicker.launch(null)
+            action == "modproj.extract" -> {
+                if (!tmodExtractBusy && pendingTmodExtract == null) tmodExtractPicker.launch(arrayOf("*/*"))
+            }
             action == "modproj.refresh" -> rustStore.reloadModProjects(ui)
             action.startsWith("modproj.open:") -> {
                 val path = action.removePrefix("modproj.open:")
@@ -2418,6 +2517,8 @@ class MainActivity : ComponentActivity() {
             rustStore.stopStatusPolling()
         }
         releaseGogBrowser()
+        pendingTmodExtract?.file?.delete()
+        pendingTmodExtract = null
         rustView?.release()
         rustView = null
         requests.values.toList().forEach { it.cancel() }

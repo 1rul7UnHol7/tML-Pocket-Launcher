@@ -361,6 +361,7 @@ internal object RustStorePacker {
         w.str(ui.t("当前实例 · ModSources"))
         w.str(ui.t("新建项目"))
         w.str(ui.t("导入源码目录"))
+        w.str(ui.t("提取 .tmod"))
         w.str(ui.t("刷新"))
         w.str(ui.t("还没有源码项目，可新建或导入含 build.txt 的目录。"))
         w.str(ui.t("继续编辑旧版项目"))

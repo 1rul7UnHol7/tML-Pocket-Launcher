@@ -497,6 +497,7 @@ pub fn build_mod_projects(
     let mut flow = Flow::new(body_rect.x + pad, body_rect.right() - pad, y + 54.0 * dp, 34.0 * dp, 8.0 * dp, 6.0 * dp);
     let r_new = flow.place(measure_pill_w(atlas, &mp.s_new_btn, 12.0 * dp, true, dp));
     let r_imp = flow.place(measure_pill_w(atlas, &mp.s_import_btn, 12.0 * dp, true, dp));
+    let r_ext = flow.place(measure_pill_w(atlas, &mp.s_extract_btn, 12.0 * dp, true, dp));
     let r_ref = flow.place(measure_pill_w(atlas, &mp.s_refresh, 12.0 * dp, true, dp));
     let r_leg = if mp.has_legacy_session {
         Some(flow.place(measure_pill_w(atlas, &mp.s_legacy_btn, 12.0 * dp, false, dp)))
@@ -514,10 +515,12 @@ pub fn build_mod_projects(
     draw_pill_button(state, palette, r_new, &mp.s_new_btn, Some(icon_id::PLUS), PillStyle::Primary, !mp.busy, p, dp, atlas, list);
     let p = ctrl.push_hit(7501, r_imp, "modproj.import", !mp.busy);
     draw_pill_button(state, palette, r_imp, &mp.s_import_btn, Some(icon_id::FOLDER), PillStyle::Normal, !mp.busy, p, dp, atlas, list);
-    let p = ctrl.push_hit(7502, r_ref, "modproj.refresh", !mp.busy);
+    let p = ctrl.push_hit(7502, r_ext, "modproj.extract", !mp.busy);
+    draw_pill_button(state, palette, r_ext, &mp.s_extract_btn, Some(icon_id::FILE), PillStyle::Normal, !mp.busy, p, dp, atlas, list);
+    let p = ctrl.push_hit(7503, r_ref, "modproj.refresh", !mp.busy);
     draw_pill_button(state, palette, r_ref, &mp.s_refresh, Some(icon_id::RESET), PillStyle::Normal, !mp.busy, p, dp, atlas, list);
     if let Some(lr) = r_leg {
-        let p = ctrl.push_hit(7503, lr, "modproj.openLegacy", !mp.busy);
+        let p = ctrl.push_hit(7504, lr, "modproj.openLegacy", !mp.busy);
         draw_pill_button(state, palette, lr, &mp.s_legacy_btn, None, PillStyle::Selected, !mp.busy, p, dp, atlas, list);
     }
     y += hdr_h + 10.0 * dp;

@@ -933,6 +933,7 @@ pub struct ModProjectsState {
     pub s_subtitle: String,
     pub s_new_btn: String,
     pub s_import_btn: String,
+    pub s_extract_btn: String,
     pub s_refresh: String,
     pub s_empty: String,
     pub s_legacy_btn: String,
@@ -2584,6 +2585,7 @@ impl UiState {
                 let s_subtitle = r.read_str()?;
                 let s_new_btn = r.read_str()?;
                 let s_import_btn = r.read_str()?;
+                let s_extract_btn = r.read_str()?;
                 let s_refresh = r.read_str()?;
                 let s_empty = r.read_str()?;
                 let s_legacy_btn = r.read_str()?;
@@ -2606,6 +2608,7 @@ impl UiState {
                     s_subtitle,
                     s_new_btn,
                     s_import_btn,
+                    s_extract_btn,
                     s_refresh,
                     s_empty,
                     s_legacy_btn,
