@@ -22,6 +22,7 @@ import android.os.Handler
 import android.os.Looper
 import android.os.ResultReceiver
 import android.os.SystemClock
+import android.provider.OpenableColumns
 import android.provider.Settings
 import android.provider.DocumentsContract
 import android.util.Log
@@ -47,6 +48,8 @@ import app.com.tmlpocket.feature.launcher.LoadingMusicPlayer
 import app.com.tmlpocket.feature.launcher.SettingsTransfer
 import app.com.tmlpocket.feature.mods.ModRepository.Companion.strings
 import app.com.tmlpocket.feature.mods.TmodArchiveInfo
+import app.com.tmlpocket.feature.mods.TmodExtractResult
+import app.com.tmlpocket.feature.mods.TmodExtractSelection
 import app.com.tmlpocket.feature.mods.TmodExtractor
 import app.com.tmlpocket.feature.stores.GogLoginActivity
 import app.com.tmlpocket.feature.releases.LauncherRelease
@@ -69,8 +72,11 @@ import android.view.KeyEvent
 import android.view.ViewGroup
 import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputMethodManager
+import android.widget.CheckBox
 import android.widget.EditText
 import android.widget.FrameLayout
+import android.widget.LinearLayout
+import android.widget.ScrollView
 import androidx.core.content.FileProvider
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
@@ -152,6 +158,7 @@ class MainActivity : ComponentActivity() {
     private var workshopSearchDebounceJob: Job? = null
     private var saveImportTarget: Pair<String, String>? = null
     private var pendingTmodExtract: PendingTmodExtract? = null
+    private var pendingTmodSelection: TmodExtractSelection? = null
     private var tmodExtractBusy = false
     private val savePicker = registerForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
         val target = saveImportTarget
@@ -175,10 +182,15 @@ class MainActivity : ComponentActivity() {
     }
     private val tmodZipCreator = registerForActivityResult(ActivityResultContracts.CreateDocument("application/zip")) { uri ->
         val pending = pendingTmodExtract
+        val selection = pendingTmodSelection
         pendingTmodExtract = null
+        pendingTmodSelection = null
         if (pending == null) return@registerForActivityResult
-        if (uri == null) pending.file.delete()
-        else writeTmodExtraction(uri, pending)
+        if (uri == null || selection == null) {
+            pending.file.delete()
+        } else {
+            writeTmodExtraction(uri, pending, selection)
+        }
     }
     private val studioLauncher = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) {
         if (::rustStore.isInitialized && ui.page == "mod-projects") rustStore.reloadModProjects(ui)
@@ -1003,12 +1015,13 @@ class MainActivity : ComponentActivity() {
                     }
                 }
                 pendingTmodExtract = pending
-                tmodZipCreator.launch(tmodZipFileName(pending.info.name))
+                showTmodExtractOptions(pending)
             } catch (cancelled: kotlinx.coroutines.CancellationException) {
                 throw cancelled
             } catch (error: Exception) {
                 pendingTmodExtract?.file?.delete()
                 pendingTmodExtract = null
+                pendingTmodSelection = null
                 notifyTmodExtractFailure(error)
             } finally {
                 tmodExtractBusy = false
@@ -1016,7 +1029,109 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    private fun writeTmodExtraction(uri: Uri, pending: PendingTmodExtract) {
+    private fun showTmodExtractOptions(pending: PendingTmodExtract) {
+        val info = pending.info
+        val density = resources.displayMetrics.density
+        val padH = (22 * density).toInt()
+        val summary = buildString {
+            append(ui.t("模组：{name}").replace("{name}", info.name.ifBlank { "mod" }))
+            append('\n')
+            append(ui.t("版本：{version}").replace("{version}", info.version.ifBlank { "-" }))
+            append('\n')
+            append(ui.t("tModLoader：{version}").replace("{version}", info.loaderVersion))
+            append('\n')
+            append(
+                ui.t("条目：{count} 个 · 解压后 {unpacked} · 压缩后 {packed}")
+                    .replace("{count}", info.entryCount.toString())
+                    .replace("{unpacked}", formatByteSize(info.unpackedBytes))
+                    .replace("{packed}", formatByteSize(info.packedBytes))
+            )
+            append('\n')
+            append(
+                ui.t("内容：代码 {dll} · 符号 {pdb} · 源码 {cs} · 资源 {resources} · 元数据 {info}")
+                    .replace("{dll}", info.codeCount.toString())
+                    .replace("{pdb}", info.symbolCount.toString())
+                    .replace("{cs}", info.sourceCount.toString())
+                    .replace("{resources}", info.resourceCount.toString())
+                    .replace("{info}", info.metadataCount.toString())
+            )
+            if (info.sourceCount == 0) {
+                append("\n\n")
+                append(ui.t("此模组不含 C# 源码；提取无法还原原始 .cs 文件。"))
+            }
+        }
+        val container = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(padH, (8 * density).toInt(), padH, 0)
+        }
+        fun addOption(label: String, checked: Boolean): CheckBox =
+            CheckBox(this).apply {
+                text = label
+                isChecked = checked
+                container.addView(this)
+            }
+        val codeBox = if (info.codeCount > 0) addOption(ui.t("代码（.dll）"), true) else null
+        val symbolBox = if (info.symbolCount > 0) addOption(ui.t("调试符号（.pdb）"), true) else null
+        val sourceBox = if (info.sourceCount > 0) addOption(ui.t("C# 源码（.cs）"), true) else null
+        val resourceBox = if (info.resourceCount > 0) addOption(ui.t("资源文件"), true) else null
+        val metadataBox = if (info.metadataCount > 0) addOption(ui.t("模组信息（Info）"), true) else null
+        val reportBox = addOption(ui.t("文件大小报告（_file_sizes.txt）"), false)
+        var started = false
+        fun cancelPending() {
+            if (started) return
+            if (pendingTmodExtract === pending) {
+                pendingTmodExtract = null
+                pendingTmodSelection = null
+                pending.file.delete()
+            }
+        }
+        val dialog = android.app.AlertDialog.Builder(this)
+            .setTitle(ui.t("提取 .tmod"))
+            .setMessage(summary)
+            .setView(
+                ScrollView(this).apply {
+                    addView(container, ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+                }
+            )
+            .setPositiveButton(ui.t("确定"), null)
+            .setNegativeButton(ui.t("取消")) { _, _ -> cancelPending() }
+            .create()
+        dialog.setOnCancelListener { cancelPending() }
+        dialog.setOnShowListener {
+            dialog.getButton(android.content.DialogInterface.BUTTON_POSITIVE).setOnClickListener {
+                val selection = TmodExtractSelection(
+                    code = codeBox?.isChecked == true,
+                    symbols = symbolBox?.isChecked == true,
+                    sources = sourceBox?.isChecked == true,
+                    resources = resourceBox?.isChecked == true,
+                    metadata = metadataBox?.isChecked == true,
+                    report = reportBox.isChecked,
+                )
+                if (!selection.hasEntries) {
+                    ui.notify(ui.t("请至少选择一种要提取的内容"))
+                    return@setOnClickListener
+                }
+                if (pendingTmodExtract !== pending) {
+                    dialog.dismiss()
+                    return@setOnClickListener
+                }
+                started = true
+                dialog.dismiss()
+                pendingTmodSelection = selection
+                try {
+                    tmodZipCreator.launch(tmodZipFileName(info.name))
+                } catch (error: Exception) {
+                    pendingTmodExtract = null
+                    pendingTmodSelection = null
+                    pending.file.delete()
+                    notifyTmodExtractFailure(error)
+                }
+            }
+        }
+        dialog.show()
+    }
+
+    private fun writeTmodExtraction(uri: Uri, pending: PendingTmodExtract, selection: TmodExtractSelection) {
         if (tmodExtractBusy) {
             pending.file.delete()
             return
@@ -1024,12 +1139,17 @@ class MainActivity : ComponentActivity() {
         tmodExtractBusy = true
         ui.run {
             try {
-                withContext(Dispatchers.IO) {
+                val (result, fileName) = withContext(Dispatchers.IO) {
                     val output = contentResolver.openOutputStream(uri, "wt") ?: error("无法写入所选文件")
-                    output.use { stream -> TmodExtractor.extract(pending.file, stream) }
+                    val result = output.use { stream -> TmodExtractor.extract(pending.file, stream, selection) }
+                    val fileName = runCatching {
+                        contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { cursor ->
+                            if (cursor.moveToFirst()) cursor.getString(0) else null
+                        }
+                    }.getOrNull()?.takeIf { it.isNotBlank() } ?: tmodZipFileName(pending.info.name)
+                    result to fileName
                 }
-                val name = pending.info.name.ifBlank { "mod" }
-                ui.notify(ui.t("已提取 .tmod：{name}").replace("{name}", name))
+                showTmodExtractResult(uri, pending.info, fileName, result)
             } catch (cancelled: kotlinx.coroutines.CancellationException) {
                 throw cancelled
             } catch (error: Exception) {
@@ -1039,6 +1159,55 @@ class MainActivity : ComponentActivity() {
                 tmodExtractBusy = false
             }
         }
+    }
+
+    private fun showTmodExtractResult(uri: Uri, info: TmodArchiveInfo, fileName: String, result: TmodExtractResult) {
+        val message = buildString {
+            append(ui.t("已提取 .tmod：{name}").replace("{name}", info.name.ifBlank { "mod" }))
+            append('\n')
+            append(
+                ui.t("已提取 {count} 个条目（{size}）")
+                    .replace("{count}", result.extractedCount.toString())
+                    .replace("{size}", formatByteSize(result.extractedBytes))
+            )
+            append('\n')
+            append(ui.t("保存为：{file}").replace("{file}", fileName))
+            if (result.reportAdded) {
+                append('\n')
+                append(ui.t("已附加文件大小报告：_file_sizes.txt"))
+            }
+        }
+        android.app.AlertDialog.Builder(this)
+            .setTitle(ui.t("提取完成"))
+            .setMessage(message)
+            .setPositiveButton(ui.t("分享")) { _, _ -> shareTmodZip(uri, fileName) }
+            .setNegativeButton(ui.t("完成"), null)
+            .show()
+    }
+
+    private fun shareTmodZip(uri: Uri, fileName: String) {
+        val send = Intent(Intent.ACTION_SEND)
+            .setType("application/zip")
+            .putExtra(Intent.EXTRA_STREAM, uri)
+            .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            .also { it.clipData = ClipData.newUri(contentResolver, fileName, uri) }
+        try {
+            startActivity(Intent.createChooser(send, ui.t("分享")))
+        } catch (_: Exception) {
+            ui.notify(ui.t("没有可接收此文件的应用"))
+        }
+    }
+
+    private fun formatByteSize(bytes: Long): String {
+        if (bytes < 1024L) return "$bytes B"
+        val units = arrayOf("KB", "MB", "GB")
+        var value = bytes.toDouble()
+        var unit = -1
+        while (value >= 1024.0 && unit < units.lastIndex) {
+            value /= 1024.0
+            unit++
+        }
+        return String.format(Locale.ROOT, "%.1f %s", value, units[unit])
     }
 
     private fun notifyTmodExtractFailure(error: Exception) {
@@ -2519,6 +2688,7 @@ class MainActivity : ComponentActivity() {
         releaseGogBrowser()
         pendingTmodExtract?.file?.delete()
         pendingTmodExtract = null
+        pendingTmodSelection = null
         rustView?.release()
         rustView = null
         requests.values.toList().forEach { it.cancel() }

@@ -23,11 +23,38 @@ data class TmodArchiveInfo(
     val entryCount: Int,
     val unpackedBytes: Long,
     val packedBytes: Long,
+    val codeCount: Int,
+    val symbolCount: Int,
+    val sourceCount: Int,
+    val resourceCount: Int,
+    val metadataCount: Int,
 )
 
-/** Validates a .tmod archive and extracts every entry into a ZIP without loading it into memory. */
+data class TmodExtractSelection(
+    val code: Boolean = true,
+    val symbols: Boolean = true,
+    val sources: Boolean = true,
+    val resources: Boolean = true,
+    val metadata: Boolean = true,
+    val report: Boolean = false,
+) {
+    val hasEntries: Boolean get() = code || symbols || sources || resources || metadata
+}
+
+data class TmodExtractResult(
+    val info: TmodArchiveInfo,
+    val extractedCount: Int,
+    val extractedBytes: Long,
+    val reportAdded: Boolean,
+)
+
+/** Validates a .tmod archive and extracts entries into a ZIP without loading it into memory. */
 object TmodExtractor {
-    private data class Entry(val path: String, val size: Int, val packed: Int)
+    private const val REPORT_NAME = "_file_sizes.txt"
+
+    private enum class Kind { CODE, SYMBOL, SOURCE, RESOURCE, METADATA }
+
+    private data class Entry(val path: String, val size: Int, val packed: Int, val kind: Kind)
 
     private class CountingInputStream(input: InputStream) : FilterInputStream(input) {
         var count: Long = 0L
@@ -64,30 +91,85 @@ object TmodExtractor {
         }
     }
 
-    fun extract(file: File, output: OutputStream): TmodArchiveInfo {
+    fun extract(
+        file: File,
+        output: OutputStream,
+        selection: TmodExtractSelection = TmodExtractSelection(),
+    ): TmodExtractResult {
+        require(selection.hasEntries) { "请至少选择一种要提取的内容" }
         val fileLength = file.length()
         val buffered = BufferedInputStream(FileInputStream(file), 64 * 1024)
         val counting = CountingInputStream(buffered)
         val input = DataInputStream(counting)
         try {
             val (info, entries) = parse(input, counting, fileLength)
+            if (selection.report &&
+                entries.any { selection.includes(it.kind) && it.path.equals(REPORT_NAME, ignoreCase = true) }
+            ) {
+                throw IllegalArgumentException("模组已包含 _file_sizes.txt，无法附加大小报告")
+            }
+            val report = StringBuilder()
+            if (selection.report) {
+                report.append(info.name).append(" v").append(info.version)
+                    .append(" (tModLoader ").append(info.loaderVersion).append(")\n")
+                report.append("status\tsize in bytes\tfile\n")
+            }
+            var extractedCount = 0
+            var extractedBytes = 0L
             ZipOutputStream(BufferedOutputStream(output, 64 * 1024)).use { zip ->
                 for (entry in entries) {
-                    zip.putNextEntry(ZipEntry(entry.path))
-                    if (entry.size == entry.packed) {
-                        copyExact(input, zip, entry.packed.toLong())
+                    val included = selection.includes(entry.kind)
+                    if (included) {
+                        zip.putNextEntry(ZipEntry(entry.path))
+                        if (entry.size == entry.packed) {
+                            copyExact(input, zip, entry.packed.toLong())
+                        } else {
+                            inflateExact(input, zip, entry)
+                        }
+                        zip.closeEntry()
+                        extractedCount++
+                        extractedBytes = Math.addExact(extractedBytes, entry.size.toLong())
                     } else {
-                        inflateExact(input, zip, entry)
+                        skipExact(input, entry.packed.toLong())
                     }
+                    if (selection.report) {
+                        report.append(if (included) "kept" else "skipped").append('\t')
+                            .append(entry.size).append('\t').append(entry.path).append('\n')
+                    }
+                }
+                if (selection.report) {
+                    zip.putNextEntry(ZipEntry(REPORT_NAME))
+                    zip.write(report.toString().toByteArray(Charsets.UTF_8))
                     zip.closeEntry()
                 }
                 require(counting.count == fileLength) { "模组数据区不完整" }
             }
-            return info
+            return TmodExtractResult(info, extractedCount, extractedBytes, selection.report)
         } catch (error: EOFException) {
             throw IOException("模组长度不匹配或已损坏", error)
         } finally {
             input.close()
+        }
+    }
+
+    private fun TmodExtractSelection.includes(kind: Kind): Boolean = when (kind) {
+        Kind.CODE -> code
+        Kind.SYMBOL -> symbols
+        Kind.SOURCE -> sources
+        Kind.RESOURCE -> resources
+        Kind.METADATA -> metadata
+    }
+
+    private fun kindOf(path: String): Kind {
+        if (path == "Info") return Kind.METADATA
+        val name = path.substringAfterLast('/')
+        val dot = name.lastIndexOf('.')
+        val extension = if (dot > 0) name.substring(dot + 1).lowercase() else ""
+        return when (extension) {
+            "dll" -> Kind.CODE
+            "pdb" -> Kind.SYMBOL
+            "cs" -> Kind.SOURCE
+            else -> Kind.RESOURCE
         }
     }
 
@@ -119,6 +201,11 @@ object TmodExtractor {
             val seen = HashSet<String>(count * 4 / 3 + 1)
             var packedTotal = 0L
             var unpackedTotal = 0L
+            var codeCount = 0
+            var symbolCount = 0
+            var sourceCount = 0
+            var resourceCount = 0
+            var metadataCount = 0
             repeat(count) {
                 val path = readString(input)
                 val size = readInt(input)
@@ -126,7 +213,15 @@ object TmodExtractor {
                 require(size >= 0 && packed >= 0) { "模组文件长度无效" }
                 validatePath(path)
                 check(seen.add(path)) { "模组包含重复的文件路径" }
-                entries.add(Entry(path, size, packed))
+                val kind = kindOf(path)
+                when (kind) {
+                    Kind.CODE -> codeCount++
+                    Kind.SYMBOL -> symbolCount++
+                    Kind.SOURCE -> sourceCount++
+                    Kind.RESOURCE -> resourceCount++
+                    Kind.METADATA -> metadataCount++
+                }
+                entries.add(Entry(path, size, packed, kind))
                 packedTotal = Math.addExact(packedTotal, packed.toLong())
                 unpackedTotal = Math.addExact(unpackedTotal, size.toLong())
                 require(counting.count + packedTotal <= fileLength) { "模组文件表越界" }
@@ -139,6 +234,11 @@ object TmodExtractor {
                 entryCount = entries.size,
                 unpackedBytes = unpackedTotal,
                 packedBytes = packedTotal,
+                codeCount = codeCount,
+                symbolCount = symbolCount,
+                sourceCount = sourceCount,
+                resourceCount = resourceCount,
+                metadataCount = metadataCount,
             ) to entries
         } catch (error: EOFException) {
             throw IOException("模组长度不匹配或已损坏", error)
