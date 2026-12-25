@@ -50,8 +50,80 @@ internal static class LauncherControlBindings
 		if (input == null || PlayerInput.CurrentProfile == null) return Array.Empty<string>();
 		return Resolve(input, PlayerInput.CurrentProfile.InputModes[InputMode.Keyboard].KeyStatus);
 	}
+	internal static void ResolveKeyInto(string key, List<string> results)
+	{
+		results.Clear();
+		string input = InputName(key);
+		if (input == null || PlayerInput.CurrentProfile == null) return;
+		ResolveInto(input, PlayerInput.CurrentProfile.InputModes[InputMode.Keyboard].KeyStatus, results);
+	}
+	internal static void ResolveInto(string input, IDictionary<string, List<string>> bindings, List<string> results)
+	{
+		results.Clear();
+		if (input == null || bindings == null) return;
+		if (bindings is Dictionary<string, List<string>> dict) {
+			foreach (var pair in dict) {
+				List<string> keys = pair.Value;
+				if (keys == null) continue;
+				for (int i = 0; i < keys.Count; i++) {
+					if (string.Equals(keys[i], input, StringComparison.OrdinalIgnoreCase)) {
+						results.Add(pair.Key);
+						break;
+					}
+				}
+			}
+			return;
+		}
+		foreach (var pair in bindings) {
+			List<string> keys = pair.Value;
+			if (keys == null) continue;
+			for (int i = 0; i < keys.Count; i++) {
+				if (string.Equals(keys[i], input, StringComparison.OrdinalIgnoreCase)) {
+					results.Add(pair.Key);
+					break;
+				}
+			}
+		}
+	}
 	internal static string[] Resolve(string input, IDictionary<string, List<string>> bindings)
-		=> bindings.Where(pair => pair.Value.Contains(input, StringComparer.OrdinalIgnoreCase)).Select(pair => pair.Key).ToArray();
+	{
+		if (input == null || bindings == null) return Array.Empty<string>();
+		var matches = new List<string>();
+		ResolveInto(input, bindings, matches);
+		return matches.Count == 0 ? Array.Empty<string>() : matches.ToArray();
+	}
+	internal static bool HasKey(JObject data, string target)
+	{
+		if (data == null || string.IsNullOrEmpty(target)) return false;
+		if (data["joystickKeys"] is JArray joystickKeys) {
+			for (int i = 0; i < joystickKeys.Count; i++) {
+				if (joystickKeys[i] is JValue { Type: JTokenType.String } v && string.Equals(v.Value<string>(), target, StringComparison.Ordinal))
+					return true;
+			}
+		}
+		return HasKeyInObject(data, target);
+	}
+	private static bool HasKeyInObject(JToken token, string target)
+	{
+		if (token is JObject obj) {
+			foreach (JProperty prop in obj.Properties()) {
+				string name = prop.Name;
+				if ((name.EndsWith("Keycode", StringComparison.Ordinal) || name == "keycode")
+					&& prop.Value is JValue { Type: JTokenType.String } v
+					&& string.Equals(v.Value<string>(), target, StringComparison.Ordinal)) {
+					return true;
+				}
+				if (prop.Value is JObject or JArray && HasKeyInObject(prop.Value, target))
+					return true;
+			}
+		} else if (token is JArray arr) {
+			for (int i = 0; i < arr.Count; i++) {
+				if (arr[i] is JObject or JArray && HasKeyInObject(arr[i], target))
+					return true;
+			}
+		}
+		return false;
+	}
 	internal static MobileControlAction? Action(string trigger) => trigger switch {
 		"Jump" => MobileControlAction.Jump, "MouseLeft" => MobileControlAction.UseItem, "MouseRight" => MobileControlAction.Interact,
 		"Grapple" => MobileControlAction.Grapple, "QuickHeal" => MobileControlAction.Heal, "QuickMana" => MobileControlAction.Mana,

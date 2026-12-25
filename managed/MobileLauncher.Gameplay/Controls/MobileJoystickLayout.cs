@@ -243,6 +243,7 @@ internal static class MobileJoystickLayout
 				style.Data["keycode"] = "ACTION_" + action;
 				style.Data["name"] = symbol;
 				style.Data.Remove("nativeTexture");
+				style.InvalidateCache();
 			}
 			buttons.Add(new(action, GetDefaultTexture(action), center, anchor.Radius, "overlay-" + action,
 				launcher: style, dimensions: anchor.Dimensions, appearance: anchor.Appearance, name: symbol,

@@ -13,39 +13,176 @@ public sealed class MobileLauncherControl
 	private static long nextRenderId;
 	internal readonly long RenderId = System.Threading.Interlocked.Increment(ref nextRenderId);
 	internal long SurfaceRevision { get; private set; }
-	internal void InvalidateSurface() => SurfaceRevision++;
-	internal bool GameArtwork => Flag("gameArtwork");
-	internal bool GameSurface => GameArtwork && !Flag("customShape");
-	public JObject Data { get; set; } = new();
-	public MobileLauncherControl Clone() => new() { Data = (JObject)Data?.DeepClone() };
-	internal string Type => String("type", "button");
-	internal float Number(string key, float fallback = 0) => Data.Value<float?>(key) ?? fallback;
-	internal string String(string key, string fallback = "") => Data.Value<string>(key) ?? fallback;
-	internal bool Flag(string key, bool fallback = false) => Data.Value<bool?>(key) ?? fallback;
-	internal Vector2 Dimensions(float unit) => new Vector2(Number("width", .2f), Number("height", .2f)) * unit;
+	private JObject data = new();
+	private JObject cachedData;
+	private bool cacheValid;
+	private string cachedType = "button";
+	private string cachedShape = "";
+	private string cachedCornerSide = "";
+	private string cachedKeycode = "";
+	private string cachedMode = "";
+	private float cachedWidth = .2f;
+	private float cachedHeight = .2f;
+	private float cachedRotation;
+	private float cachedRotCos = 1f;
+	private float cachedRotSin;
+	private float cachedCornerRadius = 8f;
+	private bool cachedGameArtwork;
+	private bool cachedCustomShape;
+	private bool cachedIsVisible = true;
+	private bool cachedIsToggle;
+	private bool cachedIsPassThrough;
+	private Vector2[] cachedPolygon;
+	private bool hasVisibilityToggleValid;
+	private bool hasVisibilityToggle;
+
+	internal void InvalidateSurface()
+	{
+		SurfaceRevision++;
+		InvalidateCache();
+	}
+
+	internal void InvalidateCache()
+	{
+		cacheValid = false;
+		hasVisibilityToggleValid = false;
+	}
+
+	private void EnsureCache()
+	{
+		JObject current = data;
+		if (cacheValid && ReferenceEquals(cachedData, current)) return;
+		cachedData = current;
+		cacheValid = true;
+		if (current == null) {
+			cachedType = "button";
+			cachedShape = cachedCornerSide = cachedKeycode = cachedMode = "";
+			cachedWidth = cachedHeight = .2f;
+			cachedRotation = cachedRotSin = 0f;
+			cachedRotCos = 1f;
+			cachedCornerRadius = 8f;
+			cachedGameArtwork = cachedCustomShape = cachedIsToggle = cachedIsPassThrough = false;
+			cachedIsVisible = true;
+			cachedPolygon = null;
+			return;
+		}
+		cachedType = current.Value<string>("type") ?? "button";
+		cachedShape = current.Value<string>("shape") ?? "";
+		cachedCornerSide = current.Value<string>("cornerSide") ?? "";
+		cachedKeycode = current.Value<string>("keycode") ?? "";
+		cachedMode = current.Value<string>("mode") ?? "";
+		cachedWidth = current.Value<float?>("width") ?? .2f;
+		cachedHeight = current.Value<float?>("height") ?? .2f;
+		cachedRotation = current.Value<float?>("rotation") ?? 0f;
+		float rad = -MathHelper.ToRadians(cachedRotation);
+		cachedRotCos = MathF.Cos(rad);
+		cachedRotSin = MathF.Sin(rad);
+		cachedCornerRadius = current.Value<float?>("cornerRadius") ?? 8f;
+		cachedGameArtwork = current.Value<bool?>("gameArtwork") ?? false;
+		cachedCustomShape = current.Value<bool?>("customShape") ?? false;
+		cachedIsVisible = current.Value<bool?>("isVisible") ?? true;
+		cachedIsToggle = current.Value<bool?>("isToggle") ?? false;
+		cachedIsPassThrough = current.Value<bool?>("isPassThrough") ?? false;
+		if (cachedShape == "POLYGON" && current["polygonPoints"] is JArray points && points.Count >= 3) {
+			var poly = new Vector2[points.Count];
+			for (int i = 0; i < points.Count; i++) {
+				poly[i] = new Vector2(points[i].Value<float>("x"), points[i].Value<float>("y"));
+			}
+			cachedPolygon = poly;
+		} else {
+			cachedPolygon = null;
+		}
+	}
+
+	internal bool HasVisibilityToggle
+	{
+		get {
+			if (!hasVisibilityToggleValid || !ReferenceEquals(cachedData, data)) {
+				EnsureCache();
+				hasVisibilityToggle = LauncherControlBindings.HasKey(data, "ACTION_ToggleGameControls");
+				hasVisibilityToggleValid = true;
+			}
+			return hasVisibilityToggle;
+		}
+	}
+
+	internal bool GameArtwork { get { EnsureCache(); return cachedGameArtwork; } }
+	internal bool GameSurface { get { EnsureCache(); return cachedGameArtwork && !cachedCustomShape; } }
+	public JObject Data
+	{
+		get => data;
+		set {
+			data = value;
+			InvalidateCache();
+		}
+	}
+	public MobileLauncherControl Clone() => new() { Data = (JObject)data?.DeepClone() };
+	internal string Type { get { EnsureCache(); return cachedType; } }
+	internal float Number(string key, float fallback = 0)
+	{
+		EnsureCache();
+		return key switch {
+			"width" => data?.ContainsKey("width") == true ? cachedWidth : fallback,
+			"height" => data?.ContainsKey("height") == true ? cachedHeight : fallback,
+			"rotation" => data?.ContainsKey("rotation") == true ? cachedRotation : fallback,
+			"cornerRadius" => data?.ContainsKey("cornerRadius") == true ? cachedCornerRadius : fallback,
+			_ => data?.Value<float?>(key) ?? fallback
+		};
+	}
+	internal string String(string key, string fallback = "")
+	{
+		EnsureCache();
+		return key switch {
+			"type" => data?.ContainsKey("type") == true ? cachedType : fallback,
+			"shape" => data?.ContainsKey("shape") == true ? cachedShape : fallback,
+			"cornerSide" => data?.ContainsKey("cornerSide") == true ? cachedCornerSide : fallback,
+			"keycode" => data?.ContainsKey("keycode") == true ? cachedKeycode : fallback,
+			"mode" => data?.ContainsKey("mode") == true ? cachedMode : fallback,
+			_ => data?.Value<string>(key) ?? fallback
+		};
+	}
+	internal bool Flag(string key, bool fallback = false)
+	{
+		EnsureCache();
+		return key switch {
+			"gameArtwork" => data?.ContainsKey("gameArtwork") == true ? cachedGameArtwork : fallback,
+			"customShape" => data?.ContainsKey("customShape") == true ? cachedCustomShape : fallback,
+			"isVisible" => data?.ContainsKey("isVisible") == true ? cachedIsVisible : fallback,
+			"isToggle" => data?.ContainsKey("isToggle") == true ? cachedIsToggle : fallback,
+			"isPassThrough" => data?.ContainsKey("isPassThrough") == true ? cachedIsPassThrough : fallback,
+			_ => data?.Value<bool?>(key) ?? fallback
+		};
+	}
+	internal Vector2 Dimensions(float unit) { EnsureCache(); return new Vector2(cachedWidth, cachedHeight) * unit; }
 	internal Vector2 Local(Vector2 point, Vector2 center)
-		=> Vector2.Transform(point - center, Matrix.CreateRotationZ(-MathHelper.ToRadians(Number("rotation"))));
+	{
+		EnsureCache();
+		float dx = point.X - center.X;
+		float dy = point.Y - center.Y;
+		return new Vector2(dx * cachedRotCos - dy * cachedRotSin, dx * cachedRotSin + dy * cachedRotCos);
+	}
 	internal bool Contains(Vector2 point, Vector2 center, Vector2 dimensions)
 	{
+		EnsureCache();
 		Vector2 local = Local(point, center);
 		Vector2 uv = local / dimensions + new Vector2(.5f);
 		if (uv.X < 0 || uv.Y < 0 || uv.X > 1 || uv.Y > 1) return false;
-		if (GameSurface && Type == "button" && UiTextureAssets.UseCalamityTextures) return true;
-		if (GameArtwork && Type == "button" && String("shape") == "CIRCLE")
+		if (GameSurface && cachedType == "button" && UiTextureAssets.UseCalamityTextures) return true;
+		if (cachedGameArtwork && cachedType == "button" && cachedShape == "CIRCLE")
 			return Vector2.DistanceSquared(uv, new Vector2(.5f)) <= .25f;
-		if (String("shape") == "CIRCLE" || Type is "joystick" or "radialmenu")
+		if (cachedShape == "CIRCLE" || cachedType is "joystick" or "radialmenu")
 			return local.LengthSquared() <= MathF.Pow(Math.Min(dimensions.X, dimensions.Y) / 2, 2);
-		if (String("shape") == "RECTANGLE" && !GameSurface) {
-			float radius = RalControlStyle.CornerRadius(String("cornerSide"), local,
-				Math.Min(Number("cornerRadius", 8), Math.Min(dimensions.X, dimensions.Y) * .5f));
+		if (cachedShape == "RECTANGLE" && !GameSurface) {
+			float radius = RalControlStyle.CornerRadius(cachedCornerSide, local,
+				Math.Min(cachedCornerRadius, Math.Min(dimensions.X, dimensions.Y) * .5f));
 			Vector2 q = Vector2.Max(Vector2.Zero, new Vector2(Math.Abs(local.X), Math.Abs(local.Y)) - dimensions * .5f + new Vector2(radius));
 			return q.LengthSquared() <= radius * radius;
 		}
-		if (String("shape") == "POLYGON" && Data["polygonPoints"] is JArray points && points.Count >= 3) {
+		if (cachedShape == "POLYGON" && cachedPolygon is { Length: >= 3 } points) {
 			bool inside = false;
-			for (int i = 0, j = points.Count - 1; i < points.Count; j = i++) {
-				float ax = points[i].Value<float>("x"), ay = points[i].Value<float>("y");
-				float bx = points[j].Value<float>("x"), by = points[j].Value<float>("y");
+			for (int i = 0, j = points.Length - 1; i < points.Length; j = i++) {
+				float ax = points[i].X, ay = points[i].Y;
+				float bx = points[j].X, by = points[j].Y;
 				if ((ay > uv.Y) != (by > uv.Y) && uv.X < (bx - ax) * (uv.Y - ay) / (by - ay) + ax) inside = !inside;
 			}
 			return inside;

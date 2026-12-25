@@ -16,6 +16,8 @@ internal static class ModKeybindArtwork
     internal const string None = "-";
     private sealed record Candidate(ModItem Item, string Id, string Name);
     private static readonly Dictionary<string, Candidate[]> catalogs = new(StringComparer.Ordinal);
+    private static Dictionary<string, List<(ModItem Item, int Type)>> ownerIndex;
+    private static int ownerIndexItemCount = -1;
     private static readonly Dictionary<string, ModItem> matches = new(StringComparer.Ordinal);
     private static readonly Dictionary<string, ModItem> manual = new(StringComparer.Ordinal);
     private static GameCulture culture;
@@ -23,6 +25,8 @@ internal static class ModKeybindArtwork
     internal static void Unload()
     {
         catalogs.Clear();
+        ownerIndex = null;
+        ownerIndexItemCount = -1;
         matches.Clear();
         manual.Clear();
         culture = null;
@@ -31,13 +35,33 @@ internal static class ModKeybindArtwork
     private static Candidate[] Catalog(string mod)
     {
         if (catalogs.TryGetValue(mod, out var cached)) return cached;
+        EnsureOwnerIndex();
         var entries = new List<Candidate>();
-        for (int type = ItemID.Count; type < ItemLoader.ItemCount; type++) {
-            var item = ItemLoader.GetItem(type);
-            if (item?.Mod?.Name != mod) continue;
-            entries.Add(new(item, ModIconMatch.Normalize(item.Name), ModIconMatch.Normalize(Lang.GetItemNameValue(type))));
+        if (ownerIndex.TryGetValue(mod, out var items)) {
+            foreach (var (item, type) in items) {
+                entries.Add(new(item, ModIconMatch.Normalize(item.Name), ModIconMatch.Normalize(Lang.GetItemNameValue(type))));
+            }
         }
         return catalogs[mod] = entries.OrderBy(e => e.Item.Name, StringComparer.OrdinalIgnoreCase).ToArray();
+    }
+
+    private static void EnsureOwnerIndex()
+    {
+        int itemCount = ItemLoader.ItemCount;
+        if (ownerIndex != null && ownerIndexItemCount == itemCount) return;
+        var index = new Dictionary<string, List<(ModItem Item, int Type)>>(StringComparer.Ordinal);
+        for (int type = ItemID.Count; type < itemCount; type++) {
+            var item = ItemLoader.GetItem(type);
+            string mod = item?.Mod?.Name;
+            if (string.IsNullOrEmpty(mod)) continue;
+            if (!index.TryGetValue(mod, out var items)) index[mod] = items = new();
+            items.Add((item, type));
+        }
+        ownerIndex = index;
+        ownerIndexItemCount = itemCount;
+        catalogs.Clear();
+        matches.Clear();
+        manual.Clear();
     }
 
     private static ModItem Find(string key)

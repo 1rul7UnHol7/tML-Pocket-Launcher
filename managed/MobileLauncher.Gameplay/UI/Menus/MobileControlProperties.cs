@@ -125,6 +125,7 @@ public partial class MobileMenuSystem
         }
         c.X = (center.X - size.X * .5f) / width;
         c.Y = (center.Y - size.Y * .5f) / height;
+        style.InvalidateCache();
         c.Launcher = style;
         return style;
     }
@@ -137,7 +138,7 @@ public partial class MobileMenuSystem
                 if (result.GetAwaiter().GetResult() is string png && editorDraft.Controls.Contains(propertyTextureOwner)) {
                     if (!CustomControlTextures.CanLoad(png)) throw new FormatException();
                     propertyTextureOwner.CustomTexture = png;
-                    if (propertyTextureOwner.Launcher != null) propertyTextureOwner.Launcher.Data["paintOverTexture"] = false;
+                    if (propertyTextureOwner.Launcher != null) { propertyTextureOwner.Launcher.Data["paintOverTexture"] = false; propertyTextureOwner.Launcher.InvalidateCache(); }
                     RecordCustomEdit();
                 }
             } catch (Exception error) {
@@ -228,6 +229,7 @@ public partial class MobileMenuSystem
                 if (launch.Flag("isSizeRatioLocked", true))
                     launch.Data[other] = Math.Clamp((double)v * launch.Number(other) / Math.Max(.005f, launch.Number(field)), .005, 3);
                 launch.Data[field] = Math.Clamp((double)v, .005, 3);
+                launch.InvalidateCache();
             });
         }
         void TextureRow() {
@@ -292,8 +294,8 @@ public partial class MobileMenuSystem
                 if (c.Kind is MobileCustomControlKind.Button or MobileCustomControlKind.Touchpad) {
                     Geometry("width", "PropertyWidth"); Geometry("height", "PropertyHeight");
                     bool locked = c.Launcher?.Flag("isSizeRatioLocked", true) ?? true;
-                    Choice("PropertyLockRatio", T(locked ? "On" : "Off"), () => EditableLauncher(c, width, height).Data["isSizeRatioLocked"] = !locked);
-                    Bar("PropertyRotation", style?.Number("rotation") ?? 0, -180, 180, v => EditableLauncher(c, width, height).Data["rotation"] = v, "°");
+                    Choice("PropertyLockRatio", T(locked ? "On" : "Off"), () => { var launch = EditableLauncher(c, width, height); launch.Data["isSizeRatioLocked"] = !locked; launch.InvalidateCache(); });
+                    Bar("PropertyRotation", style?.Number("rotation") ?? 0, -180, 180, v => { var launch = EditableLauncher(c, width, height); launch.Data["rotation"] = v; launch.InvalidateCache(); }, "°");
                 } else if (c.Kind == MobileCustomControlKind.Joystick) {
                     PaintBar("PropertyKnob", "stickKnobSize", gameSurface ? .5f : .4f, .05f, 1);
                     PaintBar("Opacity", "stickOpacity", gameSurface ? 1 : .7f, 0, 1);
@@ -302,6 +304,7 @@ public partial class MobileMenuSystem
                         var launch = EditableLauncher(c, width, height);
                         launch.Data["sectorCount"] = (int)Math.Round(v);
                         MobileLauncherControl.FillDefaults(launch.Data);
+                        launch.InvalidateCache();
                     });
                 }
                 break;
@@ -321,7 +324,7 @@ public partial class MobileMenuSystem
                 TextureRow();
                 if (c.Kind is MobileCustomControlKind.Button or MobileCustomControlKind.Touchpad) {
                     bool visible = c.Launcher?.Flag("isVisible", true) ?? true;
-                    Choice("PropertyVisible", T(visible ? "On" : "Off"), () => EditableLauncher(c, width, height).Data["isVisible"] = !visible);
+                    Choice("PropertyVisible", T(visible ? "On" : "Off"), () => { var launch = EditableLauncher(c, width, height); launch.Data["isVisible"] = !visible; launch.InvalidateCache(); });
                 }
                 if (c.Kind == MobileCustomControlKind.Button) {
                     bool toggle = c.Launcher?.Flag("isToggle") == true;
@@ -329,6 +332,7 @@ public partial class MobileMenuSystem
                         var launch = EditableLauncher(c, width, height);
                         launch.Data["isToggle"] = !toggle;
                         launch.Data["nativeButton"] = toggle && launch.String("keycode") == "ACTION_" + c.Action;
+                        launch.InvalidateCache();
                     });
                 }
                 break;

@@ -1,0 +1,103 @@
+diff --git a/src/gpu/vulkan/SDL_gpu_vulkan.c b/src/gpu/vulkan/SDL_gpu_vulkan.c
+index c97d149..c7e9a00 100644
+--- a/src/gpu/vulkan/SDL_gpu_vulkan.c
++++ b/src/gpu/vulkan/SDL_gpu_vulkan.c
+@@ -10851,6 +10851,98 @@ static void VULKAN_Blit(
+     }
+ #endif
+ 
++    // Fast path: 1:1 non-flipped color blit with matching uncompressed format uses vkCmdCopyImage
++    // instead of vkCmdBlitImage (avoids 3D shader/sampler pipe on mobile TBDR GPUs).
++    if (info->load_op == SDL_GPU_LOADOP_DONT_CARE &&
++        info->flip_mode == SDL_FLIP_NONE &&
++        info->source.texture != info->destination.texture &&
++        info->source.w > 0 &&
++        info->source.h > 0 &&
++        info->source.w == info->destination.w &&
++        info->source.h == info->destination.h &&
++        srcHeader->info.format == dstHeader->info.format &&
++        srcHeader->info.sample_count == SDL_GPU_SAMPLECOUNT_1 &&
++        dstHeader->info.sample_count == SDL_GPU_SAMPLECOUNT_1 &&
++        !IsDepthFormat(srcHeader->info.format) &&
++        Texture_GetBlockWidth(srcHeader->info.format) == 1) {
++        const Uint32 srcMipW = SDL_max(1u, srcHeader->info.width >> info->source.mip_level);
++        const Uint32 srcMipH = SDL_max(1u, srcHeader->info.height >> info->source.mip_level);
++        const Uint32 dstMipW = SDL_max(1u, dstHeader->info.width >> info->destination.mip_level);
++        const Uint32 dstMipH = SDL_max(1u, dstHeader->info.height >> info->destination.mip_level);
++        if ((Uint64)info->source.x + (Uint64)info->source.w <= (Uint64)srcMipW &&
++            (Uint64)info->source.y + (Uint64)info->source.h <= (Uint64)srcMipH &&
++            (Uint64)info->destination.x + (Uint64)info->destination.w <= (Uint64)dstMipW &&
++            (Uint64)info->destination.y + (Uint64)info->destination.h <= (Uint64)dstMipH) {
++            VulkanTextureSubresource *copySrc = VULKAN_INTERNAL_FetchTextureSubresource(
++                (VulkanTextureContainer *)info->source.texture,
++                srcLayer,
++                info->source.mip_level);
++            // Swapchain images lack VK_IMAGE_USAGE_TRANSFER_SRC_BIT (usedRegion == NULL).
++            if (copySrc->parent->usedRegion != NULL &&
++                copySrc->parent->aspectFlags == VK_IMAGE_ASPECT_COLOR_BIT) {
++                VulkanTextureSubresource *copyDst = VULKAN_INTERNAL_PrepareTextureSubresourceForWrite(
++                    renderer,
++                    vulkanCommandBuffer,
++                    (VulkanTextureContainer *)info->destination.texture,
++                    dstLayer,
++                    info->destination.mip_level,
++                    info->cycle,
++                    VULKAN_TEXTURE_USAGE_MODE_COPY_DESTINATION);
++                if (copyDst->parent->aspectFlags == VK_IMAGE_ASPECT_COLOR_BIT &&
++                    copySrc->parent->image != copyDst->parent->image) {
++                    VULKAN_INTERNAL_TextureSubresourceTransitionFromDefaultUsage(
++                        renderer,
++                        vulkanCommandBuffer,
++                        VULKAN_TEXTURE_USAGE_MODE_COPY_SOURCE,
++                        copySrc);
++
++                    VkImageCopy copyRegion;
++                    copyRegion.srcSubresource.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT;
++                    copyRegion.srcSubresource.baseArrayLayer = copySrc->layer;
++                    copyRegion.srcSubresource.layerCount = 1;
++                    copyRegion.srcSubresource.mipLevel = copySrc->level;
++                    copyRegion.srcOffset.x = (int32_t)info->source.x;
++                    copyRegion.srcOffset.y = (int32_t)info->source.y;
++                    copyRegion.srcOffset.z = (int32_t)srcDepth;
++                    copyRegion.dstSubresource.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT;
++                    copyRegion.dstSubresource.baseArrayLayer = copyDst->layer;
++                    copyRegion.dstSubresource.layerCount = 1;
++                    copyRegion.dstSubresource.mipLevel = copyDst->level;
++                    copyRegion.dstOffset.x = (int32_t)info->destination.x;
++                    copyRegion.dstOffset.y = (int32_t)info->destination.y;
++                    copyRegion.dstOffset.z = (int32_t)dstDepth;
++                    copyRegion.extent.width = info->source.w;
++                    copyRegion.extent.height = info->source.h;
++                    copyRegion.extent.depth = 1;
++
++                    renderer->vkCmdCopyImage(
++                        vulkanCommandBuffer->commandBuffer,
++                        copySrc->parent->image,
++                        VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
++                        copyDst->parent->image,
++                        VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
++                        1,
++                        &copyRegion);
++
++                    VULKAN_INTERNAL_TextureSubresourceTransitionToDefaultUsage(
++                        renderer,
++                        vulkanCommandBuffer,
++                        VULKAN_TEXTURE_USAGE_MODE_COPY_SOURCE,
++                        copySrc);
++                    VULKAN_INTERNAL_TextureSubresourceTransitionToDefaultUsage(
++                        renderer,
++                        vulkanCommandBuffer,
++                        VULKAN_TEXTURE_USAGE_MODE_COPY_DESTINATION,
++                        copyDst);
++
++                    VULKAN_INTERNAL_TrackTexture(vulkanCommandBuffer, copySrc->parent);
++                    VULKAN_INTERNAL_TrackTexture(vulkanCommandBuffer, copyDst->parent);
++                    return;
++                }
++            }
++        }
++    }
++
+     // Using BeginRenderPass to clear because vkCmdClearColorImage requires barriers anyway
+     if (info->load_op == SDL_GPU_LOADOP_CLEAR) {
+         SDL_GPUColorTargetInfo targetInfo;

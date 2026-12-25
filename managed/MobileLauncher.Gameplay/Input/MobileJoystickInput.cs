@@ -109,7 +109,19 @@ internal readonly struct MobileControlButton
 		RadialKeyboardKeys = radialKeyboardKeys;
 		Launcher = launcher;
 		Dimensions = dimensions;
+		bool hasToggle = action == MobileControlAction.ToggleGameControls;
+		if (!hasToggle && action == MobileControlAction.RadialMenu && radialActions != null) {
+			for (int i = 0; i < radialActions.Count; i++) {
+				if (radialActions[i] == MobileControlAction.ToggleGameControls) {
+					hasToggle = true;
+					break;
+				}
+			}
+		}
+		HasVisibilityToggle = hasToggle;
 	}
+
+	public bool HasVisibilityToggle { get; }
 
 	public MobileControlAction Action { get; }
 
@@ -543,10 +555,7 @@ internal static partial class MobileJoystickInput
 	}
 
 	private static bool IsControlVisibilityToggle(MobileControlButton button)
-		=> button.Action == MobileControlAction.ToggleGameControls
-			|| button.Action == MobileControlAction.RadialMenu && button.RadialActions?.Contains(MobileControlAction.ToggleGameControls) == true
-			|| button.Launcher != null && LauncherControlBindings.ControlKeys(button.Launcher.Data)
-				.Any(key => key == "ACTION_ToggleGameControls");
+		=> button.HasVisibilityToggle || (button.Launcher != null && button.Launcher.HasVisibilityToggle);
 
 	public static void Update()
 	{
@@ -867,13 +876,20 @@ internal static partial class MobileJoystickInput
 	{
 		MobileControlLayout layout = Main.mapFullscreen && config?.IsRalMode != true ? CreateMapLayout(config)
 			: MobileJoystickLayout.CreateControlsLayout(config, PlayerInput.RealScreenWidth, PlayerInput.RealScreenHeight);
-		if (!ControlsHidden || layout.Buttons.Any(IsControlVisibilityToggle)) return layout;
+		if (!ControlsHidden) return layout;
+		MobileControlButton[] existing = layout.Buttons;
+		for (int i = 0; i < existing.Length; i++) {
+			if (IsControlVisibilityToggle(existing[i])) return layout;
+		}
 		MobileHotbarLayout hotbar = MobileJoystickLayout.CreateHotbarLayout(config);
 		Rectangle restoreBounds = hotbar.SettingsButton;
 		if (restoreBounds.IsEmpty) restoreBounds = hotbar.GetSlot(0);
 		MobileControlButton restore = new(MobileControlAction.ToggleGameControls, "Settings", restoreBounds.Center.ToVector2(), restoreBounds.Width * .5f);
+		var withRestore = new MobileControlButton[existing.Length + 1];
+		Array.Copy(existing, withRestore, existing.Length);
+		withRestore[existing.Length] = restore;
 		return new MobileControlLayout(layout.JoystickCenter, layout.JoystickRadius, layout.AttackCenter, layout.AttackRadius,
-			layout.Buttons.Append(restore).ToArray(), layout.Scale, layout.Sticks);
+			withRestore, layout.Scale, layout.Sticks);
 	}
 
 	private static void UpdateHotbarSelection(MobileJoystickConfig config)

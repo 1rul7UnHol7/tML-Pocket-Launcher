@@ -599,6 +599,11 @@ void TestBossBars()
     }
 }
 
+HotkeyChecks.TestIcons(Check);
+HotkeyChecks.TestWheel(Check);
+WheelRefreshChecks.Run(Check);
+Wave3Checks.Run(Check);
+
 Console.WriteLine($"Mod compatibility checks passed ({checks}).");
 
 sealed class FixtureBossRow

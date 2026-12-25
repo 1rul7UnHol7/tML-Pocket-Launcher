@@ -101,6 +101,14 @@ fn read_core_scores(allowed: &CpuSet, attribute: &str) -> Option<Vec<(usize, i32
     }
 }
 
+/// Returns `true` when `scores` contains at least two distinct capacity/frequency values.
+pub fn has_distinct_scores(scores: &[(usize, i32)]) -> bool {
+    let Some(&(_, first)) = scores.first() else {
+        return false;
+    };
+    scores.iter().any(|&(_, score)| score != first)
+}
+
 /// Returns `Some(mask)` of performance cores (above lowest capacity), or `None` if
 /// all-big topology (`lowest * 100 >= highest * 55`) or all capacities are equal.
 pub fn select_performance_cores(scores: &[(usize, i32)]) -> Option<CpuSet> {
@@ -207,6 +215,7 @@ fn apply_profile() {
     }
 
     let Some(scores) = read_core_scores(&allowed, "cpu_capacity")
+        .filter(|s| has_distinct_scores(s))
         .or_else(|| read_core_scores(&allowed, "cpufreq/cpuinfo_max_freq"))
     else {
         log::info("CPU scheduling: no complete core topology; keeping system scheduling");
@@ -353,6 +362,7 @@ pub extern "C" fn rs_perf_cpu_configure_game_thread() {
     }
     // Derive economical cores from the post-profile baseline mask so high/max never pulls in LITTLE cores.
     let Some(scores) = read_core_scores(&baseline, "cpu_capacity")
+        .filter(|s| has_distinct_scores(s))
         .or_else(|| read_core_scores(&baseline, "cpufreq/cpuinfo_max_freq"))
     else {
         return;
@@ -458,6 +468,7 @@ pub extern "C" fn tml_cpu_pin_loader_thread(saved_mask_out: *mut u64) -> c_int {
                 return 0;
             }
             let Some(scores) = read_core_scores(&allowed, "cpu_capacity")
+                .filter(|s| has_distinct_scores(s))
                 .or_else(|| read_core_scores(&allowed, "cpufreq/cpuinfo_max_freq"))
             else {
                 return 0;
@@ -587,5 +598,27 @@ mod tests {
         assert_eq!(econ.count(), 3);
         assert!(econ.is_set(4));
         assert!(!econ.is_set(7));
+    }
+
+    #[test]
+    fn uniform_cpu_capacity_triggers_max_freq_fallback() {
+        let uniform = vec![(0, 1024), (1, 1024), (2, 1024), (3, 1024)];
+        assert!(!has_distinct_scores(&[]));
+        assert!(!has_distinct_scores(&[(0, 1024)]));
+        assert!(!has_distinct_scores(&uniform));
+
+        let max_freqs = vec![(0, 1_200_000), (1, 1_200_000), (2, 2_400_000), (3, 2_400_000)];
+        assert!(has_distinct_scores(&max_freqs));
+
+        let fallback = Some(uniform)
+            .filter(|s| has_distinct_scores(s))
+            .or_else(|| Some(max_freqs));
+        let perf = select_performance_cores(&fallback.expect("expected fallback scores"))
+            .expect("expected big cluster from max_freq");
+        assert_eq!(perf.count(), 2);
+        assert!(!perf.is_set(0));
+        assert!(!perf.is_set(1));
+        assert!(perf.is_set(2));
+        assert!(perf.is_set(3));
     }
 }

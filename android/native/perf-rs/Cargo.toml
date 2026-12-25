@@ -17,10 +17,10 @@ strip = false
 debug = false
 
 [profile.release.package.tml-perf-core]
-opt-level = 2
+opt-level = 3
 
 [profile.release.package.tml-astc-rs]
-opt-level = 2
+opt-level = 3
 
 [profile.release.package.tml-converter-rs]
 opt-level = 2

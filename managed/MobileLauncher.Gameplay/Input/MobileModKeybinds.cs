@@ -57,6 +57,9 @@ internal static class MobileModKeybinds
     }
     private static bool handledRecipeQuery;
     private static int cachedKeyCount = -1;
+    private static string[] cachedModKeys = Array.Empty<string>();
+    private static string cachedWheelCulture;
+    private static int wheelRevision;
     private static string[] cachedWheelSlots = Array.Empty<string>();
     private static readonly string[] WheelPriorityTerms = {
         "Rage",
@@ -72,38 +75,78 @@ internal static class MobileModKeybinds
         "RecipeBrowser"
     };
 
-    internal static string[] Registered => PlayerInput.Triggers.Current.KeyStatus.Keys
-        .Where(key => key.Contains('/')).OrderBy(key => key, StringComparer.Ordinal).ToArray();
+    private static IEnumerable<string> ModKeys(Dictionary<string, bool>.KeyCollection keys) => keys.Where(key => key.Contains('/'));
+    internal static string[] Registered => ModKeys(PlayerInput.Triggers.Current.KeyStatus.Keys)
+        .OrderBy(key => key, StringComparer.Ordinal).ToArray();
 
     internal static IReadOnlyList<string> WheelSlots
     {
         get {
-            int count = PlayerInput.Triggers.Current.KeyStatus.Count;
-            if (count == cachedKeyCount) return cachedWheelSlots;
-            cachedKeyCount = count;
-            string[] registered = Registered;
-            if (registered.Length == 0) {
-                cachedWheelSlots = Array.Empty<string>();
-                return cachedWheelSlots;
-            }
-            var chosen = new List<string>(4);
-            foreach (string term in WheelPriorityTerms) {
-                if (chosen.Count >= 4) break;
-                string match = registered.FirstOrDefault(key =>
-                    !chosen.Contains(key) &&
-                    (key.Contains(term, StringComparison.OrdinalIgnoreCase) ||
-                     DisplayNameOnly(key).Contains(term, StringComparison.OrdinalIgnoreCase)));
-                if (match != null) chosen.Add(match);
-            }
-            for (int i = 0; i < registered.Length && chosen.Count < 4; i++) {
-                if (!chosen.Contains(registered[i])) chosen.Add(registered[i]);
-            }
-            cachedWheelSlots = chosen.ToArray();
+            RefreshWheel();
             return cachedWheelSlots;
         }
     }
 
-    internal static int WheelSignature => cachedKeyCount >= 0 ? cachedWheelSlots.Length : WheelSlots.Count;
+    internal static int WheelRevision
+    {
+        get {
+            RefreshWheel();
+            return wheelRevision;
+        }
+    }
+
+    private static bool SameModKeys(Dictionary<string, bool>.KeyCollection keys)
+    {
+        // Keep registration order separate from the sorted selection order. An exact
+        // match is already known to be a mod key, so only unmatched names need a scan.
+        string[] expected = cachedModKeys;
+        int next = 0;
+        foreach (string key in keys) {
+            if (next < expected.Length && key == expected[next]) {
+                next++;
+                continue;
+            }
+            if (key.Contains('/')) return false;
+        }
+        return next == expected.Length;
+    }
+
+    private static void RefreshWheel()
+    {
+        var status = PlayerInput.Triggers.Current.KeyStatus;
+        int count = status.Count;
+        string culture = Language.ActiveCulture?.Name;
+        if (count == cachedKeyCount && culture == cachedWheelCulture && SameModKeys(status.Keys)) return;
+        string[] names = ModKeys(status.Keys).ToArray();
+        cachedWheelSlots = SelectWheelSlots(names);
+        cachedModKeys = names;
+        cachedKeyCount = count;
+        cachedWheelCulture = culture;
+        wheelRevision++;
+    }
+
+    // Keep the captured selection predicate off the repeated layout/input read path.
+    private static string[] SelectWheelSlots(string[] names)
+    {
+        if (names.Length == 0) return Array.Empty<string>();
+        var registered = (string[])names.Clone();
+        Array.Sort(registered, StringComparer.Ordinal);
+        var chosen = new List<string>(4);
+        foreach (string term in WheelPriorityTerms) {
+            if (chosen.Count >= 4) break;
+            string match = registered.FirstOrDefault(key =>
+                !chosen.Contains(key) &&
+                (key.Contains(term, StringComparison.OrdinalIgnoreCase) ||
+                 DisplayNameOnly(key).Contains(term, StringComparison.OrdinalIgnoreCase)));
+            if (match != null) chosen.Add(match);
+        }
+        for (int i = 0; i < registered.Length && chosen.Count < 4; i++) {
+            if (!chosen.Contains(registered[i])) chosen.Add(registered[i]);
+        }
+        return chosen.ToArray();
+    }
+
+    internal static int WheelSignature => WheelRevision;
 
     private static string DisplayNameOnly(string key)
     {
@@ -208,5 +251,14 @@ internal static class MobileModKeybinds
         triggers.JustReleased.KeyStatus[key] = !down && old;
     }
 
-    internal static void Reset() { handledRecipeQuery = false; current.Clear(); previous.Clear(); cachedKeyCount = -1; cachedWheelSlots = Array.Empty<string>(); }
+    internal static void Reset() {
+        handledRecipeQuery = false;
+        current.Clear();
+        previous.Clear();
+        cachedKeyCount = -1;
+        cachedModKeys = Array.Empty<string>();
+        cachedWheelCulture = null;
+        wheelRevision = 0;
+        cachedWheelSlots = Array.Empty<string>();
+    }
 }

@@ -288,8 +288,7 @@ fn reserve(path: &Path, total: usize, tracked: u64, budget: u64) -> Option<u64> 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{load_blocks, save_blocks, EncoderInner, TmlAstcOriginal, TmlAstc_Read};
-    use std::ptr;
+    use crate::{load_blocks, save_blocks, DiskCacheState, TmlAstcOriginal, TmlAstc_Read};
 
     fn scratch(test: &str) -> std::path::PathBuf {
         let path = std::env::temp_dir().join(format!("tml-astc-{test}-{}", std::process::id()));
@@ -301,14 +300,10 @@ mod tests {
     fn reject_bad_lengths_before_reading_the_payload() {
         let dir = scratch("headers");
         let path = dir.join("texture.ta6");
-        let mut inner = EncoderInner {
-            context: ptr::null_mut(),
-            multi_context: ptr::null_mut(),
-            cache_bytes: 0,
-        };
+        let mut disk = DiskCacheState { cache_bytes: 0 };
         let mut blocks = [0; 16];
         let hash = [1, 2];
-        save_blocks(&mut inner, &path, hash, &[5; 16], &[6; 64]).unwrap();
+        save_blocks(&mut disk, &path, hash, &[5; 16], &[6; 64]).unwrap();
         assert_eq!(load_blocks(&path, hash, &mut blocks, 64).unwrap().0, 64);
         let valid = fs::read(&path).unwrap();
         for (declared, actual) in [(0, 0), (u32::MAX, 64), (64, 63), (64, 65), (512, 512)] {

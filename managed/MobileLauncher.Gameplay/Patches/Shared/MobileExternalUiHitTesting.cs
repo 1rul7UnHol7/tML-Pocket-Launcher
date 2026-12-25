@@ -70,6 +70,7 @@ public sealed partial class MobileExternalUiSystem
 	private static List<DrawnRoot> visibleRoots = new(), drawingRoots = new();
 	private static readonly HashSet<string> finishedLayers = new();
 	private static readonly Dictionary<string, int> layerOrder = new();
+	private static readonly List<(GameInterfaceLayer Layer, bool Active, string Name)> lastCapturedLayers = new();
 	internal static bool HasNpcDialogLayer => layerOrder.ContainsKey("Vanilla: NPC / Sign Dialog");
 	private static string drawingUiLayer;
 	private static bool drawingUnscaled;
@@ -238,6 +239,7 @@ public sealed partial class MobileExternalUiSystem
 		rootInteraction.Clear();
 		storageRules.Clear();
 		itemSearchTargets.Clear();
+		lastCapturedLayers.Clear();
 		ClearForeignInterfaces();
 	}
 
@@ -258,14 +260,29 @@ public sealed partial class MobileExternalUiSystem
 
 	internal static void CaptureLayerOrder(List<GameInterfaceLayer> layers)
 	{
+		finishedSilkyUis.Clear();
+		if (layers.Count == lastCapturedLayers.Count) {
+			bool unchanged = true;
+			for (int i = 0; i < layers.Count; i++) {
+				var cur = layers[i];
+				var prev = lastCapturedLayers[i];
+				if (!ReferenceEquals(cur, prev.Layer) || cur.Active != prev.Active || !string.Equals(cur.Name, prev.Name, StringComparison.Ordinal)) {
+					unchanged = false;
+					break;
+				}
+			}
+			if (unchanged) return;
+		}
+		lastCapturedLayers.Clear();
 		layerOrder.Clear();
 		silkyLayerOrder.Clear();
-		finishedSilkyUis.Clear();
 		for (int i = 0; i < layers.Count; i++) {
-			if (!layers[i].Active || layers[i].Name is not string name) continue;
+			var layer = layers[i];
+			lastCapturedLayers.Add((layer, layer.Active, layer.Name));
+			if (!layer.Active || layer.Name is not string name) continue;
 			layerOrder[name] = i;
 			// Silky may create multiple layers called NONE, and recreates the layer wrappers each draw.
-			if (SilkyLayerUi(layers[i]) is { } ui) silkyLayerOrder[ui] = i;
+			if (SilkyLayerUi(layer) is { } ui) silkyLayerOrder[ui] = i;
 		}
 	}
 
@@ -310,6 +327,8 @@ public sealed partial class MobileExternalUiSystem
 		drawingRoots.Clear();
 		finishedLayers.Clear();
 		layerOrder.Clear();
+		silkyLayerOrder.Clear();
+		lastCapturedLayers.Clear();
 		visibleSilkyPanels.Clear();
 		drawingSilkyPanels.Clear();
 		visibleLegacyBounds.Clear();

@@ -1,0 +1,240 @@
+diff --git a/src/FAudio.c b/src/FAudio.c
+index eb16217..e5fbf5d 100644
+--- a/src/FAudio.c
++++ b/src/FAudio.c
+@@ -78,6 +78,11 @@ uint32_t FAudioCreate(
+ 	uint32_t Flags,
+ 	FAudioProcessor XAudio2Processor
+ ) {
++	const char *quantumEnv = FAudio_getenv("TML_FAUDIO_1024_QUANTUM");
++	if (quantumEnv != NULL && quantumEnv[0] == '1' && quantumEnv[1] == '\0')
++	{
++		Flags |= FAUDIO_1024_QUANTUM;
++	}
+ 	FAudioCOMConstructEXT(ppFAudio, FAUDIO_TARGET_VERSION);
+ 	FAudio_Initialize(*ppFAudio, Flags, XAudio2Processor);
+ 	return 0;
+@@ -102,6 +107,11 @@ uint32_t FAudioCreateWithCustomAllocatorEXT(
+ 	FAudioFreeFunc customFree,
+ 	FAudioReallocFunc customRealloc
+ ) {
++	const char *quantumEnv = FAudio_getenv("TML_FAUDIO_1024_QUANTUM");
++	if (quantumEnv != NULL && quantumEnv[0] == '1' && quantumEnv[1] == '\0')
++	{
++		Flags |= FAUDIO_1024_QUANTUM;
++	}
+ 	FAudioCOMConstructWithCustomAllocatorEXT(
+ 		ppFAudio,
+ 		FAUDIO_TARGET_VERSION,
+@@ -1268,7 +1278,7 @@ uint32_t FAudioVoice_SetOutputVoices(
+ 			}
+ 			else if (outChannels == 2)
+ 			{
+-				voice->sendMix[i] = FAudio_INTERNAL_Mix_1in_2out_Scalar;
++				voice->sendMix[i] = FAudio_INTERNAL_Mix_1in_2out;
+ 			}
+ 			else if (outChannels == 6)
+ 			{
+@@ -1291,7 +1301,7 @@ uint32_t FAudioVoice_SetOutputVoices(
+ 			}
+ 			else if (outChannels == 2)
+ 			{
+-				voice->sendMix[i] = FAudio_INTERNAL_Mix_2in_2out_Scalar;
++				voice->sendMix[i] = FAudio_INTERNAL_Mix_2in_2out;
+ 			}
+ 			else if (outChannels == 6)
+ 			{
+diff --git a/src/FAudio_internal.h b/src/FAudio_internal.h
+index 16d4031..84b452c 100644
+--- a/src/FAudio_internal.h
++++ b/src/FAudio_internal.h
+@@ -736,6 +736,8 @@ extern void (*FAudio_INTERNAL_Amplify)(
+ );
+ 
+ extern FAudioMixCallback FAudio_INTERNAL_Mix_Generic;
++extern FAudioMixCallback FAudio_INTERNAL_Mix_1in_2out;
++extern FAudioMixCallback FAudio_INTERNAL_Mix_2in_2out;
+ 
+ #define MIX_FUNC(type) \
+ 	extern void FAudio_INTERNAL_Mix_##type##_Scalar( \
+diff --git a/src/FAudio_internal_simd.c b/src/FAudio_internal_simd.c
+index 7b7997b..d4d23cc 100644
+--- a/src/FAudio_internal_simd.c
++++ b/src/FAudio_internal_simd.c
+@@ -61,8 +61,9 @@
+ 	#define NEED_SCALAR_CONVERTER_FALLBACKS 1
+ #endif
+ 
+-/* Our NEON paths require AArch64, don't check __ARM_NEON__ here */
+-#if defined(__aarch64__) || defined(_M_ARM64) || defined(__arm64ec__) || defined(_M_ARM64EC)
++/* Enable NEON intrinsics on AArch64 and ARMv7 (compiled with -mfpu=neon).
++ * Runtime dispatch in FAudio_INTERNAL_InitSIMDFunctions checks hasNEON. */
++#if defined(__ARM_NEON) || defined(__ARM_NEON__) || defined(__aarch64__) || defined(_M_ARM64) || defined(__arm64ec__) || defined(_M_ARM64EC)
+ #include <arm_neon.h>
+ #define HAVE_NEON_INTRINSICS 1
+ #endif
+@@ -950,8 +951,11 @@ void FAudio_INTERNAL_ResampleMono_NEON(
+ 		);
+ 
+ 		/* Unpack them to have seperate current and next in 2 vectors. */
+-		current = vuzp1q_f32(current_next_0_1, current_next_2_3);
+-		next = vuzp2q_f32(current_next_0_1, current_next_2_3);
++		{
++			const float32x4x2_t z = vuzpq_f32(current_next_0_1, current_next_2_3);
++			current = z.val[0];
++			next = z.val[1];
++		}
+ 
+ 		sub = vsubq_f32(next, current);
+ 
+@@ -1344,6 +1348,112 @@ void FAudio_INTERNAL_Mix_Generic_SSE2(
+ }
+ #endif /* HAVE_SSE2_INTRINSICS */
+ 
++#if HAVE_NEON_INTRINSICS
++static inline float FAudio_neon_hadd_f32(float32x4_t v)
++{
++#if defined(__aarch64__) || defined(_M_ARM64) || defined(__arm64ec__) || defined(_M_ARM64EC)
++	return vaddvq_f32(v);
++#else
++	float32x2_t sum = vadd_f32(vget_low_f32(v), vget_high_f32(v));
++	sum = vpadd_f32(sum, sum);
++	return vget_lane_f32(sum, 0);
++#endif
++}
++
++void FAudio_INTERNAL_Mix_Generic_NEON(
++	uint32_t toMix,
++	uint32_t srcChans,
++	uint32_t dstChans,
++	float *restrict src,
++	float *restrict dst,
++	float *restrict coefficients
++) {
++	uint32_t i, co, ci;
++	for (i = 0; i < toMix; i += 1, src += srcChans, dst += dstChans)
++	for (co = 0; co < dstChans; co += 1)
++	{
++		float acc = dst[co];
++		if (srcChans >= 4)
++		{
++			float32x4_t vacc = vdupq_n_f32(0.0f);
++			const float *row = &coefficients[co * srcChans];
++			for (ci = 0; srcChans - ci >= 4; ci += 4)
++			{
++				const float32x4_t vols = vld1q_f32(&row[ci]);
++				const float32x4_t dat = vld1q_f32(&src[ci]);
++				vacc = vmlaq_f32(vacc, dat, vols);
++			}
++			acc += FAudio_neon_hadd_f32(vacc);
++		}
++		else
++		{
++			ci = 0;
++		}
++		for (; ci < srcChans; ci += 1)
++		{
++			acc += src[ci] * coefficients[co * srcChans + ci];
++		}
++		dst[co] = acc;
++	}
++}
++
++void FAudio_INTERNAL_Mix_1in_2out_NEON(
++	uint32_t toMix,
++	uint32_t UNUSED1,
++	uint32_t UNUSED2,
++	float *restrict src,
++	float *restrict dst,
++	float *restrict coefficients
++) {
++	uint32_t i = 0;
++	const float c0 = coefficients[0];
++	const float c1 = coefficients[1];
++	for (; toMix - i >= 4; i += 4, src += 4, dst += 8)
++	{
++		const float32x4_t s = vld1q_f32(src);
++		float32x4x2_t d = vld2q_f32(dst);
++		d.val[0] = vmlaq_n_f32(d.val[0], s, c0);
++		d.val[1] = vmlaq_n_f32(d.val[1], s, c1);
++		vst2q_f32(dst, d);
++	}
++	for (; i < toMix; i += 1, src += 1, dst += 2)
++	{
++		dst[0] += src[0] * c0;
++		dst[1] += src[0] * c1;
++	}
++}
++
++void FAudio_INTERNAL_Mix_2in_2out_NEON(
++	uint32_t toMix,
++	uint32_t UNUSED1,
++	uint32_t UNUSED2,
++	float *restrict src,
++	float *restrict dst,
++	float *restrict coefficients
++) {
++	uint32_t i = 0;
++	const float c0 = coefficients[0];
++	const float c1 = coefficients[1];
++	const float c2 = coefficients[2];
++	const float c3 = coefficients[3];
++	for (; toMix - i >= 4; i += 4, src += 8, dst += 8)
++	{
++		const float32x4x2_t s = vld2q_f32(src);
++		float32x4x2_t d = vld2q_f32(dst);
++		d.val[0] = vmlaq_n_f32(d.val[0], s.val[0], c0);
++		d.val[0] = vmlaq_n_f32(d.val[0], s.val[1], c1);
++		d.val[1] = vmlaq_n_f32(d.val[1], s.val[0], c2);
++		d.val[1] = vmlaq_n_f32(d.val[1], s.val[1], c3);
++		vst2q_f32(dst, d);
++	}
++	for (; i < toMix; i += 1, src += 2, dst += 2)
++	{
++		dst[0] += (src[0] * c0) + (src[1] * c1);
++		dst[1] += (src[0] * c2) + (src[1] * c3);
++	}
++}
++#endif /* HAVE_NEON_INTRINSICS */
++
+ void FAudio_INTERNAL_Mix_1in_1out_Scalar(
+ 	uint32_t toMix,
+ 	uint32_t UNUSED1,
+@@ -1571,6 +1681,8 @@ void (*FAudio_INTERNAL_Amplify)(
+ );
+ 
+ FAudioMixCallback FAudio_INTERNAL_Mix_Generic;
++FAudioMixCallback FAudio_INTERNAL_Mix_1in_2out = FAudio_INTERNAL_Mix_1in_2out_Scalar;
++FAudioMixCallback FAudio_INTERNAL_Mix_2in_2out = FAudio_INTERNAL_Mix_2in_2out_Scalar;
+ 
+ void FAudio_INTERNAL_InitSIMDFunctions(uint8_t hasSSE2, uint8_t hasNEON)
+ {
+@@ -1584,6 +1696,8 @@ void FAudio_INTERNAL_InitSIMDFunctions(uint8_t hasSSE2, uint8_t hasNEON)
+ 		FAudio_INTERNAL_ResampleStereo = FAudio_INTERNAL_ResampleStereo_SSE2;
+ 		FAudio_INTERNAL_Amplify = FAudio_INTERNAL_Amplify_SSE2;
+ 		FAudio_INTERNAL_Mix_Generic = FAudio_INTERNAL_Mix_Generic_SSE2;
++		FAudio_INTERNAL_Mix_1in_2out = FAudio_INTERNAL_Mix_1in_2out_Scalar;
++		FAudio_INTERNAL_Mix_2in_2out = FAudio_INTERNAL_Mix_2in_2out_Scalar;
+ 		return;
+ 	}
+ #endif
+@@ -1596,7 +1710,9 @@ void FAudio_INTERNAL_InitSIMDFunctions(uint8_t hasSSE2, uint8_t hasNEON)
+ 		FAudio_INTERNAL_ResampleMono = FAudio_INTERNAL_ResampleMono_NEON;
+ 		FAudio_INTERNAL_ResampleStereo = FAudio_INTERNAL_ResampleStereo_NEON;
+ 		FAudio_INTERNAL_Amplify = FAudio_INTERNAL_Amplify_NEON;
+-		FAudio_INTERNAL_Mix_Generic = FAudio_INTERNAL_Mix_Generic_Scalar;
++		FAudio_INTERNAL_Mix_Generic = FAudio_INTERNAL_Mix_Generic_NEON;
++		FAudio_INTERNAL_Mix_1in_2out = FAudio_INTERNAL_Mix_1in_2out_NEON;
++		FAudio_INTERNAL_Mix_2in_2out = FAudio_INTERNAL_Mix_2in_2out_NEON;
+ 		return;
+ 	}
+ #endif
+@@ -1608,6 +1724,8 @@ void FAudio_INTERNAL_InitSIMDFunctions(uint8_t hasSSE2, uint8_t hasNEON)
+ 	FAudio_INTERNAL_ResampleStereo = FAudio_INTERNAL_ResampleStereo_Scalar;
+ 	FAudio_INTERNAL_Amplify = FAudio_INTERNAL_Amplify_Scalar;
+ 	FAudio_INTERNAL_Mix_Generic = FAudio_INTERNAL_Mix_Generic_Scalar;
++	FAudio_INTERNAL_Mix_1in_2out = FAudio_INTERNAL_Mix_1in_2out_Scalar;
++	FAudio_INTERNAL_Mix_2in_2out = FAudio_INTERNAL_Mix_2in_2out_Scalar;
+ #else
+ 	FAudio_assert(0 && "Need converter functions!");
+ #endif

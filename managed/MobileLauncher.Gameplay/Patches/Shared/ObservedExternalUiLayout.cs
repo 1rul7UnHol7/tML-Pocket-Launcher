@@ -15,7 +15,47 @@ public sealed partial class MobileExternalUiSystem
 	private static readonly Dictionary<string, ObservedPanel> observedPanels = new(StringComparer.Ordinal);
 	private static readonly ConditionalWeakTable<UIElement, ObservedPanel> observedElements = new();
 	private static readonly Dictionary<(Type, string), string> panelOwners = new();
+	private static readonly HashSet<string> savedLayoutOwners = new(StringComparer.Ordinal);
+	private static readonly HashSet<string> activeObservedOwners = new(StringComparer.Ordinal);
+	private static MobileInterfaceLayoutProfile cachedOwnersProfile;
+	private static Dictionary<string, MobileInterfaceRegionLayout> cachedOwnersEntries;
+	private static int cachedOwnersVersion = -1;
+	private static int cachedOwnersCount = -1;
 	private static int observedFrame;
+
+	internal static void InvalidateSavedLayoutOwners()
+	{
+		cachedOwnersProfile = null;
+		cachedOwnersEntries = null;
+		cachedOwnersVersion = -1;
+		cachedOwnersCount = -1;
+	}
+
+	private static void RefreshSavedLayoutOwners()
+	{
+		MobileInterfaceLayoutProfile profile = MobileMenuSystem.InterfaceLayoutDraft ?? MobileJoystickConfig.Instance?.InterfaceLayout;
+		int version = profile?.Version ?? 0;
+		var entries = profile?.ExternalElements;
+		int count = entries?.Count ?? 0;
+		if (ReferenceEquals(profile, cachedOwnersProfile)
+			&& ReferenceEquals(entries, cachedOwnersEntries)
+			&& version == cachedOwnersVersion
+			&& count == cachedOwnersCount) return;
+		cachedOwnersProfile = profile;
+		cachedOwnersEntries = entries;
+		cachedOwnersVersion = version;
+		cachedOwnersCount = count;
+		savedLayoutOwners.Clear();
+		if (entries == null || count == 0) return;
+		foreach (string id in entries.Keys) {
+			if (string.IsNullOrEmpty(id)) continue;
+			// Match all ID formats: "{owner}.UI.{...}", "{owner}.SpriteLayer/{...}", "{owner}.Legacy/{...}".
+			int idx = id.IndexOf(".UI.", StringComparison.Ordinal);
+			if (idx < 0) idx = id.IndexOf(".SpriteLayer/", StringComparison.Ordinal);
+			if (idx < 0) idx = id.IndexOf(".Legacy/", StringComparison.Ordinal);
+			if (idx > 0) savedLayoutOwners.Add(id[..idx]);
+		}
+	}
 
 	private static string PanelOwner(object root, string layer)
 	{
@@ -105,6 +145,10 @@ public sealed partial class MobileExternalUiSystem
 		string owner = PanelOwner(root, layer);
 		if (owner == null) return;
 		if (root is UIState state) MobileSpriteLayerLayout.ObserveState(state);
+		if (!MobileMenuSystem.DrawingModLayout) {
+			RefreshSavedLayoutOwners();
+			if (!savedLayoutOwners.Contains(owner) && !activeObservedOwners.Contains(owner)) return;
+		}
 		var screen = new Rectangle(0, 0, PlayerInput.RealScreenWidth, PlayerInput.RealScreenHeight);
 		ObserveChildren(root, root, owner, layer, screen);
 	}
@@ -139,6 +183,7 @@ public sealed partial class MobileExternalUiSystem
 				string label = title + " / " + path[(path.LastIndexOf('/') + 1)..];
 				if (!ExternalUiLayoutRegistry.RegisterProfile(id, "ModUI", panel.Visible, panel.Bounds, panel.Apply, true, label)) continue;
 				observedPanels.Add(id, panel);
+				activeObservedOwners.Add(owner);
 			} else if (panel.Element != child) {
 				panel.Restore();
 				observedElements.Remove(panel.Element);
@@ -186,5 +231,7 @@ public sealed partial class MobileExternalUiSystem
 	{
 		foreach (var panel in observedPanels.Values) { panel.Restore(); ExternalUiLayoutRegistry.Remove(panel.Id); }
 		observedPanels.Clear(); observedElements.Clear(); panelOwners.Clear();
+		savedLayoutOwners.Clear(); activeObservedOwners.Clear();
+		InvalidateSavedLayoutOwners();
 	}
 }

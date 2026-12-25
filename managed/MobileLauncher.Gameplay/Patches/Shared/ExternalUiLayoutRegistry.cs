@@ -90,6 +90,7 @@ internal sealed class ExternalUiLayoutAdapter
 			if (draft == null) return;
 			if (scale == 1f) draft.ExternalElements?.Remove(Id);
 			else (draft.ExternalElements ??= new(StringComparer.Ordinal))[Id] = new MobileInterfaceRegionLayout { CenterX = .5f, CenterY = .5f, Scale = scale };
+			MobileExternalUiSystem.InvalidateSavedLayoutOwners();
 			ApplyNativeScale();
 		};
 		var saveNative = Save;
@@ -158,10 +159,12 @@ internal static class ExternalUiLayoutRegistry
 				CenterX = Math.Clamp(center.X / PlayerInput.RealScreenWidth, 0f, 1f),
 				CenterY = Math.Clamp(center.Y / PlayerInput.RealScreenHeight, 0f, 1f), Scale = scale
 			};
+			MobileExternalUiSystem.InvalidateSavedLayoutOwners();
 			apply();
 		}
 		void Reset() {
 			MobileMenuSystem.InterfaceLayoutDraft?.ExternalElements?.Remove(id);
+			MobileExternalUiSystem.InvalidateSavedLayoutOwners();
 			apply();
 		}
 		return Register(id, nameKey, visible, bounds, center => Place(center, Layout(id)?.Scale ?? 1f),

@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Reflection;
 using Microsoft.Xna.Framework;
 using Microsoft.Xna.Framework.Input;
@@ -271,6 +272,8 @@ internal static class MobileMouseButtons
 			MergeTrigger("MouseMiddle", "Mouse3", Buttons.Middle, ref Main.mouseMiddle, ref Main.mouseMiddleRelease);
 	}
 
+	[ThreadStatic] private static List<string> resolvedBindings;
+
 	private static void MergeTrigger(string key, string mouseKey, Buttons button, ref bool mouseDown, ref bool release)
 	{
 		var triggers = PlayerInput.Triggers;
@@ -286,8 +289,12 @@ internal static class MobileMouseButtons
 			release = !wasDown;
 			if (!PlayerInput.MouseKeys.Contains(mouseKey)) PlayerInput.MouseKeys.Add(mouseKey);
 			if (PlayerInput.CurrentProfile != null) {
-				foreach (string binding in LauncherControlBindings.Resolve(mouseKey, PlayerInput.CurrentProfile.InputModes[InputMode.Keyboard].KeyStatus))
+				var matches = resolvedBindings ??= new List<string>(4);
+				LauncherControlBindings.ResolveInto(mouseKey, PlayerInput.CurrentProfile.InputModes[InputMode.Keyboard].KeyStatus, matches);
+				for (int i = 0; i < matches.Count; i++) {
+					string binding = matches[i];
 					if (binding.Contains('/')) MobileModKeybinds.Hold(binding);
+				}
 			}
 		} else if (!down) release = true;
 	}
