@@ -41,7 +41,7 @@ internal object RustSettingsPacker {
         SearchHit("外观", "启动器字体", "自定义应用内图标", "launcher font icon ttf otf 图标"),
         SearchHit("外观", "加载界面自定义", "加载背景音乐", "loading audio music progress orbit timer 进度条 颜色 环绕 计时器"),
         SearchHit("性能与运行", "性能模式", "省电、均衡、高性能、极致性能、超极限性能与自定义性能（CPU 调度、ADPF、温控与 GC）", "performance profile cpu adpf thermal gc power saving balanced high max ultra custom fps battery heat"),
-        SearchHit("游戏渲染", "内部渲染分辨率", "独立调节渲染分辨率（25%–100% 档位滑块、2400×1080、1600×720、自定义）", "resolution 1600x720 720p 1080p scale custom 25% 40% 55% 70% 85% 100% slider"),
+        SearchHit("游戏渲染", "内部渲染分辨率", "独立调节渲染分辨率（30%–100% 档位滑块、2400×1080、1600×720、自定义）", "resolution 1600x720 720p 1080p scale custom 30% 45% 60% 75% 90% 100% slider"),
         SearchHit("游戏渲染", "保持画面比例", "自定义分辨率与屏幕比例不同时居中加黑边防拉伸（如 800×600、1280×720）", "aspect ratio letterbox pillarbox stretch fit 4:3 16:9 800x600 black bars"),
         SearchHit("游戏渲染", "游戏帧率上限", "按实例保存，重启游戏后生效。", "fps cap frame rate 60 120 unlimited"),
         SearchHit("游戏渲染", "解锁高刷新率", "请求屏幕支持的最高刷新率", "refresh rate 90hz 120hz 120fps"),
@@ -318,13 +318,14 @@ internal object RustSettingsPacker {
         val dispPanel = PanelOut(title = ui.t("显示"))
         val customEn = p.optBoolean("customResolutionEnabled")
         val fixed1080 = p.optBoolean("fixed1080p")
-        val pct = p.optInt("renderResolutionPercent", 100).coerceIn(25, 100)
+        val pct = p.optInt("renderResolutionPercent", 100)
+            .coerceIn(LauncherSettings.MIN_RENDER_RESOLUTION_PERCENT, LauncherSettings.MAX_RENDER_RESOLUTION_PERCENT)
         val cw = p.optInt("customResolutionWidth").takeIf { it in LauncherSettings.MIN_CUSTOM_RESOLUTION_WIDTH..LauncherSettings.MAX_CUSTOM_RESOLUTION_WIDTH } ?: LauncherSettings.DEFAULT_CUSTOM_RESOLUTION_WIDTH
         val ch = p.optInt("customResolutionHeight").takeIf { it in LauncherSettings.MIN_CUSTOM_RESOLUTION_HEIGHT..LauncherSettings.MAX_CUSTOM_RESOLUTION_HEIGHT } ?: LauncherSettings.DEFAULT_CUSTOM_RESOLUTION_HEIGHT
         val dm = context.resources.displayMetrics
         val (effW, effH) = computeEffectiveResolution(dm.widthPixels, dm.heightPixels, pct, fixed1080, customEn, cw, ch)
         val is1600 = customEn && cw == LauncherSettings.DEFAULT_CUSTOM_RESOLUTION_WIDTH && ch == LauncherSettings.DEFAULT_CUSTOM_RESOLUTION_HEIGHT
-        val stagePct = listOf(25, 40, 55, 70, 85, 100)
+        val stagePct = listOf(30, 45, 60, 75, 90, 100)
         val resPresets = stagePct.map { v -> ChipOut("$v%", "res.percent:$v", !customEn && !fixed1080 && nearestResolutionStageIndex(pct) == stagePct.indexOf(v)) } +
             listOf(
                 ChipOut("1600×720", "res.1600", is1600),
@@ -336,8 +337,8 @@ internal object RustSettingsPacker {
                 id = 103,
                 title = ui.t("内部渲染分辨率"),
                 value = pct,
-                min = 25,
-                max = 100,
+                min = LauncherSettings.MIN_RENDER_RESOLUTION_PERCENT,
+                max = LauncherSettings.MAX_RENDER_RESOLUTION_PERCENT,
                 step = 15,
                 valueText = "${effW}×${effH}",
                 unit = "%",
@@ -367,7 +368,7 @@ internal object RustSettingsPacker {
         if (decoupled) {
             val uiPct = p.optInt("uiResolutionPercent", 100)
                 .coerceIn(LauncherSettings.MIN_UI_RESOLUTION_PERCENT, LauncherSettings.MAX_UI_RESOLUTION_PERCENT)
-            val uiPresets = listOf(25, 50, 75, 100).map { v ->
+            val uiPresets = listOf(30, 50, 75, 100).map { v ->
                 ChipOut("$v%", "pref.int:uiResolutionPercent=$v", uiPct == v)
             }
             dispPanel.blocks.add(

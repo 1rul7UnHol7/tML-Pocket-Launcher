@@ -1866,7 +1866,8 @@ class MainActivity : ComponentActivity() {
             }
             action == "renderDiag.share" -> ui.action("renderDiagnostics.share")
             action.startsWith("slider:res:") || action.startsWith("res.percent:") -> {
-                val pct = action.substringAfterLast(':').toIntOrNull()?.coerceIn(25, 100)
+                val pct = action.substringAfterLast(':').toIntOrNull()
+                    ?.coerceIn(LauncherSettings.MIN_RENDER_RESOLUTION_PERCENT, LauncherSettings.MAX_RENDER_RESOLUTION_PERCENT)
                 if (pct != null) {
                     ui.action(
                         "settings.save",
