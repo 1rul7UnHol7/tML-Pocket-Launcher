@@ -42,6 +42,7 @@ internal static class MobileBackgroundSave
         PlayerFileData playerFile = null;
         if (Main.dedServ) skip = "dedicated server";
         else if (Main.gameMenu) skip = "not in a world";
+        else if (!Main.autoSave) skip = "Autosave disabled in game settings";
         else if (Main.netMode != 0) skip = $"netMode={Main.netMode}";
         else if (Main.ActivePlayerFileData == null) skip = "no active player file";
         else if (Main.player == null || Main.myPlayer < 0 || Main.myPlayer >= Main.player.Length) skip = "player unavailable";
