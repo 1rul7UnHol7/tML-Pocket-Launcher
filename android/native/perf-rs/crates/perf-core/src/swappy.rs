@@ -93,6 +93,9 @@ mod stubs {
         pub vk_auto_pipeline: Vec<bool>,
         pub vk_max_auto_swap_ns: Vec<u64>,
         pub vk_swap_ns: Vec<u64>,
+        pub events: Vec<&'static str>,
+        pub gl_swap_results: std::collections::VecDeque<bool>,
+        pub vk_present_results: std::collections::VecDeque<c_int>,
     }
 
     #[cfg(test)]
@@ -109,10 +112,26 @@ mod stubs {
     pub unsafe fn SwappyGL_isEnabled() -> bool { false }
     pub unsafe fn SwappyGL_destroy() {}
     pub unsafe fn SwappyGL_setWindow(_w: *mut c_void) -> bool { false }
-    pub unsafe fn SwappyGL_swap(_d: *mut c_void, _s: *mut c_void) -> bool { false }
+    pub unsafe fn SwappyGL_swap(_d: *mut c_void, _s: *mut c_void) -> bool {
+        #[cfg(test)]
+        {
+            return STUB_CALLS.with(|c| {
+                let mut log = c.borrow_mut();
+                let ok = log.gl_swap_results.pop_front().unwrap_or(false);
+                log.events.push(if ok { "gl_swap_ok" } else { "gl_swap_fail" });
+                ok
+            });
+        }
+        #[cfg(not(test))]
+        false
+    }
     pub unsafe fn SwappyGL_setSwapIntervalNS(_ns: u64) {
         #[cfg(test)]
-        STUB_CALLS.with(|c| c.borrow_mut().gl_swap_ns.push(_ns));
+        STUB_CALLS.with(|c| {
+            let mut log = c.borrow_mut();
+            log.gl_swap_ns.push(_ns);
+            log.events.push("gl_set_swap_ns");
+        });
     }
     pub unsafe fn SwappyGL_getRefreshPeriodNanos() -> u64 { 0 }
     pub unsafe fn SwappyGL_getSupportedRefreshPeriodsNS(_o: *mut u64, _n: c_int) -> c_int { 0 }
@@ -128,7 +147,10 @@ mod stubs {
         #[cfg(test)]
         STUB_CALLS.with(|c| c.borrow_mut().gl_max_auto_swap_ns.push(_ns));
     }
-    pub unsafe fn SwappyGL_resetFramePacing() {}
+    pub unsafe fn SwappyGL_resetFramePacing() {
+        #[cfg(test)]
+        STUB_CALLS.with(|c| c.borrow_mut().events.push("gl_reset"));
+    }
     pub unsafe fn SwappyVk_determineDeviceExtensions(_p: *mut c_void, _c: u32, _a: *mut c_void, rc: *mut u32, _r: *mut *mut c_char) {
         if !rc.is_null() { *rc = 0; }
     }
@@ -151,10 +173,29 @@ mod stubs {
     pub unsafe fn SwappyVk_getSupportedRefreshPeriodsNS(_o: *mut u64, _n: c_int, _s: u64) -> c_int { 0 }
     pub unsafe fn SwappyVk_setSwapIntervalNS(_d: *mut c_void, _s: u64, _ns: u64) {
         #[cfg(test)]
-        STUB_CALLS.with(|c| c.borrow_mut().vk_swap_ns.push(_ns));
+        STUB_CALLS.with(|c| {
+            let mut log = c.borrow_mut();
+            log.vk_swap_ns.push(_ns);
+            log.events.push("vk_set_swap_ns");
+        });
     }
-    pub unsafe fn SwappyVk_resetFramePacing(_s: u64) {}
-    pub unsafe fn SwappyVk_queuePresent(_q: *mut c_void, _p: *const c_void) -> c_int { VK_ERROR_INITIALIZATION_FAILED }
+    pub unsafe fn SwappyVk_resetFramePacing(_s: u64) {
+        #[cfg(test)]
+        STUB_CALLS.with(|c| c.borrow_mut().events.push("vk_reset"));
+    }
+    pub unsafe fn SwappyVk_queuePresent(_q: *mut c_void, _p: *const c_void) -> c_int {
+        #[cfg(test)]
+        {
+            return STUB_CALLS.with(|c| {
+                let mut log = c.borrow_mut();
+                let rc = log.vk_present_results.pop_front().unwrap_or(VK_ERROR_INITIALIZATION_FAILED);
+                log.events.push(if rc == 0 || rc == 1000001003 { "vk_present_ok" } else { "vk_present_err" });
+                rc
+            });
+        }
+        #[cfg(not(test))]
+        VK_ERROR_INITIALIZATION_FAILED
+    }
     pub unsafe fn SwappyVk_destroySwapchain(_d: *mut c_void, _s: u64) {}
     pub unsafe fn SwappyVk_destroyDevice(_d: *mut c_void) {}
 }
@@ -496,6 +537,7 @@ impl SwappyState {
         self.gl_applied_swap_ns = 0;
         GL_INTERVAL_DIRTY.store(false, Ordering::Release);
         GL_RESET_REQUESTED.store(false, Ordering::Release);
+        GL_POST_RESET_REAPPLY.store(false, Ordering::Release);
         self.apply_gl_swap_interval(false);
         self.update_any_active();
         log::info(&format!(
@@ -517,6 +559,7 @@ static VK_INTERVAL_DIRTY: AtomicBool = AtomicBool::new(false);
 static GL_INTERVAL_DIRTY: AtomicBool = AtomicBool::new(false);
 static VK_RESET_REQUESTED: AtomicBool = AtomicBool::new(false);
 static GL_RESET_REQUESTED: AtomicBool = AtomicBool::new(false);
+static VK_POST_RESET_REAPPLY: AtomicBool = AtomicBool::new(false);
 static GL_POST_RESET_REAPPLY: AtomicBool = AtomicBool::new(false);
 static GL_CONSECUTIVE_FAILURES: AtomicI32 = AtomicI32::new(0);
 static GL_BYPASSED: AtomicBool = AtomicBool::new(false);
@@ -575,6 +618,8 @@ pub extern "C" fn rs_perf_swappy_reset_for_activity() {
     GL_UNAVAILABLE_FAST.store(false, Ordering::Release);
     GL_CONSECUTIVE_FAILURES.store(0, Ordering::Release);
     GL_BYPASSED.store(false, Ordering::Release);
+    VK_POST_RESET_REAPPLY.store(false, Ordering::Release);
+    GL_POST_RESET_REAPPLY.store(false, Ordering::Release);
     state.update_any_active();
 }
 
@@ -727,6 +772,7 @@ pub extern "C" fn tml_swappy_vk_init_swapchain(
     state.vk_auto_pipeline_mode = Some(initial_auto_pipeline);
     VK_INTERVAL_DIRTY.store(false, Ordering::Release);
     VK_RESET_REQUESTED.store(false, Ordering::Release);
+    VK_POST_RESET_REAPPLY.store(false, Ordering::Release);
     state.apply_vk_swap_interval(false);
     state.update_any_active();
     log::info(&format!(
@@ -764,7 +810,10 @@ pub extern "C" fn tml_swappy_vk_queue_present(
         false
     };
 
-    if !did_reset && VK_INTERVAL_DIRTY.swap(false, Ordering::AcqRel) {
+    if !did_reset
+        && !VK_POST_RESET_REAPPLY.load(Ordering::Acquire)
+        && VK_INTERVAL_DIRTY.swap(false, Ordering::AcqRel)
+    {
         let mut state = match SWAPPY_STATE.lock() {
             Ok(g) => g,
             Err(e) => e.into_inner(),
@@ -773,13 +822,19 @@ pub extern "C" fn tml_swappy_vk_queue_present(
     }
 
     let rc = unsafe { SwappyVk_queuePresent(queue, present_info) };
-    if did_reset {
-        VK_INTERVAL_DIRTY.store(false, Ordering::Release);
-        let mut state = match SWAPPY_STATE.lock() {
-            Ok(g) => g,
-            Err(e) => e.into_inner(),
-        };
-        state.apply_vk_swap_interval(true);
+    // VK_SUCCESS (0) or VK_SUBOPTIMAL_KHR (1000001003): Swappy ran onPostSwap(), so re-apply now.
+    let present_ok = rc == 0 || rc == 1000001003;
+    if present_ok {
+        if VK_POST_RESET_REAPPLY.swap(false, Ordering::AcqRel) || did_reset {
+            VK_INTERVAL_DIRTY.store(false, Ordering::Release);
+            let mut state = match SWAPPY_STATE.lock() {
+                Ok(g) => g,
+                Err(e) => e.into_inner(),
+            };
+            state.apply_vk_swap_interval(true);
+        }
+    } else if did_reset {
+        VK_POST_RESET_REAPPLY.store(true, Ordering::Release);
     }
     rc
 }
@@ -798,6 +853,7 @@ pub extern "C" fn tml_swappy_vk_destroy_swapchain(device: *mut c_void, swapchain
         state.vk_active = false;
         state.vk_applied_swap_ns = 0;
         state.vk_auto_pipeline_mode = None;
+        VK_POST_RESET_REAPPLY.store(false, Ordering::Release);
         state.update_any_active();
     }
     unsafe { SwappyVk_destroySwapchain(device, swapchain_raw) };
@@ -818,6 +874,7 @@ pub extern "C" fn tml_swappy_vk_destroy_device(device: *mut c_void) {
         state.vk_active = false;
         state.vk_applied_swap_ns = 0;
         state.vk_auto_pipeline_mode = None;
+        VK_POST_RESET_REAPPLY.store(false, Ordering::Release);
         state.update_any_active();
     }
     unsafe { SwappyVk_destroyDevice(device) };
@@ -888,17 +945,18 @@ pub extern "C" fn tml_swappy_gl_swap(
         if GL_RESET_REQUESTED.swap(false, Ordering::AcqRel) {
             unsafe { SwappyGL_resetFramePacing() };
             did_reset = true;
-        } else if GL_INTERVAL_DIRTY.swap(false, Ordering::AcqRel) {
-            let force_nudge = GL_POST_RESET_REAPPLY.swap(false, Ordering::AcqRel);
-            state.apply_gl_swap_interval(force_nudge);
+        } else if !GL_POST_RESET_REAPPLY.load(Ordering::Acquire)
+            && GL_INTERVAL_DIRTY.swap(false, Ordering::AcqRel)
+        {
+            state.apply_gl_swap_interval(false);
         }
     }
 
     let ok = unsafe { SwappyGL_swap(egl_display, egl_surface) };
     if !ok {
         if did_reset {
+            // Defer force re-apply until after a successful SwappyGL_swap runs onPostSwap().
             GL_POST_RESET_REAPPLY.store(true, Ordering::Release);
-            GL_INTERVAL_DIRTY.store(true, Ordering::Release);
         }
         if PAUSED.load(Ordering::Acquire) || SHUTTING_DOWN.load(Ordering::Acquire) {
             return 0;
@@ -917,8 +975,7 @@ pub extern "C" fn tml_swappy_gl_swap(
         }
         return 0;
     }
-    if did_reset {
-        GL_POST_RESET_REAPPLY.store(false, Ordering::Release);
+    if GL_POST_RESET_REAPPLY.swap(false, Ordering::AcqRel) || did_reset {
         GL_INTERVAL_DIRTY.store(false, Ordering::Release);
         let mut state = match SWAPPY_STATE.lock() {
             Ok(g) => g,
@@ -939,6 +996,7 @@ pub extern "C" fn tml_swappy_gl_destroy() {
         Err(e) => e.into_inner(),
     };
     GL_BYPASSED.store(false, Ordering::Release);
+    GL_POST_RESET_REAPPLY.store(false, Ordering::Release);
     GL_CONSECUTIVE_FAILURES.store(0, Ordering::Release);
     if !state.gl_active {
         state.update_any_active();
@@ -1066,5 +1124,116 @@ mod tests {
         });
         assert_eq!(vk_state.vk_applied_swap_ns, expected_60_ns);
         assert_eq!(vk_state.vk_auto_pipeline_mode, Some(true));
+    }
+
+    #[test]
+    fn deferred_post_reset_reapply_runs_only_after_successful_swap_or_present() {
+        static TEST_LOCK: Mutex<()> = Mutex::new(());
+        let _guard = TEST_LOCK.lock().unwrap();
+
+        let hz120 = 8_333_333u64;
+        let expected_60_ns = 2 * hz120;
+        TARGET_FPS.store(60, Ordering::Release);
+        SHUTTING_DOWN.store(false, Ordering::Release);
+        PAUSED.store(false, Ordering::Release);
+        GL_UNAVAILABLE_FAST.store(false, Ordering::Release);
+
+        // --- GL path: reset -> failed swap -> successful swap -> reapply AFTER swap_ok ---
+        {
+            let mut state = SWAPPY_STATE.lock().unwrap();
+            *state = SwappyState::new();
+            state.gl_active = true;
+            state.gl_window = 0x100usize as *mut c_void;
+            state.gl_refresh_ns = hz120;
+            state.gl_supported_refresh_ns = vec![hz120];
+            state.gl_applied_swap_ns = expected_60_ns;
+            state.gl_auto_pipeline_mode = Some(true);
+            state.update_any_active();
+        }
+        GL_RESET_REQUESTED.store(true, Ordering::Release);
+        GL_INTERVAL_DIRTY.store(false, Ordering::Release);
+        GL_POST_RESET_REAPPLY.store(false, Ordering::Release);
+        GL_CONSECUTIVE_FAILURES.store(0, Ordering::Release);
+
+        stubs::STUB_CALLS.with(|c| {
+            let mut log = c.borrow_mut();
+            *log = stubs::StubCallLog::default();
+            log.gl_swap_results.push_back(false);
+            log.gl_swap_results.push_back(true);
+        });
+
+        let dummy = 0x100usize as *mut c_void;
+        assert_eq!(tml_swappy_gl_swap(dummy, dummy, dummy), 0);
+        assert!(GL_POST_RESET_REAPPLY.load(Ordering::Acquire));
+        stubs::STUB_CALLS.with(|c| {
+            let log = c.borrow();
+            assert_eq!(log.events, vec!["gl_reset", "gl_swap_fail"]);
+            assert!(log.gl_swap_ns.is_empty());
+        });
+
+        assert_eq!(tml_swappy_gl_swap(dummy, dummy, dummy), 1);
+        assert!(!GL_POST_RESET_REAPPLY.load(Ordering::Acquire));
+        stubs::STUB_CALLS.with(|c| {
+            let log = c.borrow();
+            assert_eq!(
+                log.events,
+                vec!["gl_reset", "gl_swap_fail", "gl_swap_ok", "gl_set_swap_ns", "gl_set_swap_ns"]
+            );
+            assert_eq!(log.gl_auto_swap, vec![false]);
+        });
+
+        // Resume must NOT override SDL's GL_BYPASSED signal before the next swap re-evaluates it.
+        GL_BYPASSED.store(true, Ordering::Release);
+        rs_perf_swappy_set_paused(false);
+        assert!(GL_BYPASSED.load(Ordering::Acquire));
+        GL_BYPASSED.store(false, Ordering::Release);
+
+        // --- Vk path: reset -> OUT_OF_DATE -> VK_SUCCESS -> reapply AFTER present_ok ---
+        {
+            let mut state = SWAPPY_STATE.lock().unwrap();
+            *state = SwappyState::new();
+            state.vk_active = true;
+            state.vk_device = 0x200usize as *mut c_void;
+            state.vk_swapchain = 77;
+            state.vk_refresh_ns = hz120;
+            state.vk_supported_refresh_ns = vec![hz120];
+            state.vk_applied_swap_ns = expected_60_ns;
+            state.vk_auto_pipeline_mode = Some(true);
+            state.update_any_active();
+        }
+        VK_RESET_REQUESTED.store(true, Ordering::Release);
+        VK_INTERVAL_DIRTY.store(false, Ordering::Release);
+        VK_POST_RESET_REAPPLY.store(false, Ordering::Release);
+
+        stubs::STUB_CALLS.with(|c| {
+            let mut log = c.borrow_mut();
+            *log = stubs::StubCallLog::default();
+            log.vk_present_results.push_back(-1000001004); // VK_ERROR_OUT_OF_DATE_KHR
+            log.vk_present_results.push_back(0); // VK_SUCCESS
+        });
+
+        assert_eq!(tml_swappy_vk_queue_present(dummy, dummy), -1000001004);
+        assert!(VK_POST_RESET_REAPPLY.load(Ordering::Acquire));
+        stubs::STUB_CALLS.with(|c| {
+            let log = c.borrow();
+            assert_eq!(log.events, vec!["vk_reset", "vk_present_err"]);
+            assert!(log.vk_swap_ns.is_empty());
+        });
+
+        assert_eq!(tml_swappy_vk_queue_present(dummy, dummy), 0);
+        assert!(!VK_POST_RESET_REAPPLY.load(Ordering::Acquire));
+        stubs::STUB_CALLS.with(|c| {
+            let log = c.borrow();
+            assert_eq!(
+                log.events,
+                vec!["vk_reset", "vk_present_err", "vk_present_ok", "vk_set_swap_ns", "vk_set_swap_ns"]
+            );
+            assert_eq!(log.vk_auto_swap, vec![false]);
+        });
+
+        // Clean up global state.
+        *SWAPPY_STATE.lock().unwrap() = SwappyState::new();
+        GL_RESET_REQUESTED.store(false, Ordering::Release);
+        VK_RESET_REQUESTED.store(false, Ordering::Release);
     }
 }

@@ -71,6 +71,9 @@ internal data class GameStateFlags(
     val isLoading: Boolean
         get() = startupLoading || managedLoading || modLoading
 
+    val effectiveGameMode: Int
+        get() = if (modLoading) AndroidBridge.GAME_STATE_CONTENT else currentGameMode
+
     fun reset() {
         startupLoading = false
         managedLoading = false
@@ -87,11 +90,6 @@ internal data class GameStateFlags(
         }
         managedLoading = loading
         currentGameMode = mode
-        if (!loading && modLoading) {
-            // Defensive clear if a caller transitions out of loading without a prior Content(0) call.
-            modLoading = false
-            return true
-        }
         return false
     }
 }
@@ -438,7 +436,7 @@ object AndroidBridge {
         if (!adpfEnabled || Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return
         val loading = gameStateFlags.isLoading
         val platformMode =
-            when (gameStateFlags.currentGameMode) {
+            when (gameStateFlags.effectiveGameMode) {
                 GAME_STATE_NONE -> GameState.MODE_NONE
                 GAME_STATE_GAMEPLAY_UNINTERRUPTIBLE -> GameState.MODE_GAMEPLAY_UNINTERRUPTIBLE
                 GAME_STATE_CONTENT -> GameState.MODE_CONTENT
