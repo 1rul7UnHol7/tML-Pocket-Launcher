@@ -24,12 +24,20 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import app.com.tmlpocket.feature.mods.TmodArchiveInfo
+import app.com.tmlpocket.feature.mods.TmodExtractResult
 import app.com.tmlpocket.feature.mods.TmodExtractSelection
 
 internal data class TmodExtractOptionsState(
     val info: TmodArchiveInfo,
     val onConfirm: (TmodExtractSelection) -> Unit,
     val onCancel: () -> Unit,
+)
+
+internal data class TmodExtractResultState(
+    val fileName: String,
+    val result: TmodExtractResult,
+    val onShare: () -> Unit,
+    val onDismiss: () -> Unit,
 )
 
 internal fun formatByteSize(bytes: Long): String {
@@ -158,13 +166,63 @@ internal fun TmodExtractOptionsDialog(ui: LauncherUi, state: TmodExtractOptionsS
 }
 
 @Composable
-private fun TmodSummaryLine(text: String, fontWeight: FontWeight = FontWeight.Normal) {
+internal fun TmodExtractResultDialog(ui: LauncherUi, state: TmodExtractResultState) {
+    val info = state.result.info
+    val result = state.result
+    val colors = MaterialTheme.colorScheme
+    val shape = MaterialTheme.shapes.small
+
+    LauncherAlertDialog(
+        onDismissRequest = state.onDismiss,
+        title = { Text(ui.t("提取完成")) },
+        text = {
+            Column(
+                Modifier
+                    .fillMaxWidth()
+                    .background(colors.surfaceVariant.copy(alpha = 0.32f), shape)
+                    .border(1.dp, colors.outline, shape)
+                    .padding(12.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                TmodSummaryLine(
+                    ui.t("已提取 .tmod：{name}").replace("{name}", info.name.ifBlank { "mod" }),
+                    fontWeight = FontWeight.SemiBold,
+                )
+                TmodSummaryLine(
+                    ui.t("已提取 {count} 个条目（{size}）")
+                        .replace("{count}", result.extractedCount.toString())
+                        .replace("{size}", formatByteSize(result.extractedBytes)),
+                )
+                TmodSummaryLine(ui.t("保存为：{file}").replace("{file}", state.fileName))
+                if (result.reportAdded) {
+                    TmodSummaryLine(ui.t("已附加文件大小报告：_file_sizes.txt"), color = colors.primary)
+                }
+            }
+        },
+        dismissButton = {
+            LauncherButton(onClick = {
+                state.onDismiss()
+                state.onShare()
+            }) { Text(ui.t("分享")) }
+        },
+        confirmButton = {
+            LauncherButton(highlighted = true, onClick = state.onDismiss) { Text(ui.t("完成")) }
+        },
+    )
+}
+
+@Composable
+private fun TmodSummaryLine(
+    text: String,
+    fontWeight: FontWeight = FontWeight.Normal,
+    color: androidx.compose.ui.graphics.Color = MaterialTheme.colorScheme.onSurface,
+) {
     Text(
         text,
         fontSize = 12.sp,
         lineHeight = 17.sp,
         fontWeight = fontWeight,
-        color = MaterialTheme.colorScheme.onSurface,
+        color = color,
     )
 }
 

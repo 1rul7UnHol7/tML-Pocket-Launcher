@@ -68,6 +68,7 @@ internal fun LauncherApp(
         }
         val hasTransientOverlay = ui.rustOverlayCustomize ||
             ui.tmodExtractOptions != null ||
+            ui.tmodExtractResult != null ||
             lib?.hasComposeOverlay == true ||
             cfg?.hasComposeOverlay == true ||
             store?.hasComposeOverlay == true
@@ -121,6 +122,9 @@ private fun RustTransientOverlays(
     }
     ui.tmodExtractOptions?.let { options ->
         TmodExtractOptionsDialog(ui, options)
+    }
+    ui.tmodExtractResult?.let { result ->
+        TmodExtractResultDialog(ui, result)
     }
     if (lib != null) {
 

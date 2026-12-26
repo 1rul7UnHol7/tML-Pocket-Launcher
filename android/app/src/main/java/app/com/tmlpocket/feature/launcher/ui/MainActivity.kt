@@ -581,6 +581,7 @@ class MainActivity : ComponentActivity() {
                 ui.storeDownloads?.installed?.toList()
                 ui.returnToGame
                 ui.tmodExtractOptions
+                ui.tmodExtractResult
                 activeSearchKey
                 rustCfg.updateDownloadActive
                 rustCfg.updateDownloadProgress
@@ -594,6 +595,7 @@ class MainActivity : ComponentActivity() {
                     !(ui.launching && ui.launchError.isEmpty()) &&
                     !ui.rustOverlayCustomize &&
                     ui.tmodExtractOptions == null &&
+                    ui.tmodExtractResult == null &&
                     !rustLib.hasComposeOverlay &&
                     !rustCfg.hasComposeOverlay &&
                     !rustStore.hasComposeOverlay &&
@@ -1093,7 +1095,7 @@ class MainActivity : ComponentActivity() {
                     }.getOrNull()?.takeIf { it.isNotBlank() } ?: tmodZipFileName(pending.info.name)
                     result to fileName
                 }
-                showTmodExtractResult(uri, pending.info, fileName, result)
+                showTmodExtractResult(uri, fileName, result)
             } catch (cancelled: kotlinx.coroutines.CancellationException) {
                 throw cancelled
             } catch (error: Exception) {
@@ -1105,28 +1107,13 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    private fun showTmodExtractResult(uri: Uri, info: TmodArchiveInfo, fileName: String, result: TmodExtractResult) {
-        val message = buildString {
-            append(ui.t("已提取 .tmod：{name}").replace("{name}", info.name.ifBlank { "mod" }))
-            append('\n')
-            append(
-                ui.t("已提取 {count} 个条目（{size}）")
-                    .replace("{count}", result.extractedCount.toString())
-                    .replace("{size}", formatByteSize(result.extractedBytes))
-            )
-            append('\n')
-            append(ui.t("保存为：{file}").replace("{file}", fileName))
-            if (result.reportAdded) {
-                append('\n')
-                append(ui.t("已附加文件大小报告：_file_sizes.txt"))
-            }
-        }
-        android.app.AlertDialog.Builder(this)
-            .setTitle(ui.t("提取完成"))
-            .setMessage(message)
-            .setPositiveButton(ui.t("分享")) { _, _ -> shareTmodZip(uri, fileName) }
-            .setNegativeButton(ui.t("完成"), null)
-            .show()
+    private fun showTmodExtractResult(uri: Uri, fileName: String, result: TmodExtractResult) {
+        ui.tmodExtractResult = TmodExtractResultState(
+            fileName = fileName,
+            result = result,
+            onShare = { shareTmodZip(uri, fileName) },
+            onDismiss = { ui.tmodExtractResult = null },
+        )
     }
 
     private fun shareTmodZip(uri: Uri, fileName: String) {
@@ -2630,6 +2617,7 @@ class MainActivity : ComponentActivity() {
         updateWorker.shutdownNow()
         if (::ui.isInitialized) {
             ui.tmodExtractOptions = null
+            ui.tmodExtractResult = null
             session.detach(ui, isChangingConfigurations)
         }
         super.onDestroy()
