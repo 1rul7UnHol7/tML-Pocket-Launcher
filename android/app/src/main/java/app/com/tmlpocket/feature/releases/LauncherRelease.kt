@@ -92,14 +92,26 @@ internal object LauncherRelease {
     }
 
     internal fun selectLatestPrerelease(releases: JSONArray): JSONObject? {
+        var best: JSONObject? = null
+        var bestTag: String? = null
         for (i in 0 until releases.length()) {
             val item = releases.optJSONObject(i) ?: continue
             if (item.optBoolean("draft")) continue
             if (!item.optBoolean("prerelease")) continue
-            if (item.stringOrEmpty("tag_name").trim().isEmpty()) continue
-            return item
+            val tag = item.stringOrEmpty("tag_name").trim()
+            if (tag.isEmpty()) continue
+            if (best == null || ChannelReleaseRepository.relationToInstalled(
+                    releaseTag = tag,
+                    isPrerelease = true,
+                    installedVersion = bestTag!!,
+                    installedIsPreview = true,
+                ) == ReleaseRelation.NEWER
+            ) {
+                best = item
+                bestTag = tag
+            }
         }
-        return null
+        return best
     }
 
     private fun JSONObject.stringOrEmpty(key: String): String =

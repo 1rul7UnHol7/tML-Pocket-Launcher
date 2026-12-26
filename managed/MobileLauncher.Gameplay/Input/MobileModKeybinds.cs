@@ -258,7 +258,7 @@ internal static class MobileModKeybinds
         cachedKeyCount = -1;
         cachedModKeys = Array.Empty<string>();
         cachedWheelCulture = null;
-        wheelRevision = 0;
+        unchecked { wheelRevision++; }
         cachedWheelSlots = Array.Empty<string>();
     }
 }

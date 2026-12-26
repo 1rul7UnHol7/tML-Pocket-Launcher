@@ -42,6 +42,10 @@ internal object ChannelReleaseRepository {
     private const val CACHE_FILE = "channel-releases-cache.json"
     private const val CACHE_VERSION = 2
     private const val CACHE_TTL_MS = 20L * 60L * 1000L // 20 min disk cache
+    private val activeExportDirs: MutableSet<File> = java.util.concurrent.ConcurrentHashMap.newKeySet()
+
+    internal fun isActiveExportFile(file: File): Boolean =
+        activeExportDirs.any { dir -> file == dir || file.parentFile == dir }
 
     private data class CachedFeeds(
         val fetchedAtMs: Long,
@@ -82,6 +86,8 @@ internal object ChannelReleaseRepository {
     fun fetch(context: Context, forceRefresh: Boolean = false): ChannelReleasesCatalog {
         val cacheFile = File(context.cacheDir, CACHE_FILE)
         val now = System.currentTimeMillis()
+        val isInferFlavor = context.packageName.endsWith(".infer")
+        val isAntutuFlavor = context.packageName == "com.antutu.ABenchMark" || BuildConfig.ANTUTU_COMPAT
         val cached = readCache(cacheFile)
         if (!forceRefresh && cached != null && now - cached.fetchedAtMs in 0..CACHE_TTL_MS) {
             return parseChannelCatalog(
@@ -89,6 +95,8 @@ internal object ChannelReleaseRepository {
                 previewArray = cached.previewReleases,
                 fromCache = true,
                 fetchedAtMs = cached.fetchedAtMs,
+                isInferFlavor = isInferFlavor,
+                isAntutuFlavor = isAntutuFlavor,
             )
         }
 
@@ -102,6 +110,8 @@ internal object ChannelReleaseRepository {
                     previewArray = cached.previewReleases,
                     fromCache = true,
                     fetchedAtMs = cached.fetchedAtMs,
+                    isInferFlavor = isInferFlavor,
+                    isAntutuFlavor = isAntutuFlavor,
                 )
             }
             throw previewResult.exceptionOrNull() ?: stableResult.exceptionOrNull()!!
@@ -127,11 +137,14 @@ internal object ChannelReleaseRepository {
             }
         }
 
+        val usedCachedFallback = !bothFresh && cached != null
         return parseChannelCatalog(
             stableArray = stableArray,
             previewArray = previewArray,
-            fromCache = !bothFresh,
-            fetchedAtMs = now,
+            fromCache = usedCachedFallback,
+            fetchedAtMs = if (usedCachedFallback) cached.fetchedAtMs else now,
+            isInferFlavor = isInferFlavor,
+            isAntutuFlavor = isAntutuFlavor,
         )
     }
 
@@ -142,12 +155,14 @@ internal object ChannelReleaseRepository {
         fetchedAtMs: Long,
         abis: List<String> = runCatching { Build.SUPPORTED_ABIS?.toList().orEmpty() }.getOrDefault(emptyList()),
         isAntutuFlavor: Boolean = BuildConfig.ANTUTU_COMPAT,
+        isInferFlavor: Boolean = false,
     ): ChannelReleasesCatalog {
         val stable = parseFeed(
             array = stableArray,
             repository = STABLE_REPOSITORY,
             expectPrerelease = false,
             abis = abis,
+            isInferFlavor = isInferFlavor,
             isAntutuFlavor = isAntutuFlavor,
         )
         val preview = parseFeed(
@@ -155,7 +170,8 @@ internal object ChannelReleaseRepository {
             repository = PREVIEW_REPOSITORY,
             expectPrerelease = true,
             abis = abis,
-            isAntutuFlavor = false,
+            isInferFlavor = isInferFlavor,
+            isAntutuFlavor = isAntutuFlavor,
         )
         return ChannelReleasesCatalog(stable, preview, fromCache, fetchedAtMs)
     }
@@ -166,6 +182,7 @@ internal object ChannelReleaseRepository {
         fetchedAtMs: Long,
         abis: List<String> = runCatching { Build.SUPPORTED_ABIS?.toList().orEmpty() }.getOrDefault(emptyList()),
         isAntutuFlavor: Boolean = false,
+        isInferFlavor: Boolean = false,
     ): ChannelReleasesCatalog {
         val stable = mutableListOf<ChannelRelease>()
         val preview = mutableListOf<ChannelRelease>()
@@ -176,7 +193,7 @@ internal object ChannelReleaseRepository {
             if (obj.optBoolean("draft") || tag.isEmpty()) continue
             val isPre = obj.optBoolean("prerelease") || tag.contains("preview", ignoreCase = true)
             val repo = if (isPre) PREVIEW_REPOSITORY else STABLE_REPOSITORY
-            val release = parseReleaseEntry(obj, repo, isPre, abis, if (isPre) false else isAntutuFlavor) ?: continue
+            val release = parseReleaseEntry(obj, repo, isPre, abis, isInferFlavor, isAntutuFlavor) ?: continue
             if (isPre) preview += release else stable += release
         }
         return ChannelReleasesCatalog(stable, preview, fromCache, fetchedAtMs)
@@ -187,6 +204,7 @@ internal object ChannelReleaseRepository {
         repository: String,
         expectPrerelease: Boolean,
         abis: List<String>,
+        isInferFlavor: Boolean,
         isAntutuFlavor: Boolean,
     ): List<ChannelRelease> {
         val out = mutableListOf<ChannelRelease>()
@@ -196,7 +214,7 @@ internal object ChannelReleaseRepository {
             if (obj.optBoolean("draft") || tag.isEmpty()) continue
             val isPre = obj.optBoolean("prerelease") || tag.contains("preview", ignoreCase = true)
             if (isPre != expectPrerelease) continue
-            parseReleaseEntry(obj, repository, isPre, abis, isAntutuFlavor)?.let(out::add)
+            parseReleaseEntry(obj, repository, isPre, abis, isInferFlavor, isAntutuFlavor)?.let(out::add)
         }
         return out
     }
@@ -206,6 +224,7 @@ internal object ChannelReleaseRepository {
         repository: String,
         isPrerelease: Boolean,
         abis: List<String>,
+        isInferFlavor: Boolean,
         isAntutuFlavor: Boolean,
     ): ChannelRelease? {
         if (obj.optBoolean("draft")) return null
@@ -216,7 +235,7 @@ internal object ChannelReleaseRepository {
         val asset = LauncherRelease.selectApkAsset(
             assets = obj.optJSONArray("assets"),
             abis = abis,
-            isInferFlavor = false,
+            isInferFlavor = isInferFlavor,
             isAntutuFlavor = isAntutuFlavor,
         )
         val apkName = asset?.stringOrEmpty("name")?.ifBlank { null }
@@ -283,7 +302,7 @@ internal object ChannelReleaseRepository {
     }
 
     private fun splitVersionTag(raw: String): Pair<String, String> {
-        val normalized = raw.trim().removePrefix("v").removePrefix("V")
+        val normalized = raw.trim().substringBefore('+').removePrefix("v").removePrefix("V")
         val dash = normalized.indexOf('-')
         return if (dash >= 0) {
             normalized.substring(0, dash) to normalized.substring(dash + 1)
@@ -292,19 +311,14 @@ internal object ChannelReleaseRepository {
         }
     }
 
-    private fun parsePrereleaseNumber(pre: String): Int {
-        if (pre.isEmpty()) return 0
-        val tokens = pre.split('.', '-', '_')
-        for (i in tokens.lastIndex downTo 0) {
-            val n = tokens[i].toIntOrNull()
-            if (n != null) return n
-        }
-        return 0
-    }
-
     private fun comparePrerelease(releasePre: String, installedPre: String): Int {
-        val revDiff = parsePrereleaseNumber(releasePre) - parsePrereleaseNumber(installedPre)
-        if (revDiff != 0) return revDiff
+        val rNums = releasePre.split('.', '-', '_').mapNotNull { it.toIntOrNull() }
+        val iNums = installedPre.split('.', '-', '_').mapNotNull { it.toIntOrNull() }
+        val maxNums = maxOf(rNums.size, iNums.size)
+        for (i in 0 until maxNums) {
+            val diff = (rNums.getOrNull(i) ?: 0) - (iNums.getOrNull(i) ?: 0)
+            if (diff != 0) return diff
+        }
         if (releasePre.isNotEmpty() && installedPre.isNotEmpty()) {
             return releasePre.compareTo(installedPre, ignoreCase = true)
         }
@@ -328,7 +342,9 @@ internal object ChannelReleaseRepository {
         targetUri: Uri,
         onProgress: (downloadedBytes: Long, totalBytes: Long) -> Unit,
     ) {
-        val staged = File(File(context.cacheDir, "apk-updates"), "export-${System.nanoTime()}.apk")
+        val stageDir = File(File(context.cacheDir, "apk-updates-export"), "export-${System.nanoTime()}")
+        activeExportDirs += stageDir
+        val staged = File(stageDir, "export.apk")
         try {
             LauncherRelease.downloadApk(
                 url = apkUrl,
@@ -345,7 +361,8 @@ internal object ChannelReleaseRepository {
                 output.flush()
             }
         } finally {
-            runCatching { staged.delete() }
+            activeExportDirs -= stageDir
+            runCatching { stageDir.deleteRecursively() }
         }
     }
 

@@ -2,25 +2,26 @@ diff --git a/src/FNA3D_Driver_SDL.c b/src/FNA3D_Driver_SDL.c
 index f45eafb..c00f049 100644
 --- a/src/FNA3D_Driver_SDL.c
 +++ b/src/FNA3D_Driver_SDL.c
-@@ -607,6 +607,8 @@ typedef struct SDLGPU_Renderer
+@@ -607,6 +607,9 @@ typedef struct SDLGPU_Renderer
  	/* Readbacks and resets may replace the render command buffer during presentation. */
  	SDL_Mutex *presentMutex;
  	bool diagnostics;
 +	bool prerotateEnabled;
++	bool opaqueSwapchainUnsupported;
 +	bool backbufferScaleNearest;
  	Uint32 sampleFrames, emptyFrameUploads;
  	Uint64 acquireWaitNs, uploadLockWaitNs, uploadBytes;
  	Uint64 previousPresentNs, frameIntervals[120];
-@@ -1411,7 +1413,7 @@ static void SDLGPU_SwapBuffers(
+@@ -1411,7 +1414,7 @@ static void SDLGPU_SwapBuffers(
  #ifdef SDL_PLATFORM_ANDROID
  		/* Pre-rotated Android swapchains require SDL_BlitGPUTexture so SDL's
  		 * prerotate present pass can transform into the physical swapchain axes. */
 -		bool canDirectCopy = !SDL_GetHintBoolean("TML_VULKAN_PREROTATE", true) && (
-+		bool canDirectCopy = !renderer->prerotateEnabled && (
++		bool canDirectCopy = !renderer->prerotateEnabled && !renderer->opaqueSwapchainUnsupported && (
  #else
  		bool canDirectCopy = (
  #endif
-@@ -1492,7 +1494,7 @@ static void SDLGPU_SwapBuffers(
+@@ -1492,7 +1495,7 @@ static void SDLGPU_SwapBuffers(
  		blitInfo.clear_color.b = 0;
  		blitInfo.clear_color.a = 0;
  		blitInfo.flip_mode = SDL_FLIP_NONE;
@@ -29,7 +30,7 @@ index f45eafb..c00f049 100644
  			SDL_GPU_FILTER_NEAREST :
  			SDL_GPU_FILTER_LINEAR;
  		blitInfo.cycle = false;
-@@ -6443,6 +6445,8 @@ static FNA3D_Device* SDLGPU_CreateDevice(
+@@ -6443,6 +6446,8 @@ static FNA3D_Device* SDLGPU_CreateDevice(
  	renderer->copyPassMutex = SDL_CreateMutex();
  	renderer->presentMutex = SDL_CreateMutex();
  	renderer->diagnostics = SDL_GetHintBoolean("TML_VULKAN_DIAGNOSTICS", false);
@@ -38,3 +39,31 @@ index f45eafb..c00f049 100644
  	FNA3D_LogInfo("SDL_GPU selected driver: %s", SDL_GetGPUDeviceDriver(device));
  #ifdef SDL_PLATFORM_ANDROID
  	if (SDL_strcmp(SDL_GetGPUDeviceDriver(device), "vulkan") == 0)
+@@ -6475,6 +6480,7 @@ static FNA3D_Device* SDLGPU_CreateDevice(
+ 				NULL,
+ 				&renderer->vulkanProfile
+ 			);
++			renderer->prerotateEnabled = renderer->vulkanProfile.allowPrerotate != 0;
+ 			if (!renderer->vulkanProfile.allowUmaDirectUpload)
+ 			{
+ 				renderer->directBufferUploadFn = NULL;
+@@ -6515,6 +6521,19 @@ static FNA3D_Device* SDLGPU_CreateDevice(
+ 		goto fail;
+ 	}
+ 
++#ifdef SDL_PLATFORM_ANDROID
++	{
++		SDL_PropertiesID globalProps = SDL_GetGlobalProperties();
++		if (globalProps != 0)
++		{
++			renderer->opaqueSwapchainUnsupported = SDL_GetBooleanProperty(
++				globalProps,
++				"tml.gpu.vulkan.opaque_swapchain_unsupported",
++				false
++			);
++		}
++	}
++#endif
+ 	if (!XNAToSDL_PresentMode(
+ 		renderer->device,
+ 		presentationParameters->deviceWindowHandle,

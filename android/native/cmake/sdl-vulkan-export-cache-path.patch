@@ -2,19 +2,29 @@ diff --git a/src/gpu/vulkan/SDL_gpu_vulkan.c b/src/gpu/vulkan/SDL_gpu_vulkan.c
 index c7e9a00..6a12d54 100644
 --- a/src/gpu/vulkan/SDL_gpu_vulkan.c
 +++ b/src/gpu/vulkan/SDL_gpu_vulkan.c
-@@ -5964,6 +5964,7 @@ static void VULKAN_INTERNAL_InitPipelineCache(VulkanRenderer *renderer)
+@@ -5964,6 +5964,12 @@ static void VULKAN_INTERNAL_InitPipelineCache(VulkanRenderer *renderer)
                      if (result == VK_SUCCESS && renderer->pipelineCache != VK_NULL_HANDLE) {
                          renderer->pipelineCacheLastSavedSize = (readPath == renderer->pipelineCachePath) ? payloadSize : 0;
                          renderer->pipelineCacheLastSavedCrc = payloadCrc;
-+                        SDL_setenv_unsafe("TML_VULKAN_PIPELINE_CACHE_LOADED_PATH", readPath, 1);
++                        {
++                            SDL_PropertiesID globalProps = SDL_GetGlobalProperties();
++                            if (globalProps != 0) {
++                                SDL_SetStringProperty(globalProps, "tml.gpu.vulkan.pipeline_cache_loaded_path", readPath);
++                            }
++                        }
                          SDL_LogInfo(
                              SDL_LOG_CATEGORY_GPU,
                              "Loaded Vulkan pipeline cache (%u bytes) from %s",
-@@ -5988,6 +5989,7 @@ static void VULKAN_INTERNAL_InitPipelineCache(VulkanRenderer *renderer)
+@@ -5988,6 +5994,12 @@ static void VULKAN_INTERNAL_InitPipelineCache(VulkanRenderer *renderer)
      }
  
      if (renderer->pipelineCache == VK_NULL_HANDLE) {
-+        SDL_setenv_unsafe("TML_VULKAN_PIPELINE_CACHE_LOADED_PATH", "", 1);
++        {
++            SDL_PropertiesID globalProps = SDL_GetGlobalProperties();
++            if (globalProps != 0) {
++                SDL_SetStringProperty(globalProps, "tml.gpu.vulkan.pipeline_cache_loaded_path", "");
++            }
++        }
          cacheCreateInfo.initialDataSize = 0;
          cacheCreateInfo.pInitialData = NULL;
          if (SDL_GetHintBoolean("TML_RENDER_DIAGNOSTICS", false)) {

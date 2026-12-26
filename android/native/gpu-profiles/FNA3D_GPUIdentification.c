@@ -25,7 +25,7 @@
 #define TML_VK_DRIVER_ID_MESA_LLVMPIPE 13u
 #define TML_VK_DRIVER_ID_MESA_TURNIP 18u
 #define TML_VK_DRIVER_ID_SAMSUNG_PROPRIETARY 21u
-#define TML_VK_DRIVER_ID_MESA_PANVK 27u
+#define TML_VK_DRIVER_ID_MESA_PANVK 20u
 
 static void copy_str(char *dst, size_t dstSize, const char *src)
 {
@@ -204,12 +204,13 @@ static FNA3D_GPUArchFamily classify_adreno(const char *text, uint16_t *outModel)
 static FNA3D_GPUArchFamily classify_arm_mali(const char *text)
 {
 	const char *p;
+	const char *immortalis;
 	uint32_t model = 0;
-	p = find_ci(text, "immortalis");
-	if (p != NULL)
+	immortalis = find_ci(text, "immortalis");
+	if (immortalis != NULL)
 	{
-		const char *g = find_ci(p + 10, "g");
-		if (g != NULL && parse_first_uint(g + 1, &model))
+		const char *g = find_ci(immortalis + 10, "g");
+		if (g != NULL && isdigit((unsigned char) g[1]) && parse_first_uint(g + 1, &model))
 		{
 			if (model == 715u)
 			{
@@ -220,7 +221,6 @@ static FNA3D_GPUArchFamily classify_arm_mali(const char *text)
 				return FNA3D_GPU_ARCH_MALI_5TH_GEN;
 			}
 		}
-		return FNA3D_GPU_ARCH_MALI_5TH_GEN;
 	}
 
 	p = find_ci(text, "mali-t");
@@ -256,7 +256,7 @@ static FNA3D_GPUArchFamily classify_arm_mali(const char *text)
 			return FNA3D_GPU_ARCH_MALI_BIFROST;
 		}
 	}
-	return FNA3D_GPU_ARCH_MALI_OTHER;
+	return immortalis != NULL ? FNA3D_GPU_ARCH_MALI_5TH_GEN : FNA3D_GPU_ARCH_MALI_OTHER;
 }
 
 static FNA3D_GPUArchFamily classify_powervr(const char *text)

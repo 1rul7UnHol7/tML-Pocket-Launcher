@@ -149,5 +149,21 @@ class ChannelReleaseRepositoryTest {
             isAntutuFlavor = true,
         )
         assertEquals("tMLPocketLauncher-v0.2.1-antutu-arm64-v8a.apk", antutu.stable.single().apkName)
+
+        val inferAssets = JSONArray()
+            .put(JSONObject().put("name", "tMLPocketLauncher-v0.2.1-arm64-v8a.apk").put("browser_download_url", "https://example.invalid/std.apk").put("size", 12809423))
+            .put(JSONObject().put("name", "tMLPocketLauncher-v0.2.1-infer-arm64-v8a.apk").put("browser_download_url", "https://example.invalid/infer.apk").put("size", 12809500))
+        val inferFeed = JSONArray()
+            .put(JSONObject().put("tag_name", "v0.2.1").put("draft", false).put("prerelease", false).put("assets", inferAssets))
+        val infer = ChannelReleaseRepository.parseChannelCatalog(
+            stableArray = inferFeed,
+            previewArray = JSONArray(),
+            fromCache = false,
+            fetchedAtMs = 1L,
+            abis = listOf("arm64-v8a"),
+            isAntutuFlavor = false,
+            isInferFlavor = true,
+        )
+        assertEquals("tMLPocketLauncher-v0.2.1-infer-arm64-v8a.apk", infer.stable.single().apkName)
     }
 }

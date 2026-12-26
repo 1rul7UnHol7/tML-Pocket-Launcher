@@ -235,8 +235,8 @@
 +	if (!renderer->supports_NonES3)
 +	{
 +		/* ES 3 has no glGetTexImage. RGBA8 mip levels can be read through a framebuffer. */
-+		uint8_t validLevel = (level == 0);
-+		if (level > 0 && level < glTexture->levelCount && level < 31 &&
++		uint8_t validLevel = 0;
++		if (level >= 0 && level < glTexture->levelCount && level < 31 &&
 +			glTexture->twod.width > 0 && glTexture->twod.height > 0)
 +		{
 +			int32_t mipW = SDL_max(glTexture->twod.width >> level, 1);

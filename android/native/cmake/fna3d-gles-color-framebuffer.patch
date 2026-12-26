@@ -150,12 +150,14 @@
  				);
  			}
  
-@@ -3677,7 +3725,11 @@
+@@ -3677,34 +3725,51 @@
  
  	prevReadBuffer = renderer->currentReadFramebuffer;
  	prevWriteBuffer = renderer->currentDrawFramebuffer;
 -	if (texUnbound)
-+	if (texture->colorFramebuffer && level == 0)
++	uint8_t useColorFramebuffer = (texture->colorFramebuffer && level == 0);
++	uint8_t usedResolveFbo = (!useColorFramebuffer && texUnbound);
++	if (useColorFramebuffer)
 +	{
 +		BindReadFramebuffer(renderer, texture->colorFramebuffer);
 +	}
@@ -163,6 +165,44 @@
  	{
  		BindFramebuffer(renderer, renderer->resolveFramebufferRead);
  		renderer->glFramebufferTexture2D(
+ 			GL_FRAMEBUFFER,
+ 			GL_COLOR_ATTACHMENT0,
+ 			GL_TEXTURE_2D,
+ 			texture->handle,
+ 			level
+ 		);
+ 	}
+ 	else
+ 	{
+ 		BindReadFramebuffer(renderer, renderer->targetFramebuffer);
+ 	}
+ 
+ 	/* glReadPixels should be faster than reading
+ 	 * back from the render target if we are already bound.
+ 	 */
+ 	renderer->glReadPixels(
+ 		subX,
+ 		subY,
+ 		subW,
+ 		subH,
+ 		GL_RGBA, /* FIXME: Assumption! */
+ 		GL_UNSIGNED_BYTE,
+ 		data
+ 	);
+ 
++	if (usedResolveFbo)
++	{
++		renderer->glFramebufferTexture2D(
++			GL_FRAMEBUFFER,
++			GL_COLOR_ATTACHMENT0,
++			GL_TEXTURE_2D,
++			0,
++			0
++		);
++	}
++
+ 	if (texUnbound)
+ 	{
 @@ -3952,6 +4004,8 @@
  	result->external = 0;
  	result->tryAstc = 0;

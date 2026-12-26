@@ -126,11 +126,26 @@ static void test_opengl_mali_and_immortalis(void)
 	CHECK(info.vendor == FNA3D_GPU_VENDOR_ARM);
 	CHECK(info.arch == FNA3D_GPU_ARCH_MALI_5TH_GEN);
 
-	/* Immortalis-G715 is Valhall */
+	/* Immortalis-G715 is Valhall (both prefix and Mali-G715-Immortalis spellings) */
 	FNA3D_GPUIdentification_IdentifyOpenGL(
 		"ARM", "Immortalis-G715 MC11", "OpenGL ES 3.2 v1.r43p0", NULL, 1, &info
 	);
 	CHECK(info.arch == FNA3D_GPU_ARCH_MALI_VALHALL);
+
+	FNA3D_GPUIdentification_IdentifyOpenGL(
+		"ARM", "Mali-G715-Immortalis MC11", "OpenGL ES 3.2 v1.r43p0", NULL, 1, &info
+	);
+	CHECK(info.arch == FNA3D_GPU_ARCH_MALI_VALHALL);
+
+	FNA3D_GPUIdentification_IdentifyOpenGL(
+		"ARM", "Mali-G720-Immortalis MC12", "OpenGL ES 3.2 v1.r49p0", NULL, 1, &info
+	);
+	CHECK(info.arch == FNA3D_GPU_ARCH_MALI_5TH_GEN);
+
+	FNA3D_GPUIdentification_IdentifyOpenGL(
+		"ARM", "Immortalis MC12", "OpenGL ES 3.2 v1.r49p0", NULL, 1, &info
+	);
+	CHECK(info.arch == FNA3D_GPU_ARCH_MALI_5TH_GEN);
 
 	/* Bifrost & Midgard */
 	FNA3D_GPUIdentification_IdentifyOpenGL(
@@ -421,11 +436,26 @@ static void test_vulkan_identification_and_profiles(void)
 	CHECK_STR(prof.profileName, "vk-arm");
 	CHECK(prof.allowUmaDirectUpload == 1);
 
-	FNA3D_GPUIdentification_IdentifyVulkan(0x13B5u, 0x1000u, 27u, 1u, 0x00403000u,
+	FNA3D_GPUIdentification_IdentifyVulkan(0x13B5u, 0x1000u, 20u, 1u, 0x00403000u,
 		"Mali-G610 (Panfrost)", "panvk", "Mesa", 1, &info);
 	CHECK(info.driverClass == FNA3D_VK_DRIVER_MESA_PANVK);
 	FNA3D_VulkanProfile_Resolve(&info, NULL, NULL, &prof);
 	CHECK_STR(prof.profileName, "vk-panvk");
+
+	/* driverID=20 matches PanVK even without name hint; driverID=27 (Vulkan SC) must not */
+	FNA3D_GPUIdentification_IdentifyVulkan(0x13B5u, 0x1000u, 20u, 1u, 0x00403000u,
+		"Mali-G610", "Mesa", "25.0", 1, &info);
+	CHECK(info.driverClass == FNA3D_VK_DRIVER_MESA_PANVK);
+
+	FNA3D_GPUIdentification_IdentifyVulkan(0x13B5u, 0x1000u, 27u, 1u, 0x00403000u,
+		"Mali-G610", "VulkanSC", "1.0", 1, &info);
+	CHECK(info.driverClass != FNA3D_VK_DRIVER_MESA_PANVK);
+
+	/* Unknown fallback with hasUmaCoherentMemory=0 must not enable UMA direct upload */
+	FNA3D_GPUIdentification_IdentifyVulkan(0, 0, 0, 0, 0, NULL, NULL, NULL, 0, &info);
+	CHECK(info.hasUmaCoherentMemory == 0);
+	FNA3D_VulkanProfile_Resolve(&info, NULL, NULL, &prof);
+	CHECK(prof.allowUmaDirectUpload == 0);
 
 	/* PowerVR disables UMA direct upload by default */
 	FNA3D_GPUIdentification_IdentifyVulkan(0x1010u, 0x100u, 7u, 1u, 0x00403000u,

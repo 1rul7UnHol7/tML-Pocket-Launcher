@@ -32,7 +32,65 @@ index 059fb07..c97d149 100644
  #endif
  
      // Wave 3: single-submit batching & batched startup texture layout transitions.
-@@ -6064,6 +6078,13 @@ static void VULKAN_DestroyDevice(
+@@ -4963,7 +4977,8 @@ static void VULKAN_INTERNAL_CheckSurfaceRotation(VulkanRenderer *renderer, Windo
+     // Some Android drivers report SUBOPTIMAL even when the extent is unchanged.
+     // Recreate for a new orientation without looping on a permanent SUBOPTIMAL.
+     VkSurfaceCapabilitiesKHR caps;
+-    if (renderer->prerotateDevice && !windowData->needsSwapchainRecreate &&
++    if (renderer->prerotateDevice && renderer->gpuProfile.allowPrerotate &&
++        !windowData->needsSwapchainRecreate &&
+         renderer->vkGetPhysicalDeviceSurfaceCapabilitiesKHR(renderer->physicalDevice, windowData->surface, &caps) == VK_SUCCESS &&
+         caps.currentTransform != windowData->surfaceTransform) {
+         windowData->needsSwapchainRecreate = true;
+@@ -5156,22 +5171,32 @@ static Uint32 VULKAN_INTERNAL_CreateSwapchain(
+ #ifdef SDL_PLATFORM_ANDROID
+     swapchainCreateInfo.preTransform = VK_SURFACE_TRANSFORM_IDENTITY_BIT_KHR;
+     const VkSurfaceCapabilitiesKHR *caps = &swapchainSupportDetails.capabilities;
+-    windowData->surfaceTransform = caps->currentTransform;
+-    bool swapAxes = caps->currentTransform == VK_SURFACE_TRANSFORM_ROTATE_90_BIT_KHR ||
+-                    caps->currentTransform == VK_SURFACE_TRANSFORM_ROTATE_270_BIT_KHR;
++    VkSurfaceTransformFlagBitsKHR desiredTransform =
++        renderer->gpuProfile.allowPrerotate
++            ? caps->currentTransform
++            : VK_SURFACE_TRANSFORM_IDENTITY_BIT_KHR;
++    windowData->surfaceTransform = desiredTransform;
++    bool swapAxes = desiredTransform == VK_SURFACE_TRANSFORM_ROTATE_90_BIT_KHR ||
++                    desiredTransform == VK_SURFACE_TRANSFORM_ROTATE_270_BIT_KHR;
+     bool opaqueSwapchainUnsupported =
+         (caps->supportedCompositeAlpha & VK_COMPOSITE_ALPHA_OPAQUE_BIT_KHR) == 0;
++    {
++        SDL_PropertiesID globalProps = SDL_GetGlobalProperties();
++        if (globalProps != 0) {
++            SDL_SetBooleanProperty(globalProps, "tml.gpu.vulkan.opaque_swapchain_unsupported", opaqueSwapchainUnsupported);
++        }
++    }
+     bool needPresentPipeline =
+         renderer->prerotateDevice &&
+-        (caps->supportedTransforms & caps->currentTransform) &&
++        (caps->supportedTransforms & desiredTransform) &&
+         (swapAxes ||
+-         caps->currentTransform == VK_SURFACE_TRANSFORM_ROTATE_180_BIT_KHR ||
++         desiredTransform == VK_SURFACE_TRANSFORM_ROTATE_180_BIT_KHR ||
+          ((renderer->presentCasEnabled || opaqueSwapchainUnsupported) &&
+-          caps->currentTransform == VK_SURFACE_TRANSFORM_IDENTITY_BIT_KHR));
++          desiredTransform == VK_SURFACE_TRANSFORM_IDENTITY_BIT_KHR));
+     if (needPresentPipeline) {
+         SDL_GPUTextureFormat format = SwapchainCompositionToSDLFormat(windowData->swapchainComposition, windowData->usingFallbackFormat);
+         if (VULKAN_INTERNAL_PreparePresentPipeline(renderer, format)) {
+-            swapchainCreateInfo.preTransform = caps->currentTransform;
++            swapchainCreateInfo.preTransform = desiredTransform;
+             // Android reports the requested window size in its current orientation.
+             // Clamp the rotated buffer axes against Vulkan's image extent limits.
+             Uint32 imageWidth = swapAxes ? windowData->swapchainCreateHeight : windowData->swapchainCreateWidth;
+@@ -5224,6 +5249,7 @@ static Uint32 VULKAN_INTERNAL_CreateSwapchain(
+         SDL_LogWarn(SDL_LOG_CATEGORY_GPU, "Pre-rotated swapchain unavailable (%d), retrying identity", (int)vulkanResult);
+         swapchainCreateInfo.preTransform = VK_SURFACE_TRANSFORM_IDENTITY_BIT_KHR;
+         windowData->surfaceTransform = VK_SURFACE_TRANSFORM_IDENTITY_BIT_KHR;
++        renderer->gpuProfile.allowPrerotate = 0;
+         swapchainCreateInfo.imageExtent.width = windowData->width;
+         swapchainCreateInfo.imageExtent.height = windowData->height;
+         vulkanResult = renderer->vkCreateSwapchainKHR(renderer->logicalDevice, &swapchainCreateInfo, NULL, &windowData->swapchain);
+@@ -6064,6 +6090,14 @@ static void VULKAN_DestroyDevice(
      SDL_free(renderer->claimedWindows);
  
  #ifdef SDL_PLATFORM_ANDROID
@@ -41,12 +99,13 @@ index 059fb07..c97d149 100644
 +        if (globalProps != 0 &&
 +            SDL_GetPointerProperty(globalProps, FNA3D_VK_IDENTITY_SDL_PROP, NULL) == (void *)&renderer->gpuIdentity) {
 +            SDL_ClearProperty(globalProps, FNA3D_VK_IDENTITY_SDL_PROP);
++            SDL_ClearProperty(globalProps, "tml.gpu.vulkan.opaque_swapchain_unsupported");
 +        }
 +    }
      if (renderer->prerotateDevice) {
          for (unsigned i = 0; i < SDL_arraysize(renderer->presentPipelines); ++i) {
              SDL_ReleaseGPUGraphicsPipeline(device, renderer->presentPipelines[i]);
-@@ -13814,8 +13835,51 @@ static SDL_GPUDevice *VULKAN_CreateDevice(bool debugMode, bool preferLowPower, S
+@@ -13814,8 +13848,48 @@ static SDL_GPUDevice *VULKAN_CreateDevice(bool debugMode, bool preferLowPower, S
      }
  #ifdef SDL_PLATFORM_ANDROID
      {
@@ -83,9 +142,6 @@ index 059fb07..c97d149 100644
 +        renderer->umaBuffersEnabled = renderer->gpuProfile.allowUmaDirectUpload != 0;
 +        renderer->singleSubmitEnabled = renderer->gpuProfile.allowSingleSubmit != 0;
 +        renderer->batchInitBarriersEnabled = renderer->gpuProfile.allowBatchInitBarriers != 0;
-+        if (!renderer->gpuProfile.allowPrerotate) {
-+            renderer->prerotateDevice = NULL;
-+        }
 +
 +        FNA3D_VulkanProfile_FormatLog(&renderer->gpuIdentity, &renderer->gpuProfile, profileLog, sizeof(profileLog));
 +        SDL_LogInfo(SDL_LOG_CATEGORY_GPU, "%s", profileLog);

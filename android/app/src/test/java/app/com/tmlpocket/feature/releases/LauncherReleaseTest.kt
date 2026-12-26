@@ -178,4 +178,24 @@ class LauncherReleaseTest {
         assertFalse(LauncherRelease.isNewerRelease("v0.2.1.5", "0.2.1.5", isPrerelease = false, installedIsPreview = false))
         assertFalse(LauncherRelease.isNewerRelease("v0.2.1", "0.2.1.5", isPrerelease = false, installedIsPreview = false))
     }
+
+    @Test fun selectsHighestSemverPrereleaseRegardlessOfApiOrder() {
+        val releases = JSONArray()
+            .put(JSONObject().put("tag_name", "0.2.1.46-preview").put("draft", false).put("prerelease", true).put("assets", JSONArray()))
+            .put(JSONObject().put("tag_name", "0.2.1.48-preview").put("draft", true).put("prerelease", true).put("assets", JSONArray()))
+            .put(JSONObject().put("tag_name", "0.2.1.47-preview.1").put("draft", false).put("prerelease", true).put("assets", JSONArray()))
+            .put(JSONObject().put("tag_name", "0.2.1.47-preview.2+abc").put("draft", false).put("prerelease", true).put("assets", JSONArray()))
+            .put(JSONObject().put("tag_name", "0.2.1.47-preview").put("draft", false).put("prerelease", true).put("assets", JSONArray()))
+
+        val parsed = LauncherRelease.parseReleaseResponse(
+            body = releases.toString(),
+            isPreview = true,
+            abis = listOf("arm64-v8a"),
+            isInferFlavor = false,
+        )
+        assertEquals("0.2.1.47-preview.2+abc", parsed.getString("tag"))
+
+        assertTrue(LauncherRelease.isNewerRelease("0.2.1.47-alpha.10.0", "0.2.1.47-alpha.2.1", isPrerelease = true, installedIsPreview = true))
+        assertFalse(LauncherRelease.isNewerRelease("0.2.1.47-alpha.2.1", "0.2.1.47-alpha.10.0", isPrerelease = true, installedIsPreview = true))
+    }
 }

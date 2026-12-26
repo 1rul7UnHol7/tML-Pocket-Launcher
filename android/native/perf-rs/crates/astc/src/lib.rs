@@ -465,7 +465,10 @@ struct PoolShared {
     done_cv: Condvar,
 }
 
+static NEXT_BG_JOB_ID: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+
 struct BgCacheJob {
+    id: u64,
     width: i32,
     height: i32,
     rgba: Vec<u8>,
@@ -479,6 +482,7 @@ struct BgCacheState {
     queued_bytes: usize,
     in_flight_paths: HashSet<PathBuf>,
     shutdown: bool,
+    bg_disabled: bool,
 }
 
 struct BgCacheShared {
@@ -528,12 +532,14 @@ fn enqueue_bg_cache_job(
         return;
     }
 
+    let job_id = NEXT_BG_JOB_ID.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     {
         let mut guard = match enc.bg_cache.state.lock() {
             Ok(g) => g,
             Err(e) => e.into_inner(),
         };
         if guard.shutdown
+            || guard.bg_disabled
             || guard.queue.len() >= MAX_BG_CACHE_QUEUE_ITEMS
             || guard.queued_bytes.saturating_add(rgba_slice.len()) > MAX_BG_CACHE_QUEUE_BYTES
             || guard.in_flight_paths.contains(&path)
@@ -548,6 +554,7 @@ fn enqueue_bg_cache_job(
         guard.queued_bytes = guard.queued_bytes.saturating_add(rgba.len());
         guard.in_flight_paths.insert(path.clone());
         guard.queue.push_back(BgCacheJob {
+            id: job_id,
             width,
             height,
             rgba,
@@ -557,6 +564,7 @@ fn enqueue_bg_cache_job(
         });
     }
 
+    let mut spawn_failed = false;
     {
         let mut worker_slot = match enc.bg_worker.lock() {
             Ok(g) => g,
@@ -565,7 +573,7 @@ fn enqueue_bg_cache_job(
         if worker_slot.is_none() {
             let bg_shared = Arc::clone(&enc.bg_cache);
             let disk_cache_shared = Arc::clone(&enc.disk_cache);
-            if let Ok(handle) = thread::Builder::new().spawn(move || {
+            match thread::Builder::new().spawn(move || {
                 #[cfg(target_os = "android")]
                 unsafe {
                     const PRIO_PROCESS: c_int = 0;
@@ -575,9 +583,23 @@ fn enqueue_bg_cache_job(
                 }
                 bg_cache_worker_loop(bg_shared, disk_cache_shared);
             }) {
-                *worker_slot = Some(handle);
+                Ok(handle) => *worker_slot = Some(handle),
+                Err(_) => spawn_failed = true,
             }
         }
+    }
+    if spawn_failed {
+        let mut guard = match enc.bg_cache.state.lock() {
+            Ok(g) => g,
+            Err(e) => e.into_inner(),
+        };
+        if let Some(pos) = guard.queue.iter().rposition(|j| j.id == job_id) {
+            if let Some(removed) = guard.queue.remove(pos) {
+                guard.queued_bytes = guard.queued_bytes.saturating_sub(removed.rgba.len());
+                guard.in_flight_paths.remove(&removed.path);
+            }
+        }
+        return;
     }
     enc.bg_cache.cv.notify_one();
 }
@@ -598,6 +620,18 @@ fn bg_cache_worker_loop(bg: Arc<BgCacheShared>, disk_cache: Arc<Mutex<DiskCacheS
         {
             let _ = astcenc_context_alloc(&config, 1, &mut bg_ctx, ptr::null());
         }
+    }
+
+    if bg_ctx.is_null() {
+        let mut guard = match bg.state.lock() {
+            Ok(g) => g,
+            Err(e) => e.into_inner(),
+        };
+        guard.bg_disabled = true;
+        guard.queue.clear();
+        guard.queued_bytes = 0;
+        guard.in_flight_paths.clear();
+        return;
     }
 
     loop {
@@ -670,12 +704,8 @@ fn bg_cache_worker_loop(bg: Arc<BgCacheShared>, disk_cache: Arc<Mutex<DiskCacheS
                     };
                     if err == ASTCENC_SUCCESS {
                         unsafe { blocks.set_len(job.blk_size) };
-                        let mut disk = match disk_cache.lock() {
-                            Ok(g) => g,
-                            Err(e) => e.into_inner(),
-                        };
-                        let _ = save_blocks(
-                            &mut disk,
+                        let _ = save_blocks_concurrent(
+                            &disk_cache,
                             &job.path,
                             job.content_hash,
                             &blocks,
@@ -781,18 +811,19 @@ fn load_blocks(
     Some((size, file))
 }
 
-fn save_blocks(
-    disk: &mut DiskCacheState,
+static NEXT_TMP_SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+
+fn prepare_blocks_temp(
     path: &Path,
     content_hash: [u64; 2],
     blocks: &[u8],
     zipped: &[u8],
-) -> Option<File> {
+) -> Option<(PathBuf, File, usize)> {
     let total = HEADER_SIZE.checked_add(blocks.len())?.checked_add(zipped.len())?;
-    let other_files = cache::make_room(path, total, disk.cache_bytes)?;
+    let seq = NEXT_TMP_SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
 
     let mut tmp_os = path.as_os_str().to_os_string();
-    tmp_os.push(".tmp");
+    tmp_os.push(format!(".{seq}.tmp"));
     let tmp_path = PathBuf::from(tmp_os);
     if tmp_path.as_os_str().len() >= 1160 {
         return None;
@@ -813,16 +844,64 @@ fn save_blocks(
         file.write_all(blocks)?;
         file.write_all(zipped)?;
         file.flush()?;
-        fs::rename(&tmp_path, path)?;
         Ok(file)
     })();
 
-    if let Ok(file) = write_res {
+    match write_res {
+        Ok(file) => Some((tmp_path, file, total)),
+        Err(_) => {
+            let _ = fs::remove_file(&tmp_path);
+            None
+        }
+    }
+}
+
+fn commit_blocks_temp(
+    disk: &mut DiskCacheState,
+    tmp_path: &Path,
+    file: File,
+    total: usize,
+    path: &Path,
+) -> Option<File> {
+    let Some(other_files) = cache::make_room(path, total, disk.cache_bytes) else {
+        drop(file);
+        let _ = fs::remove_file(tmp_path);
+        return None;
+    };
+    if fs::rename(tmp_path, path).is_ok() {
         disk.cache_bytes = other_files + total as u64;
         return Some(file);
     }
-    let _ = fs::remove_file(&tmp_path);
+    drop(file);
+    let _ = fs::remove_file(tmp_path);
     None
+}
+
+#[cfg(test)]
+fn save_blocks(
+    disk: &mut DiskCacheState,
+    path: &Path,
+    content_hash: [u64; 2],
+    blocks: &[u8],
+    zipped: &[u8],
+) -> Option<File> {
+    let (tmp_path, file, total) = prepare_blocks_temp(path, content_hash, blocks, zipped)?;
+    commit_blocks_temp(disk, &tmp_path, file, total, path)
+}
+
+fn save_blocks_concurrent(
+    disk_cache: &Mutex<DiskCacheState>,
+    path: &Path,
+    content_hash: [u64; 2],
+    blocks: &[u8],
+    zipped: &[u8],
+) -> Option<File> {
+    let (tmp_path, file, total) = prepare_blocks_temp(path, content_hash, blocks, zipped)?;
+    let mut disk = match disk_cache.lock() {
+        Ok(g) => g,
+        Err(e) => e.into_inner(),
+    };
+    commit_blocks_temp(&mut disk, &tmp_path, file, total, path)
 }
 
 #[no_mangle]
@@ -1020,6 +1099,7 @@ pub unsafe extern "C" fn TmlAstc_CreateEncoder(
                 queued_bytes: 0,
                 in_flight_paths: HashSet::new(),
                 shutdown: false,
+                bg_disabled: false,
             }),
             cv: Condvar::new(),
         }),
@@ -1289,11 +1369,7 @@ pub unsafe extern "C" fn TmlAstc_Encode(
     // Lock ordering: `enc.inner` is always dropped before acquiring `enc.disk_cache`.
     let cached = cache_path.as_deref().and_then(|path| {
         let blocks_slice = slice::from_raw_parts(blocks_ptr, blk_size);
-        let mut disk = match enc.disk_cache.lock() {
-            Ok(g) => g,
-            Err(e) => e.into_inner(),
-        };
-        save_blocks(&mut disk, path, content_hash, blocks_slice, &zipped)
+        save_blocks_concurrent(&enc.disk_cache, path, content_hash, blocks_slice, &zipped)
     });
     finish(blocks_ptr, cached, comp_size, zipped)
 }
@@ -1674,6 +1750,58 @@ mod tests {
             TEST_GAMEPLAY_CACHE_ONLY.store(false, Ordering::Release);
             TmlAstc_DestroyEncoder(enc);
         }
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn bg_disabled_short_circuits_enqueue_and_concurrent_save_writes_unique_temp() {
+        let _guard = TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let dir = std::env::temp_dir().join(format!(
+            "tml-astc-test-wave3-{}",
+            std::process::id()
+        ));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let c_dir = CString::new(dir.to_str().unwrap()).unwrap();
+
+        // Concurrent saves from two threads using save_blocks_concurrent must not collide on temp files.
+        let disk = Arc::new(Mutex::new(DiskCacheState { cache_bytes: 0 }));
+        let p1 = dir.join("64x64-00000000000000010000000000000001.ta6");
+        let p2 = dir.join("64x64-00000000000000020000000000000002.ta6");
+        let d1 = Arc::clone(&disk);
+        let d2 = Arc::clone(&disk);
+        let p1c = p1.clone();
+        let p2c = p2.clone();
+        let t1 = std::thread::spawn(move || {
+            save_blocks_concurrent(&d1, &p1c, [1, 1], &[0xAA; 16], &[0x11; 32]).is_some()
+        });
+        let t2 = std::thread::spawn(move || {
+            save_blocks_concurrent(&d2, &p2c, [2, 2], &[0xBB; 16], &[0x22; 32]).is_some()
+        });
+        assert!(t1.join().unwrap());
+        assert!(t2.join().unwrap());
+        assert!(p1.exists() && p2.exists());
+
+        // When bg_disabled is set, enqueue_bg_cache_job must not queue or copy bytes.
+        unsafe {
+            let enc = TmlAstc_CreateEncoder(c_dir.as_ptr(), 0);
+            assert!(!enc.is_null());
+            let enc_ref = &*enc;
+            {
+                let mut g = enc_ref.bg_cache.state.lock().unwrap();
+                g.bg_disabled = true;
+            }
+            let rgba = vec![1u8; 64 * 64 * 4];
+            enqueue_bg_cache_job(enc_ref, 64, 64, &rgba, 16, [9, 9], dir.join("disabled.ta6"));
+            {
+                let g = enc_ref.bg_cache.state.lock().unwrap();
+                assert!(g.queue.is_empty());
+                assert_eq!(g.queued_bytes, 0);
+                assert!(g.in_flight_paths.is_empty());
+            }
+            TmlAstc_DestroyEncoder(enc);
+        }
+
         let _ = fs::remove_dir_all(&dir);
     }
 

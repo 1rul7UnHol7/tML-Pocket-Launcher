@@ -584,7 +584,7 @@ index 848ce58..f45eafb 100644
 +			}
 +			else
 +			{
-+				FNA3D_GPUIdentification_IdentifyVulkan(0, 0, 0, 0, 0, NULL, NULL, NULL, 1, &renderer->vulkanIdentity);
++				FNA3D_GPUIdentification_IdentifyVulkan(0, 0, 0, 0, 0, NULL, NULL, NULL, 0, &renderer->vulkanIdentity);
 +			}
 +			FNA3D_VulkanProfile_Resolve(
 +				&renderer->vulkanIdentity,

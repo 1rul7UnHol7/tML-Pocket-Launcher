@@ -2,7 +2,7 @@ diff --git a/src/gpu/vulkan/SDL_gpu_vulkan.c b/src/gpu/vulkan/SDL_gpu_vulkan.c
 index c97d149..c7e9a00 100644
 --- a/src/gpu/vulkan/SDL_gpu_vulkan.c
 +++ b/src/gpu/vulkan/SDL_gpu_vulkan.c
-@@ -10851,6 +10851,98 @@ static void VULKAN_Blit(
+@@ -10851,6 +10851,109 @@ static void VULKAN_Blit(
      }
  #endif
  
@@ -32,13 +32,19 @@ index c97d149..c7e9a00 100644
 +                (VulkanTextureContainer *)info->source.texture,
 +                srcLayer,
 +                info->source.mip_level);
++            VulkanTextureContainer *dstContainer = (VulkanTextureContainer *)info->destination.texture;
 +            // Swapchain images lack VK_IMAGE_USAGE_TRANSFER_SRC_BIT (usedRegion == NULL).
++            // Validate destination container before PrepareTextureSubresourceForWrite so
++            // a rejected fast-path never transitions or double-cycles copyDst.
 +            if (copySrc->parent->usedRegion != NULL &&
-+                copySrc->parent->aspectFlags == VK_IMAGE_ASPECT_COLOR_BIT) {
++                copySrc->parent->aspectFlags == VK_IMAGE_ASPECT_COLOR_BIT &&
++                dstContainer->activeTexture != NULL &&
++                dstContainer->activeTexture->aspectFlags == VK_IMAGE_ASPECT_COLOR_BIT &&
++                copySrc->parent->image != dstContainer->activeTexture->image) {
 +                VulkanTextureSubresource *copyDst = VULKAN_INTERNAL_PrepareTextureSubresourceForWrite(
 +                    renderer,
 +                    vulkanCommandBuffer,
-+                    (VulkanTextureContainer *)info->destination.texture,
++                    dstContainer,
 +                    dstLayer,
 +                    info->destination.mip_level,
 +                    info->cycle,
@@ -94,6 +100,11 @@ index c97d149..c7e9a00 100644
 +                    VULKAN_INTERNAL_TrackTexture(vulkanCommandBuffer, copyDst->parent);
 +                    return;
 +                }
++                VULKAN_INTERNAL_TextureSubresourceTransitionToDefaultUsage(
++                    renderer,
++                    vulkanCommandBuffer,
++                    VULKAN_TEXTURE_USAGE_MODE_COPY_DESTINATION,
++                    copyDst);
 +            }
 +        }
 +    }

@@ -73,7 +73,30 @@ index 7b7997b..d4d23cc 100644
  #include <arm_neon.h>
  #define HAVE_NEON_INTRINSICS 1
  #endif
-@@ -950,8 +951,11 @@ void FAudio_INTERNAL_ResampleMono_NEON(
+@@ -860,6 +861,22 @@ void FAudio_INTERNAL_ResampleMono_NEON(
+ 	float32x4_t one_over_fixed_one, half, current_next_0_1, current_next_2_3,
+ 		current, next, sub, cur_fixed, mul, res;
+ 	int32x4_t cur_frac, adder_frac, adder_frac_loop;
++	if (toResample < 4)
++	{
++		for (i = 0; i < (uint32_t) toResample; i += 1)
++		{
++			*resampleCache++ = (float) (
++				dCache[0] +
++				(dCache[1] - dCache[0]) *
++				FIXED_TO_FLOAT(cur_scalar)
++			);
++			*resampleOffset += resampleStep;
++			cur_scalar += resampleStep;
++			dCache += (cur_scalar >> FIXED_PRECISION);
++			cur_scalar &= FIXED_FRACTION_MASK;
++		}
++		return;
++	}
+ 
+ 	/* This is the header, the Dest needs to be aligned to 16B */
+ 	header = (16 - ((size_t) resampleCache) % 16) / 4;
+@@ -950,8 +967,11 @@ void FAudio_INTERNAL_ResampleMono_NEON(
  		);
  
  		/* Unpack them to have seperate current and next in 2 vectors. */
@@ -87,7 +110,67 @@ index 7b7997b..d4d23cc 100644
  
  		sub = vsubq_f32(next, current);
  
-@@ -1344,6 +1348,112 @@ void FAudio_INTERNAL_Mix_Generic_SSE2(
+@@ -1031,6 +1051,30 @@ void FAudio_INTERNAL_ResampleStereo_NEON(
+ 	float *dCache_1;
+ 	float32x4_t one_over_fixed_one, half, current, next, sub, cur_fixed, mul, res;
+ 	int32x4_t cur_frac, adder_frac, adder_frac_loop;
++	if ((((size_t) resampleCache) & 7u) != 0 || toResample < 4)
++	{
++		uint64_t s;
++		cur_scalar = *resampleOffset & FIXED_FRACTION_MASK;
++		for (s = 0; s < toResample; s += 1)
++		{
++			*resampleCache++ = (float) (
++				dCache[0] +
++				(dCache[2] - dCache[0]) *
++				FIXED_TO_FLOAT(cur_scalar)
++			);
++			*resampleCache++ = (float) (
++				dCache[1] +
++				(dCache[3] - dCache[1]) *
++				FIXED_TO_FLOAT(cur_scalar)
++			);
++			*resampleOffset += resampleStep;
++			cur_scalar += resampleStep;
++			dCache += (cur_scalar >> FIXED_PRECISION) * 2;
++			cur_scalar &= FIXED_FRACTION_MASK;
++		}
++		return;
++	}
++	(void) channels;
+ 
+ 	/* This is the header, the Dest needs to be aligned to 16B */
+ 	header = (16 - ((size_t) resampleCache) % 16) / 8;
+@@ -1245,16 +1289,26 @@ void FAudio_INTERNAL_Amplify_NEON(
+ 	uint32_t totalSamples,
+ 	float volume
+ ) {
+ 	uint32_t i;
+-	uint32_t header = (16 - (((size_t) output) % 16)) / 4;
+-	uint32_t tail = (totalSamples - header) % 4;
++	uint32_t header;
++	uint32_t tail;
+ 	float32x4_t volumeVec, outVec;
++	if (totalSamples < 4)
++	{
++		for (i = 0; i < totalSamples; i += 1)
++		{
++			output[i] *= volume;
++		}
++		return;
++	}
++	header = (16 - (((size_t) output) % 16)) / 4;
+ 	if (header == 4)
+ 	{
+ 		header = 0;
+ 	}
++	tail = (totalSamples - header) % 4;
+ 	if (tail == 4)
+ 	{
+ 		tail = 0;
+ 	}
+ 
+@@ -1344,6 +1398,112 @@ void FAudio_INTERNAL_Mix_Generic_SSE2(
  }
  #endif /* HAVE_SSE2_INTRINSICS */
  
@@ -200,7 +283,7 @@ index 7b7997b..d4d23cc 100644
  void FAudio_INTERNAL_Mix_1in_1out_Scalar(
  	uint32_t toMix,
  	uint32_t UNUSED1,
-@@ -1571,6 +1681,8 @@ void (*FAudio_INTERNAL_Amplify)(
+@@ -1571,6 +1731,8 @@ void (*FAudio_INTERNAL_Amplify)(
  );
  
  FAudioMixCallback FAudio_INTERNAL_Mix_Generic;
@@ -209,7 +292,7 @@ index 7b7997b..d4d23cc 100644
  
  void FAudio_INTERNAL_InitSIMDFunctions(uint8_t hasSSE2, uint8_t hasNEON)
  {
-@@ -1584,6 +1696,8 @@ void FAudio_INTERNAL_InitSIMDFunctions(uint8_t hasSSE2, uint8_t hasNEON)
+@@ -1584,6 +1746,8 @@ void FAudio_INTERNAL_InitSIMDFunctions(uint8_t hasSSE2, uint8_t hasNEON)
  		FAudio_INTERNAL_ResampleStereo = FAudio_INTERNAL_ResampleStereo_SSE2;
  		FAudio_INTERNAL_Amplify = FAudio_INTERNAL_Amplify_SSE2;
  		FAudio_INTERNAL_Mix_Generic = FAudio_INTERNAL_Mix_Generic_SSE2;
@@ -218,7 +301,7 @@ index 7b7997b..d4d23cc 100644
  		return;
  	}
  #endif
-@@ -1596,7 +1710,9 @@ void FAudio_INTERNAL_InitSIMDFunctions(uint8_t hasSSE2, uint8_t hasNEON)
+@@ -1596,7 +1760,9 @@ void FAudio_INTERNAL_InitSIMDFunctions(uint8_t hasSSE2, uint8_t hasNEON)
  		FAudio_INTERNAL_ResampleMono = FAudio_INTERNAL_ResampleMono_NEON;
  		FAudio_INTERNAL_ResampleStereo = FAudio_INTERNAL_ResampleStereo_NEON;
  		FAudio_INTERNAL_Amplify = FAudio_INTERNAL_Amplify_NEON;
@@ -229,7 +312,7 @@ index 7b7997b..d4d23cc 100644
  		return;
  	}
  #endif
-@@ -1608,6 +1724,8 @@ void FAudio_INTERNAL_InitSIMDFunctions(uint8_t hasSSE2, uint8_t hasNEON)
+@@ -1608,6 +1774,8 @@ void FAudio_INTERNAL_InitSIMDFunctions(uint8_t hasSSE2, uint8_t hasNEON)
  	FAudio_INTERNAL_ResampleStereo = FAudio_INTERNAL_ResampleStereo_Scalar;
  	FAudio_INTERNAL_Amplify = FAudio_INTERNAL_Amplify_Scalar;
  	FAudio_INTERNAL_Mix_Generic = FAudio_INTERNAL_Mix_Generic_Scalar;

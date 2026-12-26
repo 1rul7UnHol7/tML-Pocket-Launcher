@@ -1,13 +1,14 @@
 --- a/src/FNA3D_Driver_SDL.c
 +++ b/src/FNA3D_Driver_SDL.c
-@@ -4272,6 +4272,11 @@
+@@ -4272,6 +4272,12 @@
  	SDL_SetBooleanProperty(props, "SDL.gpu.device.create.feature.indirect_draw_first_instance", false);
  	SDL_SetBooleanProperty(props, "SDL.gpu.device.create.d3d12.allowtier1resourcebinding", true);
  	SDL_SetBooleanProperty(props, "SDL.gpu.device.create.vulkan.requirehardwareacceleration", true);
 +#ifdef SDL_PLATFORM_ANDROID
-+	/* FNA presents exclusively by blitting its sampleable faux backbuffer. */
-+	SDL_SetBooleanProperty(props, "tml.gpu.device.create.android.prerotate_blit",
-+		SDL_GetHintBoolean("TML_VULKAN_PREROTATE", true));
++	/* FNA presents exclusively by blitting its sampleable faux backbuffer.
++	 * Keep prerotateDevice alive for CAS/alpha present passes; swapchain
++	 * pre-rotation is gated by gpuProfile.allowPrerotate (incl. TML_VULKAN_PREROTATE). */
++	SDL_SetBooleanProperty(props, "tml.gpu.device.create.android.prerotate_blit", true);
 +#endif
  
  	return props;

@@ -13,9 +13,25 @@ public sealed class MobileLauncherControl
 	private static long nextRenderId;
 	internal readonly long RenderId = System.Threading.Interlocked.Increment(ref nextRenderId);
 	internal long SurfaceRevision { get; private set; }
+	private const int BitType = 1 << 0;
+	private const int BitShape = 1 << 1;
+	private const int BitCornerSide = 1 << 2;
+	private const int BitKeycode = 1 << 3;
+	private const int BitMode = 1 << 4;
+	private const int BitWidth = 1 << 5;
+	private const int BitHeight = 1 << 6;
+	private const int BitRotation = 1 << 7;
+	private const int BitCornerRadius = 1 << 8;
+	private const int BitGameArtwork = 1 << 9;
+	private const int BitCustomShape = 1 << 10;
+	private const int BitIsVisible = 1 << 11;
+	private const int BitIsToggle = 1 << 12;
+	private const int BitIsPassThrough = 1 << 13;
+
 	private JObject data = new();
 	private JObject cachedData;
 	private bool cacheValid;
+	private int cachedPresent;
 	private string cachedType = "button";
 	private string cachedShape = "";
 	private string cachedCornerSide = "";
@@ -55,6 +71,7 @@ public sealed class MobileLauncherControl
 		cachedData = current;
 		cacheValid = true;
 		if (current == null) {
+			cachedPresent = 0;
 			cachedType = "button";
 			cachedShape = cachedCornerSide = cachedKeycode = cachedMode = "";
 			cachedWidth = cachedHeight = .2f;
@@ -66,6 +83,22 @@ public sealed class MobileLauncherControl
 			cachedPolygon = null;
 			return;
 		}
+		int present = 0;
+		if (HasNonNull(current, "type")) present |= BitType;
+		if (HasNonNull(current, "shape")) present |= BitShape;
+		if (HasNonNull(current, "cornerSide")) present |= BitCornerSide;
+		if (HasNonNull(current, "keycode")) present |= BitKeycode;
+		if (HasNonNull(current, "mode")) present |= BitMode;
+		if (HasNonNull(current, "width")) present |= BitWidth;
+		if (HasNonNull(current, "height")) present |= BitHeight;
+		if (HasNonNull(current, "rotation")) present |= BitRotation;
+		if (HasNonNull(current, "cornerRadius")) present |= BitCornerRadius;
+		if (HasNonNull(current, "gameArtwork")) present |= BitGameArtwork;
+		if (HasNonNull(current, "customShape")) present |= BitCustomShape;
+		if (HasNonNull(current, "isVisible")) present |= BitIsVisible;
+		if (HasNonNull(current, "isToggle")) present |= BitIsToggle;
+		if (HasNonNull(current, "isPassThrough")) present |= BitIsPassThrough;
+		cachedPresent = present;
 		cachedType = current.Value<string>("type") ?? "button";
 		cachedShape = current.Value<string>("shape") ?? "";
 		cachedCornerSide = current.Value<string>("cornerSide") ?? "";
@@ -118,14 +151,17 @@ public sealed class MobileLauncherControl
 	}
 	public MobileLauncherControl Clone() => new() { Data = (JObject)data?.DeepClone() };
 	internal string Type { get { EnsureCache(); return cachedType; } }
+	private static bool HasNonNull(JObject obj, string key) =>
+		obj[key] is { Type: not JTokenType.Null };
+
 	internal float Number(string key, float fallback = 0)
 	{
 		EnsureCache();
 		return key switch {
-			"width" => data?.ContainsKey("width") == true ? cachedWidth : fallback,
-			"height" => data?.ContainsKey("height") == true ? cachedHeight : fallback,
-			"rotation" => data?.ContainsKey("rotation") == true ? cachedRotation : fallback,
-			"cornerRadius" => data?.ContainsKey("cornerRadius") == true ? cachedCornerRadius : fallback,
+			"width" => (cachedPresent & BitWidth) != 0 ? cachedWidth : fallback,
+			"height" => (cachedPresent & BitHeight) != 0 ? cachedHeight : fallback,
+			"rotation" => (cachedPresent & BitRotation) != 0 ? cachedRotation : fallback,
+			"cornerRadius" => (cachedPresent & BitCornerRadius) != 0 ? cachedCornerRadius : fallback,
 			_ => data?.Value<float?>(key) ?? fallback
 		};
 	}
@@ -133,11 +169,11 @@ public sealed class MobileLauncherControl
 	{
 		EnsureCache();
 		return key switch {
-			"type" => data?.ContainsKey("type") == true ? cachedType : fallback,
-			"shape" => data?.ContainsKey("shape") == true ? cachedShape : fallback,
-			"cornerSide" => data?.ContainsKey("cornerSide") == true ? cachedCornerSide : fallback,
-			"keycode" => data?.ContainsKey("keycode") == true ? cachedKeycode : fallback,
-			"mode" => data?.ContainsKey("mode") == true ? cachedMode : fallback,
+			"type" => (cachedPresent & BitType) != 0 ? cachedType : fallback,
+			"shape" => (cachedPresent & BitShape) != 0 ? cachedShape : fallback,
+			"cornerSide" => (cachedPresent & BitCornerSide) != 0 ? cachedCornerSide : fallback,
+			"keycode" => (cachedPresent & BitKeycode) != 0 ? cachedKeycode : fallback,
+			"mode" => (cachedPresent & BitMode) != 0 ? cachedMode : fallback,
 			_ => data?.Value<string>(key) ?? fallback
 		};
 	}
@@ -145,11 +181,11 @@ public sealed class MobileLauncherControl
 	{
 		EnsureCache();
 		return key switch {
-			"gameArtwork" => data?.ContainsKey("gameArtwork") == true ? cachedGameArtwork : fallback,
-			"customShape" => data?.ContainsKey("customShape") == true ? cachedCustomShape : fallback,
-			"isVisible" => data?.ContainsKey("isVisible") == true ? cachedIsVisible : fallback,
-			"isToggle" => data?.ContainsKey("isToggle") == true ? cachedIsToggle : fallback,
-			"isPassThrough" => data?.ContainsKey("isPassThrough") == true ? cachedIsPassThrough : fallback,
+			"gameArtwork" => (cachedPresent & BitGameArtwork) != 0 ? cachedGameArtwork : fallback,
+			"customShape" => (cachedPresent & BitCustomShape) != 0 ? cachedCustomShape : fallback,
+			"isVisible" => (cachedPresent & BitIsVisible) != 0 ? cachedIsVisible : fallback,
+			"isToggle" => (cachedPresent & BitIsToggle) != 0 ? cachedIsToggle : fallback,
+			"isPassThrough" => (cachedPresent & BitIsPassThrough) != 0 ? cachedIsPassThrough : fallback,
 			_ => data?.Value<bool?>(key) ?? fallback
 		};
 	}
