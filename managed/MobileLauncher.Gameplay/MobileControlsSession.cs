@@ -190,6 +190,7 @@ public sealed class MobileControlsSession : IDisposable
 
     private void UpdateModUI(Action<GameTime> next, GameTime time)
     {
+        MobileBackgroundSave.Poll();
         if (!ready) { next(time); return; }
         MobileJoystickInput.ClearSynthesizedWorldMouseLeft();
         using var input = new MobileUiScale.ModScope(true);

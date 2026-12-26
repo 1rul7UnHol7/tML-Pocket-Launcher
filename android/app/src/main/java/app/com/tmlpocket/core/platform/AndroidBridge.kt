@@ -791,6 +791,25 @@ object AndroidBridge {
 
     @JvmStatic fun postLifecycle(paused: Boolean) = post(kind = EVENT_LIFECYCLE, paused = paused)
 
+    private const val BG_SAVE_TAG = "tMLPocketBgSave"
+
+    @JvmStatic
+    fun requestBackgroundSave(timeoutMs: Long = 100L): Boolean {
+        val startedAt = SystemClock.uptimeMillis()
+        NativeCoreClr.nativeRequestBackgroundSave()
+        val deadline = startedAt + timeoutMs
+        while (!NativeCoreClr.nativeBackgroundSaveStarted()) {
+            if (SystemClock.uptimeMillis() >= deadline) {
+                NativeCoreClr.nativeCancelBackgroundSaveRequest()
+                Log.w(BG_SAVE_TAG, "Timed out after ${timeoutMs}ms waiting for managed background save handshake")
+                return false
+            }
+            SystemClock.sleep(2L)
+        }
+        Log.i(BG_SAVE_TAG, "Managed background save accepted in ${SystemClock.uptimeMillis() - startedAt}ms")
+        return true
+    }
+
     @JvmStatic fun postFocus(focused: Boolean) = post(kind = EVENT_FOCUS, focused = focused)
 
     fun postKeyboardRequest() = post(EVENT_KEYBOARD_REQUEST)

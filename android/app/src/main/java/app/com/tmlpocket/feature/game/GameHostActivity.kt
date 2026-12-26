@@ -971,6 +971,7 @@ abstract class GameHostActivity : Activity(), InputManager.InputDeviceListener {
         if (bridgeAttached) {
             AndroidBridge.onActivityPaused(this)
             AndroidBridge.postLifecycle(true)
+            AndroidBridge.requestBackgroundSave()
         }
         app.com.tmlpocket.feature.renderers.TurnipDriver.onActivityPaused()
         DiscordPresence.hide()

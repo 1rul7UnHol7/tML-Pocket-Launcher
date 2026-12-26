@@ -75,6 +75,10 @@ std::atomic_bool g_keyboard_requested{false};
 // applies and saves it, then publishes the authoritative setting back.
 std::atomic<int> g_virtual_mouse_state{0};
 std::atomic<int> g_virtual_mouse_request{-1};
+// Lifecycle background-save handshake: Android requests a save on pause and
+// waits briefly for the managed game thread to accept it before pausing SDL.
+std::atomic_bool g_background_save_request{false};
+std::atomic_bool g_background_save_started{false};
 // Requests made by the launcher survive the title and player/world selection screens.
 constexpr int title_editor = 4;
 std::atomic<int> g_editor_request{0};
@@ -999,6 +1003,34 @@ extern "C" int tml_pocket_bridge_sync_virtual_mouse(int current) {
 
 extern "C" void tml_pocket_bridge_publish_virtual_mouse(int enabled) {
     g_virtual_mouse_state.store(enabled != 0 ? 1 : 0, std::memory_order_release);
+}
+
+extern "C" JNIEXPORT void JNICALL
+Java_app_com_tmlpocket_core_platform_NativeCoreClr_nativeRequestBackgroundSave(JNIEnv*, jclass) {
+    g_background_save_started.store(false, std::memory_order_release);
+    g_background_save_request.store(true, std::memory_order_release);
+}
+
+extern "C" JNIEXPORT jboolean JNICALL
+Java_app_com_tmlpocket_core_platform_NativeCoreClr_nativeBackgroundSaveStarted(JNIEnv*, jclass) {
+    return g_background_save_started.load(std::memory_order_acquire) != 0 ? JNI_TRUE : JNI_FALSE;
+}
+
+extern "C" JNIEXPORT void JNICALL
+Java_app_com_tmlpocket_core_platform_NativeCoreClr_nativeCancelBackgroundSaveRequest(JNIEnv*, jclass) {
+    g_background_save_request.store(false, std::memory_order_release);
+}
+
+extern "C" int tml_pocket_bridge_take_background_save_request() {
+    return g_background_save_request.exchange(false, std::memory_order_acq_rel) ? 1 : 0;
+}
+
+extern "C" void tml_pocket_bridge_cancel_background_save_request() {
+    g_background_save_request.store(false, std::memory_order_release);
+}
+
+extern "C" void tml_pocket_bridge_publish_background_save_started() {
+    g_background_save_started.store(true, std::memory_order_release);
 }
 
 // UTF-16 snapshots retain Android composing text, selections and deletions as edited by the IME.

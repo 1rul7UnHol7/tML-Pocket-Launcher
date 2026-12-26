@@ -30,6 +30,15 @@ object NativeCoreClr {
     @JvmStatic
     external fun nativeSetVirtualMouse(enabled: Boolean): Boolean
 
+    @JvmStatic
+    external fun nativeRequestBackgroundSave()
+
+    @JvmStatic
+    external fun nativeBackgroundSaveStarted(): Boolean
+
+    @JvmStatic
+    external fun nativeCancelBackgroundSaveRequest()
+
     fun nativeEditorCommand(command: String): Boolean =
         nativePostEditorCommand(command.toByteArray(Charsets.UTF_8))
 
