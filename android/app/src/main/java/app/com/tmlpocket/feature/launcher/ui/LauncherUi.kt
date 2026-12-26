@@ -96,6 +96,7 @@ internal class LauncherUi(
     var runtimeSetupPromptForced by mutableStateOf(false)
     var rustOverlayCustomize by mutableStateOf(false)
     var rustLocalModal by mutableStateOf<String?>(null)
+    var tmodExtractOptions by mutableStateOf<TmodExtractOptionsState?>(null)
     var activeStoreDownloadCount by mutableIntStateOf(0)
     var storeDownloads: StoreDownloads? = null
     val showRuntimeSetupDialog get() = state.has("appVersion") && state.has("runtimeAvailability") &&

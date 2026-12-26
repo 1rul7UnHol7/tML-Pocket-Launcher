@@ -67,6 +67,7 @@ internal fun LauncherApp(
             return@LauncherTheme
         }
         val hasTransientOverlay = ui.rustOverlayCustomize ||
+            ui.tmodExtractOptions != null ||
             lib?.hasComposeOverlay == true ||
             cfg?.hasComposeOverlay == true ||
             store?.hasComposeOverlay == true
@@ -117,6 +118,9 @@ private fun RustTransientOverlays(
 ) {
     if (ui.rustOverlayCustomize) {
         ShortcutPicker(ui) { ui.rustOverlayCustomize = false }
+    }
+    ui.tmodExtractOptions?.let { options ->
+        TmodExtractOptionsDialog(ui, options)
     }
     if (lib != null) {
 

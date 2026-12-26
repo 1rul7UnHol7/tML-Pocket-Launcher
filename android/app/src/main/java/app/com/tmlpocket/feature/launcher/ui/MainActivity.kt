@@ -580,6 +580,7 @@ class MainActivity : ComponentActivity() {
                 ui.storeDownloads?.simultaneousDownloads
                 ui.storeDownloads?.installed?.toList()
                 ui.returnToGame
+                ui.tmodExtractOptions
                 activeSearchKey
                 rustCfg.updateDownloadActive
                 rustCfg.updateDownloadProgress
@@ -592,6 +593,7 @@ class MainActivity : ComponentActivity() {
                 val owns = previewUnlocked &&
                     !(ui.launching && ui.launchError.isEmpty()) &&
                     !ui.rustOverlayCustomize &&
+                    ui.tmodExtractOptions == null &&
                     !rustLib.hasComposeOverlay &&
                     !rustCfg.hasComposeOverlay &&
                     !rustStore.hasComposeOverlay &&
@@ -1031,104 +1033,46 @@ class MainActivity : ComponentActivity() {
 
     private fun showTmodExtractOptions(pending: PendingTmodExtract) {
         val info = pending.info
-        val density = resources.displayMetrics.density
-        val padH = (22 * density).toInt()
-        val summary = buildString {
-            append(ui.t("模组：{name}").replace("{name}", info.name.ifBlank { "mod" }))
-            append('\n')
-            append(ui.t("版本：{version}").replace("{version}", info.version.ifBlank { "-" }))
-            append('\n')
-            append(ui.t("tModLoader：{version}").replace("{version}", info.loaderVersion))
-            append('\n')
-            append(
-                ui.t("条目：{count} 个 · 解压后 {unpacked} · 压缩后 {packed}")
-                    .replace("{count}", info.entryCount.toString())
-                    .replace("{unpacked}", formatByteSize(info.unpackedBytes))
-                    .replace("{packed}", formatByteSize(info.packedBytes))
-            )
-            append('\n')
-            append(
-                ui.t("内容：代码 {dll} · 符号 {pdb} · 源码 {cs} · 资源 {resources} · 元数据 {info}")
-                    .replace("{dll}", info.codeCount.toString())
-                    .replace("{pdb}", info.symbolCount.toString())
-                    .replace("{cs}", info.sourceCount.toString())
-                    .replace("{resources}", info.resourceCount.toString())
-                    .replace("{info}", info.metadataCount.toString())
-            )
-            if (info.sourceCount == 0) {
-                append("\n\n")
-                append(ui.t("此模组不含 C# 源码；提取无法还原原始 .cs 文件。"))
-            }
-        }
-        val container = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(padH, (8 * density).toInt(), padH, 0)
-        }
-        fun addOption(label: String, checked: Boolean): CheckBox =
-            CheckBox(this).apply {
-                text = label
-                isChecked = checked
-                container.addView(this)
-            }
-        val codeBox = if (info.codeCount > 0) addOption(ui.t("代码（.dll）"), true) else null
-        val symbolBox = if (info.symbolCount > 0) addOption(ui.t("调试符号（.pdb）"), true) else null
-        val sourceBox = if (info.sourceCount > 0) addOption(ui.t("C# 源码（.cs）"), true) else null
-        val resourceBox = if (info.resourceCount > 0) addOption(ui.t("资源文件"), true) else null
-        val metadataBox = if (info.metadataCount > 0) addOption(ui.t("模组信息（Info）"), true) else null
-        val reportBox = addOption(ui.t("文件大小报告（_file_sizes.txt）"), false)
         var started = false
+        fun clearDialog() {
+            if (ui.tmodExtractOptions?.info === info) ui.tmodExtractOptions = null
+        }
         fun cancelPending() {
             if (started) return
+            clearDialog()
             if (pendingTmodExtract === pending) {
                 pendingTmodExtract = null
                 pendingTmodSelection = null
                 pending.file.delete()
             }
         }
-        val dialog = android.app.AlertDialog.Builder(this)
-            .setTitle(ui.t("提取 .tmod"))
-            .setMessage(summary)
-            .setView(
-                ScrollView(this).apply {
-                    addView(container, ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
-                }
-            )
-            .setPositiveButton(ui.t("确定"), null)
-            .setNegativeButton(ui.t("取消")) { _, _ -> cancelPending() }
-            .create()
-        dialog.setOnCancelListener { cancelPending() }
-        dialog.setOnShowListener {
-            dialog.getButton(android.content.DialogInterface.BUTTON_POSITIVE).setOnClickListener {
-                val selection = TmodExtractSelection(
-                    code = codeBox?.isChecked == true,
-                    symbols = symbolBox?.isChecked == true,
-                    sources = sourceBox?.isChecked == true,
-                    resources = resourceBox?.isChecked == true,
-                    metadata = metadataBox?.isChecked == true,
-                    report = reportBox.isChecked,
-                )
-                if (!selection.hasEntries) {
-                    ui.notify(ui.t("请至少选择一种要提取的内容"))
-                    return@setOnClickListener
-                }
-                if (pendingTmodExtract !== pending) {
-                    dialog.dismiss()
-                    return@setOnClickListener
-                }
-                started = true
-                dialog.dismiss()
-                pendingTmodSelection = selection
-                try {
-                    tmodZipCreator.launch(tmodZipFileName(info.name))
-                } catch (error: Exception) {
-                    pendingTmodExtract = null
-                    pendingTmodSelection = null
-                    pending.file.delete()
-                    notifyTmodExtractFailure(error)
-                }
+        fun confirmSelection(selection: TmodExtractSelection) {
+            if (started) return
+            if (!selection.hasEntries) {
+                ui.notify(ui.t("请至少选择一种要提取的内容"))
+                return
+            }
+            if (pendingTmodExtract !== pending) {
+                clearDialog()
+                return
+            }
+            started = true
+            clearDialog()
+            pendingTmodSelection = selection
+            try {
+                tmodZipCreator.launch(tmodZipFileName(info.name))
+            } catch (error: Exception) {
+                pendingTmodExtract = null
+                pendingTmodSelection = null
+                pending.file.delete()
+                notifyTmodExtractFailure(error)
             }
         }
-        dialog.show()
+        ui.tmodExtractOptions = TmodExtractOptionsState(
+            info = info,
+            onConfirm = ::confirmSelection,
+            onCancel = { cancelPending() },
+        )
     }
 
     private fun writeTmodExtraction(uri: Uri, pending: PendingTmodExtract, selection: TmodExtractSelection) {
@@ -1196,18 +1140,6 @@ class MainActivity : ComponentActivity() {
         } catch (_: Exception) {
             ui.notify(ui.t("没有可接收此文件的应用"))
         }
-    }
-
-    private fun formatByteSize(bytes: Long): String {
-        if (bytes < 1024L) return "$bytes B"
-        val units = arrayOf("KB", "MB", "GB")
-        var value = bytes.toDouble()
-        var unit = -1
-        while (value >= 1024.0 && unit < units.lastIndex) {
-            value /= 1024.0
-            unit++
-        }
-        return String.format(Locale.ROOT, "%.1f %s", value, units[unit])
     }
 
     private fun notifyTmodExtractFailure(error: Exception) {
@@ -2696,7 +2628,10 @@ class MainActivity : ComponentActivity() {
         wallpaperWorker.shutdown()
         crashWorker.shutdown()
         updateWorker.shutdownNow()
-        if (::ui.isInitialized) session.detach(ui, isChangingConfigurations)
+        if (::ui.isInitialized) {
+            ui.tmodExtractOptions = null
+            session.detach(ui, isChangingConfigurations)
+        }
         super.onDestroy()
     }
 
