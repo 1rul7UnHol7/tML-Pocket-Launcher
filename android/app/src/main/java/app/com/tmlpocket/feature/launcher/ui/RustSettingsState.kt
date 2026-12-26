@@ -162,6 +162,7 @@ internal class RustSettingsState(
     var overlayNotice by mutableStateOf(false)
     var overlayChannelReleases by mutableStateOf(false)
     var overlayPreviewUnlock by mutableStateOf(false)
+    var overlayCrashUploadFile by mutableStateOf<File?>(null)
 
     val hasComposeOverlay: Boolean
         get() = appearanceSheet != null || overlayRendererPlugins || overlayTurnipDrivers ||
@@ -173,7 +174,8 @@ internal class RustSettingsState(
             overlayControlFileMode != null ||
             overlayNotice ||
             overlayChannelReleases ||
-            overlayPreviewUnlock
+            overlayPreviewUnlock ||
+            overlayCrashUploadFile != null
 
     var thumbRevision by mutableIntStateOf(0)
 

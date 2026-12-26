@@ -34,6 +34,7 @@ import app.com.tmlpocket.BuildConfig
 import app.com.tmlpocket.feature.releases.ChannelRelease
 import app.com.tmlpocket.feature.releases.ChannelReleaseRepository
 import app.com.tmlpocket.feature.releases.ChannelReleasesCatalog
+import app.com.tmlpocket.feature.releases.PreviewCrashUploader
 import app.com.tmlpocket.feature.releases.PreviewKeyManager
 import app.com.tmlpocket.feature.releases.ReleaseRelation
 import java.io.File
@@ -1078,6 +1079,133 @@ internal fun ReleasesAndLogsSheet(
             },
         )
     }
+}
+
+@Composable
+internal fun PreviewCrashUploadSheet(
+    ui: LauncherUi,
+    zipFile: File,
+    onShareFile: (File) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val context = LocalContext.current
+    val colors = MaterialTheme.colorScheme
+    val scope = rememberCoroutineScope()
+    var note by rememberSaveable(zipFile.absolutePath) { mutableStateOf("") }
+    var uploading by remember { mutableStateOf(false) }
+    var result by remember { mutableStateOf<PreviewCrashUploader.UploadResult?>(null) }
+
+    val sizeKb = (zipFile.length() / 1024L).coerceAtLeast(1L)
+    val sizeLabel = if (sizeKb >= 1024L) {
+        String.format(java.util.Locale.US, "%.2f MB", zipFile.length() / (1024.0 * 1024.0))
+    } else {
+        "$sizeKb KB"
+    }
+
+    LauncherAlertDialog(
+        onDismissRequest = { if (!uploading) onDismiss() },
+        title = { Text(ui.t("分享或上传诊断包")) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text(
+                    "${zipFile.name} · $sizeLabel",
+                    fontSize = 12.sp,
+                    fontFamily = FontFamily.Monospace,
+                    color = colors.onSurfaceVariant,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                if (result !is PreviewCrashUploader.UploadResult.Success) {
+                    OutlinedTextField(
+                        value = note,
+                        onValueChange = { note = it.take(300) },
+                        modifier = Modifier.fillMaxWidth(),
+                        enabled = !uploading,
+                        singleLine = true,
+                        label = { Text(ui.t("补充说明（可选）")) },
+                        placeholder = { Text(ui.t("例如：加载灾厄世界时闪退")) },
+                    )
+                }
+                if (uploading) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
+                        Text(ui.t("正在上传到 tML Bot 并自动分析…"), fontSize = 12.sp, color = colors.onSurfaceVariant)
+                    }
+                }
+                when (val r = result) {
+                    is PreviewCrashUploader.UploadResult.Success -> {
+                        val idLine = listOfNotNull(
+                            r.reportNo?.let { "Report #$it" },
+                            r.caseCode?.let { "Vault $it" },
+                        ).joinToString(" · ")
+                        Column(
+                            Modifier
+                                .fillMaxWidth()
+                                .background(colors.primaryContainer.copy(alpha = 0.4f), RoundedCornerShape(10.dp))
+                                .border(1.dp, colors.primary, RoundedCornerShape(10.dp))
+                                .padding(10.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp),
+                        ) {
+                            Text(
+                                ui.t("已上传到 tML Bot") + if (idLine.isNotEmpty()) " ($idLine)" else "",
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = colors.primary,
+                            )
+                            Text(ui.t(r.verdict), fontSize = 12.sp, color = colors.onSurface)
+                            if (r.suggestion.isNotBlank()) {
+                                Text(
+                                    r.suggestion.take(260),
+                                    fontSize = 11.sp,
+                                    color = colors.onSurfaceVariant,
+                                )
+                            }
+                        }
+                    }
+                    is PreviewCrashUploader.UploadResult.Failure -> {
+                        Text(ui.t(r.reason), fontSize = 12.sp, color = colors.error)
+                    }
+                    null -> Unit
+                }
+            }
+        },
+        dismissButton = {
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                TextButton(enabled = !uploading, onClick = onDismiss) { Text(ui.t("关闭")) }
+                TextButton(
+                    enabled = !uploading,
+                    onClick = {
+                        onDismiss()
+                        onShareFile(zipFile)
+                    },
+                ) { Text(ui.t("分享 ZIP 文件")) }
+            }
+        },
+        confirmButton = {
+            if (result !is PreviewCrashUploader.UploadResult.Success) {
+                LauncherButton(
+                    enabled = !uploading,
+                    highlighted = true,
+                    onClick = {
+                        uploading = true
+                        result = null
+                        scope.launch {
+                            val res = PreviewCrashUploader.upload(
+                                context = context,
+                                zipFile = zipFile,
+                                note = note,
+                            )
+                            uploading = false
+                            result = res
+                        }
+                    },
+                ) { Text(ui.t("上传到 tML Bot")) }
+            }
+        },
+    )
 }
 
 @Composable

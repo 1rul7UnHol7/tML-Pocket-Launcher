@@ -36,6 +36,7 @@ internal object PreviewKeyManager {
 
     private const val CONNECT_TIMEOUT_MS = 7_000
     private const val READ_TIMEOUT_MS = 10_000
+    private const val MAX_RESPONSE_BYTES = 8 * 1024
     private val KEY_PATTERN = Regex("^TMLP-PV-[A-Za-z0-9_-]{32}$")
     private const val DEVICE_ID_PREFIX = "dv1-"
     private const val DEVICE_ID_CONTEXT = "tmlp-preview-device-v1:"
@@ -86,12 +87,28 @@ internal object PreviewKeyManager {
         return DEVICE_ID_PREFIX + Base64.getUrlEncoder().withoutPadding().encodeToString(digest)
     }
 
-    private fun deviceId(context: Context): String? {
+    internal fun deviceId(context: Context): String? {
         cachedDeviceId?.let { return it }
         val androidId = runCatching {
             Settings.Secure.getString(context.applicationContext.contentResolver, Settings.Secure.ANDROID_ID)
         }.getOrNull() ?: return null
         return deriveDeviceId(androidId)?.also { cachedDeviceId = it }
+    }
+
+    internal fun readBoundedUtf8(stream: java.io.InputStream?, maxBytes: Int = MAX_RESPONSE_BYTES): String {
+        if (stream == null) return ""
+        val out = java.io.ByteArrayOutputStream()
+        val buf = ByteArray(1024)
+        var total = 0
+        stream.use { input ->
+            while (total < maxBytes) {
+                val read = input.read(buf, 0, minOf(buf.size, maxBytes - total))
+                if (read <= 0) break
+                out.write(buf, 0, read)
+                total += read
+            }
+        }
+        return out.toString(Charsets.UTF_8.name())
     }
 
     private fun prefs(context: Context) =
@@ -186,6 +203,7 @@ internal object PreviewKeyManager {
             connection = (url.openConnection() as? HttpURLConnection)
                 ?: return@withContext VerifyResult.Invalid("无法连接验证服务器，请检查网络后重试。", keepStoredKey = true)
             connection.requestMethod = "POST"
+            connection.instanceFollowRedirects = false
             connection.connectTimeout = CONNECT_TIMEOUT_MS
             connection.readTimeout = READ_TIMEOUT_MS
             connection.doOutput = true
@@ -199,6 +217,7 @@ internal object PreviewKeyManager {
             val payload = JSONObject()
                 .put("key", key)
                 .put("deviceId", deviceId)
+                .put("appVersion", BuildConfig.VERSION_NAME)
                 .toString()
                 .toByteArray(Charsets.UTF_8)
             connection.setFixedLengthStreamingMode(payload.size)
@@ -206,12 +225,12 @@ internal object PreviewKeyManager {
 
             val code = connection.responseCode
             val stream = if (code in 200..299) connection.inputStream else connection.errorStream
-            val text = stream?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }.orEmpty()
+            val text = readBoundedUtf8(stream, MAX_RESPONSE_BYTES)
             if (code == HttpURLConnection.HTTP_OK) {
                 return@withContext parseValidationResponse(text)
             }
-            if (code == 400 || code == 405) {
-                return@withContext VerifyResult.Invalid("测试密钥格式无效")
+            if (code == 400) {
+                return@withContext parseValidationErrorStatus(text)
             }
             return@withContext VerifyResult.Invalid("无法连接验证服务器，请检查网络后重试。", keepStoredKey = true)
         } catch (_: Throwable) {
@@ -221,7 +240,17 @@ internal object PreviewKeyManager {
         }
     }
 
-    private fun parseValidationResponse(text: String): VerifyResult {
+    internal fun parseValidationErrorStatus(text: String): VerifyResult {
+        val temporary = VerifyResult.Invalid("无法连接验证服务器，请检查网络后重试。", keepStoredKey = true)
+        return try {
+            val status = JSONObject(text).optString("status")
+            if (status == "invalid") VerifyResult.Invalid("测试密钥格式无效") else temporary
+        } catch (_: Throwable) {
+            temporary
+        }
+    }
+
+    internal fun parseValidationResponse(text: String): VerifyResult {
         val unavailable = VerifyResult.Invalid("无法连接验证服务器，请检查网络后重试。", keepStoredKey = true)
         return try {
             val json = JSONObject(text)

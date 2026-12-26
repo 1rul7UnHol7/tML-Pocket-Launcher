@@ -48,6 +48,7 @@ import app.com.tmlpocket.feature.launcher.SettingsTransfer
 import app.com.tmlpocket.feature.mods.ModRepository.Companion.strings
 import app.com.tmlpocket.feature.stores.GogLoginActivity
 import app.com.tmlpocket.feature.releases.LauncherRelease
+import app.com.tmlpocket.feature.releases.PreviewKeyManager
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -2505,19 +2506,37 @@ class MainActivity : ComponentActivity() {
                 val session = if (method == "crashReport.share") requireNotNull(pendingCrash).session.also {
                     require(it == params.getString("session"))
                 } else null
+                val offerPreviewUpload = BuildConfig.IS_PREVIEW &&
+                    (method == "crashReport.share" || method == "crashReport.shareLatest") &&
+                    PreviewKeyManager.isUnlocked(applicationContext)
                 crashWorker.execute {
-                    val result = runCatching {
-                        if (method == "renderDiagnostics.share") GameCrashReports.shareRendering(controller.settings.localizedContext())
-                        else if (method == "gameDiagnostics.share") GameCrashReports.shareRun(applicationContext)
-                        else if (method == "crashReport.shareLauncher") LauncherDiagnostics.archive(applicationContext)
-                        else GameCrashReports.archive(applicationContext,
-                            session ?: GameCrashReports.mostRecentReport(applicationContext))
-                    }
-                    runOnUiThread {
-                        if (!isFinishing && !isDestroyed) respond(id, result.mapCatching { uri ->
-                            startActivity(GameCrashReports.shareIntent(uri, controller.settings.localizedContext().getString(R.string.share)))
-                            true
-                        })
+                    if (offerPreviewUpload) {
+                        val fileResult = runCatching {
+                            GameCrashReports.archiveFile(
+                                applicationContext,
+                                session ?: GameCrashReports.mostRecentReport(applicationContext),
+                            )
+                        }
+                        runOnUiThread {
+                            if (!isFinishing && !isDestroyed) respond(id, fileResult.map { file ->
+                                rustCfg.overlayCrashUploadFile = file
+                                true
+                            })
+                        }
+                    } else {
+                        val result = runCatching {
+                            if (method == "renderDiagnostics.share") GameCrashReports.shareRendering(controller.settings.localizedContext())
+                            else if (method == "gameDiagnostics.share") GameCrashReports.shareRun(applicationContext)
+                            else if (method == "crashReport.shareLauncher") LauncherDiagnostics.archive(applicationContext)
+                            else GameCrashReports.archive(applicationContext,
+                                session ?: GameCrashReports.mostRecentReport(applicationContext))
+                        }
+                        runOnUiThread {
+                            if (!isFinishing && !isDestroyed) respond(id, result.mapCatching { uri ->
+                                startActivity(GameCrashReports.shareIntent(uri, controller.settings.localizedContext().getString(R.string.share)))
+                                true
+                            })
+                        }
                     }
                 }
             }

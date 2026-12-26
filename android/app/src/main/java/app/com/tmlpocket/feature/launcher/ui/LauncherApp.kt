@@ -474,6 +474,26 @@ private fun RustTransientOverlays(
                 },
             )
         }
+        cfg.overlayCrashUploadFile?.let { zipFile ->
+            if (BuildConfig.IS_PREVIEW) {
+                val ctx = LocalContext.current
+                PreviewCrashUploadSheet(
+                    ui = ui,
+                    zipFile = zipFile,
+                    onShareFile = { file ->
+                        val uri = androidx.core.content.FileProvider.getUriForFile(
+                            ctx,
+                            "${ctx.packageName}.controlpacks",
+                            file,
+                        )
+                        ctx.startActivity(GameCrashReports.shareIntent(uri, ctx.getString(R.string.share)))
+                    },
+                    onDismiss = { cfg.overlayCrashUploadFile = null },
+                )
+            } else {
+                LaunchedEffect(zipFile) { cfg.overlayCrashUploadFile = null }
+            }
+        }
     }
 
     // ---- Phase 4 Transient Overlays (Steam Cloud Import) ----

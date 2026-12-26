@@ -64,4 +64,18 @@ class PreviewKeyManagerTest {
         assertNull(PreviewKeyManager.deriveDeviceId(""))
         assertNull(PreviewKeyManager.deriveDeviceId("   "))
     }
+
+    @Test
+    fun treatsNonJsonHttp400AsTemporaryAndBoundsResponseReads() {
+        val htmlErr = PreviewKeyManager.parseValidationErrorStatus("<html>Bad Request</html>")
+        assertTrue(htmlErr is PreviewKeyManager.VerifyResult.Invalid)
+        assertTrue((htmlErr as PreviewKeyManager.VerifyResult.Invalid).keepStoredKey)
+
+        val jsonInvalid = PreviewKeyManager.parseValidationErrorStatus("""{"valid":false,"status":"invalid"}""")
+        assertTrue(jsonInvalid is PreviewKeyManager.VerifyResult.Invalid)
+        assertFalse((jsonInvalid as PreviewKeyManager.VerifyResult.Invalid).keepStoredKey)
+
+        val oversized = "x".repeat(20_000).byteInputStream()
+        assertEquals(64, PreviewKeyManager.readBoundedUtf8(oversized, 64).length)
+    }
 }
