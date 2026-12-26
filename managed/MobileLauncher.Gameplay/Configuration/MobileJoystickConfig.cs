@@ -316,6 +316,8 @@ public class MobileJoystickConfig
 
 	internal void Apply()
 	{
+		Instance = this;
+		MobileTouchInput.SyncCursorSwitch();
 		if (!Enum.IsDefined(ControlMode)) ControlMode = MobileControlMode.Mobile;
 		if (!Enum.IsDefined(TargetLockPriority)) TargetLockPriority = MobileTargetLockPriority.Nearest;
 		if (!Enum.IsDefined(AimMode)) AimMode = MobileAimMode.AimAndUse;
@@ -343,8 +345,6 @@ public class MobileJoystickConfig
 		RightStickOffsetX = Math.Clamp(RightStickOffsetX, -800f, 800f);
 		RightStickOffsetY = Math.Clamp(RightStickOffsetY, -800f, 800f);
 
-		Instance = this;
-		MobileTouchInput.SyncCursorSwitch();
 		InitialInterfaceLayout?.Validate();
 		if (InterfaceLayouts != null) {
 			foreach (string key in new List<string>(InterfaceLayouts.Keys)) {

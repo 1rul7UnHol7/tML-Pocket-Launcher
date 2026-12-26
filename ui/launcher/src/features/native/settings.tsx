@@ -597,6 +597,7 @@ export function NativeRenderingSettings() {
 type ControlsConfig = {
   AutoHideControlsForKeyboardMouse?: boolean;
   ShowModHotkeyWheel?: boolean;
+  ShowMouseCursor?: boolean;
 };
 
 export function NativeControlToggles() {
@@ -652,6 +653,17 @@ export function NativeControlToggles() {
           checked={config?.ShowModHotkeyWheel !== false}
           disabled={!ready || savingKey !== null}
           onChange={(value) => void updateToggle('ShowModHotkeyWheel', value)}
+        />
+      </SettingRow>
+      <SettingRow
+        title={t('虚拟鼠标')}
+        description={t('将触控屏用作触控板：滑动按相对位移移动虚拟光标，轻点单击左键，双击并按住拖动，双指轻点单击右键，双指捏合缩放。下次启动游戏时生效。')}
+      >
+        <Switch
+          label={t('虚拟鼠标')}
+          checked={config?.ShowMouseCursor === true}
+          disabled={!ready || savingKey !== null}
+          onChange={(value) => void updateToggle('ShowMouseCursor', value)}
         />
       </SettingRow>
     </>

@@ -74,6 +74,7 @@ internal object RustSettingsPacker {
         SearchHit("控制", "控制模式", "切换移动版、RAL / 直触与 PC 模式", "control mode mobile ral pc direct sdl touch virtual buttons"),
         SearchHit("控制", "键鼠自动隐藏触控", "使用实体键盘鼠标时自动隐藏触控并切换桌面快捷栏", "kbm keyboard mouse auto hide hotbar"),
         SearchHit("控制", "模组快捷键轮盘", "4 向模组快捷轮盘（怒气、肾上腺素、冲刺等）", "hotkey wheel calamity rage adrenaline dash"),
+        SearchHit("控制", "虚拟鼠标", "滑动按相对位移移动虚拟光标（触控板模式）", "virtual mouse cursor trackpad touchpad relative pointer"),
         SearchHit("控制", "游戏补丁", "内置适配随启动器更新。", "patch perfconfig optimization suite", flag = "patches"),
         SearchHit("存储", "存储与下载", "存档备份、仅 Wi-Fi 下载与缓存清理", "storage folder backup wifi cache downloads"),
         SearchHit("存储", "清理游戏配置", "菜单按钮高亮却点不动时，可先重置输入配置。", "重置游戏设置 输入配置 按键 鼠标 点击失效 reset controls keybinds input profiles.json config.json"),
@@ -1231,8 +1232,10 @@ internal object RustSettingsPacker {
         for ((field, title, desc, modeEnabled) in listOf(
             Quad("AutoHideControlsForKeyboardMouse", "键鼠自动隐藏触控", "使用实体键盘或鼠标时自动隐藏触控按键并切换为桌面快捷栏，轻触屏幕恢复触控。", modeIdx != 2),
             Quad("ShowModHotkeyWheel", "模组快捷键轮盘", "在游戏内提供 4 向模组快捷轮盘，自动填充怒气、肾上腺素、冲刺与和谐法杖等常用模组键位。", modeIdx == 0),
+            Quad("ShowMouseCursor", "虚拟鼠标", "将触控屏用作触控板：滑动按相对位移移动虚拟光标，轻点单击左键，双击并按住拖动，双指轻点单击右键，双指捏合缩放。下次启动游戏时生效。", true),
         )) {
-            val cur = prof?.optBoolean(field, true) ?: true
+            val def = field != "ShowMouseCursor"
+            val cur = prof?.optBoolean(field, def) ?: def
             panel.blocks.add(BlockOut.ToggleRow(ui.t(title), ui.t(desc), cur, enabled = ready && modeEnabled, action = "input.toggle:$field=${if (cur) 0 else 1}"))
         }
         out.add(panel)

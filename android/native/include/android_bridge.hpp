@@ -68,6 +68,8 @@ int tml_pocket_bridge_take_back();
 int tml_pocket_bridge_take_keyboard_request();
 int tml_pocket_bridge_poll_control_editor(int available);
 int tml_pocket_bridge_take_title_editor(int available);
+void tml_pocket_bridge_publish_virtual_mouse(int enabled);
+int tml_pocket_bridge_sync_virtual_mouse(int current);
 int tml_pocket_bridge_open_control_properties(const char* token);
 int tml_pocket_bridge_pick_inventory_png(unsigned char* buffer, int capacity);
 int tml_pocket_bridge_poll_editor_command(char* buffer, int capacity);

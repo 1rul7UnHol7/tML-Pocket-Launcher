@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Linq;
+using System.Runtime.InteropServices;
 using Microsoft.Xna.Framework;
 using Microsoft.Xna.Framework.Input.Touch;
 using Newtonsoft.Json;
@@ -345,7 +346,8 @@ internal static partial class MobileJoystickInput
 	internal static bool DirectionalCursor => InteractOwnsCursor || GrappleOwnsCursor;
 	internal static Vector2 DirectionalPosition => InteractOwnsCursor ? InteractAimPosition : GrappleCursor;
 	public static Vector2 TouchAimPosition => MainAimActive ? MainAimPosition
-		: HasInteractAim ? InteractAimPosition : GrappleOwnsCursor ? GrappleCursor : StickAimPosition;
+		: HasInteractAim ? InteractAimPosition : GrappleOwnsCursor ? GrappleCursor
+		: MobileTrackpad.Enabled && !AimStickHeld ? MobileTrackpad.ScreenPosition : StickAimPosition;
 	private static bool UseParkedAim => AimOnlyWorld || KeepPrecisionAim && !StickAiming && !launcherCursorActive
 		|| MobileInventorySystem.AimOnlyWorldTouch && !AimStickHeld;
 	private static Vector2 StickAimPosition => UseParkedAim ? AimOnlyCursor
@@ -1591,11 +1593,34 @@ internal static partial class MobileJoystickInput
 		ShowStatusText(MobileSettingsCatalog.Text(config.TargetLockPriority == MobileTargetLockPriority.Nearest ? "NearestTarget" : "TargetNearCursor"));
 	}
 
-	private static void TogglePointerMode()
+	[DllImport("main", EntryPoint = "tml_pocket_bridge_sync_virtual_mouse")]
+	private static extern int SyncVirtualMouse(int current);
+	[DllImport("main", EntryPoint = "tml_pocket_bridge_publish_virtual_mouse")]
+	private static extern void PublishVirtualMouse(int enabled);
+	private static bool hasVirtualMouseBridge = true;
+
+	internal static void PollVirtualMouseRequest()
+	{
+		if (!hasVirtualMouseBridge || MobileJoystickConfig.Instance is not { } config) return;
+		int request;
+		try { request = SyncVirtualMouse(config.ShowMouseCursor ? 1 : 0); }
+		catch (Exception error) when (error is DllNotFoundException or EntryPointNotFoundException) {
+			hasVirtualMouseBridge = false;
+			return;
+		}
+		if (request < 0) return;
+		SetPointerMode(request != 0);
+		PublishVirtualMouse(MobileJoystickConfig.Instance.ShowMouseCursor ? 1 : 0);
+	}
+
+	private static void TogglePointerMode() => SetPointerMode(!MobileJoystickConfig.Instance.ShowMouseCursor);
+
+	private static void SetPointerMode(bool enabled)
 	{
 		var config = MobileJoystickConfig.Instance;
 		bool wasTrackpad = config.ShowMouseCursor;
-		config.ShowMouseCursor = !wasTrackpad;
+		if (wasTrackpad == enabled) return;
+		config.ShowMouseCursor = enabled;
 		try { config.SaveFromMobileMenu(); }
 		catch (Exception error) when (error is System.IO.IOException or UnauthorizedAccessException) {
 			config.ShowMouseCursor = wasTrackpad;

@@ -157,7 +157,7 @@ internal sealed class MobilePrecisionMagnifier : MobileSystem
 	public override void ModifyInterfaceLayers(List<GameInterfaceLayer> layers)
 	{
 		// The native mouse layer can otherwise leave a second grid at its cached mouse position.
-		if (MobileJoystickInput.EnabledThisFrame && MobileTouchInput.UsingTouch && !PlayerInput.UsingGamepad
+		if (MobileJoystickInput.EnabledThisFrame && MobileTouchInput.UsingTouch && !PlayerInput.UsingGamepad && !MobileTrackpad.Enabled
 			&& (MobileJoystickInput.ShowTouchCrosshair || MobileJoystickInput.KeepPrecisionAim || MobileJoystickInput.AimOnlyWorld || MobileJoystickInput.HasButtonAimContact)) {
 			var nativeGrid = layers.Find(layer => layer.Name == "Vanilla: Tile Grid Option");
 			if (nativeGrid != null) nativeGrid.Active = false;

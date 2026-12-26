@@ -448,6 +448,9 @@ const settings: Record<string, string> = {
   模组快捷键轮盘: 'Mod Hotkey Wheel',
   '在游戏内提供 4 向模组快捷轮盘，自动填充怒气、肾上腺素、冲刺与和谐法杖等常用模组键位。':
     'Show a 4-way in-game touch wheel auto-populated with popular mod hotkeys (Rage, Adrenaline, Dash, Rod of Harmony).',
+  虚拟鼠标: 'Virtual Mouse',
+  '将触控屏用作触控板：滑动按相对位移移动虚拟光标，轻点单击左键，双击并按住拖动，双指轻点单击右键，双指捏合缩放。下次启动游戏时生效。': 'Use the touchscreen as a trackpad: swipe to move the virtual cursor by relative motion, tap to left-click, double-tap and hold to drag, two-finger tap to right-click, and pinch to zoom. Applies on next game launch.',
+  '滑动按相对位移移动虚拟光标（触控板模式）': 'Move the virtual cursor by relative motion (trackpad mode)',
   '搜索设置…': 'Search settings…',
   清空搜索: 'Clear search',
   搜索结果: 'Search results',

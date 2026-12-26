@@ -138,7 +138,7 @@ internal class MobileControlsSettings(val userData: File) {
             "LeftStickOffsetX", "LeftStickOffsetY", "RightStickOffsetX", "RightStickOffsetY",
             "Opacity", "JoystickDeadzone", "JoystickUpJumps", "MoveStickAim", "EnablePinchZoom", "ShowTopButtons",
             "EnableTouchInput", "HideGameControls",
-            "AutoHideControlsForKeyboardMouse", "ShowModHotkeyWheel",
+            "AutoHideControlsForKeyboardMouse", "ShowModHotkeyWheel", "ShowMouseCursor",
         )
         fun normalizeControlMode(value: String?): String = when (value?.trim()?.lowercase()) {
             "1", "ral" -> "Ral"

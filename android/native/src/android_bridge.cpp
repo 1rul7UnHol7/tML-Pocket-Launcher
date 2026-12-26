@@ -71,6 +71,10 @@ std::atomic<std::size_t> g_editor_command_count{0};
 std::atomic_bool g_inventory_open{false};
 std::atomic_bool g_back_requested{false};
 std::atomic_bool g_keyboard_requested{false};
+// Floating game-tools toggle: Android writes a request, the managed input pass
+// applies and saves it, then publishes the authoritative setting back.
+std::atomic<int> g_virtual_mouse_state{0};
+std::atomic<int> g_virtual_mouse_request{-1};
 // Requests made by the launcher survive the title and player/world selection screens.
 constexpr int title_editor = 4;
 std::atomic<int> g_editor_request{0};
@@ -975,6 +979,27 @@ extern "C" int tml_pocket_bridge_take_title_editor(int available) {
     g_title_editor_available.store(available != 0);
     int request = title_editor;
     return available && g_editor_request.compare_exchange_strong(request, 0) ? 1 : 0;
+}
+
+extern "C" JNIEXPORT jboolean JNICALL
+Java_app_com_tmlpocket_core_platform_NativeCoreClr_nativeVirtualMouseState(JNIEnv*, jclass) {
+    return g_virtual_mouse_state.load(std::memory_order_acquire) != 0 ? JNI_TRUE : JNI_FALSE;
+}
+
+extern "C" JNIEXPORT jboolean JNICALL
+Java_app_com_tmlpocket_core_platform_NativeCoreClr_nativeSetVirtualMouse(JNIEnv*, jclass, jboolean enabled) {
+    g_virtual_mouse_request.store(enabled == JNI_TRUE ? 1 : 0, std::memory_order_release);
+    return JNI_TRUE;
+}
+
+extern "C" int tml_pocket_bridge_sync_virtual_mouse(int current) {
+    int request = g_virtual_mouse_request.exchange(-1, std::memory_order_acq_rel);
+    if (request < 0) g_virtual_mouse_state.store(current != 0 ? 1 : 0, std::memory_order_release);
+    return request;
+}
+
+extern "C" void tml_pocket_bridge_publish_virtual_mouse(int enabled) {
+    g_virtual_mouse_state.store(enabled != 0 ? 1 : 0, std::memory_order_release);
 }
 
 // UTF-16 snapshots retain Android composing text, selections and deletions as edited by the IME.

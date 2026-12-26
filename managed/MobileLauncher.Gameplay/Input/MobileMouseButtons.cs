@@ -251,7 +251,9 @@ internal static class MobileMouseButtons
 		// Native slots receive their single explicit ItemSlot callback below the input pass.
 		var selectionPoint = MobileInventorySystem.SelectedRightPointer;
 		if (selectionPoint is { } point) PositionPointer(point);
-		active = heldControlButtons | InputDeviceHud.ApplyMouse() | (middle ? Buttons.Middle : Buttons.None) | (both ? Buttons.Left | Buttons.Right : Buttons.None);
+		bool trackpadRight = MobileTrackpad.ConsumeRightPulse();
+		if (trackpadRight) PositionPointer(MobileTrackpad.ScreenPosition);
+		active = heldControlButtons | InputDeviceHud.ApplyMouse() | (trackpadRight ? Buttons.Right : Buttons.None) | (middle ? Buttons.Middle : Buttons.None) | (both ? Buttons.Left | Buttons.Right : Buttons.None);
 		if (MobileJoystickInput.TouchpadLeft || MobileJoystickInput.LauncherMouseLeft) active |= Buttons.Left;
 		if (MobileJoystickInput.LauncherMouseRight) active |= Buttons.Right;
 		// SDL can keep emulating left while another HUD finger remains down.
