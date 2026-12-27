@@ -8,6 +8,7 @@ import android.os.Handler
 import android.util.Log
 import android.view.Surface
 import java.io.File
+import java.util.concurrent.Executors
 
 /** All callbacks and GL calls run on the launcher's EGL thread. No per-frame bitmap copies. */
 internal class WallpaperPlayback(
@@ -26,7 +27,7 @@ internal class WallpaperPlayback(
     private var framePending = false
     private var failed = false
     private var audio = false
-    private var aspect = 0f
+    @Volatile private var aspect = 0f
     private var resumeAt = 0
 
     fun select(next: File?, sound: Boolean) {
@@ -122,7 +123,10 @@ internal class WallpaperPlayback(
         player = null
         if (old != null) {
             if (prepared) resumeAt = runCatching { old.currentPosition }.getOrDefault(0)
-            old.release()
+            old.setOnPreparedListener(null)
+            old.setOnErrorListener(null)
+            old.setOnVideoSizeChangedListener(null)
+            releaseExecutor.execute { runCatching { old.release() } }
         }
         if (engine != 0L) RustUiBridge.nativeSetWallpaper(engine, 0, 0f, null)
         engine = 0L
@@ -147,5 +151,11 @@ internal class WallpaperPlayback(
         failed = true
         closeSurface()
         file?.let(onFailure)
+    }
+
+    private companion object {
+        val releaseExecutor = Executors.newSingleThreadExecutor { runnable ->
+            Thread(runnable, "wallpaper-release").apply { isDaemon = true }
+        }
     }
 }
