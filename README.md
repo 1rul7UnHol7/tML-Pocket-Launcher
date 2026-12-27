@@ -16,7 +16,7 @@
 
 [![Download Android APK](https://img.shields.io/badge/Download-APK-238636?logo=android&logoColor=white)](https://fireworksky.github.io/tML-Pocket-Launcher/en.html#install)
 [![iOS project](https://img.shields.io/badge/iOS-Project-0969da?logo=apple&logoColor=white)](https://github.com/IndiiSkies/tML-Pocket-iOS)
-[![Discord members](https://img.shields.io/badge/dynamic/json?url=https%3A%2F%2Fdiscord.com%2Fapi%2Fv10%2Finvites%2FEzChN5tDW%3Fwith_counts%3Dtrue&query=%24.approximate_member_count&label=Discord&suffix=%20members&logo=discord&logoColor=white&color=5865F2)](https://discord.gg/EzChN5tDW)
+[![Discord members](https://img.shields.io/badge/dynamic/json?url=https%3A%2F%2Fdiscord.com%2Fapi%2Fv10%2Finvites%2FEzChN5tDW%3Fwith_counts%3Dtrue&query=%24.approximate_member_count&label=Discord&suffix=%20members&logo=discord&logoColor=white&color=5865F2)](https://discord.gg/RE5ffzDXWx)
 [![QQ group](https://img.shields.io/badge/QQ-Group-12b7f5?logo=qq&logoColor=white)](https://qm.qq.com/q/260HNI4rsU)
 [![YouTube](https://img.shields.io/badge/YouTube-%40tMLPocketLauncher-202124?logo=youtube&logoColor=white)](https://www.youtube.com/@tMLPocketLauncher)
 
@@ -60,7 +60,7 @@ You need **Android 9 or later (ARM64)** and a copy of Terraria from [Steam](http
 
 ## Community and contact
 
-[Discord](https://discord.gg/EzChN5tDW) · [QQ group](https://qm.qq.com/q/260HNI4rsU) · [QQ Channel](https://pd.qq.com/s/dl5d1o946h) · [YouTube](https://www.youtube.com/@tMLPocketLauncher) · [Issues](https://github.com/FireworkSky/tML-Pocket-Launcher/issues) · [Patreon](https://www.patreon.com/cw/tMLPocketLauncher)
+[Discord](https://discord.gg/RE5ffzDXWx) · [QQ group](https://qm.qq.com/q/260HNI4rsU) · [QQ Channel](https://pd.qq.com/s/dl5d1o946h) · [YouTube](https://www.youtube.com/@tMLPocketLauncher) · [Issues](https://github.com/FireworkSky/tML-Pocket-Launcher/issues) · [Patreon](https://www.patreon.com/cw/tMLPocketLauncher)
 
 [Contributing](CONTRIBUTING.md) · [Development](docs/development.md) · [Security](SECURITY.md)
 
