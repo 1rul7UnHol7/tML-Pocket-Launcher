@@ -19,7 +19,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import app.com.tmlpocket.feature.settings.LauncherAppIcon
-import app.com.tmlpocket.feature.launcher.LauncherFont
+import app.com.tmlpocket.core.ui.LauncherFont
 import app.com.tmlpocket.feature.launcher.LoadingArtwork
 import app.com.tmlpocket.feature.launcher.LoadingAudio
 import app.com.tmlpocket.feature.launcher.LoadingMusicPlayer

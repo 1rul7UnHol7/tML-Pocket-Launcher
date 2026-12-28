@@ -1,4 +1,4 @@
-package app.com.tmlpocket.feature.launcher
+package app.com.tmlpocket.core.ui
 
 import android.content.Context
 import android.graphics.Typeface

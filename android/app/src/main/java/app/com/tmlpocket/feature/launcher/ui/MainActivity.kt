@@ -214,11 +214,11 @@ class MainActivity : ComponentActivity() {
             ui.run {
                 try {
                     withContext(Dispatchers.IO) {
-                        app.com.tmlpocket.feature.launcher.LauncherFont.import(this@MainActivity, uri)
+                        app.com.tmlpocket.core.ui.LauncherFont.import(this@MainActivity, uri)
                     }
                     ui.launcherFontVersion++
                     ui.save("launcherFont", "custom")
-                } catch (e: app.com.tmlpocket.feature.launcher.LauncherFont.InvalidFile) {
+                } catch (e: app.com.tmlpocket.core.ui.LauncherFont.InvalidFile) {
                     ui.notify(ui.t(e.messageKey))
                 } catch (_: Exception) {
                     ui.notify(ui.t("Failed to import font file"))
@@ -1505,7 +1505,7 @@ class MainActivity : ComponentActivity() {
             }
             action == "font.pick" -> launcherFontPicker.launch(arrayOf("*/*"))
             action == "font.clear" -> {
-                if (app.com.tmlpocket.feature.launcher.LauncherFont.clear(this)) {
+                if (app.com.tmlpocket.core.ui.LauncherFont.clear(this)) {
                     ui.launcherFontVersion++
                     if (ui.preferences.optString("launcherFont") == "custom") ui.save("launcherFont", "system")
                 }

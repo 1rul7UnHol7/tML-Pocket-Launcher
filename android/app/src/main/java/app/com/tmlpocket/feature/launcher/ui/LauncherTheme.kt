@@ -1,7 +1,7 @@
 package app.com.tmlpocket.feature.launcher.ui
 
 import app.com.tmlpocket.core.ui.launcherColors
-import app.com.tmlpocket.feature.launcher.LauncherFont
+import app.com.tmlpocket.core.ui.LauncherFont
 import app.com.tmlpocket.feature.settings.launcherThemeMode
 import app.com.tmlpocket.feature.settings.launcherThemeStyle
 import androidx.compose.foundation.isSystemInDarkTheme

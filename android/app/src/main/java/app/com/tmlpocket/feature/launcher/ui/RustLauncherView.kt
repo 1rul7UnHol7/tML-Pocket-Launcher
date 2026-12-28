@@ -3,7 +3,7 @@ package app.com.tmlpocket.feature.launcher.ui
 import android.annotation.SuppressLint
 import android.content.Context
 import android.graphics.Typeface
-import app.com.tmlpocket.feature.launcher.LauncherFont
+import app.com.tmlpocket.core.ui.LauncherFont
 import android.os.Handler
 import android.os.HandlerThread
 import android.os.Looper
