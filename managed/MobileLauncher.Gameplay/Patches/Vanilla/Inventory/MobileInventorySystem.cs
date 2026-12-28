@@ -140,6 +140,7 @@ public partial class MobileInventorySystem : MobileSystem
 	public override void Unload()
 	{
 		dropAdapters.Clear();
+		RegisterReforgePanel(null, null);
 		DisposeHotbarDetails();
 		repeatingOutput = null;
 		EndEditorInventory();
@@ -462,9 +463,10 @@ public partial class MobileInventorySystem : MobileSystem
 		else if (leftPage == 1) DrawHousing();
 		else DrawPvp();
 		panelTextScale = 1f;
+		bool drewReforgeSlot = false;
 		if (display.Owner != null) DrawDisplayInventory();
 		else if (MobileShop) DrawShop();
-		else if (Main.InReforgeMenu) DrawReforge();
+		else if (Main.InReforgeMenu) drewReforgeSlot = DrawReforge();
 		else if (rightPage is 0 or 1) {
 			panelTextScale = layout.PanelPlacement(MobileInterfaceRegion.InventoryRightPanel).Scale;
 			if (rightPage == 0) DrawCrafting();
@@ -473,7 +475,7 @@ public partial class MobileInventorySystem : MobileSystem
 		}
 		else if (rightPage == 2 && Main.LocalPlayer.chest != -1) DrawContainer();
 		DrawInventoryGesture(fresh);
-		if (!editorRendering && Main.InReforgeMenu) Main.reforgeItem = reforgeSlot[0];
+		if (!editorRendering && drewReforgeSlot && Main.InReforgeMenu) Main.reforgeItem = reforgeSlot[0];
 		SyncGuideQuerySlot();
 		Rectangle detailsPanel = itemDetailsSource.HasValue ? DrawRecipeDetails() : Rectangle.Empty;
 		if (!editorRendering && leftPage == 0) Main.LocalPlayer.trashItem = trashSlot[0];

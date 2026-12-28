@@ -321,8 +321,9 @@ internal readonly struct MobileInventoryLayout
 	public InventoryElement HousingNext => Element("HousingNext", MobileInterfaceRegion.Housing, LeftActionDefault(4));
 	public InventoryElement PvpToggle => ElementAt("PvpToggle", MobileInterfaceRegion.Pvp, 62, 28, 54, 60);
 	public InventoryElement Team(int index) => ElementAt($"Team{index}", MobileInterfaceRegion.Pvp, 148 + index % 3 * 56, 28 + index / 3 * 56);
-	public InventoryElement ReforgeSlot => ElementRight("ReforgeSlot", MobileInterfaceRegion.Reforge, 90, 62, 62, 62);
-	public InventoryElement ReforgeAction => ElementRight("ReforgeAction", MobileInterfaceRegion.Reforge, 192, 62, 128, 62);
+	public Rectangle ReforgePanel => WithinRight(MobileInterfaceRegion.Reforge, 58, 8, 350, 224);
+	public InventoryElement ReforgeSlot => ElementRight("ReforgeSlot", MobileInterfaceRegion.Reforge, 324, 24, 68, 68);
+	public InventoryElement ReforgeAction => ElementRight("ReforgeAction", MobileInterfaceRegion.Reforge, 74, 156, 318, 60);
 	public InventoryElement ReforgeClose => Element("ReforgeClose", MobileInterfaceRegion.Reforge, RightTabDefault(0));
 	public InventoryElement SplitInput => ElementAt("SplitInput", MobileInterfaceRegion.StackSplit, 103, 203, 44, 44);
 	public InventoryElement SplitOutput => ElementAt("SplitOutput", MobileInterfaceRegion.StackSplit, 303, 203, 44, 44);
@@ -348,7 +349,7 @@ internal readonly struct MobileInventoryLayout
 		MobileInterfaceRegion.Pvp => At(62, 28, 246, 104),
 		MobileInterfaceRegion.Container => Right(50, 0, 400, 323),
 		MobileInterfaceRegion.Shop => Right(0, 0, 452, 322),
-		MobileInterfaceRegion.Reforge => Right(0, 0, 374, 186),
+		MobileInterfaceRegion.Reforge => Right(0, 0, 408, 232),
 		MobileInterfaceRegion.StackSplit => At(98, 197, 254, 56),
 		MobileInterfaceRegion.Chat or MobileInterfaceRegion.Emotes => MobileChatLayout.DefaultBounds(region, Width, Height),
 		MobileInterfaceRegion.PerformanceHud => MobilePerformanceHud.DefaultBounds(Width, Height),

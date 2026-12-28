@@ -110,6 +110,8 @@ public sealed partial class MobileExternalUiSystem : MobileSystem
 		}
 		using var viewport = new MobileUiScale.ViewportScope(overlay && DrawnUnscaled(state) == true ? 1f : menu.Scale);
 		if (overlay || fullScreen) RefreshModLayout(self, menu.NeedsRecalculate);
+		if (overlay && Main.InReforgeMenu && MobileInventorySystem.Active)
+			MobileControlsSession.Get<MobileInventorySystem>().PlaceReforgePanel(self, MobileUiScale.CurrentScale);
 		if (statSign != null && state == statSign.Root) statSign.Apply();
 		ApplyObservedBeforeInput(self.CurrentState);
 		if (!overlay || !MobileInventorySystem.TryUpdateFargoMode(orig, self, time))

@@ -4,6 +4,7 @@ using System.Runtime.Loader;
 using Microsoft.Xna.Framework;
 using MobileJoystick;
 using Terraria;
+using Terraria.GameInput;
 using Terraria.ID;
 using Terraria.ModLoader;
 using Terraria.ModLoader.Default;
@@ -259,10 +260,209 @@ extra[1] = Accessory(ItemID.LifeformAnalyzer);
 Gesture(modV, modA);
 Check(extra[0].type == ItemID.LifeformAnalyzer && extra[1].type == ItemID.Radar && Game.mouseItem.IsAir, "mod slot swap");
 
+void CheckReforge()
+{
+    var buffer = (Item[])Get("reforgeSlot");
+    buffer[0] = Game.reforgeItem = new Item();
+    var layout = new MobileInventoryLayout(1600, 720, 18);
+    Set("layout", layout);
+    slots.Clear();
+    var source = Activator.CreateInstance(slotType, player.inventory, ItemSlot.Context.InventoryItem, 0, layout.Inventory(0).Bounds, false);
+    var target = Activator.CreateInstance(slotType, buffer, ItemSlot.Context.PrefixItem, 0, layout.ReforgeSlot.Bounds, false);
+    slots.Add(source);
+    slots.Add(target);
+    sword.damage = 10;
+    player.inventory[0] = sword;
+    Game.InReforgeMenu = true;
+    Set("touchInput", false);
+    Gesture(source, target);
+    Check(buffer[0].type == sword.type && player.inventory[0].IsAir && Game.mouseItem.IsAir, "mouse drag to reforge");
+    Set("touchInput", true);
+    Gesture(target, source);
+    Check(buffer[0].IsAir && player.inventory[0].type == sword.type && Game.mouseItem.IsAir, "touch drag back from reforge");
+    Gesture(source, target);
+    Check(buffer[0].type == sword.type && player.inventory[0].IsAir && Game.mouseItem.IsAir, "touch drag to reforge");
+    player.inventory[0] = Stack(ItemID.Wood, 12);
+    Gesture(source, target);
+    Check(buffer[0].type == sword.type && player.inventory[0].stack == 12 && Game.mouseItem.IsAir, "invalid reforge preserves both slots");
+    player.inventory[0] = Accessory(ItemID.Radar);
+    Gesture(source, target);
+    Check(buffer[0].type == ItemID.Radar && player.inventory[0].type == sword.type && Game.mouseItem.IsAir, "touch swap with occupied reforge");
+
+    systems.Add(typeof(MobileMenuSystem), new MobileMenuSystem());
+    systems.Add(typeof(MobileMinimapSystem), new MobileMinimapSystem());
+    new MobileJoystickConfig().Apply();
+    Game.screenWidth = 1600;
+    Game.screenHeight = 720;
+    Game.GameViewMatrix = new Terraria.Graphics.SpriteViewMatrix(null) { Zoom = Vector2.One };
+    PlayerInput.CacheOriginalScreenDimensions();
+    PlayerInput.Triggers.Initialize();
+    Game.gameMenu = false;
+    Game.playerInventory = Game.hasFocus = player.active = true;
+    player.tileEntityAnchor.Clear();
+    typeof(Player).GetProperty("talkNPC", flags).SetValue(player, 6);
+    typeof(Game).GetProperty("npcShop", flags).SetValue(null, 0);
+    var visible = (HashSet<Rectangle>)Get("visibleHitAreas");
+    visible.Add(layout.Inventory(0).Bounds);
+    visible.Add(layout.ReforgeSlot.Bounds);
+    var touches = MobileTouchInput.GetState();
+    typeof(MobileTouchInput).GetProperty("HasRawContacts", flags).SetValue(null, true);
+    typeof(MobileControlsSession).GetField("ready", flags).SetValue(session, true);
+    var updateUi = typeof(MobileControlsSession).GetMethod("UpdateModUI", flags)
+        .CreateDelegate<Action<Action<GameTime>, GameTime>>(session);
+    void Sample(TouchPhase phase, Vector2 position, TouchPhase? pad = null)
+    {
+        Game.dedServ = false;
+        touches.Clear();
+        touches.Add(new MobileTouchContact(17, position, phase));
+        if (pad.HasValue) {
+            var button = MobileJoystickInput.Layout.Buttons.Single(b => b.Launcher?.Type == "touchpad");
+            touches.Add(new MobileTouchContact(18, button.Center, pad.Value));
+        }
+        var sample = MobileDirectPointer.Sample();
+        Check(sample is { Pressed: false }, $"PE slot never publishes a second mouse press ({phase})");
+        MobileJoystickInput.Update();
+        bag.ReadPointer();
+        Game.dedServ = true;
+    }
+    void StartDrag()
+    {
+        Sample(TouchPhase.Pressed, Center(source));
+        Check((bool)Get("pointerPressed") && (bool)Get("touchInput"), "PE slot receives direct press");
+        Call("BeginInventoryDrag", source, 0);
+        Set("pointerPressed", false);
+        Set("pendingPointerPress", null);
+    }
+    StartDrag();
+    Sample(TouchPhase.Invalid, Center(target));
+    Check((bool)Get("pointerCancelled") && Get("dragSource") == null && player.inventory[0].type == sword.type
+        && buffer[0].type == ItemID.Radar && Game.mouseItem.IsAir, "cancelled reforge leaves both items in place");
+    StartDrag();
+    Game.blockMouse = false;
+    updateUi(_ => Game.blockMouse = true, new GameTime());
+    Game.blockMouse = false;
+    Sample(TouchPhase.Moved, Center(target), TouchPhase.Pressed);
+    Check(!(bool)Get("pointerCancelled") && (bool)Get("pointerDown") && !MobileJoystickInput.TouchpadActive
+        && (Vector2)Get("pointer") == Center(target), "late UI claim and a pad finger keep the PE drag");
+    Sample(TouchPhase.Released, Center(target), TouchPhase.Released);
+    Check((bool)Get("pointerReleased") && (Vector2)Get("pointerReleasePosition") == Center(target)
+        && !MobileJoystickInput.TouchpadLeft, "release keeps the finger position without an extra pad click");
+    Call("DrawInventoryGesture", true);
+    Check(buffer[0].type == sword.type && player.inventory[0].type == ItemID.Radar && Game.mouseItem.IsAir, "PE release reaches reforge");
+    visible.Clear();
+    touches.Clear();
+    touches.Add(new MobileTouchContact(19, Center(source), TouchPhase.Pressed));
+    Check(MobileDirectPointer.Sample() == (Center(source), true), "hidden PE slots release the native pointer");
+    MobileDirectPointer.Reset();
+    touches.Clear();
+    CheckModDrop(source, updateUi);
+}
+
+void CheckModDrop(object source, Action<Action<GameTime>, GameTime> updateUi)
+{
+    const string layer = "Fixture: Reforge";
+    var external = typeof(MobileExternalUiSystem);
+    var roots = (IList)external.GetField("visibleRoots", flags).GetValue(null);
+    var layers = (Dictionary<string, int>)external.GetField("layerOrder", flags).GetValue(null);
+    var state = new UIState();
+    var cell = new ReforgeTestSlot();
+    cell.Left.Set(755, 0);
+    cell.Top.Set(135, 0);
+    cell.Width.Set(50, 0);
+    cell.Height.Set(50, 0);
+    state.Append(cell);
+    var ui = new UserInterface();
+    ui.Use();
+    ui.SetState(state);
+    ui.Recalculate();
+    var root = external.GetNestedType("DrawnRoot", flags);
+    layers.Add(layer, 1);
+    roots.Add(Activator.CreateInstance(root, state, ui, true, layer));
+    var point = new Vector2(780, 160);
+    void Drop()
+    {
+        Set("pointer", Center(source));
+        Call("BeginInventoryDrag", source, 0);
+        Set("pointerReleased", true);
+        Set("pointerReleasePosition", point);
+        Call("DrawInventoryGesture", true);
+        Set("pointerReleased", false);
+    }
+    try {
+        bag.PostSetupContent();
+        int count = ((IList)Get("dropAdapters")).Count;
+        bag.PostSetupContent();
+        Check(count >= 2 && ((IList)Get("dropAdapters")).Count == count, "register item drops once per content load");
+        Check(MobileExternalUiSystem.StorageSlotAt(point)?.Slot == cell, "hit the visible mod slot");
+        var item = player.inventory[0] = Accessory(ItemID.Radar);
+        Drop();
+        Check(cell.Item.type == ItemID.Radar && player.inventory[0].IsAir && Game.mouseItem.IsAir && cell.Presses == 1,
+            "dispatch PE drop to native UIElement once");
+        player.inventory[0] = Accessory(ItemID.GPS);
+        Drop();
+        Check(cell.Item.type == ItemID.GPS && player.inventory[0].type == ItemID.Radar && Game.mouseItem.IsAir && cell.Presses == 2,
+            "return displaced mod item to the source");
+        cell.Reject = true;
+        Drop();
+        Check(cell.Item.type == ItemID.GPS && player.inventory[0].type == item.type && Game.mouseItem.IsAir && cell.Presses == 3,
+            "mod slot rejection preserves the source and cursor");
+        cell.Reject = false;
+        var touches = MobileTouchInput.GetState();
+        var visible = (HashSet<Rectangle>)Get("visibleHitAreas");
+        visible.Add(((MobileInventoryLayout)Get("layout")).Inventory(0).Bounds);
+        void Withdraw(TouchPhase end)
+        {
+            touches.Clear();
+            touches.Add(new MobileTouchContact(21, point, TouchPhase.Pressed));
+            Check(MobileDirectPointer.Sample() == (point, true) && MobileDirectPointer.InterfaceActive, "mod owns the real mouse press");
+            updateUi(_ => cell.LeftMouseDown(new UIMouseEvent(cell, point)), new GameTime());
+            touches.Clear();
+            touches.Add(new MobileTouchContact(21, Center(source), end));
+            MobileDirectPointer.Sample();
+            updateUi(_ => { }, new GameTime());
+            touches.Clear();
+            MobileDirectPointer.Reset();
+        }
+        Withdraw(TouchPhase.Released);
+        Check(Game.mouseItem.type == ItemID.GPS && player.inventory[0].type == ItemID.Radar, "occupied bag keeps native cursor item");
+        (cell.Item, Game.mouseItem) = (Game.mouseItem, cell.Item);
+        player.inventory[0] = new Item();
+        Withdraw(TouchPhase.Invalid);
+        Check(Game.mouseItem.type == ItemID.GPS && player.inventory[0].IsAir, "cancel never deposits a mod pickup");
+        (cell.Item, Game.mouseItem) = (Game.mouseItem, cell.Item);
+        Withdraw(TouchPhase.Released);
+        Check(cell.Item.IsAir && Game.mouseItem.IsAir && player.inventory[0].type == ItemID.GPS && cell.Presses == 6,
+            "native mod pickup returns to a visible PE slot with one press");
+        bag.RegisterReforgePanel(typeof(UIState), typeof(ReforgeTestSlot));
+        bag.PlaceReforgePanel(ui, 1f);
+        Check(cell.GetOuterDimensions().X > 800 && cell.GetOuterDimensions().Y < 50, "mod panel moves before hit testing");
+        Check((bool)type.GetProperty("ExternalReforgeVisible", flags).GetValue(bag), "active panel replaces PE reforge");
+        ui.SetState(null);
+        Check(!(bool)type.GetProperty("ExternalReforgeVisible", flags).GetValue(bag), "inactive mod restores PE reforge");
+    } finally {
+        roots.Clear();
+        layers.Remove(layer);
+    }
+}
+CheckReforge();
+
 foreach (var (width, height) in new[] { (854, 384), (1280, 720), (2400, 1080), (1024, 768) })
 {
     var layout = Activator.CreateInstance(layoutType, width, height, 18);
     var screen = new Rectangle(0, 0, width, height);
+    var wanted = typeof(Game).GetField("_uiScaleWanted", flags);
+    float previousScale = Game.UIScaleWanted;
+    foreach (float scale in new[] { .5f, .9f, 1f, .5f })
+    {
+        wanted.SetValue(null, scale);
+        var pe = new MobileInventoryLayout(width, height, 18);
+        Check(screen.Contains(pe.ReforgePanel) && pe.ReforgePanel.Contains(pe.ReforgeSlot.Bounds)
+            && pe.ReforgePanel.Contains(pe.ReforgeAction.Bounds) && !pe.ReforgePanel.Intersects(pe.ReforgeClose.Bounds)
+            && !pe.ReforgePanel.Intersects(pe.PlacedBounds(MobileInterfaceRegion.CoinAmmo))
+            && pe.ReforgeSlot.Bounds.Bottom < pe.ReforgeAction.Bounds.Top && pe.ReforgePanel.Bottom < height * .5f,
+            $"mobile reforge clear of bag and lower controls {width}x{height} at {scale}");
+    }
+    wanted.SetValue(null, previousScale);
     Rectangle Cell(string method, int index)
     {
         object cell = layoutType.GetMethod(method).Invoke(layout, new object[] { index });
@@ -294,4 +494,16 @@ sealed class RestrictedSlot : ModAccessorySlot
 {
     public override bool CanAcceptItem(Item item, AccessorySlotType context) =>
         context != AccessorySlotType.FunctionalSlot || item.type != ItemID.WeatherRadio;
+}
+
+sealed class ReforgeTestSlot : UIElement
+{
+    public Item Item = new();
+    public int Presses;
+    public bool Reject;
+    public override void LeftMouseDown(UIMouseEvent evt)
+    {
+        Presses++;
+        if (!Reject) (Game.mouseItem, Item) = (Item, Game.mouseItem);
+    }
 }
