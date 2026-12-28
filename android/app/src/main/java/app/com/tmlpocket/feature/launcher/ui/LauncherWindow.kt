@@ -32,5 +32,6 @@ internal fun routeIcon(route: String) = when (route) {
     "logs", "news" -> R.drawable.launcher_file
     "accounts", "steam", "gog" -> R.drawable.launcher_user
     "patches" -> R.drawable.launcher_patch
+    "hoster" -> R.drawable.launcher_server
     else -> R.drawable.launcher_folder
 }

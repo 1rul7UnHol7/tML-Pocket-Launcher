@@ -1245,6 +1245,10 @@ class MainActivity : ComponentActivity() {
                 }
                 ui.perfFixesConflict != null -> ui.proceedAfterPerfFixesConflict(disableMod = false)
                 ui.lowRamWarning != null -> ui.proceedAfterWarning(false)
+                ui.rustLocalModal == "help" -> {
+                    ui.rustLocalModal = null
+                    ui.open(hosterSite)
+                }
                 ui.rustLocalModal?.startsWith("updateAvail:") == true ||
                     ui.rustLocalModal?.startsWith("updateDownloadError:") == true -> {
                     ui.rustLocalModal = null

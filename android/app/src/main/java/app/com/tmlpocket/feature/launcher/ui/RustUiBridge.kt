@@ -146,6 +146,7 @@ internal object RustUiBridge {
             IconResource(33, R.drawable.launcher_layout, true, ico),
             IconResource(34, R.drawable.launcher_copy, true, ico),
             IconResource(35, R.drawable.launcher_pocket_launcher, false, logo),
+            IconResource(36, R.drawable.launcher_server, true, ico),
             IconResource(39, R.drawable.launcher_language, true, ico),
         )
     }
@@ -317,6 +318,7 @@ internal object RustUiBridge {
         "accounts", "steam", "gog" -> 14
         "activity" -> 16
         "workshop-resources" -> 17
+        "hoster" -> 36
         else -> 12
     }
 
@@ -495,13 +497,17 @@ internal object RustUiBridge {
                 localModal == "help" -> {
                     modalKind = 7
                     modalTitle = ui.t("Instructions")
-                    modalBody = ui.t(
-                        when (page) {
-                            "home", "games" -> "Add assets from Steam, GOG, or the Android edition"
-                            "mods", "workshop" -> "Check that your Terraria, tModLoader, and mod versions are compatible before importing them."
-                            else -> "Export backups outside the launcher folder before reinstalling or clearing app data. Shared storage keeps saves, mods and mod settings."
-                        },
-                    )
+                    modalBody = when (page) {
+                        "home", "games" ->
+                            ui.t("Add assets from Steam, GOG, or the Android edition") +
+                                "\n\n" +
+                                ui.t("Want to host a dedicated server? Try the companion app tML Pocket Hoster.")
+                        "mods", "workshop" ->
+                            ui.t("Check that your Terraria, tModLoader, and mod versions are compatible before importing them.")
+                        else ->
+                            ui.t("Export backups outside the launcher folder before reinstalling or clearing app data. Shared storage keeps saves, mods and mod settings.")
+                    }
+                    if (page in setOf("home", "games")) modalSecondary = ui.t("tML Pocket Hoster")
                     modalPrimary = ui.t("Close")
                 }
                 localModal?.startsWith("updateAvail:") == true -> {
@@ -720,7 +726,7 @@ internal object RustUiBridge {
                 else -> "Prepare game"
             },
         )
-        val quickIds = prefs.optJSONArray("quickTools")?.libraryStrings() ?: listOf("mods", "browse", "controls", "storage")
+        val quickIds = prefs.optJSONArray("quickTools")?.libraryStrings() ?: listOf("mods", "browse", "controls", "hoster")
 
         w.bool(state.optBoolean("storageGranted"))
         w.bool(gameReady)

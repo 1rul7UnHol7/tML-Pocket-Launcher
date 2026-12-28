@@ -16,6 +16,7 @@
 
 [![Download Android APK](https://img.shields.io/badge/Download-APK-238636?logo=android&logoColor=white)](https://fireworksky.github.io/tML-Pocket-Launcher/en.html#install)
 [![iOS project](https://img.shields.io/badge/iOS-Project-0969da?logo=apple&logoColor=white)](https://github.com/IndiiSkies/tML-Pocket-iOS)
+[![Server Hoster](https://img.shields.io/badge/Server-Hoster-409566?logo=github&logoColor=white)](https://github.com/ItzOliverGuys/tML-Pocket-Hoster)
 [![Discord members](https://img.shields.io/badge/dynamic/json?url=https%3A%2F%2Fdiscord.com%2Fapi%2Fv10%2Finvites%2FEzChN5tDW%3Fwith_counts%3Dtrue&query=%24.approximate_member_count&label=Discord&suffix=%20members&logo=discord&logoColor=white&color=5865F2)](https://discord.gg/RE5ffzDXWx)
 [![QQ group](https://img.shields.io/badge/QQ-Group-12b7f5?logo=qq&logoColor=white)](https://qm.qq.com/q/260HNI4rsU)
 [![YouTube](https://img.shields.io/badge/YouTube-%40tMLPocketLauncher-202124?logo=youtube&logoColor=white)](https://www.youtube.com/@tMLPocketLauncher)
@@ -35,7 +36,7 @@ The iPhone and iPad port is experimental. [Check device requirements and setup i
 - **Profiles** — Keep multiple tModLoader versions installed. Each instance has its own characters, worlds, mods, and optional automatic backups.
 - **Controls** — Move joysticks and buttons in-game, bind mod hotkeys, or use a keyboard and mouse.
 - **Performance** — Switch between OpenGL ES and Vulkan. Adjust resolution, memory, and frame rate.
-- **Multiplayer** — Host a world on your phone and invite friends to join (experimental).
+- **Multiplayer** — Host a world on your phone and invite friends to join (experimental), or run a dedicated server with [tML Pocket Hoster](https://github.com/ItzOliverGuys/tML-Pocket-Hoster).
 
 ## Quick start
 

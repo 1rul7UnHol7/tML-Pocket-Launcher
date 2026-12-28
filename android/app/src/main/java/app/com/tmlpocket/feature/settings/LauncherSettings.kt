@@ -239,6 +239,7 @@ class LauncherSettings(private val context: Context) {
                                         "packs",
                                         "patches",
                                         "controls",
+                                        "hoster",
                                         "storage",
                                         "tasks",
                                         "accounts",
