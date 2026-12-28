@@ -7,6 +7,7 @@ import android.os.Build
 import android.os.Environment
 import app.com.tmlpocket.feature.installation.domain.GamePackageInstaller
 import app.com.tmlpocket.feature.installation.domain.PackageZipReader
+import app.com.tmlpocket.feature.installation.domain.SteamGameLibrary
 import app.com.tmlpocket.feature.installation.domain.deleteTree
 import java.io.File
 import java.io.IOException
@@ -52,7 +53,7 @@ internal class GameStorage(private val context: Context) {
 
     fun userData() = instances().userData()
 
-    fun installer(): GamePackageInstaller = packageInstaller(packageRoot)
+    fun installer(): GamePackageInstaller = packageInstaller(packageRoot, SteamGameLibrary(context.noBackupFilesDir))
 
     val packageRoot: File get() = File(context.filesDir, "game-packages")
 
@@ -238,7 +239,8 @@ internal object SharedGameMigration {
     }
 }
 
-private fun packageInstaller(root: File) = GamePackageInstaller(
+private fun packageInstaller(root: File, steam: SteamGameLibrary? = null) = GamePackageInstaller(
     root,
     if (Build.VERSION.SDK_INT < 26) PackageZipReader.LEGACY else PackageZipReader.COMMONS,
+    steam,
 )

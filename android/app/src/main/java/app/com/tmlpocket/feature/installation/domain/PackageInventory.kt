@@ -4,7 +4,7 @@ import java.io.File
 import org.json.JSONArray
 import org.json.JSONObject
 
-internal class PackageInventory(private val paths: PackagePaths) {
+internal class PackageInventory(private val paths: PackagePaths, private val steam: SteamGameLibrary? = null) {
     private val statusCache = PackageStatusCache<PackageLayout>()
 
     fun installedVersions(catalog: TmlVersionCatalog, cache: PackageStatusCache<PackageLayout>? = null): List<InstalledTmlVersion> =
@@ -86,6 +86,7 @@ internal class PackageInventory(private val paths: PackagePaths) {
         recordedLayout(PackageKind.TMODLOADER, paths.packageDirectory(PackageKind.TMODLOADER, id), record, cache)
 
     private fun recordedLayout(kind: PackageKind, directory: File, record: JSONObject, cache: PackageStatusCache<PackageLayout>?): PackageLayout? {
+        if (record.has(SteamGameLibrary.BUILD)) return steam?.resolve(kind, record, cache)
         rejectLink(paths.filesDir)
         rejectLink(paths.gamesDir)
         rejectLink(directory)

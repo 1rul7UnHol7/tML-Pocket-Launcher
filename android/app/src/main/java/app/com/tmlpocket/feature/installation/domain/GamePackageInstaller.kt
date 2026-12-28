@@ -8,10 +8,24 @@ import java.util.zip.ZipException
 import org.json.JSONObject
 
 /** Serializes changes to installed versions and their shared package manifest. */
-internal class GamePackageInstaller(filesDir: File, private val zipReader: PackageZipReader) {
+internal class GamePackageInstaller(
+    filesDir: File, private val zipReader: PackageZipReader, private val steam: SteamGameLibrary? = null,
+) {
     private val paths = PackagePaths(filesDir)
-    private val inventory = PackageInventory(paths)
+    private val inventory = PackageInventory(paths, steam)
     private val transactions = PackageTransactions(paths, inventory)
+
+    fun discoverSteamGames(cancelled: () -> Boolean) = synchronized(installLock) {
+        val library = steam ?: return@synchronized
+        checkCancelled(cancelled)
+        val state = transactions.readState()
+        if (library.discover(state, cancelled)) {
+            checkCancelled(cancelled)
+            requireDirectory(paths.filesDir)
+            state.put("_transaction", UUID.randomUUID().toString())
+            transactions.writeState(state)
+        }
+    }
 
     fun importPackage(
         kind: PackageKind,
@@ -211,6 +225,15 @@ internal class GamePackageInstaller(filesDir: File, private val zipReader: Packa
         cancelled: () -> Boolean,
         progress: (String, Int) -> Unit,
     ) {
+        val detached = if (versionId == null) oldState.optJSONObject(kind.name)
+            else TmlVersionCatalog(oldState).requireRecord(versionId)
+        if (detached?.has(SteamGameLibrary.BUILD) == true) {
+            // Only Steam owns the files. A later scan can discover the depot again.
+            checkCancelled(cancelled)
+            state.put("_transaction", UUID.randomUUID().toString())
+            transactions.writeState(state)
+            return
+        }
         val transaction = UUID.randomUUID().toString()
         state.put("_transaction", transaction)
         val staging = File(paths.gamesDir, ".import-$transaction")
@@ -271,9 +294,10 @@ internal class GamePackageInstaller(filesDir: File, private val zipReader: Packa
                         terraria.content,
                         tml.version,
                         source,
-                        requiresSteamVerification = source == TerrariaSource.STEAM &&
+                        requiresSteamVerification = source == TerrariaSource.STEAM && !terraria.fromSteamLibrary &&
                             record.optString("steamAcquisition") !in setOf("download", "legacyVerified"),
-                        legacySteamTransaction = if (source == TerrariaSource.STEAM && !record.has("steamAcquisition"))
+                        legacySteamTransaction = if (source == TerrariaSource.STEAM &&
+                            !terraria.fromSteamLibrary && !record.has("steamAcquisition"))
                             state.optString("_transaction") else null,
                         mobileApk = record.optJSONObject("mobile")?.optString("apk")?.takeIf { it.isNotBlank() },
                     )

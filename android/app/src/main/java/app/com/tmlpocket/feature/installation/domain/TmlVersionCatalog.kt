@@ -30,7 +30,7 @@ internal class TmlVersionCatalog(private val state: JSONObject) {
 
     fun installId(version: String): String =
         records.entries.firstOrNull {
-            version != PackageVersionReader.UNKNOWN_TML &&
+            !it.value.has(SteamGameLibrary.BUILD) && version != PackageVersionReader.UNKNOWN_TML &&
                 normalizedVersion(it.value.getString("version")) == normalizedVersion(version)
         }?.key ?: if (records.isEmpty()) LEGACY_ID else UUID.randomUUID().toString()
 

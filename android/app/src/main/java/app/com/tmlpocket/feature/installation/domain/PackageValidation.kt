@@ -3,9 +3,14 @@ package app.com.tmlpocket.feature.installation.domain
 import java.io.File
 import java.io.IOException
 
-internal data class PackageLayout(val root: File, val content: File, val version: String)
+internal data class PackageLayout(
+    val root: File, val content: File, val version: String, val fromSteamLibrary: Boolean = false,
+)
 
-internal fun validatePackage(kind: PackageKind, directory: File, inputs: PackageStatusCache.Inputs? = null): PackageLayout {
+internal fun validatePackage(
+    kind: PackageKind, directory: File, inputs: PackageStatusCache.Inputs? = null,
+    cancelled: () -> Boolean = { false }, validateFiles: ((List<File>) -> Unit)? = null,
+): PackageLayout {
     if (!directory.isDirectory) throw IOException("Package directory is missing")
     // Metadata and archive contents cannot nominate paths outside the package.
     val files =
@@ -16,8 +21,15 @@ internal fun validatePackage(kind: PackageKind, directory: File, inputs: Package
                 inputs?.watch(it)
                 true
             }
+            .onFail { _, error -> throw error }
+            .asSequence()
+            .onEachIndexed { index, _ ->
+                if (index % 128 == 0) checkCancelled(cancelled)
+                if (validateFiles != null && index >= 100_000) throw IOException("Oversized installation")
+            }
             .toList()
     files.forEach { rejectLink(it) }
+    validateFiles?.invoke(files)
     inputs?.watchPackageFiles(files)
     if (kind != PackageKind.TMODLOADER) {
         val contents =
