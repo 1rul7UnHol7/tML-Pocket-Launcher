@@ -19,6 +19,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.runInterruptible
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
@@ -615,7 +616,7 @@ internal class RustSettingsState(
         val generation = ++updateDownloadGeneration
         updateDownloadJob = scope.launch {
             try {
-                val downloaded = withContext(Dispatchers.IO) {
+                val downloaded = runInterruptible(Dispatchers.IO) {
                     LauncherRelease.downloadApk(
                         url = info.apkUrl,
                         destFile = destFile,
@@ -638,7 +639,8 @@ internal class RustSettingsState(
                                 }
                             }
                         },
-                        isCancelled = { !isActive },
+                        isCancelled = { !isActive || Thread.currentThread().isInterrupted },
+                        expectedBytes = info.apkSize,
                     )
                 }
                 if (generation == updateDownloadGeneration) {
