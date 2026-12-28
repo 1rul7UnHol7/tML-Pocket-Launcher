@@ -756,7 +756,7 @@ index cf815ce..58503e4 100644
  			);
  		}
  
-@@ -5540,11 +5550,24 @@ static void OPENGL_SetVertexBufferData(
+@@ -5540,11 +5550,20 @@ static void OPENGL_SetVertexBufferData(
  		renderer, glBuffer, GL_ARRAY_BUFFER, (intptr_t) offsetInBytes + dataLength, options
  	);
  
@@ -769,11 +769,7 @@ index cf815ce..58503e4 100644
 +		offsetInBytes == 0 &&
 +		dataLength == glBuffer->size &&
 +		glBuffer->streamSpace == 0;
-+	/* Keep ring appends on the driver-managed upload path. */
 +	if (renderer->supports_ARB_map_buffer_range &&
-+		!(renderer->streamDiscardWrites &&
-+			glBuffer->streamSpace != 0 &&
-+			options == FNA3D_SETDATAOPTIONS_NOOVERWRITE) &&
 +		(options != FNA3D_SETDATAOPTIONS_NONE || fullOverwriteNone))
  	{
  		GLbitfield mapFlags = GL_MAP_WRITE_BIT;
@@ -783,7 +779,7 @@ index cf815ce..58503e4 100644
  		{
              // when discarding, we don't care about the existing buffer contents, so we can invalidate the entire buffer
              mapFlags |= GL_MAP_INVALIDATE_BUFFER_BIT;
-@@ -5784,11 +5803,20 @@ static void OPENGL_SetIndexBufferData(
+@@ -5784,11 +5803,17 @@ static void OPENGL_SetIndexBufferData(
  		renderer, glBuffer, GL_ELEMENT_ARRAY_BUFFER, (intptr_t) offsetInBytes + dataLength, options
  	);
  
@@ -794,9 +790,6 @@ index cf815ce..58503e4 100644
 +		dataLength == glBuffer->size &&
 +		glBuffer->streamSpace == 0;
 +	if (renderer->supports_ARB_map_buffer_range &&
-+		!(renderer->streamDiscardWrites &&
-+			glBuffer->streamSpace != 0 &&
-+			options == FNA3D_SETDATAOPTIONS_NOOVERWRITE) &&
 +		(options != FNA3D_SETDATAOPTIONS_NONE || fullOverwriteNone))
  	{
  		GLbitfield mapFlags = GL_MAP_WRITE_BIT;
