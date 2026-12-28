@@ -195,8 +195,12 @@ internal fun LibraryFilePicker(
             ui.request("files.list", request) as JSONObject
         },
         requestPermission = { ui.action("files.permission") }, ready = ui.fileOperationReady(kind),
-        operationMessage = ui.state.libraryString("message"), importRunning = ui.operationRunning("import"),
-        cancelTask = { if (isTerrariaImport(kind)) ui.action("cancel", params("operation" to "import")) else ui.action("cancel") },
+        operationMessage = if (kind == "translation") "" else ui.state.libraryString("message"),
+        importRunning = ui.operationRunning("import"),
+        // Translation installation runs in the picker scope, not the controller's task queue.
+        cancelTask = if (kind == "translation") null else {
+            { if (isTerrariaImport(kind)) ui.action("cancel", params("operation" to "import")) else ui.action("cancel") }
+        },
         onChoose = onChoose)
 }
 
@@ -277,6 +281,8 @@ internal fun SharedFilePicker(
         val label = t(when (kind) {
             "terraria-steam" -> "Steam files · ZIP"
             "terraria-gog" -> "GOG installer · .sh"
+            "translation" -> "Translation package · ZIP"
+            "translation-corrections" -> "Correction file · JSONL"
             "image" -> "Background · PNG / JPG / WebP"
             "vulkan-driver" -> "Vulkan driver · ZIP"
             "backup-import" -> "Import saves · ZIP or folder"
@@ -439,7 +445,7 @@ internal fun SharedFilePicker(
                     val confirm = when {
                         pending -> t("Processing…")
                         destinationMode -> t("Save to this folder")
-                        mixed -> t("Import")
+                        mixed || kind == "translation" -> t("Import")
                         kind == "image" -> t("Use this image")
                         selected.isNotEmpty() -> t("Import files ({count})").replace("{count}", selected.size.toString())
                         else -> t("Import")

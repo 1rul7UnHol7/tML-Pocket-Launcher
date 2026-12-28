@@ -53,6 +53,7 @@ internal fun LauncherApp(
     cfg: RustSettingsState? = null,
 ) {
     LauncherTheme(ui.preferences, ui.launcherFontVersion) {
+        if (cfg != null) TranslationPackageHost(ui, cfg)
         val hasTransientOverlay = ui.rustOverlayCustomize ||
             lib?.hasComposeOverlay == true ||
             cfg?.hasComposeOverlay == true
@@ -192,6 +193,7 @@ private fun RustTransientOverlays(
         ModDetailSheet(
             ui = ui,
             target = activeTarget.copy(localMod = freshLocal, updateMatch = lib.modsMatches[freshLocal?.optString("id")]),
+            dependencyMatches = lib.modsMatches,
             onToggleEnabled = { modId, next ->
                 ui.run {
                     ui.libraryCall {

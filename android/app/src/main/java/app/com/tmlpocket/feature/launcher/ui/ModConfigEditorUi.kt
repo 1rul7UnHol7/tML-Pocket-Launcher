@@ -19,6 +19,7 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import app.com.tmlpocket.feature.mods.TranslationScope
 import kotlin.math.abs
 import kotlin.math.roundToInt
 import kotlinx.coroutines.CancellationException
@@ -156,6 +157,8 @@ internal fun ModConfigEditorTab(
     ui: LauncherUi,
     modId: String,
     modTitle: String,
+    original: Boolean,
+    onResult: (TranslationResult) -> Unit,
 ) {
     val colors = MaterialTheme.colorScheme
     val shape = MaterialTheme.shapes.small
@@ -209,7 +212,33 @@ internal fun ModConfigEditorTab(
 
     LaunchedEffect(modId) { loadSchema() }
 
-    val activeTab = configTabs.getOrNull(activeIndex)
+    val sourceTab = configTabs.getOrNull(activeIndex)
+    val texts = remember(configTabs, sourceTab, rawMode) {
+        buildList {
+            addAll(configTabs.map { it.displayName })
+            fun collect(fields: List<ConfigFieldModel>) {
+                for (field in fields) {
+                    add(field.label)
+                    add(field.tooltip)
+                    add(field.header)
+                    addAll(field.enumLabels)
+                    collect(field.nestedFields)
+                }
+            }
+            if (!rawMode) collect(sourceTab?.fields.orEmpty())
+        }.filter(String::isNotBlank).distinct()
+    }
+    val translationResult = rememberTranslationResult(ui, texts, TranslationScope("config", modId))
+    SideEffect { onResult(translationResult) }
+    val translations = translationResult.display(original)
+    val activeTab = remember(sourceTab, translations) {
+        fun display(text: String) = translations[text] ?: text
+        fun localize(field: ConfigFieldModel): ConfigFieldModel = field.copy(
+            label = display(field.label), tooltip = display(field.tooltip), header = display(field.header),
+            enumLabels = field.enumLabels.map(::display), nestedFields = field.nestedFields.map(::localize),
+        )
+        sourceTab?.copy(displayName = display(sourceTab.displayName), fields = sourceTab.fields.map(::localize))
+    }
 
     fun mutateJson(action: (JSONObject) -> Unit) {
         val current = draftJson ?: return
@@ -319,7 +348,7 @@ internal fun ModConfigEditorTab(
                                 verticalAlignment = Alignment.CenterVertically,
                             ) {
                                 Text(
-                                    stripTerrariaAndBbCode(tab.displayName).ifBlank { tab.className },
+                                    stripTerrariaAndBbCode(translations[tab.displayName] ?: tab.displayName).ifBlank { tab.className },
                                     fontSize = 11.sp,
                                     fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal,
                                     color = if (active) colors.primary else colors.onSurface,
