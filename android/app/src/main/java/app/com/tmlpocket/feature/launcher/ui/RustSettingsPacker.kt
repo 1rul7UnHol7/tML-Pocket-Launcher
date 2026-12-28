@@ -1570,19 +1570,16 @@ internal object RustSettingsPacker {
         // Compute real control layout positions for 16:9 canvas
         val nodes = if (preview != null && !cfg.controlArtworkLoading && !missingPe && !preview.optBoolean("HideGameControls")) {
             val aspect = 16f / 9f
-            val prefScale = preview.num("UIScale", 1f).coerceIn(0.5f, 1f)
-            val uiScale = 1.05f * prefScale
-            val isCustom = preview.index("ControlLayout", listOf("Simple", "Advanced", "Custom"), 1) == 2
+            val uiScale = preview.previewHudRatio
             val baseOpacity = if (cfg.controlShowBg) preview.num("Opacity", 0.78f) else 1f
             preview.previewControls()
                 .map { c ->
-                    var b = controlBounds(c, preview, aspect, uiScale)
-                    if (!isCustom) {
-                        val bw = (b.width * 1.25f).coerceIn(0f, 1f)
-                        val bh = (b.height * 1.25f).coerceIn(0f, 1f)
-                        b = ControlBounds(b.x.coerceIn(bw / 2f, 1f - bw / 2f), b.y.coerceIn(bh / 2f, 1f - bh / 2f), bw, bh)
-                    }
+                    val bounds = controlBounds(c, preview, aspect, uiScale)
                     val data = c.paint
+                    val pad = data?.takeIf { it.optString("type") == "touchpad" }
+                    val b = if (pad == null) bounds else bounds.thumbnailFrame(pad).let {
+                        bounds.copy(width = it.spanX / 1920, height = it.spanY / 1080)
+                    }
                     val k = c.kind
                     val act = c.index("Action", gameActions)
                     val toolbar = k == 1 && act in listOf(13, 14, 16, 37, 48)
@@ -1596,9 +1593,11 @@ internal object RustSettingsPacker {
                     }
                     val bgArgb = (data?.optLong("bgColor", defaultFill) ?: defaultFill).toInt()
                     val strokeArgb = (data?.optLong("strokeColor", 0xAAD8E6FFL) ?: 0xAAD8E6FFL).toInt()
-                    val op = (baseOpacity * (data?.num("opacity", 0.85f) ?: 0.85f)).coerceIn(0.15f, 1f)
+                    // Touchpad fill, trim and glyph have independent alpha baked into the thumbnail.
+                    val op = if (pad != null) baseOpacity else
+                        (baseOpacity * (data?.num("opacity", 0.85f) ?: 0.85f)).coerceIn(0.15f, 1f)
                     val knob = (data?.num("stickKnobSize", 0.42f) ?: 0.42f).coerceIn(0.2f, 0.75f)
-                    val label = if (k == 0) "" else c.controlName(ui).take(8)
+                    val label = if (k == 0 || pad != null) "" else c.controlName(ui).take(8)
                     Triple(b, Triple(k, shapeStr == "RECTANGLE", label), Triple(bgArgb, strokeArgb, Pair(op, knob)))
                 }
         } else emptyList()

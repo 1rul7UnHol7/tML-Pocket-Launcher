@@ -118,6 +118,55 @@ public sealed partial class MobileExternalUiSystem
 
 public partial class MobileInventorySystem
 {
+	private uint pickupSequence;
+	private Vector2 pickupStart;
+	private MobileExternalUiSystem.StorageHit? pickupSource;
+	private Item pickupItem;
+
+	// Observe the native mouse press once. Never synthesize a second pickup.
+	internal void BeginExternalPickup()
+	{
+		if (!MobileDirectPointer.HasContact || pickupSequence != MobileDirectPointer.Sequence) {
+			pickupSource = null;
+			pickupItem = null;
+		}
+		if (!MobileDirectPointer.Held || pickupSequence == MobileDirectPointer.Sequence) return;
+		pickupSequence = MobileDirectPointer.Sequence;
+		if (!MobileDirectPointer.InterfaceActive || !Active || !Main.hasFocus || !Main.mouseItem.IsAir) return;
+		pickupStart = MobileDirectPointer.ContactPosition;
+		pickupSource = MobileExternalUiSystem.StorageSlotAt(pickupStart);
+	}
+
+	internal void FinishExternalPickup()
+	{
+		if (pickupSource is not { } source) return;
+		if (MobileDirectPointer.Held && Active && Main.hasFocus && !Main.mouseItem.IsAir) {
+			pickupItem ??= Main.mouseItem;
+			if (ReferenceEquals(pickupItem, Main.mouseItem)) return;
+		}
+		var item = pickupItem;
+		pickupSource = null;
+		pickupItem = null;
+		var point = MobileDirectPointer.ContactPosition;
+		if (item == null || !ReferenceEquals(item, Main.mouseItem) || item.IsAir || !Active || !Main.hasFocus
+			|| !MobileDirectPointer.InterfaceActive || MobileDirectPointer.Held || MobileDirectPointer.Sequence != pickupSequence
+			|| Main.mapFullscreen || Main.hideUI || Main.LocalPlayer.HasLockedInventory() || leftPage != 0
+			|| dragSource.HasValue || splitSource.HasValue || inventoryToolsOpen || infoPanelOpen || loadoutOpen
+			|| Vector2.DistanceSquared(point, pickupStart) < 64 * layout.Scale * layout.Scale
+			|| !HitsGestureSlot(point) || MobileExternalUiSystem.BlocksInventory(point)
+			|| MobileExternalUiSystem.StorageSlotAt(pickupStart) is not { } current || !source.SameSlot(current)) return;
+
+		foreach (var target in gestureSlots) {
+			if (!target.Bounds.Contains(point.ToPoint()) || !visibleHitAreas.Contains(target.Bounds)
+				|| target.Locked || target.Context != ItemSlot.Context.InventoryItem
+				|| !ReferenceEquals(target.Items, Main.LocalPlayer.inventory) || !target.Accepts(item)) continue;
+			if (!target.Item.IsAir && (target.Item.type != item.type || target.Item.prefix != item.prefix
+				|| target.Item.stack >= target.Item.maxStack || !ItemLoader.CanStack(target.Item, item))) return;
+			ClickCursorSlot(target, point);
+			return;
+		}
+	}
+
 	private bool DropOnStorageSlot(Vector2 position)
 	{
 		var native = MobileExternalUiSystem.StorageSlotAt(position);
@@ -174,32 +223,5 @@ public partial class MobileInventorySystem
 		}
 		Recipe.FindRecipes();
 		return true;
-	}
-
-	internal static int BagSlotAt(Vector2 point)
-	{
-		if (!Active || !Main.hasFocus || Instance.leftPage != 0 || Instance.toolsBlockFrame || Instance.infoPanelOpen
-			|| Instance.inventoryToolsOpen || Instance.recipeDetailsBounds.Contains(point.ToPoint()) && Instance.recipeDetailsOpen
-			|| MobileExternalUiSystem.BlocksInventory(point)) return -1;
-		foreach (var slot in Instance.gestureSlots)
-			if (!slot.Locked && ReferenceEquals(slot.Items, Main.LocalPlayer.inventory) && (uint)slot.Index < 50 && slot.Bounds.Contains(point.ToPoint())) return slot.Index;
-		return -1;
-	}
-
-	internal static void FinishStorageWithdrawal(int index, Vector2 position)
-	{
-		if ((uint)index >= 50 || Main.mouseItem.IsAir || BagSlotAt(position) != index || Main.LocalPlayer.HasLockedInventory()
-			|| Instance.dragSource.HasValue || Main.hideUI || Main.ingameOptionsWindow || Main.mapFullscreen) return;
-		var inventory = Main.LocalPlayer.inventory;
-		var destination = inventory[index];
-		// Never swap an unrelated stack onto the cursor during a deferred drop.
-		if (!destination.IsAir && (destination.type != Main.mouseItem.type || destination.prefix != Main.mouseItem.prefix
-			|| destination.stack >= destination.maxStack || !ItemLoader.CanStack(destination, Main.mouseItem))) return;
-		int cursor = Main.cursorOverride;
-		try {
-			Main.cursorOverride = 0;
-			Instance.NativeTouchClick(() => ItemSlot.LeftClick(inventory, ItemSlot.Context.InventoryItem, index));
-		} finally { Main.cursorOverride = cursor; }
-		Recipe.FindRecipes();
 	}
 }

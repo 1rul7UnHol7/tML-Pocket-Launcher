@@ -116,14 +116,16 @@ internal static partial class MobileJoystickInput
 				// A held or moved contact must not immediately open it again.
 				if (button.Action is MobileControlAction.Inventory or MobileControlAction.Chat or MobileControlAction.Map or MobileControlAction.MapStyle
 					or MobileControlAction.PerformanceDisplay or MobileControlAction.ToggleGameControls or MobileControlAction.EditCurrentPage
+					or MobileControlAction.AimModeToggle or MobileControlAction.ToggleTouchpad
 					&& contact.State != TouchPhase.Pressed) continue;
 				if (!IsCapturedButton(contact.Id, button) || !IsButtonAvailable(button) || !capturedUseButton && !button.Contains(contact.Position)) {
 					continue;
 				}
 
-				// UseItem is a button only. Its finger never writes the aim stick's position.
 				CurrentActions.Add(button.Action);
-				if (button.Action == MobileControlAction.UseItem && contact.State == TouchPhase.Pressed)
+				// A new finger can press on the same frame that the previous finger lifts.
+				if (contact.State == TouchPhase.Pressed && button.Action is MobileControlAction.UseItem
+					or MobileControlAction.AimModeToggle or MobileControlAction.ToggleTouchpad)
 					PressedActions.Add(button.Action);
 				// Carry an already-held button into a dialogue opened by this input frame.
 				if (!ShowNpcControls) npcHudContacts.Add(contact.Id);
@@ -142,17 +144,7 @@ internal static partial class MobileJoystickInput
 		if (WasActionPressed(MobileControlAction.SwapUseInteract)) UseInteractSwapped = !UseInteractSwapped;
 	}
 
-	private static bool synthesizedWorldMouseLeft;
-	private static bool mirroredWorldMouseLeft;
 	private static int lastHotbarSlot = -1;
-
-    internal static void ClearSynthesizedWorldMouseLeft()
-    {
-        if (!synthesizedWorldMouseLeft) return;
-        synthesizedWorldMouseLeft = false;
-        Main.mouseLeft = false;
-        Main.mouseLeftRelease = false;
-    }
 
     internal static bool FreshPrimary => AttackJustPressed && AimAndUseMode || WasActionPressed(PrimaryButton)
         || WasActionPressed(MobileControlAction.SmartInteract) && MobileWorldInteraction.SmartUseLeft
@@ -161,41 +153,20 @@ internal static partial class MobileJoystickInput
     internal static void ApplyGameplayTriggers()
     {
         if (!MobileTouchInput.UsingTouch) {
-            synthesizedWorldMouseLeft = mirroredWorldMouseLeft = gameplayUseWasDown = false;
+            gameplayUseWasDown = false;
             return;
         }
-        // Held projectiles (including InnoVault and Calamity holdout weapons) read
-        // PlayerInput.Triggers or Main.mouseLeft during Player/Projectile updates.
-        // Mirror Main.mouseLeft strictly during non-UI world use and clear it before UI passes.
+        // Publish gameplay triggers for CopyInto. Only the scoped world callbacks
+        // in MobileMouseButtons mirror weapon input into the engine mouse.
         bool use = CanUseWorldItem && (!MobileWorldInteraction.UsesRightTrigger || MobileWorldInteraction.ControlMouseChord)
             && (MobileWorldInteraction.DirectUseHeld || MobileInventorySystem.WorldLeftUseHeld || ItemUseControlHeld);
-        bool canMirrorMouseLeft = !Main.playerInventory && !Main.gameMenu && !Main.inFancyUI && !Main.mapFullscreen
-            && (!Main.drawingPlayerChat || MobileChatSystem.IsOpen) && !HasExternalUiTouch
-            && !MobileChatSystem.BlocksControl(new Vector2(Main.mouseX, Main.mouseY))
-            && !MobileExternalUiSystem.BlocksInventory(new Vector2(Main.mouseX, Main.mouseY));
         if (use) {
             PlayerInput.Triggers.Current.MouseLeft = true;
             PlayerInput.Triggers.JustPressed.MouseLeft = !gameplayUseWasDown || FreshPrimary;
             PlayerInput.Triggers.JustReleased.MouseLeft = false;
-            if (canMirrorMouseLeft) {
-                Main.mouseLeft = true;
-                Main.mouseLeftRelease = !gameplayUseWasDown || FreshPrimary;
-                synthesizedWorldMouseLeft = true;
-                mirroredWorldMouseLeft = true;
-            }
         }
-        else if (gameplayUseWasDown && !PlayerInput.Triggers.Current.MouseLeft) {
+        else if (gameplayUseWasDown && !HasExternalUiTouch && !PlayerInput.Triggers.Current.MouseLeft) {
             PlayerInput.Triggers.JustReleased.MouseLeft = true;
-            if (synthesizedWorldMouseLeft || mirroredWorldMouseLeft) {
-                Main.mouseLeft = false;
-                Main.mouseLeftRelease = true;
-                synthesizedWorldMouseLeft = false;
-                mirroredWorldMouseLeft = false;
-            }
-        }
-        else {
-            mirroredWorldMouseLeft = false;
-            if (synthesizedWorldMouseLeft) ClearSynthesizedWorldMouseLeft();
         }
         gameplayUseWasDown = use;
         if (!EnabledThisFrame || Main.mapFullscreen) return;
@@ -304,7 +275,19 @@ internal static partial class MobileJoystickInput
 			SoundEngine.PlaySound(SoundID.MenuTick);
 		}
 
-		UpdateAimModeToggle(WasActionPressed(MobileControlAction.AimModeToggle));
+		if (WasActionPressed(MobileControlAction.ToggleTouchpad)) {
+			ToggleTouchpad();
+			SoundEngine.PlaySound(SoundID.MenuTick);
+		}
+
+		bool cycleAim = WasActionPressed(MobileControlAction.AimModeToggle);
+		bool toggleSmart = WasActionPressed(MobileControlAction.SmartCursor);
+		if (cycleAim || toggleSmart) {
+			if (cycleAim) CycleAimMode();
+			if (toggleSmart) ToggleSmartCursor();
+			SaveAimPreferences();
+			SoundEngine.PlaySound(SoundID.MenuTick);
+		}
 
 		if (WasActionPressed(MobileControlAction.TargetLockToggle)) {
 			TargetLockEnabled = !TargetLockEnabled;
@@ -313,8 +296,6 @@ internal static partial class MobileJoystickInput
 
 			SoundEngine.PlaySound(SoundID.MenuTick);
 		}
-
-		if (WasActionPressed(MobileControlAction.SmartCursor)) ToggleSmartCursor();
 
 		if (WasActionPressed(MobileControlAction.Chat)) {
 			MobileChatSystem.Toggle();
@@ -327,10 +308,13 @@ internal static partial class MobileJoystickInput
 		if (WasActionPressed(MobileControlAction.SwitchLoadout)) player.TrySwitchingLoadout((player.CurrentLoadoutIndex + 1) % player.Loadouts.Length);
 	}
 
-	private static void ShowStatusText(string text)
+	internal static bool AimStatus { get; private set; }
+
+	private static void ShowStatusText(string text, bool aim = false)
 	{
 		StatusText = text;
-		statusTextTime = StatusTextFrames;
+		AimStatus = aim;
+		statusTextTime = aim ? 60 : StatusTextFrames;
 	}
 
 	private static void CycleTargetLockPriority()
@@ -348,38 +332,27 @@ internal static partial class MobileJoystickInput
 		ShowStatusText(MobileSettingsCatalog.Text(config.TargetLockPriority == MobileTargetLockPriority.Nearest ? "NearestTarget" : "TargetNearCursor"));
 	}
 
-	private static void UpdateAimModeToggle(bool pressed)
+	internal static void CycleAimMode()
 	{
-		long now = Environment.TickCount64;
-		if (pendingAimTap is long first && now - first > AimDoubleTapMilliseconds) {
-			pendingAimTap = null;
-			aimStickMode = aimStickMode == AimStickMode.RightClick ? AimStickMode.LeftClick : AimStickMode.RightClick;
-			ShowStatusText(AimModeLabel);
-			SoundEngine.PlaySound(SoundID.MenuTick);
-		}
-		if (!pressed) return;
-		if (!AimOnlyMode && pendingAimTap == null) {
-			// Wait for a second press before committing a normal left/right switch.
-			pendingAimTap = now;
-			return;
-		}
-		pendingAimTap = null;
-		// aimStickMode remembers the left/right selection while only aiming.
-		if (!manualAimOnly) {
+		var config = MobileJoystickConfig.Instance;
+		var next = aimStickMode switch {
+			AimStickMode.AimAndUse => AimStickMode.AimOnly,
+			AimStickMode.AimOnly when config.IncludeRightClickInAimCycle => AimStickMode.RightClick,
+			_ => AimStickMode.AimAndUse
+		};
+		if (next == AimStickMode.AimOnly) {
 			// Switching modes during a short preview must not commit it as the resting cross.
 			if (!DirectionalCursor && !MoveStickAiming && (DrawnCursor ?? (HasTouchAimPosition ? TouchAimPosition : null)) is { } cursor) {
 				parkedCursor = cursor;
-				parkedStickOffset = AimStickHeld && LimitStickRange ? StickRange(false).Offset(cursor) : null;
+				parkedStickOffset = AimStickHeld && LimitStickRange ? StickRange(SmartCursorEnabled).Offset(cursor) : null;
 			}
 			parkedCursor ??= MobileWorldInteraction.ToScreen(Main.LocalPlayer.MountedCenter);
-			MobileTargetLock.Suspend();
-			AttackHeld = AttackJustPressed = false;
 		}
-		manualAimOnly = !manualAimOnly;
-		ResetStickMotion();
-		if (!manualAimOnly && KeepPrecisionAim) KeepAimOnlyCursorParked();
-		ShowStatusText(AimModeLabel);
-		SoundEngine.PlaySound(SoundID.MenuTick);
+		config.AimModes[AimKey(config, aimCategory)] = next;
+		SyncAimMode(config, aimCategory);
+		AttackHeld = AttackJustPressed = false;
+		if (KeepPrecisionAim) KeepAimOnlyCursorParked();
+		ShowStatusText(AimModeLabel, aim: true);
 	}
 
 	public static Item GetPriorityRightClickOrHeldItem()

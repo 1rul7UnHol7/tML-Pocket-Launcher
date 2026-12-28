@@ -278,6 +278,7 @@ android {
     }
 
 
+    sourceSets["main"].resources.srcDir("../../shared/controls")
     if (!arm32) sourceSets["main"].assets.directories.add("src/arm64/assets")
 
     if (deckPocket) {

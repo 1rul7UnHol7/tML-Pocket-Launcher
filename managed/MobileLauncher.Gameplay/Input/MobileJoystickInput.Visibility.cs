@@ -9,20 +9,19 @@ namespace MobileJoystick;
 
 internal static partial class MobileJoystickInput
 {
-	private static readonly HashSet<MobileControlAction> lowerHudActions = new() {
-		MobileControlAction.Jump, MobileControlAction.Grapple, MobileControlAction.Mount,
-		MobileControlAction.TargetLockToggle, MobileControlAction.SmartCursor, MobileControlAction.Interact,
-		MobileControlAction.AimModeToggle, MobileControlAction.UseItem, MobileControlAction.QuickPotions,
-		MobileControlAction.Heal, MobileControlAction.Mana, MobileControlAction.Buff,
-		MobileControlAction.Zoom, MobileControlAction.ZoomIn, MobileControlAction.ZoomOut
-	};
+	private static readonly HashSet<MobileControlAction> lowerHudActions = ControlLayoutRules.Shared.Simple.Buttons
+		.Concat(ControlLayoutRules.Shared.Advanced.Buttons)
+		.Where(slot => slot.Action is not (MobileControlAction.Inventory or MobileControlAction.Settings))
+		.Select(slot => slot.Action).ToHashSet();
+
 	// Editable presets keep these slot IDs when players move or rebind a default button.
 	private static readonly HashSet<string> lowerHudButtonIds = lowerHudActions
 		.Select(action => "button-" + action).ToHashSet(StringComparer.Ordinal);
 
 	private static bool DefaultInventoryButtonVisibility(string id, MobileControlAction action, bool mobileInventory,
 		string modKeybind, MobileLauncherControl launcher, List<string> additional)
-		=> MobileModKeybinds.ButtonKey(action, modKeybind, launcher) is string key && (InventoryModKey(key) || additional?.Exists(InventoryModKey) == true)
+		=> launcher?.Type == "touchpad" || action == MobileControlAction.ToggleTouchpad || launcher?.String("keycode") == "ACTION_ToggleTouchpad"
+			|| MobileModKeybinds.ButtonKey(action, modKeybind, launcher) is string key && (InventoryModKey(key) || additional?.Exists(InventoryModKey) == true)
 			|| action is MobileControlAction.EditCurrentPage || launcher?.String("keycode") == "ACTION_EditCurrentPage"
 			|| action is MobileControlAction.PreviousHotbarSlot or MobileControlAction.NextHotbarSlot
 			|| (id == null ? lowerHudActions.Contains(action) || action == MobileControlAction.Inventory && !mobileInventory
@@ -40,7 +39,7 @@ internal static partial class MobileJoystickInput
 			return DefaultInventoryStickVisibility(control.Id);
 		return DefaultInventoryButtonVisibility(control.Id, control.Action, MobileInventorySystem.Enabled,
 			control.Kind == MobileCustomControlKind.Button ? control.ModKeybind : null,
-			control.Kind == MobileCustomControlKind.Button ? control.Launcher : null, control.AdditionalModKeybinds);
+			control.Kind is MobileCustomControlKind.Button or MobileCustomControlKind.Touchpad ? control.Launcher : null, control.AdditionalModKeybinds);
 	}
 
 	// A mod can suppress the hotbar layer without hiding the rest of the HUD.
@@ -48,17 +47,22 @@ internal static partial class MobileJoystickInput
 		&& !Main.mapFullscreen && !Main.hideUI && !ControlsHidden;
 
 	internal static bool ShowOnInventoryOverlay(MobileControlButton button)
-		=> !ControlsHidden && !MobileKeyboardButton.IsDedicated(button)
-			&& (!button.PartOfHotbar || HotbarVisible || Main.playerInventory && !MobileInventorySystem.Active && button.Action == MobileControlAction.Inventory)
-			&& (button.Launcher?.Flag("isVisible", true) ?? true)
+	{
+		if (TouchpadHidden && button.Launcher?.Type == "touchpad") return false;
+		if (MobileKeyboardButton.IsDedicated(button) || button.Launcher?.Flag("isVisible", true) == false) return false;
+		// The restore button must survive both the hidden hotbar and the panel's normal visibility rules.
+		if (ControlsHidden) return IsControlVisibilityToggle(button);
+		return (!button.PartOfHotbar || HotbarVisible || Main.playerInventory && !MobileInventorySystem.Active && button.Action == MobileControlAction.Inventory)
 			&& (button.ShowInInventory ?? DefaultInventoryButtonVisibility(button.Id, button.Action, MobileInventorySystem.Active,
 				button.ModKeybind, button.Launcher, button.CustomControl?.AdditionalModKeybinds));
+	}
 
 	internal static bool IsButtonAvailable(MobileControlButton button, bool hotbarScheduled = false)
 	{
+		if (InventoryGameplayControls || ShowNpcControls) return ShowOnInventoryOverlay(button);
+		if (TouchpadHidden && button.Launcher?.Type == "touchpad") return false;
 		if (MobileKeyboardButton.IsDedicated(button)) return false; // Drawn and captured above menus as well as gameplay.
 		if (ControlsHidden && !IsControlVisibilityToggle(button)) return false;
-		if (InventoryGameplayControls || ShowNpcControls) return ShowOnInventoryOverlay(button);
 		if (button.PartOfHotbar && !HotbarVisible && !hotbarScheduled && !MobileMenuSystem.DrawingEditorHud) return false;
 		if (MobileChatSystem.BlocksControl(button.Center) && button.Action != MobileControlAction.Chat) return false;
 		if (button.Launcher != null) return button.Launcher.Flag("isVisible", true) && !Main.mapFullscreen && !MobileInventorySystem.BlocksControl(button.Center);

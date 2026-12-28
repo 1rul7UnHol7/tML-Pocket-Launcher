@@ -78,6 +78,7 @@ internal static partial class MobileMenuFrame
 		"ToggleSmartCursor" or "SmartInteract" => "MobileControls/PhoneSmartCursorOnGlyph",
 		"LeftStickUpToJump" => "MobileControls/PhoneJumpGlyph",
 		"AimMode" => "MobileControls/PhoneAimModeGlyph",
+		"IncludeRightClickInAimCycle" => "MobileControls/PhoneInteractGlyph",
 		"CursorStyle" or "CursorSensitivity" or "CursorOpacity" => "MobileControls/PhoneSmartCursorGlyph",
 		"CursorAndBorderColors" or "ControlTextureSource" or "ControlOpacity" or "Opacity"
 			or "CursorSaturation" or "BorderSaturation" => "MobileInventory/EmptyDye",

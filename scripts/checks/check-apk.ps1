@@ -64,6 +64,7 @@ foreach ($required in @(
     'lib/arm64-v8a/libmain.so',
     'lib/arm64-v8a/libtml_ui.so',
     'assets/launcher-strings.xz',
+    'control-layout.json',
     'i18n/gog-labels.json',
     'i18n/legacy.properties',
     'i18n/mod-headers.tsv',

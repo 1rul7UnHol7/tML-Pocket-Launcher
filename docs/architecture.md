@@ -155,7 +155,11 @@ Keep only the current launcher implementation and its dependencies in the workin
 
 ## Touch system and bundled patches
 
+See [touch and mouse ownership](touch-mouse-ownership.md) for pointer selection, gameplay isolation and regression checks.
+
 SDL forwards raw contacts directly to FNA. `MobileLauncher.Patches` adapts FNA polling and the Terraria menu pointer. `MobileLauncher.Gameplay` provides touch input, vanilla UI adaptations and mod-specific patches. Bootstrap loads both APK assemblies before the game entry point. The touch patch attaches and releases its systems on tML content load and unload.
+
+The game and Android preview load `shared/controls/control-layout.json` as an embedded resource. The simple and advanced templates describe stick anchors and ordered button offsets. Automatic presets supply skins by role or action. Free presets supply their own positions, bindings and sizes. The game resolves a single `MobileControlLayout` for drawing and input. The HUD and touch editor share `MobileControlRenderer` and `RadialLayout`. Kotlin projects these rules on a 1080-high preview, with a two-row life meter when player state is unavailable. Compose and the Rust settings screen consume this projection without resizing individual controls. Both test suites read the same pixel bounds in `scripts/checks/ControlLayers/Fixtures/control-bounds.json`.
 
 `LegacyTouchMod` moves previous MobileJoystick files to `userdata/Mods/.launcher-backup` and removes the old entry from the enabled list. The launcher preview and in-game control editors share `userdata/MobileControls.json`. On first use they can read the previous MobileJoystick settings from `userdata/ModConfigs`.
 

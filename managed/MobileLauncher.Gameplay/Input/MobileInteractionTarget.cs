@@ -90,7 +90,52 @@ internal static class MobileInteractionTarget
 		Tile tile = Main.tile[point.X, point.Y];
 		if (point == tilePoint && tile.TileType == tileType && itemType > 0) return itemType;
 		// Switches have no native cursor item; give them the same contextual preview.
-		return tile.TileType switch { TileID.Switches => ItemID.Switch, TileID.Lever => ItemID.Lever, _ => 0 };
+		return tile.TileType switch { TileID.Switches => ItemID.Switch, TileID.Lever => ItemID.Lever,
+			_ => ChestIcon(tile) };
+	}
+
+	internal static int ChestIcon(Tile tile)
+	{
+		if (!tile.HasTile || tile.TileFrameX < 0) return 0;
+		int style = tile.TileFrameX / (tile.TileType == TileID.Dressers ? 54 : 36);
+		return tile.TileType switch {
+			TileID.Containers when style < Chest.chestItemSpawn.Length => Chest.chestItemSpawn[style],
+			TileID.Containers2 when style < Chest.chestItemSpawn2.Length => Chest.chestItemSpawn2[style],
+			TileID.Dressers when style < Chest.dresserItemSpawn.Length => Chest.dresserItemSpawn[style],
+			_ => 0
+		};
+	}
+
+	// Only the idle interact button can acquire a nearby vanilla container.
+	// A deliberate cursor, NPC conversation, alternate attack or held tool always wins.
+	internal static Point? RestingChest()
+	{
+		if (Main.gameMenu || Main.playerInventory
+			|| Main.mapFullscreen || Main.ingameOptionsWindow || Main.inFancyUI || MobileTouchInput.UsingKeyboardMouse
+			|| MobileJoystickInput.WorldMarker.HasValue || MobileJoystickInput.InteractDragging
+			|| MobileJoystickInput.UseInteractSwapped || MobileJoystickInput.PlaceButtonUsesLeft
+			|| MobileWorldInteraction.CombatRight || MobileWorldInteraction.LeftControlHeld
+			|| Main.LocalPlayer is not { dead: false, talkNPC: < 0, itemAnimation: 0 } player) return null;
+		if (Main.HasSmartInteractTarget) {
+			int x = Main.SmartInteractX, y = Main.SmartInteractY;
+			return WorldGen.InWorld(x, y, 10) && ChestIcon(Main.tile[x, y]) > 0
+				&& player.IsInTileInteractionRange(x, y, TileReachCheckSettings.Simple) ? new Point(x, y) : null;
+		}
+		if (player.cursorItemIconEnabled || Main.HasInteractibleObjectThatIsNotATile) return null;
+		Point center = player.Center.ToTileCoordinates();
+		if (!WorldGen.InWorld(center.X, center.Y, 10)) return null;
+		Point? nearest = null;
+		float best = float.MaxValue;
+		for (int y = center.Y - 4; y <= center.Y + 4; y++)
+			for (int x = center.X - 5; x <= center.X + 5; x++) {
+				if (ChestIcon(Main.tile[x, y]) <= 0) continue;
+				var candidate = new Point(x, y);
+				float distance = Vector2.DistanceSquared(player.Center, candidate.ToWorldCoordinates());
+				if (distance >= best || !player.IsInTileInteractionRange(x, y, TileReachCheckSettings.Simple)) continue;
+				best = distance;
+				nearest = candidate;
+			}
+		return nearest;
 	}
 
 	internal static void Reset() { tileType = -1; itemType = 0; aimCached = false; aimedNpc = null; }

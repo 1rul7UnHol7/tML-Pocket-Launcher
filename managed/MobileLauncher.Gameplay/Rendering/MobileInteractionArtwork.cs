@@ -33,9 +33,13 @@ internal static class MobileInteractionArtwork
 
 	internal static Item TargetItem()
 	{
-		if (MobileWorldInteraction.CombatRight || Main.playerInventory) return null;
+		if (MobileWorldInteraction.CombatRight) return null;
+		if (Main.playerInventory) return Main.LocalPlayer.chest != -1
+			? MobileInventorySystem.OpenContainerIcon() : null;
 		int type = MobileInteractionTarget.HasAim ? MobileInteractionTarget.ItemAtAim()
 			: Main.LocalPlayer.cursorItemIconEnabled ? Main.LocalPlayer.cursorItemIconID : 0;
+		if (type <= 0 && MobileInteractionTarget.RestingChest() is { } chest)
+			type = MobileInteractionTarget.ChestIcon(Main.tile[chest.X, chest.Y]);
 		if (!MobileInteractionTarget.HasAim && type <= 0 && Main.HasSmartInteractTarget && WorldGen.InWorld(Main.SmartInteractX, Main.SmartInteractY)) {
 			Tile tile = Main.tile[Main.SmartInteractX, Main.SmartInteractY];
 			if (tile.HasTile) type = tile.TileType switch {

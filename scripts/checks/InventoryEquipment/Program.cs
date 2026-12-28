@@ -155,11 +155,88 @@ Check(player.armor[4].IsAir && player.armor[14] == gps && Get("itemDetailsItem")
 
 var bagSlot = Activator.CreateInstance(slotType, player.inventory, ItemSlot.Context.InventoryItem, 0, new Rectangle(50, 50, 48, 48), false);
 slots.Add(bagSlot);
+var originalArmor = player.armor.ToArray();
 player.inventory[0] = Accessory(ItemID.Radar);
 Gesture(bagSlot, bagSlot);
+Set("lastItemTapMs", Environment.TickCount64 - 385);
 Gesture(bagSlot, bagSlot);
-Check(player.inventory[0].IsAir && Game.mouseItem.type == ItemID.Radar, "bag double tap still picks up");
+Check(player.armor.Take(8).Any(item => item.type == ItemID.Radar) && Game.mouseItem.IsAir, "touch double tap equips within half a second");
+originalArmor.CopyTo(player.armor, 0);
+Item Stack(int id, int count) {
+    var item = new Item { type = id, netID = id, stack = count, maxStack = 999 };
+    item.SetNameOverride("test stack");
+    return item;
+}
+var potion = player.inventory[0] = Stack(ItemID.IronskinPotion, 10);
+Gesture(bagSlot, bagSlot);
+Gesture(bagSlot, bagSlot);
+Check(potion.stack == 9 && player.inventory[49].type == potion.type && player.inventory[49].stack == 1
+    && Game.mouseItem.IsAir && !(bool)Get("pendingSelectedUse"), "split one potion without consuming or carrying it");
+var wood = player.inventory[0] = Stack(ItemID.Wood, 99);
+Gesture(bagSlot, bagSlot);
+Set("lastItemTapMs", Environment.TickCount64 - 550);
+Gesture(bagSlot, bagSlot);
+Check(wood.stack == 99 && Game.mouseItem.IsAir, "slow bag taps inspect");
+player.inventory[0] = Stack(ItemID.Wood, 20);
+Gesture(bagSlot, bagSlot);
+Check(player.inventory[0].stack == 20, "replacement in the same slot cancels the double tap");
+player.itemAnimation = 1;
+Gesture(bagSlot, bagSlot);
+Check(player.inventory[0].stack == 20 && Game.mouseItem.IsAir, "no split during item use");
+player.itemAnimation = 0;
+for (int i = 1; i < 50; i++) player.inventory[i] = Stack(ItemID.DirtBlock, 1);
+Gesture(bagSlot, bagSlot);
+Gesture(bagSlot, bagSlot);
+Check(player.inventory[0].stack == 20 && Game.mouseItem.IsAir, "full bag preserves original stack");
+Set("touchInput", false);
+Gesture(bagSlot, bagSlot);
+Gesture(bagSlot, bagSlot);
+Check(player.inventory[0].IsAir && Game.mouseItem.stack == 20, "mouse double click still picks up the whole stack");
 Game.mouseItem = new Item();
+Set("touchInput", true);
+for (int i = 0; i < 50; i++) player.inventory[i] = new Item();
+var sword = player.inventory[0] = Stack(ItemID.IronBroadsword, 1);
+sword.maxStack = 1;
+Gesture(bagSlot, bagSlot);
+Gesture(bagSlot, bagSlot);
+Check(player.inventory[0] == sword && Game.mouseItem.IsAir && Get("itemDetailsItem") == sword, "weapon double tap keeps details open");
+var storage = player.bank.item;
+player.chest = -2;
+var bankSlot = Activator.CreateInstance(slotType, storage, ItemSlot.Context.BankItem, 0, new Rectangle(180, 50, 48, 48), false);
+slots.Add(bankSlot);
+storage[0] = Stack(ItemID.Wood, 10);
+Gesture(bankSlot, bankSlot);
+Gesture(bankSlot, bankSlot);
+Check(storage[0].stack == 9 && player.inventory[49].stack == 1 && player.inventory[49].type == ItemID.Wood
+    && Game.mouseItem.IsAir, "container split moves exactly one item to the bag");
+Gesture(bankSlot, bankSlot);
+player.chest = -1;
+Gesture(bankSlot, bankSlot);
+Check(storage[0].stack == 9 && player.inventory[48].IsAir, "closed storage cannot supply a stale double tap");
+var coin = Activator.CreateInstance(slotType, player.inventory, ItemSlot.Context.InventoryCoin, 53, new Rectangle(245, 50, 48, 48), false);
+var ammo = Activator.CreateInstance(slotType, player.inventory, ItemSlot.Context.InventoryAmmo, 57, new Rectangle(300, 50, 48, 48), false);
+slots.Add(coin);
+slots.Add(ammo);
+player.inventory[53] = Stack(ItemID.CopperCoin, 10);
+player.inventory[57] = Stack(ItemID.WoodenArrow, 10);
+Gesture(coin, coin);
+Gesture(coin, coin);
+Check(player.inventory[53].stack == 9 && player.inventory[52].type == ItemID.CopperCoin && player.inventory[52].stack == 1,
+    "coin double tap uses the next free coin cell");
+Gesture(ammo, ammo);
+Gesture(ammo, ammo);
+Check(player.inventory[57].stack == 10 && player.inventory[48].IsAir && Game.mouseItem.IsAir,
+    "ammo column double tap only inspects");
+Set("pointer", Center(coin));
+Set("recipeDetailsBounds", new Rectangle(236, 43, 100, 100));
+Set("recipeDetailsMaxScroll", 40f);
+Call("YieldItemDetailsToSlot");
+Check(Get("itemDetailsItem") == player.inventory[57], "scrollable details keep their touch input");
+Check((float)Call("DetailOverflow", 189.75f, 189) == 0f && (float)Call("DetailOverflow", 190.75f, 189) == 1f,
+    "fractional layout rounding does not create a scroll bar");
+Set("recipeDetailsMaxScroll", Call("DetailOverflow", 189.75f, 189));
+Call("YieldItemDetailsToSlot");
+Check(Get("itemDetailsItem") == null, "short item details yield to the covered cell");
 
 // Simulate a mod with a restricted accessory pair. Both signed contexts
 // must reach the mod's CanAcceptItem even if vanilla would accept the item.
@@ -186,6 +263,22 @@ foreach (var (width, height) in new[] { (854, 384), (1280, 720), (2400, 1080), (
 {
     var layout = Activator.CreateInstance(layoutType, width, height, 18);
     var screen = new Rectangle(0, 0, width, height);
+    Rectangle Cell(string method, int index)
+    {
+        object cell = layoutType.GetMethod(method).Invoke(layout, new object[] { index });
+        return (Rectangle)cell.GetType().GetProperty("Bounds").GetValue(cell);
+    }
+    var cells = Enumerable.Range(0, 50).Select(i => Cell("Inventory", i)).ToArray();
+    Check(cells.Distinct().Count() == 50 && cells.All(c => screen.Contains(c))
+        && cells[0].Y == cells[1].Y && cells[0].X < cells[1].X && cells[0].Y > cells[2].Y
+        && cells[8].Y == cells[10].Y && cells[10].X > cells[15].X && cells[10].Y < cells[11].Y
+        && cells[49].X > cells[1].X && cells[49].Y == cells[0].Y, $"mobile bag order {width}x{height}");
+    var chest = Enumerable.Range(0, 40).Select(i => Cell("Container", i)).ToArray();
+    var name = (Rectangle)layoutType.GetProperty("ContainerName").GetValue(layout);
+    Check(chest.Distinct().Count() == 40 && chest[0].Y < chest[1].Y && chest[0].X > chest[5].X
+        && screen.Contains(name) && name.Top >= chest.Max(cell => cell.Bottom) && chest.Select((cell, i) => screen.Contains(cell)
+            && ((Rectangle)layoutType.GetMethod("ContainerHit").Invoke(layout, new object[] { i })).Contains(cell.Center)).All(hit => hit),
+        $"mobile chest order and hit bounds {width}x{height}");
     foreach (int x in new[] { 40, width / 2, width - 100 })
     foreach (int y in new[] { 10, height / 3, height - 60 })
     {

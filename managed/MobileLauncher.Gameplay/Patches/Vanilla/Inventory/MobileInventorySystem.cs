@@ -113,8 +113,11 @@ public partial class MobileInventorySystem : MobileSystem
 
 	private readonly List<(string Mod, Func<Vector2, bool> Handle, bool ClearSplit)> dropAdapters = new();
 
-	private void RegisterDropAdapters()
+	public override void PostSetupContent()
 	{
+		// Resolve optional handlers only after the mod list is available.
+		// Every PE inventory also needs the shared search and UIElement targets.
+		dropAdapters.Clear();
 		var targets = GetType().GetMethods(BindingFlags.Instance | BindingFlags.NonPublic)
 			.Select(method => (method, target: method.GetCustomAttribute<DropTargetAttribute>()))
 			.Where(pair => pair.target != null && ModLoader.HasMod(pair.target.Mod))
@@ -150,6 +153,7 @@ public partial class MobileInventorySystem : MobileSystem
 		if (!Main.dedServ) IL_Main.DrawInterface_38_MouseCarriedObject -= FilterTouchCarriedIcon;
 		if (!Main.dedServ) On_Main.CanPauseGame -= CanPauseInventoryUse;
 		textures.Clear();
+		PeSlotPalette.Clear();
 		loadoutIcons?.Dispose();
 		loadoutIcons = null;
 		recipeDetailsClip.Dispose();
@@ -183,7 +187,7 @@ public partial class MobileInventorySystem : MobileSystem
 		craftingRecipes.Clear();
 		cachedCraftNumAvailable = -1;
 		cachedCraftSource = null;
-		craftingExpanded = true;
+		craftingExpanded = false;
 	}
 	public override void ModifyInterfaceLayers(List<GameInterfaceLayer> layers)
 	{
@@ -312,7 +316,7 @@ public partial class MobileInventorySystem : MobileSystem
 		if (touchId < 0 && !touchInput && InputDeviceHud.ReadPanelPointer(ref pointer, out bool panelDown)) {
 			pointerDown = panelDown;
 			pointerNeedsRelease = false;
-		} else if (touchpadActive) {
+		} else if (!touchInput && touchpadActive) {
 			bool cursorDown = MobileDirectPointer.ReadTouchpad(ref pointer);
 			if (!cursorDown) pointerNeedsRelease = false;
 			pointerDown = cursorDown && !pointerNeedsRelease;
@@ -448,7 +452,9 @@ public partial class MobileInventorySystem : MobileSystem
 		if (pointerPressed) heldHint = null;
 		if (itemDetailsSource.HasValue) ReadItemDetailsPointer();
 		visibilityTicks.Clear();
+		equipmentFaceDrawn = false;
 		DrawNavigation();
+		if (rightPage != 0 || MobileShop || Main.InReforgeMenu || display.Owner != null) EndRecipeTouch();
 		if (!editorRendering && !Main.playerInventory) return;
 		if (rightPage != 0 && !itemDetailsSource.HasValue) CloseRecipeDetails();
 		panelTextScale = layout.PanelPlacement(MobileInterfaceRegion.InventoryLeftPanel).Scale;
@@ -559,11 +565,22 @@ public partial class MobileInventorySystem : MobileSystem
 		DrawSelectedItemAction();
 	}
 
+	private bool equipmentFaceDrawn;
+
 	private void Slot(Item[] items, int context, int index, InventoryElement element, bool locked = false, Rectangle? hitBounds = null)
 	{
 		Rectangle r = element;
 		SetSlotScale(r);
-		var slot = new InventoryGestureSlot(items, context, index, hitBounds ?? r, locked);
+		Rectangle hit = hitBounds ?? r;
+		if (!hitBounds.HasValue) {
+			hit = context switch {
+				ItemSlot.Context.InventoryItem => layout.Pick(element, MobileInterfaceRegion.InventoryItems),
+				ItemSlot.Context.InventoryCoin or ItemSlot.Context.InventoryAmmo => layout.Pick(element, MobileInterfaceRegion.CoinAmmo, index),
+				>= 8 and <= 12 or >= 16 and <= 20 or 33 => layout.Pick(element, MobileInterfaceRegion.Equipment),
+				_ => r
+			};
+		}
+		var slot = new InventoryGestureSlot(items, context, index, hit, locked);
 		gestureSlots.Add(slot);
 		bool hovering = Hover(slot.Bounds);
 		if (hovering) {
@@ -629,10 +646,18 @@ public partial class MobileInventorySystem : MobileSystem
 			&& index == selectedSlot && !dragging && !magicDragging && !HasSelectedMagicSlot;
 		bool dim = dragging && dragFromTouch && dragSource is { IsAccessory: true } && !slot.IsAccessory
 			&& (slot.IsEquipment || context is ItemSlot.Context.InventoryAmmo or ItemSlot.Context.InventoryCoin);
-		DrawPhoneSlot(displayed, context, index, element, locked, dropTarget && bag || selectedCoinOrAmmo, dim);
 		bool selectedStorage = !dragging && !magicDragging && selectedContainerSlot is { } selected && selected.Index == index
 			&& ReferenceEquals(selected.Items, items) && ContainerSelectionValid;
-		if ((dropTarget && !bag) || selectedStorage) Border(r, Color.Yellow);
+		bool selectedGear = !dragging && !magicDragging && slot.IsEquipment && IsSelectedEquipment(slot);
+		Texture2D selection = null;
+		if (UiTextureAssets.UseMobileTextures && (selectedStorage || selectedGear)
+			&& TextureProfile?.InventoryElementTextures?.ContainsKey(element.Id) != true
+			&& TextureProfile?.InventoryTextures?.ContainsKey(SlotMaterial(displayed, context, false)) != true
+			&& PackSlotBackground(context, index, SlotMaterial(displayed, context, false)) == null)
+			selection = PeSlotPalette.Get(selectedStorage ? PeSlotFace.ChestTab : PeSlotFace.EquipmentSelected);
+		DrawPhoneSlot(displayed, context, index, element, locked, dropTarget && bag || selectedCoinOrAmmo, dim, selection);
+		if (selectedGear && selection != null) equipmentFaceDrawn = true;
+		if ((dropTarget && !bag) || selectedStorage && selection == null) Border(r, Color.Yellow);
 	}
 	private static void SetSlotScale(Rectangle r) => Main.inventoryScale = r.Width / (float)TextureAssets.InventoryBack.Value.Width;
 	private bool Hover(Rectangle r, bool allowDuringItemUse = false)
@@ -711,14 +736,41 @@ public partial class MobileInventorySystem : MobileSystem
 			? UiTextureAssets.Request(path, AssetRequestMode.ImmediateLoad).Value : null;
 	}
 
-	private bool IconButton(InventoryElement r, string icon, string hint, bool active = false, bool enabled = true)
+	private bool IconButton(InventoryElement r, string icon, string hint, bool active = false, bool enabled = true, bool chestSort = false)
 	{
 		string material = active ? "ToolSelected" : icon is "Favorite" or "Unfavorite" or "Sort" ? "Slot"
 			: icon.StartsWith("QuickStack", StringComparison.Ordinal) || icon == "Settings" ? "SlotPink" : "Tool";
-		InventoryButtonSurface(r, material, Color.White * .86f, enabled);
+		bool transfer = UiTextureAssets.UseMobileTextures
+			&& icon is "DepositAllToChest" or "LootAllToBag" or "RestockBackpack";
+		bool sortChest = chestSort && UiTextureAssets.UseMobileTextures;
+		if (icon == "Split" && !active && UiTextureAssets.UseMobileTextures)
+			InventorySurface(r, material, Color.White * (enabled ? .86f : .5f), PeSlotPalette.Get(OnContainerPage && r.Id == layout.ContainerSplit.Id ? PeSlotFace.Chest : PeSlotFace.BagSplit));
+		else if (icon is ("VisibilityOn" or "VisibilityOff") && UiTextureAssets.UseMobileTextures)
+			InventorySurface(r, material, Color.White * (enabled ? .86f : .5f), PeSlotPalette.Get(PeSlotFace.Green));
+		else if (transfer || sortChest)
+			InventorySurface(r, material, Color.White * .86f, PeSlotPalette.Get(PeSlotFace.Chest));
+		else if (UiTextureAssets.UseMobileTextures && icon == "Settings") RecordHitArea(r);
+		else InventoryButtonSurface(r, material, Color.White * .86f, enabled);
 		Color tint = enabled ? Color.White : Color.White * .3f;
 		if (!DrawElement(r, tint, icon)) {
-			if (icon.StartsWith("Category", StringComparison.Ordinal)) DrawCraftCategoryGlyph(int.Parse(icon.AsSpan(8)), r, tint);
+			if (transfer && TextureProfile?.InventoryTextures?.ContainsKey(icon) != true) {
+				// These embedded icons include their own square backing. Keep the rounded PE corners.
+				// The imported pair is named after the source. Show the destination on the button.
+				Texture2D face = UiTextureAssets.EmbeddedIcon(icon switch {
+					"DepositAllToChest" => "LootAllToBag", "LootAllToBag" => "DepositAllToChest", _ => icon
+				});
+				int inset = face.Width / 10;
+				Rectangle crop = face.Bounds;
+				crop.Inflate(-inset, -inset);
+				Rectangle target = r.Bounds;
+				target.Inflate(-target.Width / 10, -target.Height / 10);
+				Main.spriteBatch.Draw(face, target, crop, tint);
+			}
+			else if (sortChest && TextureProfile?.InventoryTextures?.ContainsKey(icon) != true && OriginalTexture("Loot") != null)
+				InventoryGlyph("Loot", r, tint, .91f);
+			else if (UiTextureAssets.UseMobileTextures && icon == "Settings" && TextureProfile?.InventoryTextures?.ContainsKey(icon) != true)
+				NativeControlTheme.Legacy(Main.spriteBatch, icon, r.Bounds.Center.ToVector2(), r.Bounds.Width * .69f, tint);
+			else if (icon.StartsWith("Category", StringComparison.Ordinal)) DrawCraftCategoryGlyph(int.Parse(icon.AsSpan(8)), r, tint);
 			else InventoryGlyph(icon, r, tint);
 		} else if (icon == "VisibilityOff") {
 			DrawVisibilitySlash(Main.spriteBatch, r.Bounds, tint, .82f);
@@ -756,9 +808,10 @@ public partial class MobileInventorySystem : MobileSystem
 		int top = int.MaxValue, bottom = int.MinValue;
 		foreach (char c in text) if (!char.IsWhiteSpace(c) && font.SpriteCharacters.TryGetValue(c, out var g)) { top = Math.Min(top, g.Padding.Y); bottom = Math.Max(bottom, g.Padding.Y + g.Glyph.Height); }
 		Vector2 pos = new(alignRight ? r.Right - width * scale : r.Center.X - width * scale / 2, r.Center.Y - (top == int.MaxValue ? font.LineSpacing / 2f : (top + bottom) / 2f) * scale);
-		int edge = Math.Max(1, (int)layout.Scale);
+		int edge = Math.Max(1, UiTextureAssets.UseMobileTextures ? (int)MathF.Round(textScale) : (int)layout.Scale);
+		Color shadow = Color.Black * (UiTextureAssets.UseMobileTextures ? (color?.A ?? 255) / 255f : 1f);
 		for (int y = -1; y <= 1; y++) for (int x = -1; x <= 1; x++) if (x != 0 || y != 0)
-			Main.spriteBatch.DrawString(font, text, pos + new Vector2(x * edge, y * edge), Color.Black, 0, Vector2.Zero, scale, SpriteEffects.None, 0);
+			Main.spriteBatch.DrawString(font, text, pos + new Vector2(x * edge, y * edge), shadow, 0, Vector2.Zero, scale, SpriteEffects.None, 0);
 		Main.spriteBatch.DrawString(font, text, pos, color ?? Color.White, 0, Vector2.Zero, scale, SpriteEffects.None, 0);
 	}
 }

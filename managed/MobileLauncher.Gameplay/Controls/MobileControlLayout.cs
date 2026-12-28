@@ -57,6 +57,8 @@ internal readonly struct MobileControlButton
 	public MobileLauncherControl Launcher { get; }
 	public Vector2 Dimensions { get; init; }
 
+	// A skin on an automatic slot changes its face only. Free controls keep their authored shape.
+	internal bool UsesSlotGeometry { get; init; }
 	internal Rectangle ToolbarFace { get; init; }
 	internal bool JoinLeft { get; init; }
 	internal bool JoinRight { get; init; }
@@ -64,8 +66,8 @@ internal readonly struct MobileControlButton
 
 	public bool Contains(Vector2 point) => ToolbarFace.Width > 0 ? ToolbarFace.Contains(point.ToPoint())
 		: Launcher != null ? Launcher.Contains(point, Center, Dimensions)
-		: Appearance != null ? Appearance.Contains(point, Center, new Vector2(Radius * 2))
-		: UiTextureAssets.UseCalamityTextures && string.IsNullOrEmpty(CustomTexture) || Action is MobileControlAction.Inventory or MobileControlAction.Chat or MobileControlAction.Map or MobileControlAction.MapStyle or MobileControlAction.PerformanceDisplay or MobileControlAction.EditCurrentPage
+		: !UsesSlotGeometry && Appearance != null ? Appearance.Contains(point, Center, new Vector2(Radius * 2))
+		: PartOfHotbar || Action is MobileControlAction.Inventory or MobileControlAction.Chat or MobileControlAction.Map or MobileControlAction.MapStyle or MobileControlAction.PerformanceDisplay or MobileControlAction.EditCurrentPage
 			or MobileControlAction.MapAlphaDown or MobileControlAction.MapAlphaUp
 		? Bounds.Contains(point.ToPoint())
 		: Vector2.DistanceSquared(point, Center) <= Radius * Radius;
@@ -81,11 +83,11 @@ internal readonly struct MobileControlLayout
 		JoystickRadius = joystickRadius;
 		AttackCenter = attackCenter;
 		AttackRadius = attackRadius;
-		MobileHudArtwork.JoinToolbar(buttons);
+		MobileToolbarLayout.JoinFaces(buttons);
 		Buttons = buttons;
 		Scale = scale;
-		Sticks = sticks ?? new[] { new MobileControlStick(null, MobileJoystickRole.Move, joystickCenter, joystickRadius, "JoystickKnob"),
-			new MobileControlStick(null, MobileJoystickRole.Aim, attackCenter, attackRadius, "AttackAimUse") };
+		Sticks = sticks ?? new[] { new MobileControlStick(null, MobileJoystickRole.Move, joystickCenter, joystickRadius, ControlLayoutRules.Shared.Textures["Move"]),
+			new MobileControlStick(null, MobileJoystickRole.Aim, attackCenter, attackRadius, ControlLayoutRules.Shared.Textures["Aim"]) };
 	}
 
 	public Vector2 JoystickCenter { get; }

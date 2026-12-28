@@ -174,7 +174,8 @@ public partial class MobileResourceLayoutSystem : MobileSystem
 	}
 
 	// Lift the heart artwork slightly, keeping space for styles with a title at y=6.
-	private static int LifeLift => Main.ResourceSetsManager?.ActiveSet is FancyClassicPlayerResourcesDisplaySet { ConfigKey: "New" } ? 6 : 4;
+	private static int LifeLift => Main.ResourceSetsManager?.ActiveSet is FancyClassicPlayerResourcesDisplaySet { ConfigKey: "New" }
+		? -2 : 4;
 
 	internal static float ToolbarCenterY(int width, int height)
 	{
@@ -329,7 +330,7 @@ public partial class MobileResourceLayoutSystem : MobileSystem
 		if (Main.ResourceSetsManager?.ActiveSet is FancyClassicPlayerResourcesDisplaySet) {
 			Vector2 right = FancyStarColumnSize(rows);
 			Vector2 left = count % StarsPerRow == 0 ? right : FancyStarColumnSize(count / StarsPerRow);
-			return Pixels(width / ui - 40 - secondColumn, starTop,
+			return Pixels(width / ui - 40 - ManaInset - secondColumn, starTop,
 				Math.Max(right.X + secondColumn, left.X), Math.Max(right.Y, left.Y));
 		}
 		int inset = 40 + secondColumn, titleHeight = classic ? 24 : 0;
@@ -367,7 +368,9 @@ public partial class MobileResourceLayoutSystem : MobileSystem
 		Rectangle life, Rectangle mana, Rectangle toolbar, Rectangle hotbar)
 	{
 		int insetX = frame.X - map.X, insetY = frame.Y - map.Y;
-		int right = bars ? width - gap : mana.Left - gap;
+		int sideGap = MobileJoystickConfig.Instance is { LargeMinimap: false }
+			? (int)MathF.Round(gap * (24f / 19f)) : gap;
+		int right = bars ? width - sideGap : mana.Left - sideGap;
 		frame.X = right - frame.Width;
 		frame.Y = (bars ? Math.Max(life.Bottom, mana.Bottom) : life.Bottom) + gap;
 		if (frame.Left < toolbar.Right && toolbar.Left < frame.Right) frame.Y = Math.Max(frame.Y, toolbar.Bottom + gap);
@@ -438,7 +441,9 @@ public partial class MobileResourceLayoutSystem : MobileSystem
 		}
 	}
 
-	private static float ManaTop(Rectangle toolbar, float ui, bool classic) => toolbar.Bottom / ui + (classic ? 30 : 8);
+	private static int ManaInset => Main.ResourceSetsManager?.ActiveSet is FancyClassicPlayerResourcesDisplaySet ? 7 : 0;
+
+	private static float ManaTop(Rectangle toolbar, float ui, bool classic) => toolbar.Bottom / ui + (classic ? 30 : ManaInset > 0 ? 2 : 8);
 
 	private static Placement ResourcePlacement(MobileInterfaceRegion region, float top = 0f)
 	{
@@ -448,7 +453,7 @@ public partial class MobileResourceLayoutSystem : MobileSystem
 		Rectangle toolbar = GetToolbar(width, PlayerInput.RealScreenHeight).TopRow;
 		float ui = RegionPixels(region, width, PlayerInput.RealScreenHeight);
 		Vector2 offset = region == MobileInterfaceRegion.Life ? new(LifeOffset(width, toolbar, ui), -LifeLift)
-			: new(0f, ManaTop(toolbar, ui, Main.ResourceSetsManager?.ActiveSet is ClassicPlayerResourcesDisplaySet) - top);
+			: new(-ManaInset, ManaTop(toolbar, ui, Main.ResourceSetsManager?.ActiveSet is ClassicPlayerResourcesDisplaySet) - top);
 		return PlaceRightHud(region, width, offset);
 	}
 

@@ -171,8 +171,7 @@ public partial class MobileMenuSystem
 				DrawEditorPreset(sb);
 				if (touchEditorView != TouchEditorView.Overview) return;
 				var previewPreset = CustomOverviewPreset(config);
-				RefreshEditorControls(config, previewPreset, width, height);
-				DrawCustomPreview(sb, previewPreset);
+				DrawTouchEditorControls(sb, MobileJoystickLayout.CreateControlsLayout(config, width, height, previewPreset));
 				DrawCustomOverviewFooter(sb);
 				Label(sb, T("TryTheseControlsAndMoveThemWhereTheyFeelComfortableOrEditYourOwnCustomLayout"),
 					EditorScreenAt(-80, 206, 696, 58), .7f, true);
@@ -336,7 +335,8 @@ public partial class MobileMenuSystem
 		foreach (var button in layout.Buttons)
 			if (button.Id != null) editorControls[button.Id] = button;
 		foreach (var stick in layout.Sticks)
-			if (stick.Id != null) editorControls[stick.Id] = new(MobileControlAction.Unbound, stick.TextureName, stick.Center, stick.Radius, stick.Id);
+			if (stick.Id != null && stick.Role != MobileJoystickRole.Grapple)
+				editorControls[stick.Id] = new(MobileControlAction.Unbound, stick.TextureName, stick.Center, stick.Radius, stick.Id);
 		// Hidden launcher controls are absent from the HUD but must remain editable to restore visibility.
 		if (quickEditing || touchEditorView != TouchEditorView.Edit || preset.UseMobileLayoutPositions) return;
 		foreach (var control in preset.Controls) {
@@ -359,66 +359,22 @@ public partial class MobileMenuSystem
 			if (quickEditing && (togglesOnly != IsQuickEditButton(button)
 				|| page == Page.InterfaceEditor && !MobileJoystickInput.ShowOnInventoryOverlay(button))) continue;
 			bool selected = quickEditing ? togglesOnly : touchEditorView == TouchEditorView.Edit && control.Id == selectedControlId;
-			bool held = !quickEditing && touchEditorView == TouchEditorView.Overview && PreviewControlHeld(button);
-			if (control.Launcher?.Flag("isVisible", true) == false) {
-				if (touchEditorView == TouchEditorView.Overview) continue;
-				opacity *= .25f;
-			}
-			Color color = Color.White;
-			if (held) opacity = 1f;
-			if (control.Kind == MobileCustomControlKind.Button && LauncherControlArtwork.DrawModButton(sb, button, color * opacity, held || selected)) continue;
-			if (button.Launcher != null) {
-				LauncherControlArtwork.Draw(sb, button, color * opacity, selected || held && button.Launcher.Type == "radialmenu");
+			if (control.Launcher?.Flag("isVisible", true) == false) opacity *= .25f;
+			Color color = Color.White * opacity;
+			if (control.Launcher == null && control.Kind == MobileCustomControlKind.Joystick && control.JoystickRole != MobileJoystickRole.Grapple) {
+				var stick = new MobileControlStick(control.Id, control.JoystickRole, center, radius, button.TextureName,
+					control.CustomTexture, control.Appearance);
+				MobileControlRenderer.Stick(sb, stick, Vector2.Zero, color, false, selected);
 				continue;
 			}
-			if (button.ToolbarFace.Width > 0 && button.Appearance == null && MobileHudArtwork.DrawToolbar(sb, button, held || selected)) continue;
-			if ((control.Kind == MobileCustomControlKind.Button || control.Kind == MobileCustomControlKind.RadialMenu && !(selected || held))
-				&& LauncherControlArtwork.DrawGameButton(sb, button, color * opacity, held || selected)) continue;
-			if (!(control.Kind == MobileCustomControlKind.Button && MobileControlArtwork.ShowLockedTarget(control.Action))
-				&& CustomControlTextures.Draw(sb, control.CustomTexture, center, new Vector2(radius * 2), LauncherControlArtwork.TextureTint(control.Appearance, color * opacity))) continue;
-			if (control.Appearance is { } appearance) {
-				if (control.Kind == MobileCustomControlKind.Joystick)
-					LauncherControlArtwork.DrawStyledStick(sb, appearance, center, radius, PreviewStickOffset(center, radius), color * opacity, held, control.JoystickRole, control.TextureName);
-				else if (!quickEditing && control.Kind == MobileCustomControlKind.RadialMenu && appearance.GameSurface)
-					DrawEditorRadialPreview(sb, control, center, radius, selected);
-				else LauncherControlArtwork.DrawStyledButton(sb, new(control.Action, control.TextureName, center, radius, control.Id, appearance: appearance, name: control.Name, keyboardKey: control.KeyboardKey), color * opacity, held);
+			if (!quickEditing && selected && control.Launcher == null && control.Kind == MobileCustomControlKind.RadialMenu) {
+				MobileControlRenderer.Radial(sb, color, button, RadialPose.Expanded, false);
+				for (int slot = 0; slot < 4; slot++)
+					if (Hit(RadialLayout.EditorTarget(button, slot))) OpenBindingPicker(slot);
 				continue;
 			}
-			if (control.Kind == MobileCustomControlKind.Joystick) {
-                NativeControlTheme.Stick(sb, control.JoystickRole, center, radius,
-                    PreviewStickOffset(center, radius), color * opacity, held, selected, control.TextureName);
-                continue;
-            }
-			if (control.Kind == MobileCustomControlKind.RadialMenu && (selected || held)) {
-				DrawEditorRadialPreview(sb, control, center, radius, selected);
-				continue;
-			}
-			if (control.Kind == MobileCustomControlKind.RadialMenu && MobileControlArtwork.DrawButton(sb, MobileControlAction.RadialMenu, center, radius, color * opacity, textureName: control.TextureName)) continue;
-			if (control.Kind == MobileCustomControlKind.Button && control.Action == MobileControlAction.KeyboardKey) {
-				string keyTexture = string.IsNullOrWhiteSpace(control.TextureName) ? MobileJoystickLayout.GetDefaultTexture(control.Action) : control.TextureName;
-				DrawControlTexture(sb, keyTexture, center, radius * 2f, color * opacity);
-				LauncherControlArtwork.DrawFittedButtonLabel(sb, MobileKeyboardBindings.Label(control.KeyboardKey), center, new Vector2(radius * 2), color * opacity);
-				continue;
-			}
-			if (control.Kind == MobileCustomControlKind.Button && MobileControlArtwork.DrawButton(sb, control.Action, center, radius,
-				color * opacity, selected || held, textureName: control.TextureName)) continue;
-			string texture = string.IsNullOrWhiteSpace(control.TextureName)
-				? MobileJoystickLayout.GetDefaultTexture(control.Kind == MobileCustomControlKind.RadialMenu ? MobileControlAction.RadialMenu : control.Action)
-				: control.TextureName;
-			if (control.Action == MobileControlAction.AimModeToggle) texture = MobileJoystickInput.AimAndUseMode ? "AimUseMode" : "PhoneInteractGlyph";
-			if (control.Action == MobileControlAction.SmartCursor) texture = MobileJoystickInput.SmartCursorEnabled ? "SmartCursorOff" : "SmartCursor";
-			if (control.Action is MobileControlAction.Interact or MobileControlAction.UseItem) texture = "ItemButtonFrame";
-			DrawControlTexture(sb, texture, center, radius * 2f, color * opacity);
-			if (selected || held) DrawSelectedEditorButton(sb, control.Action, center, radius);
-			if (control.Action is MobileControlAction.Interact or MobileControlAction.UseItem)
-				MobileJoystickSystem.DrawButtonItemIcon(sb, control.Action == MobileControlAction.Interact
-					? MobileJoystickInput.GetPriorityRightClickOrHeldItem() : MobileJoystickInput.GetHeldItem(), center, radius * 1.35f, color * opacity);
+			MobileControlRenderer.Button(sb, button, color, false, selected: selected);
 		}
-	}
-
-	private void DrawEditorSprite(SpriteBatch sb, string name, Vector2 center, float size, Color color)
-	{
-		NativeControlTheme.Legacy(sb, name, center, size, color);
 	}
 
 	private bool PreviewControlHeld(MobileControlButton button)
@@ -432,60 +388,28 @@ public partial class MobileMenuSystem
 		return offset.LengthSquared() > 1f ? Vector2.Normalize(offset) : offset;
 	}
 
-	private void DrawSelectedEditorButton(SpriteBatch sb, MobileControlAction action, Vector2 center, float radius)
+	private void DrawPreviewButton(SpriteBatch sb, MobileControlButton button, Color color, bool held)
 	{
-        MobileControlArtwork.DrawButton(sb, action, center, radius, Color.White, true);
-	}
-
-	private static Vector2 EditorRadialDirection(int slot) => slot switch {
-		0 => -Vector2.UnitY, 1 => Vector2.UnitX, 2 => Vector2.UnitY, _ => -Vector2.UnitX
-	};
-
-	private static float EditorRadialOrbit => RadialArtwork.Available ? RadialArtwork.FourWayOrbit : 2.05f;
-
-	private void DrawEditorRadialPreview(SpriteBatch sb, MobileCustomControl control, Vector2 center, float radius, bool selected)
-	{
-		var frameColor = Color.White * .8f;
-		if (control.Appearance?.GameSurface == true) frameColor = LauncherControlArtwork.ArtworkTint(control.Appearance, frameColor);
-		MobileControlArtwork.DrawRadialFrame(sb, center, radius, frameColor);
-		for (int slot = 0; slot < 4; slot++) {
-			Vector2 position = center + EditorRadialDirection(slot) * radius * EditorRadialOrbit;
-			MobileControlAction action = control.RadialActions[slot];
-			if (action == MobileControlAction.KeyboardKey)
-				MobileKeyboardBindings.DrawLabel(sb, control.RadialKeyboardKeys.ElementAtOrDefault(slot), position, radius * 1.5f, .65f * layout.Scale, Color.White);
-			else if (action == MobileControlAction.ModKeybind) {
-				string modKey = control.RadialModKeybinds.ElementAtOrDefault(slot);
-				if (!ModKeybindArtwork.DrawRadialIcon(sb, modKey, position, radius, Color.White) && !control.HideModKeybindLabel)
-					MobileModKeybinds.DrawLabel(sb, modKey, position, radius * 1.6f, .65f * layout.Scale, Color.White);
-			}
-			else if (!MobileControlArtwork.DrawActionIcon(sb, action, position, radius, Color.White))
-				DrawControlTexture(sb, MobileJoystickLayout.GetDefaultTexture(action), position, radius, Color.White);
-			Vector2 numberCenter = center + EditorRadialDirection(slot) * radius * 1.25f;
-			if (action != MobileControlAction.ModKeybind || !control.HideModKeybindLabel)
-				Label(sb, (slot + 1).ToString(), new Rectangle((int)(numberCenter.X - radius / 2), (int)(numberCenter.Y - radius / 2),
-				(int)radius, (int)radius), .6f, true);
-			Rectangle hit = new((int)(position.X - radius * .6f), (int)(position.Y - radius * .6f), (int)(radius * 1.2f), (int)(radius * 1.2f));
-			if (selected && Hit(hit)) OpenBindingPicker(slot);
-		}
+		bool dragging = held && button.Action is MobileControlAction.Grapple or MobileControlAction.Interact;
+		MobileControlRenderer.Button(sb, button, color, held, dragging ? PreviewStickOffset(button.Center, button.Radius) : null,
+			held && button.Launcher?.Type == "radialmenu");
 	}
 
 	private void DrawTouchEditorControls(SpriteBatch sb, MobileControlLayout controls)
 	{
 		Color color = Color.White * (MobileJoystickConfig.Instance?.Opacity ?? .78f);
-        NativeControlTheme.Stick(sb, MobileJoystickRole.Move, controls.JoystickCenter,
-            controls.JoystickRadius, PreviewStickOffset(controls.JoystickCenter, controls.JoystickRadius), color);
-        if (controls.AttackRadius > 0f)
-            NativeControlTheme.Stick(sb, MobileJoystickRole.Aim, controls.AttackCenter,
-                controls.AttackRadius, PreviewStickOffset(controls.AttackCenter, controls.AttackRadius), color);
-        foreach (MobileControlButton button in controls.Buttons) {
-            if (button.Action is MobileControlAction.Inventory or MobileControlAction.Settings) continue;
-            MobileControlArtwork.DrawButton(sb, button.Action, button.Center, button.Radius, color,
-                PreviewControlHeld(button), textureName: button.TextureName);
-        }
+		foreach (var stick in controls.Sticks) {
+			var offset = PreviewStickOffset(stick.Center, stick.Radius);
+			MobileControlRenderer.Stick(sb, stick, offset, color, offset != Vector2.Zero);
+		}
+		foreach (var button in controls.Buttons) {
+			bool held = PreviewControlHeld(button);
+			if (held && button.Launcher == null && button.Action is MobileControlAction.RadialMenu or MobileControlAction.QuickPotions or MobileControlAction.Zoom) {
+				int slot = RadialLayout.Select(button, pointer - button.Center);
+				MobileControlRenderer.Radial(sb, color, button, new RadialPose(1f, slot), true);
+			} else DrawPreviewButton(sb, button, color, held);
+		}
 	}
-
-	private void DrawControlTexture(SpriteBatch sb, string name, Vector2 center, float maxSize, Color color)
-        => NativeControlTheme.Legacy(sb, name, center, maxSize, color);
 
     private static Texture2D ControlTexture(string name) => NativeControlTheme.Texture(name);
 }

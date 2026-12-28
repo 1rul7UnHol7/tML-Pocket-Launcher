@@ -190,8 +190,7 @@ internal static partial class MobileJoystickInput
         return Main.playerInventory && !WasActionPressed(MobileControlAction.SmartCursor) ? DrawnCursor : null;
     }
 
-    // After smart aim hides, its resting position is the stick origin. Never search
-    // for a nearby object or carry a world cursor into an inventory selection.
+    // Resting aim is independent from a contextual tap on the interact button.
     private static Vector2 RestingWorldCursor => SmartCursorEnabled
         ? MobileWorldInteraction.ToScreen(Main.LocalPlayer.MountedCenter) : AimOnlyCursor;
 
@@ -207,6 +206,8 @@ internal static partial class MobileJoystickInput
         if (!InteractHeld && !interactCommitted && !IsActionDown(SecondaryButton)) return;
         Vector2? cursor = VisibleCursor();
         if (Main.playerInventory) interactTapPosition = cursor ?? interactTapPosition;
+        else if (!cursor.HasValue && interactCommitted && !UseInteractSwapped && MobileInteractionTarget.RestingChest() is { } tile)
+            interactTapPosition = MobileWorldInteraction.ToScreen(tile.ToWorldCoordinates());
         else interactTapPosition = cursor ?? RestingWorldCursor;
     }
 

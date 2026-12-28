@@ -190,10 +190,19 @@ public sealed class MobileControlsSession : IDisposable
     private void UpdateModUI(Action<GameTime> next, GameTime time)
     {
         if (!ready) { next(time); return; }
-        MobileJoystickInput.ClearSynthesizedWorldMouseLeft();
         using var input = new MobileUiScale.ModScope(true);
+        bool wasBlocked = Main.blockMouse;
+        bool observe = MobileDirectPointer.HasContact && !Main.gameMenu && !MobileDirectPointer.InterfaceActive;
+        bool wasOverUi = observe && Main.LocalPlayer.mouseInterface;
+        TryGet<MobileInventorySystem>(out var bag);
+        bag?.BeginExternalPickup();
         using (new MobileMenuSystem.EditorSceneScope(Main.ingameOptionsWindow && MobileMenuSystem.EditingInterfaceLayout))
             next(time);
+        // An unregistered widget may claim the ordinary pointer during UpdateUI.
+        // Keep its drag out of subsequent world updates without reissuing the press.
+        if (observe && !Main.gameMenu && ((!wasBlocked && Main.blockMouse) || (!wasOverUi && Main.LocalPlayer.mouseInterface)))
+            MobileDirectPointer.ClaimInterface();
+        bag?.FinishExternalPickup();
     }
 
     private void ModifyLayers(Action<List<GameInterfaceLayer>> next, List<GameInterfaceLayer> layers)

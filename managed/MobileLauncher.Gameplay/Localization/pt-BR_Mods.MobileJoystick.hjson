@@ -303,8 +303,8 @@
         "Tooltip": ""
       },
       "AimModeToggle": {
-        "Label": "Alternar o Modo de Apontar",
-        "Tooltip": "Toque em para alternar o botão esquerdo/ direito. Dê uma dupla tap para mirar apenas. Toque novamente para restaurar o modo de clique anterior."
+        "Label": "Alternar modo de mira",
+        "Tooltip": "Toque para alternar entre “Mirar e usar” e “Apenas mirar”. Você pode adicionar “Botão direito” nas configurações de controles."
       },
       "TargetLockToggle": {
         "Label": "Alternar o Bloqueio do Alvo",
@@ -553,16 +553,16 @@
     "Advanced": "Avançado",
     "Aim": "Objectivo",
     "AimAndUse": "Mirar e usar",
-    "AimByCategory": "Por categoria (botão para colocar)",
-    "MouseLeftClick": "Botão esquerdo",
+    "AimByCategory": "Por categoria de item",
+    "AimGlobal": "Global",
     "MouseRightClick": "Botão direito",
     "MouseMiddleClick": "Botão do meio do mouse",
     "MouseLeftAndRightClick": "Botões esquerdo + direito do mouse",
     "Dash": "Investida",
-    "MouseAimOnly": "Apenas o objectivo",
     "AimDistance": "Distância do alvo",
-    "AimMode": "Modo de Mirar",
-    "AimOnly": "Apenas o objectivo",
+    "AimMode": "Modo de mira",
+    "IncludeRightClickInAimCycle": "Incluir botão direito na mira",
+    "AimOnly": "Apenas mirar",
     "All": "Tudo",
     "AllInputs": "Todas as entradas",
     "Ambient": "Ambiente",
@@ -865,6 +865,7 @@
     "KeyboardPanel": "Painel do teclado",
     "MousePanel": "Painel do mouse",
     "EditCurrentPage": "Editar página atual",
+    "ToggleTouchpad": "Mostrar ou ocultar o touchpad",
     "MousePanelSize": "Tamanho do mouse",
     "MousePanelSensitivity": "Sensibilidade do mouse",
     "KeyboardPanelSize": "Tamanho do teclado",

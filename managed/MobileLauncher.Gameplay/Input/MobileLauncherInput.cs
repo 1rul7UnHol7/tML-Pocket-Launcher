@@ -20,12 +20,6 @@ internal static partial class MobileJoystickInput
 	}
 	private static double LauncherTime => System.Diagnostics.Stopwatch.GetTimestamp() / (double)System.Diagnostics.Stopwatch.Frequency;
 	private static bool launcherCursorActive;
-	private static readonly LayoutTouchpadGesture touchpad = new();
-	private static readonly List<MobileTouchContact> padContacts = new(2);
-	private static string touchpadId;
-	internal static bool TouchpadActive => padContacts.Count != 0;
-	internal static bool TouchpadLeft { get; private set; }
-	internal static Vector2? TouchpadPointer { get; private set; }
 	private static readonly Dictionary<int, LauncherGesture> launcherGestures = new();
 	private static readonly HashSet<string> launcherToggles = new(StringComparer.Ordinal);
 	private static readonly HashSet<string> launcherHeld = new(StringComparer.Ordinal);
@@ -56,10 +50,10 @@ internal static partial class MobileJoystickInput
 		launcherCursorActive = false;
 	}
 
-	private static void UpdateLauncherControls()
+	private static void PrepareLauncherControls()
 	{
 		padContacts.Clear();
-		TouchpadLeft = false;
+		TouchpadButtons = MobileMouseButtons.Buttons.None;
 		launcherHeld.Clear();
 		previousLauncherTriggers.Clear();
 		if (launcherTriggers.Count > 0) {
@@ -81,9 +75,16 @@ internal static partial class MobileJoystickInput
 			ResetTouchpad();
 			if (launcherGestures.Count > 0) launcherGestures.Clear();
 			if (launcherToggles.Count > 0) launcherToggles.Clear();
+			Contacts.RemoveAll(IsPadContact);
 			return;
 		}
 
+		ReadLayoutTouchpad();
+	}
+
+	private static void UpdateLauncherControls()
+	{
+		if (launcherButtonScratch.Count == 0) return;
 		if (launcherGestures.Count > 0) {
 			staleGestureIdsScratch.Clear();
 			foreach (var pair in launcherGestures) {
@@ -103,20 +104,6 @@ internal static partial class MobileJoystickInput
 		consumedLauncherContactsScratch.Clear();
 		for (int c = 0; c < Contacts.Count; c++) {
 			MobileTouchContact contact = Contacts[c];
-			// The pad consumes every captured contact, including both scroll
-			// fingers and releases outside its bounds. Other controls stay single-owner.
-			if (buttonOwners.TryGetValue(contact.Id, out var owner) && owner.Launcher?.Type == "touchpad"
-				&& launcherButtonScratch.ContainsKey(owner.Id)) {
-				consumedLauncherContactsScratch.Add(contact.Id);
-				HasAnyControlTouch = true;
-				if (!contact.IsReleased) launcherHeld.Add(owner.Id);
-				if (padContacts.Count == 0 && owner.Id != touchpadId) {
-					touchpad.Reset();
-					touchpadId = owner.Id;
-				}
-				if (owner.Id == touchpadId) padContacts.Add(contact);
-				continue;
-			}
 			bool began = false;
 			if (!launcherGestures.TryGetValue(contact.Id, out LauncherGesture state)) {
 				if (contact.State != TouchPhase.Pressed || PanelBlocksHudContact(contact)) continue;
@@ -148,6 +135,9 @@ internal static partial class MobileJoystickInput
 					if (LauncherControlBindings.WheelAction(data.String("keycode")) is { } wheelAction) {
 						// Wheel repeat follows the finger even on imported toggle buttons.
 						if (down && button.Contains(contact.Position)) CurrentActions.Add(wheelAction);
+					}
+					else if (data.String("keycode") == "ACTION_ToggleTouchpad") {
+						if (began) PressedActions.Add(MobileControlAction.ToggleTouchpad);
 					}
 					else if (data.String("keycode") == "ACTION_SwapUseInteract") {
 						// This action already toggles on each press, including on imported toggle buttons.
@@ -188,7 +178,6 @@ internal static partial class MobileJoystickInput
 			}
 			if (contact.IsReleased) launcherGestures.Remove(contact.Id);
 		}
-		if (touchpadId != null) UpdateTouchpad();
 		foreach (string id in launcherToggles) {
 			var button = launcherButtonScratch[id];
 			HoldLauncherKey(button.Launcher.String("keycode"), button.CustomControl?.AdditionalModKeybinds);
@@ -210,38 +199,6 @@ internal static partial class MobileJoystickInput
 		foreach (LauncherGesture gesture in launcherGestures.Values) if (gesture.ControlId == controlId) return true;
 		return false;
 	}
-	private static void ResetTouchpad()
-	{
-		touchpad.Reset();
-		touchpadId = null;
-		padContacts.Clear();
-		TouchpadPointer = null;
-		TouchpadLeft = false;
-	}
-
-	private static void UpdateTouchpad()
-	{
-		if (!launcherButtonScratch.ContainsKey(touchpadId) || MobileTouchInput.UsingKeyboardMouse) {
-			ResetTouchpad();
-			return;
-		}
-		var (delta, left, wheel) = touchpad.Sample(padContacts, Environment.TickCount64,
-			Math.Min(PlayerInput.RealScreenWidth, PlayerInput.RealScreenHeight));
-		if (!TouchpadActive) {
-			if (launcherCursorActive || AimStickHeld || MobileTouchInput.HasRawContacts)
-				TouchpadPointer = null;
-			return;
-		}
-		var cursor = TouchpadPointer ?? (AimOnlyWorld || KeepPrecisionAim ? AimOnlyCursor : MobileMouseButtons.LastPointer);
-		cursor = ClampCursor(cursor + delta * MobileJoystickConfig.Instance.CursorSensitivity);
-		TouchpadPointer = cursor;
-		TouchpadLeft = left;
-		if (AimOnlyWorld || KeepPrecisionAim) ParkAimOnlyCursor(cursor);
-		MobileDirectPointer.SetScreenPosition(cursor);
-		MobileMouseButtons.PositionPointer(cursor);
-		MobileMouseButtons.Scroll(wheel);
-	}
-
 	private static void MoveLauncherCursor(Vector2 delta)
 	{
 		launcherCursorActive = true;

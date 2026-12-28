@@ -35,7 +35,6 @@ internal static class MobileTouchInput
     private static readonly HashSet<int> present = new(), keyboardFingers = new();
     private static readonly SingleTouchMouse tapMouse = new();
     private static uint generation;
-    private static int primary = -1;
     private static bool tapMouseEnabled, suppressMouseUntilRelease;
     internal static bool UsingTouch => !UsingKeyboardMouse && !PlayerInput.UsingGamepad;
     internal static bool HasRawContacts { get; private set; }
@@ -69,10 +68,10 @@ internal static class MobileTouchInput
 
     private static void ResetState()
     {
-        primary = -1;
         tapMouseEnabled = suppressMouseUntilRelease = HasRawContacts = false;
         tapMouse.Reset();
         MobileDirectPointer.Reset();
+        MobileJoystickInput.ResetTouchpad();
         contacts.Clear();
         present.Clear();
         keyboardFingers.Clear();
@@ -87,14 +86,19 @@ internal static class MobileTouchInput
     internal static (bool UseHardware, (Vector2 Position, bool Pressed)? Touch) SamplePointer(bool hardware)
     {
         if (!Main.hasFocus) {
+            bool held = MobileDirectPointer.Held;
             Reset();
-            return (false, null);
+            return (false, held ? (TouchPointerOwner.CancelPoint, false) : null);
         }
         int count = ReadContacts(samples, samples.Length, out uint epoch);
         if (count < 0) throw new InvalidOperationException("SDL3 touch event watch could not be installed.");
         if (generation != epoch) {
             generation = epoch;
+            bool held = MobileDirectPointer.Held;
             ResetState();
+            // Android ACTION_CANCEL clears the native queue. A release at the
+            // last button position would otherwise activate that button.
+            if (held && count == 0) return (false, (TouchPointerOwner.CancelPoint, false));
         }
         present.Clear();
         contacts.Clear();
@@ -105,7 +109,6 @@ internal static class MobileTouchInput
         bool useHardware = SelectHardware(hardware, HasRawContacts);
         if (useHardware) {
             if (!UsingKeyboardMouse) {
-                primary = -1;
                 tapMouse.Reset();
                 suppressMouseUntilRelease = tapMouseEnabled = false;
                 MobileDirectPointer.Reset();
@@ -141,32 +144,17 @@ internal static class MobileTouchInput
             if (MobilePerformanceHud.Drag.Consume(id, phase, normalized, MobilePerformanceHud.CanGrab)) continue;
             var touch = new MobileTouchContact(id, point, phase);
             contacts.Add(touch);
-            if (tapMouseEnabled)
-                tapMouse.Record(id, phase, point, phase == TouchPhase.Pressed && MobileJoystickInput.StartsOnDirectControl(touch));
+            if (tapMouseEnabled) {
+                bool reserved = phase == TouchPhase.Pressed
+                    && MobileJoystickInput.PointerRoute(touch) is TouchPointerRoute.Control or TouchPointerRoute.Reserved;
+                tapMouse.Record(id, phase, point, reserved);
+            }
         }
         InputDeviceHud.FinishSample(present);
         if (MobilePerformanceHud.Drag.Finger is int owner && !present.Contains(owner)) MobilePerformanceHud.Drag.End();
         if (keyboardFingers.Count != 0) keyboardFingers.IntersectWith(present);
 
-        var pointer = MobileDirectPointer.Sample();
-        if (pointer.HasValue || tapMouseEnabled) {
-            primary = -1;
-            return pointer;
-        }
-        // Physical and virtual controls never become an extra mouse click.
-        // A second finger can operate a panel while the first holds a stick.
-        foreach (var touch in contacts) {
-            if (touch.Id != primary) continue;
-            if (touch.IsReleased) primary = -1;
-            return (touch.Position, !touch.IsReleased);
-        }
-        primary = -1;
-        foreach (var touch in contacts) {
-            if (touch.State != TouchPhase.Pressed || MobileJoystickInput.StartsOnDirectControl(touch)) continue;
-            primary = touch.Id;
-            return (touch.Position, true);
-        }
-        return null;
+        return MobileDirectPointer.Sample();
     }
 
     private static void SyncTapMousePage() => tapMouse.SetMenuPage(Main.gameMenu ? Main.menuMode : null,

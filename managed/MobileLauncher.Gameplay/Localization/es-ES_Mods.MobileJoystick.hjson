@@ -303,8 +303,8 @@
         "Tooltip": ""
       },
       "AimModeToggle": {
-        "Label": "Modo objetivo Toggle",
-        "Tooltip": "Pulse para cambiar el clic izquierdo/derecha. Doble punción para apuntar solamente. Pulse de nuevo para restaurar el modo de clic anterior."
+        "Label": "Cambiar modo de apuntado",
+        "Tooltip": "Toca para alternar entre «Apuntar y usar» y «Solo apuntar». Puedes añadir «Clic derecho» en los ajustes de controles."
       },
       "TargetLockToggle": {
         "Label": "Meta Lock Toggle",
@@ -553,16 +553,16 @@
     "Advanced": "Avances",
     "Aim": "Apuntar",
     "AimAndUse": "Apuntar y usar",
-    "AimByCategory": "Por categoría (botón para colocar)",
-    "MouseLeftClick": "Haga clic izquierdo",
-    "MouseRightClick": "Haga clic derecho",
+    "AimByCategory": "Por categoría de objeto",
+    "AimGlobal": "Global",
+    "MouseRightClick": "Clic derecho",
     "MouseMiddleClick": "Botón del ratón medio",
     "MouseLeftAndRightClick": "Botones izquierdo + derecho del ratón",
     "Dash": "Embestida",
-    "MouseAimOnly": "Objetivo sólo",
     "AimDistance": "Apunte la distancia",
-    "AimMode": "Modo de Objetivos",
-    "AimOnly": "Objetivo sólo",
+    "AimMode": "Modo de apuntado",
+    "IncludeRightClickInAimCycle": "Incluir clic derecho al apuntar",
+    "AimOnly": "Solo apuntar",
     "All": "Todo",
     "AllInputs": "Todas las entradas",
     "Ambient": "Ambiental",
@@ -865,6 +865,7 @@
     "KeyboardPanel": "Panel del teclado",
     "MousePanel": "Panel del ratón",
     "EditCurrentPage": "Editar página actual",
+    "ToggleTouchpad": "Mostrar u ocultar el panel táctil",
     "MousePanelSize": "Tamaño del ratón",
     "MousePanelSensitivity": "Sensibilidad del ratón",
     "KeyboardPanelSize": "Tamaño del teclado",

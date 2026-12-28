@@ -3,19 +3,37 @@ package app.com.tmlpocket.feature.launcher.ui
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Canvas
+import android.graphics.LightingColorFilter
 import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.RectF
 import android.util.Base64
+import kotlin.math.abs
+import kotlin.math.cos
+import kotlin.math.roundToInt
+import kotlin.math.sin
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import org.json.JSONObject
 
 internal data class ControlThumbnail(val id: Long, val rgba: ByteArray, val width: Int, val height: Int)
 
-// The Compose editor and native layout picker share the same inset and
-// outline. Sample the actual theme so switching packs keeps the chosen shape.
-internal fun drawPreviewPlate(canvas: Canvas, w: Float, h: Float, src: Bitmap, data: JSONObject, gilt: Boolean) {
+// Rasterize inside the same rotated envelope that the picker sends to the renderer.
+internal class ThumbnailFrame(val width: Float, val height: Float, val rotation: Float) {
+    private val radians = Math.toRadians(rotation.toDouble())
+    private val c = abs(cos(radians)).toFloat()
+    private val s = abs(sin(radians)).toFloat()
+    val spanX = width * c + height * s
+    val spanY = width * s + height * c
+    private val scale = minOf(1f, 256f / maxOf(spanX, spanY))
+    val pixelsWide = (spanX * scale).roundToInt().coerceAtLeast(1)
+    val pixelsHigh = (spanY * scale).roundToInt().coerceAtLeast(1)
+}
+
+internal fun ControlBounds.thumbnailFrame(pad: JSONObject?) =
+    ThumbnailFrame((width * 1920).coerceAtLeast(1f), (height * 1080).coerceAtLeast(1f), pad?.num("rotation", 0f) ?: 0f)
+
+internal fun previewOutline(w: Float, h: Float, data: JSONObject): Path {
     val bounds = RectF(0f, 0f, w, h)
     val path = Path()
     val points = data.optJSONArray("polygonPoints").objects()
@@ -28,7 +46,10 @@ internal fun drawPreviewPlate(canvas: Canvas, w: Float, h: Float, src: Bitmap, d
             }
             path.close()
         }
-        data.optString("shape") == "CIRCLE" -> path.addOval(bounds, Path.Direction.CW)
+        data.optString("shape") == "CIRCLE" -> {
+            if (data.optString("type") == "touchpad") path.addCircle(w / 2, h / 2, minOf(w, h) / 2, Path.Direction.CW)
+            else path.addOval(bounds, Path.Direction.CW)
+        }
         else -> {
             val side = data.optString("cornerSide", "ALL")
             val radius = data.num("cornerRadius", 8f).coerceIn(0f, minOf(w, h) / 2)
@@ -38,6 +59,13 @@ internal fun drawPreviewPlate(canvas: Canvas, w: Float, h: Float, src: Bitmap, d
             path.addRoundRect(bounds, FloatArray(8) { corners[it / 2] }, Path.Direction.CW)
         }
     }
+    return path
+}
+
+// The Compose editor and native layout picker share the same inset and outline.
+internal fun drawPreviewPlate(canvas: Canvas, w: Float, h: Float, src: Bitmap, data: JSONObject, gilt: Boolean) {
+    val bounds = RectF(0f, 0f, w, h)
+    val path = previewOutline(w, h, data)
     fun sample(x: Int, y: Int) = src.getPixel((x * 2 + 1) * src.width / 60, (y * 2 + 1) * src.height / 60)
     val ink = Paint(Paint.ANTI_ALIAS_FLAG)
     val unit = minOf(w, h) / 30f
@@ -59,7 +87,7 @@ internal fun drawPreviewPlate(canvas: Canvas, w: Float, h: Float, src: Bitmap, d
 
 internal fun JSONObject.previewControls(): List<JSONObject> {
     if (optBoolean("HideGameControls")) return emptyList()
-    val scale = 1.05f * num("UIScale", 1f).coerceIn(.5f, 1f)
+    val scale = previewHudRatio
     return visibleControls(this, 16f / 9f, scale).filter { it.launcherData?.optBoolean("isVisible", true) != false }
 }
 
@@ -67,7 +95,7 @@ internal fun JSONObject.previewControls(): List<JSONObject> {
 internal suspend fun renderControlThumbnails(profile: JSONObject, textures: JSONObject, key: String): Map<Int, ControlThumbnail> {
     val result = mutableMapOf<Int, ControlThumbnail>()
     val paint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
-    val scale = 1.05f * profile.num("UIScale", 1f).coerceIn(.5f, 1f)
+    val scale = profile.previewHudRatio
     for ((index, control) in profile.previewControls().withIndex()) {
         currentCoroutineContext().ensureActive()
         val art = controlArtwork(control, textures)
@@ -79,14 +107,21 @@ internal suspend fun renderControlThumbnails(profile: JSONObject, textures: JSON
             data == null || art.pixelArt -> textures.optString(art.glyph)
             else -> ""
         }
-        if (base.isBlank() && overlay.isBlank()) continue
+        val pad = data?.takeIf { it.optString("type") == "touchpad" }
+        if (base.isBlank() && overlay.isBlank() && pad == null) continue
         val bounds = controlBounds(control, profile, 16f / 9f, scale)
-        val w = (bounds.width * 1920).toInt().coerceIn(16, 256)
-        val h = (bounds.height * 1080).toInt().coerceIn(16, 256)
-        val bitmap = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+        val frame = bounds.thumbnailFrame(pad)
+        val w = frame.width
+        val h = frame.height
+        val bitmap = Bitmap.createBitmap(frame.pixelsWide, frame.pixelsHigh, Bitmap.Config.ARGB_8888)
         try {
             val canvas = Canvas(bitmap)
-            val rect = RectF(0f, 0f, w.toFloat(), h.toFloat())
+            canvas.translate(bitmap.width / 2f, bitmap.height / 2f)
+            canvas.scale(bitmap.width / frame.spanX, bitmap.height / frame.spanY)
+            canvas.rotate(frame.rotation)
+            canvas.translate(-w / 2, -h / 2)
+            val rect = RectF(0f, 0f, w, h)
+            if (pad != null && art.source == null) drawTouchpadSurface(canvas, w, h, pad)
             val toolbar = control.kind == 1 && control.index("Action", gameActions) in listOf(13, 14, 16, 37, 48)
             val defaultShape = if (toolbar || control.kind == 4) "RECTANGLE" else "CIRCLE"
             val shape = data?.optString("shape", defaultShape) ?: defaultShape
@@ -112,7 +147,7 @@ internal suspend fun renderControlThumbnails(profile: JSONObject, textures: JSON
                     BitmapFactory.decodeByteArray(bytes, 0, bytes.size, options)
                 }.getOrNull() ?: return false
                 try {
-                    val ratio = minOf(w.toFloat() / src.width, h.toFloat() / src.height) * factor
+                    val ratio = minOf(w / src.width, h / src.height) * factor
                     val dst = RectF(rect).apply { inset((w - src.width * ratio) / 2, (h - src.height * ratio) / 2) }
                     if (plate && data != null) drawPreviewPlate(canvas, rect.width(), rect.height(), src, data,
                         textures.optString("theme") == "calamity")
@@ -120,11 +155,19 @@ internal suspend fun renderControlThumbnails(profile: JSONObject, textures: JSON
                 } finally { src.recycle() }
                 return true
             }
-            val hasBase = layer(base, 1f, art.shaped)
+            art.pad?.let {
+                paint.colorFilter = LightingColorFilter(GRAPPLE_PAD_TINT, 0)
+                try { layer(textures.optString(it), 1f) } finally { paint.colorFilter = null }
+            }
+            paint.alpha = if (pad != null && art.source != null)
+                (255 * pad.num("textureOpacity", 1f).coerceIn(0f, 1f)).roundToInt() else 255
+            val hasBase = layer(base, art.faceScale, art.shaped)
+            paint.alpha = (255 * art.glyphOpacity).roundToInt()
             val hasGlyph = layer(overlay, art.inset)
-            if (!hasBase && !hasGlyph) continue
+            paint.alpha = 255
+            if (!hasBase && !hasGlyph && pad == null) continue
             val id = RustLibraryState.thumbHash("control:$key:$index")
-            result[index] = ControlThumbnail(id, RustUiBridge.bitmapToStraightRgba(bitmap, false), w, h)
+            result[index] = ControlThumbnail(id, RustUiBridge.bitmapToStraightRgba(bitmap, false), bitmap.width, bitmap.height)
         } finally { bitmap.recycle() }
     }
     return result

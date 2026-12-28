@@ -1,9 +1,11 @@
 """Check packaged touch artwork and the JNI export used during GameActivity startup."""
 import base64
+import io
 import json
 import re
 import struct
 import sys
+import tarfile
 import zipfile
 
 
@@ -43,6 +45,14 @@ def valid_operation(op):
 
 def check(path):
     with zipfile.ZipFile(path) as apk:
+        # Reject a stale managed payload even when the APK has the current preview resource.
+        layout = apk.read('control-layout.json')
+        if not json.loads(layout).get('advanced', {}).get('buttons'):
+            raise ValueError('Missing automatic control slots')
+        with tarfile.open(fileobj=io.BytesIO(apk.read('assets/launcher/payload.tar.xz')), mode='r:xz') as payload:
+            gameplay = payload.extractfile('MobileLauncher.Gameplay.dll').read()
+            if layout not in gameplay:
+                raise ValueError('Android preview and gameplay embed different control layouts')
         bridge = b'Java_app_com_tmlpocket_core_platform_NativeCoreClr_nativeRegisterBridgeActivity'
         if not exports(apk.read('lib/arm64-v8a/libmain.so'), bridge):
             raise ValueError('Rebuild libmain.so: missing activity registration JNI export')

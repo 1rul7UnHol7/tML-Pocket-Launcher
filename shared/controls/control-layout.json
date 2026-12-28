@@ -1,0 +1,65 @@
+{
+  "clusterHalfWidth": 196, "outerMargin": 144, "pitch": 41, "buttonDiameter": 48, "stickDiameter": 132,
+  "automaticScale": 2, "freeScale": 1.8, "hudScale": 1.8, "hudRatio": 1.05,
+  "hotbar": {
+    "slot": 50, "gap": 3, "side": 38, "top": 6, "leftMargin": 0.047,
+    "fitWidth": 590, "fitHeight": 110, "verticalFitWidth": 166, "gridPitch": 96, "gridColumns": 22.2
+  },
+  "grappleFace": 0.65, "hotbarFace": 0.69,
+  "textures": {
+    "Move":"JoystickKnob", "Aim":"AttackAimUse", "Grapple":"GrappleHook", "Jump":"Jump",
+    "Mount":"Mount", "TargetLockToggle":"TargetLockOn", "SmartCursor":"SmartCursor",
+    "Interact":"HeldItem", "AimModeToggle":"AimUseMode", "UseItem":"HeldItem",
+    "Inventory":"BackpackIcon", "Settings":"Settings", "QuickPotions":"QuickPotions", "Zoom":"ZoomPair",
+    "Heal":"Heal", "Mana":"Mana", "Buff":"Buff", "ZoomOut":"ZoomOut", "ZoomIn":"ZoomIn",
+    "PerformanceDisplay":"PhoneTealCircle", "Chat":"Chat", "MapStyle":"MapStyle", "Map":"Map"
+  },
+  "toolbar": ["PerformanceDisplay", "Chat", "MapStyle", "Map"],
+  "toolbarSize": 32, "toolbarInset": 8,
+  "touchpad": {
+    "glyph": "TrackpadGlyph", "glyphSize": 0.38, "glyphOpacity": 0.72, "fullInkAt": 0.25,
+    "dotPitch": 0.10, "dotSize": 0.16, "dotOpacity": 0.13,
+    "gap": 0.012, "toggle": 0.084, "width": 0.42, "minimumWidth": 0.12, "minimumHeight": 0.1,
+    "bottoms": [0.88, 0.80, 0.72, 0.64, 0.56, 0.48, 0.40, 0.32, 0.24],
+    "heights": [0.22, 0.17, 0.125], "centerPenalty": 0.2, "fallbackTop": 0.70
+  },
+  "advanced": {
+    "move": {"x":151, "y":89, "radius":52, "top":108, "bottom":100, "clearance":96},
+    "aim":  {"x":151, "y":89, "radius":52, "top":108, "bottom":100, "clearance":96},
+    "wheel": {"left":true, "x":128, "y":7, "diameter":48},
+    "buttons": [
+      {"action":"Grapple", "x":-82, "y":-64, "diameter":60},
+      {"action":"Jump", "x":82, "y":-64, "diameter":52},
+      {"action":"Mount", "x":98, "y":5, "diameter":39},
+      {"action":"TargetLockToggle", "x":-76, "y":61, "diameter":39},
+      {"action":"SmartCursor", "x":76, "y":61, "diameter":39},
+      {"action":"Interact", "left":true, "x":-82, "y":-64, "diameter":52},
+      {"action":"AimModeToggle", "left":true, "x":-76, "y":61, "diameter":39},
+      {"action":"UseItem", "x":-98, "y":5, "diameter":39},
+      {"action":"Inventory"}, {"action":"Settings"},
+      {"action":"QuickPotions", "left":true, "x":82, "y":-64, "diameter":52},
+      {"action":"Zoom", "left":true, "x":76, "y":61, "diameter":39}
+    ]
+  },
+  "simple": {
+    "move": {"x":166, "y":104, "minWidth":0.19, "radius":66, "top":120, "bottom":120, "clearance":113},
+    "aim":  {"x":167, "y":94.5, "minWidth":0.145, "radius":60, "top":108, "bottom":100, "clearance":96},
+    "wheel": {"x":-176, "y":-64, "diameter":48},
+    "buttons": [
+      {"action":"Grapple", "x":-96, "y":-75, "diameter":64},
+      {"action":"Jump", "x":96, "y":-75, "diameter":64},
+      {"action":"Mount", "x":115, "y":6.5, "diameter":48},
+      {"action":"TargetLockToggle", "x":-88, "y":72, "diameter":48},
+      {"action":"SmartCursor", "x":89, "y":72, "diameter":48},
+      {"action":"Interact", "left":true, "x":-106, "y":-84, "diameter":64},
+      {"action":"AimModeToggle", "left":true, "x":-140, "y":88.5, "diameter":48},
+      {"action":"UseItem", "x":-115, "y":6.5, "diameter":50},
+      {"action":"Inventory"}, {"action":"Settings"},
+      {"action":"Heal", "left":true, "x":110, "y":-84, "diameter":64},
+      {"action":"Mana", "left":true, "x":128, "y":7, "diameter":48},
+      {"action":"Buff", "left":true, "x":106, "y":80, "diameter":48},
+      {"action":"ZoomOut", "left":true, "x":176, "y":80, "diameter":32},
+      {"action":"ZoomIn", "x":-176, "y":80, "diameter":32}
+    ]
+  }
+}

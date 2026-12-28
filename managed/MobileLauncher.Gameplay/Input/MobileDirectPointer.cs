@@ -1,4 +1,3 @@
-using System.Collections.Generic;
 using Microsoft.Xna.Framework;
 using Terraria;
 using Terraria.GameInput;
@@ -7,16 +6,20 @@ namespace MobileJoystick;
 
 internal static class MobileDirectPointer
 {
-    private const int NoContact = -1;
+    private static readonly TouchPointerOwner owner = new();
     private static Vector2 cursor = new(.5f, .5f);
 
     // A HUD finger must never become a native mouse press on the panel below it.
     // Keep the mouse parked unless a separate finger is operating the UI.
-    private static readonly HashSet<int> pointerControlFingers = new();
     private static bool parkDirectPointer;
-    private static int directPointerFinger = NoContact;
-    internal static Vector2 WheelPointer => parkDirectPointer && directPointerFinger != NoContact
-        ? ScreenPosition : MobileMouseButtons.LastPointer;
+    internal static bool HasContact => owner.Active;
+    internal static bool Held => owner.Held;
+    internal static uint Sequence => owner.Sequence;
+    internal static bool InterfaceActive => owner.InterfaceActive;
+    internal static Vector2 ContactPosition => owner.Position;
+    internal static bool OwnsInterface(int id) => owner.OwnsInterface(id);
+    internal static void ClaimInterface() => owner.ClaimInterface();
+    internal static Vector2 WheelPointer => owner.Active ? ScreenPosition : MobileMouseButtons.LastPointer;
     internal static bool WantsTapMouse => Main.hasFocus && (Main.gameMenu || Main.inFancyUI)
         && !MobileMenuSystem.UsesDirectEditorTouch;
     private static Vector2 Bounds => MobileTouchInput.Bounds;
@@ -41,83 +44,53 @@ internal static class MobileDirectPointer
 
     internal static (Vector2 Position, bool Pressed)? Sample()
     {
-        if (InputDeviceHud.HasTargets || InputDeviceHud.CapturedThisSample)
+        var contacts = MobileTouchInput.GetState();
+        if (InputDeviceHud.CapturedThisSample && contacts.Count == 0 && !owner.Active)
         {
-            var remaining = MobileTouchInput.GetState();
-            if (InputDeviceHud.CapturedThisSample)
-            {
-                parkDirectPointer = true;
-                if (remaining.Count == 0)
-                {
-                    MobileTouchInput.SampleTapMouse(WantsTapMouse);
-                    SetScreenPosition(MobileMouseButtons.LastPointer);
-                    return (ScreenPosition, InputDeviceHud.TouchLeftDown);
-                }
-            }
+            parkDirectPointer = true;
+            MobileTouchInput.SampleTapMouse(WantsTapMouse);
+            SetScreenPosition(MobileMouseButtons.LastPointer);
+            return (ScreenPosition, InputDeviceHud.TouchLeftDown);
         }
         if (StargazingTouch.Sample() is { } telescope)
         {
+            owner.Reset();
             MobileTouchInput.SampleTapMouse(false);
             SetScreenPosition(telescope.Position);
             return telescope;
         }
-        var directMouse = MobileTouchInput.SampleTapMouse(WantsTapMouse);
-        if (Main.hasFocus && !MobileMenuSystem.UsesDirectEditorTouch && !Main.gameMenu && !Main.inFancyUI)
+        var menuMouse = MobileTouchInput.SampleTapMouse(WantsTapMouse);
+        if (!Main.hasFocus || Main.gameMenu || Main.inFancyUI || MobileMenuSystem.UsesDirectEditorTouch)
         {
-            var directTouches = MobileTouchInput.GetState();
-            // Keep the release reserved across repeated polls of the same sample.
-            pointerControlFingers.RemoveWhere(id => !ContainsContact(directTouches, id));
-            MobileTouchContact? otherTouch = null;
-            foreach (var touch in directTouches)
-            {
-                if (touch.State == TouchPhase.Pressed && MobileJoystickInput.StartsOnDirectControl(touch, pointerControlsOnly: true))
-                {
-                    pointerControlFingers.Add(touch.Id);
-                    parkDirectPointer = true;
-                }
-                if (pointerControlFingers.Contains(touch.Id)) continue;
-                if (touch.Id == directPointerFinger || !otherTouch.HasValue && touch.State == TouchPhase.Pressed
-                    && !MobileJoystickInput.StartsOnDirectControl(touch)) otherTouch = touch;
-            }
-            if (PlayerInput.UsingGamepad) parkDirectPointer = false;
-            if (parkDirectPointer && otherTouch is { } other)
-            {
-                if (InputDeviceHud.CapturedThisSample || pointerControlFingers.Count != 0 || other.Id == directPointerFinger)
-                {
-                    // Keep the UI finger independent of the wheel finger.
-                    directPointerFinger = other.Id;
-                    SetScreenPosition(other.Position);
-                    return (other.Position, other.State is TouchPhase.Pressed or TouchPhase.Moved);
-                }
-                parkDirectPointer = false;
-            }
-            directPointerFinger = otherTouch?.Id ?? NoContact;
-            if (parkDirectPointer)
-            {
-                SetScreenPosition(MobileMouseButtons.LastPointer);
-                return (ScreenPosition, false);
-            }
-        }
-        else
-        {
-            pointerControlFingers.Clear();
-            directPointerFinger = NoContact;
+            owner.Reset();
             parkDirectPointer = false;
+            return menuMouse;
         }
-        return directMouse;
+
+        if (InputDeviceHud.CapturedThisSample) parkDirectPointer = true;
+        var pointer = owner.Sample(contacts, Classify);
+        if (PlayerInput.UsingGamepad) parkDirectPointer = false;
+        if (pointer is { } sample)
+        {
+            parkDirectPointer = false;
+            if (sample.Position.X >= 0) SetScreenPosition(sample.Position);
+            return sample;
+        }
+        if (!parkDirectPointer) return null;
+        SetScreenPosition(MobileMouseButtons.LastPointer);
+        return (ScreenPosition, false);
     }
 
-    private static bool ContainsContact(List<MobileTouchContact> touches, int id)
+    private static TouchPointerRoute Classify(MobileTouchContact touch)
     {
-        foreach (var touch in touches)
-            if (touch.Id == id) return true;
-        return false;
+        var route = MobileJoystickInput.PointerRoute(touch);
+        if (route == TouchPointerRoute.Control) parkDirectPointer = true;
+        return route;
     }
 
     internal static void Reset()
     {
-        pointerControlFingers.Clear();
-        directPointerFinger = NoContact;
+        owner.Reset();
         parkDirectPointer = false;
         cursor = new(.5f, .5f);
     }

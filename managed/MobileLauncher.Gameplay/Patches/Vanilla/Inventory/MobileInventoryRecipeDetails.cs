@@ -89,6 +89,23 @@ public partial class MobileInventorySystem
 		recipeDetailsExpires = InventoryUiTick + 300;
 	}
 
+	// Detail bounds truncate to whole pixels. Ignore the matching fractional tail.
+	private static float DetailOverflow(float contentHeight, int panelHeight) => Math.Max(0, (int)contentHeight - panelHeight);
+
+	private void YieldItemDetailsToSlot()
+	{
+		// Use the last drawn cells, before the next frame clears them. Keep scrolling
+		// and expandable mod tooltips interactive, even when they cover a slot.
+		if (!recipeDetailsOpen || itemDetailsSource is not { } source || source.Item.ModItem != null
+			|| recipeDetailsDragging || recipeDetailsMaxScroll > 0 || !recipeDetailsBounds.Contains(pointer.ToPoint())
+			|| MobileShop || Main.InReforgeMenu || display.Owner != null || ModLoader.Mods is { Length: > 1 }) return;
+		foreach (var slot in gestureSlots) {
+			if (!slot.Bounds.Contains(pointer.ToPoint()) || slot.Locked) continue;
+			CloseRecipeDetails();
+			return;
+		}
+	}
+
 	private void ReadItemDetailsPointer()
 	{
 		// Item details are handled before the crafting draw. Use the recipe page
@@ -114,7 +131,6 @@ public partial class MobileInventorySystem
 		if (pointerPressed) {
 			if (!itemDetailsSource.HasValue && (layout.CraftFilterButton.Contains(pointer.ToPoint())
 				|| layout.CraftSearchButton.Contains(pointer.ToPoint())
-				|| craftingRecipes.Count > CraftPageSize && (layout.CraftPrevious.Contains(pointer.ToPoint()) || layout.CraftNext.Contains(pointer.ToPoint()))
 				|| layout.CraftAction.Contains(pointer.ToPoint()))) { CloseRecipeDetails(); return; }
 			if (!recipeDetailsBounds.Contains(pointer.ToPoint())) { CloseRecipeDetails(); return; }
 			recipeDetailsDragging = true;
@@ -285,8 +301,7 @@ public partial class MobileInventorySystem
 			return Rectangle.Empty;
 		}
 		float scale = Main.UIScale;
-		float padding = 10 * layout.Scale;
-		float gap = 3 * layout.Scale;
+		float padding = 8 * layout.Scale;
 		float minLineHeight = 20 * layout.Scale;
 		string setBonus = Main.LocalPlayer?.setBonus ?? string.Empty;
 		var font = FontAssets.MouseText.Value;
@@ -354,7 +369,7 @@ public partial class MobileInventorySystem
 				Vector2 size = new(logical.X * scale, MobileTooltipText.Height(line.Text, logical.Y, font.LineSpacing, scale));
 				if (line.Mod == "Terraria" && line.Name == "OneDropLogo") size = TextureAssets.OneDropLogo.Value.Size() * scale;
 				recipeDetailSizes.Add(size);
-				contentHeight += Math.Max(size.Y, minLineHeight) + gap;
+				contentHeight += Math.Max(size.Y, minLineHeight);
 			}
 			int materialsPerRow = Math.Max(1, (int)(contentWidth / (36 * layout.Scale)));
 			int materialRows = (recipeDetailMaterials.Count + materialsPerRow - 1) / materialsPerRow;
@@ -392,15 +407,19 @@ public partial class MobileInventorySystem
 		Rectangle panel = recipeDetailsBounds = DetailsBounds(cachedDetailDesiredWidth, cachedDetailContentHeight + padding * 2 + header, containerGrid);
 		drawnDetailBounds = panel;
 		bool equipment = itemDetailsSource is { IsEquipment: true };
-		if (equipment) {
+		bool chestPanel = containerDetails && UiTextureAssets.UseMobileTextures;
+		if (equipment || chestPanel) {
 			RecordHitArea(panel);
 			int edge = Math.Max(1, (int)MathF.Round(2 * layout.Scale));
-			InfoPlate(panel, (PcUiPalette.Active ? PcUiPalette.Outline : new Color(8, 19, 18)) * (.78f * opacity), edge * 3);
+			Color outline = chestPanel ? new Color(25, 8, 8) : PcUiPalette.Active ? PcUiPalette.Outline : new Color(8, 19, 18);
+			Color surface = chestPanel ? new Color(67, 30, 30) : PcUiPalette.Active ? PcUiPalette.Panel : new Color(28, 58, 36);
+			InfoPlate(panel, outline * (.78f * opacity), edge * 3);
 			Rectangle fill = panel;
 			fill.Inflate(-edge, -edge);
-			InfoPlate(fill, (PcUiPalette.Active ? PcUiPalette.Panel : new Color(28, 58, 36)) * (.84f * opacity), edge * 2);
+			InfoPlate(fill, surface * (.84f * opacity), edge * 2);
 		}
-		else InventoryFrame(panel, "Slot", (UiTextureAssets.UseMobileTextures ? new Color(90, 90, 140, 235) : Color.White * .92f) * opacity);
+		else InventoryFrame(panel, "Slot", (!UiTextureAssets.UseMobileTextures ? Color.White * .92f
+			: new Color(72, 76, 106, 224)) * opacity);
 
 		Rectangle oldClip = Main.instance.GraphicsDevice.ScissorRectangle;
 		Main.spriteBatch.End();
@@ -426,14 +445,14 @@ public partial class MobileInventorySystem
 				draw = ItemLoader.PreDrawTooltip(item, recipeDetailLines.AsReadOnly(), ref hookX, ref hookY);
 			} finally { MobileOverhaulLegendTooltip.View = previousView; }
 			if (legendHeight == 0) {
-				recipeDetailsMaxScroll = Math.Max(0, cachedDetailContentHeight - panel.Height + padding * 2 + header);
+				recipeDetailsMaxScroll = DetailOverflow(cachedDetailContentHeight + padding * 2 + header, panel.Height);
 				recipeDetailsScroll = Math.Clamp(recipeDetailsScroll, 0, recipeDetailsMaxScroll);
 			}
 			float y = originY * scale + header + padding - recipeDetailsScroll;
 			recipeDetailDrawables.Clear();
 			for (int i = 0; i < recipeDetailLines.Count; i++) {
 				TooltipLine tooltipLine = recipeDetailLines[i];
-				int lineX = equipment && panel.Right <= recipeDetailsAnchor.Left
+				int lineX = (equipment || chestPanel) && panel.Right <= recipeDetailsAnchor.Left
 					? (int)MathF.Floor((panel.Right - padding - recipeDetailSizes[i].X) / scale)
 					: originX + (int)MathF.Round(padding / scale);
 				var drawable = new DrawableTooltipLine(tooltipLine, i, lineX,
@@ -475,7 +494,7 @@ public partial class MobileInventorySystem
 				}
 				using (new MobileItemDrawing(Main.spriteBatch))
 					ItemLoader.PostDrawTooltipLine(item, drawable);
-				y += Math.Max(recipeDetailSizes[i].Y, minLineHeight) + gap + offset * scale;
+				y += Math.Max(recipeDetailSizes[i].Y, minLineHeight) + offset * scale;
 			}
 			using (new MobileItemDrawing(Main.spriteBatch))
 				ItemLoader.PostDrawTooltip(item, recipeDetailDrawables.AsReadOnly());

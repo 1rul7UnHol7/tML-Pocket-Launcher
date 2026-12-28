@@ -29,6 +29,10 @@ Keep `installation/domain` and `releases` free of Android and JNI dependencies. 
 
 Run `scripts/checks/check-layout.ps1` when changing these boundaries. Run `python scripts/checks/test_feature_boundaries.py` when changing the checker. Inspect the packaged converter export with `scripts/checks/check-apk.ps1` for ARM64 builds.
 
+## Touch layout parity
+
+For any change to touch controls, interface geometry, inventory gestures, layout packs, previews or textures, follow the [touch layout checks](../managed-game-patch-compatibility/SKILL.md#touch-layouts-and-texture-changes). Compare all shipped automatic layouts under each texture source. Reject changes that make a gameplay action, touch target or gesture depend on an art pack. Retain explicit custom placement, scale and bindings. Add a cross-layout regression for each corrected difference.
+
 ## Performance profile invariants
 
 When a change touches performance profiles, check all of these paths together.

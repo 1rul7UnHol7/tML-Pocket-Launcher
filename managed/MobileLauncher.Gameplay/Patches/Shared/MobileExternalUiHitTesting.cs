@@ -4,6 +4,7 @@ using System.Reflection;
 using Microsoft.Xna.Framework;
 using Microsoft.Xna.Framework.Graphics;
 using Terraria;
+using Terraria.GameInput;
 using Terraria.UI;
 
 namespace MobileJoystick;
@@ -295,7 +296,7 @@ public sealed partial class MobileExternalUiSystem
 		drawingLegacyBounds.Clear();
 	}
 
-	public override void OnWorldUnload() { ResetForeignTouchScroll(); ClearForeignInterfaces(); ClearObservedLayouts(); }
+	public override void OnWorldUnload() { ClearForeignInterfaces(); ClearObservedLayouts(); }
 
 	private static void ClearForeignInterfaces()
 	{
@@ -344,7 +345,7 @@ public sealed partial class MobileExternalUiSystem
 				? MobileMenuSystem.GetLayerModName(layer) : null;
 			using var viewport = new MobileUiScale.ViewportScope(drawingUnscaled && !Main.gameMenu ? 1f : 0f);
 			// SpriteBatch-only panels often poll their buttons inside the layer's draw callback.
-			var drawInput = layerSample = !MobileJoystickInput.UseNativeInterface && modLayer && !passive ? MobileModPopupTouch.ForLayer(layer.Name) : null;
+			var drawInput = layerSample = !MobileJoystickInput.UseNativeInterface && modLayer && !passive ? MobileModPopupTouch.Current : null;
 			using var pointer = new MobileModPopupTouch.PointerScope(drawInput,
 				layer.ScaleType == InterfaceScaleType.UI ? MobileUiScale.GameplayLayerScale : 1f, null, customPanel: true, receiver: new(layer.Name, null, null));
 			using var spriteScope = MobileSpriteLayerLayout.Begin(layer);
@@ -353,12 +354,7 @@ public sealed partial class MobileExternalUiSystem
 			bool result = !passive && layer.Active && MobileNpcDialogSystem.RoutesLayer(layer.Name)
 				? MobileNpcDialogSystem.DrawModLayer(orig, layer)
 				: MobileInventorySystem.DrawWithCellDrop(orig, layer, drawingSlotMod);
-			if (drawingSlotMod != null) {
-				finishedLayers.Add(layer.Name);
-				if (MobileModPopupTouch.Current is { BagIndex: >= 0, Target: null } tap
-					&& tap.Custom.Layer == layer.Name && tap.Custom.Mod == drawingSlotMod)
-					MobileModPopupTouch.CompleteWithdrawal(null);
-			}
+			if (drawingSlotMod != null) finishedLayers.Add(layer.Name);
 			if (drawingUiLayer != null) { RecordLegacyLayer(layer.Name); finishedLayers.Add(layer.Name); }
 			RecordSilkyLayer(layer);
 			spriteScope.Complete();
@@ -392,7 +388,6 @@ public sealed partial class MobileExternalUiSystem
 			if (page || overlay) RefreshModLayout(ui, menu.NeedsRecalculate);
 			orig(ui, batch, time);
 			if (overlay && ReferenceEquals(ui.CurrentState, state)) {
-				MobileModPopupTouch.CompleteWithdrawal(state);
 				// A HUD can stay attached while its Draw returns early. Only publish
 				// a custom root that skipped base.Draw if it actually drew children.
 				if (drewInterfaceChild) RecordInterface(ui, state);
@@ -465,7 +460,7 @@ public sealed partial class MobileExternalUiSystem
 		// UserInterface.Draw already scoped its pointer. Scope directly drawn roots here.
 		// A draw-only root should see the same edge as its layer, even when
 		// multiple updates occurred before this draw.
-		var input = !managed ? layerSample ?? MobileModPopupTouch.Current : ui != drawingInterface ? MobileModPopupTouch.ForState((UIState)element) : null;
+		var input = !managed ? layerSample ?? MobileModPopupTouch.Current : ui != drawingInterface ? MobileModPopupTouch.Current : null;
 		using var pointer = new MobileModPopupTouch.PointerScope(input, scale,
 			managed ? (UIState)element : null, customPanel: !managed, receiver: new(drawingUiLayer, null, element));
 		orig(element, batch);
@@ -560,20 +555,19 @@ public sealed partial class MobileExternalUiSystem
 		Console.WriteLine($"[StarsTouch] down={contact.Position} layer={panel?.LayerName ?? "-"} element={element?.GetType().Name ?? "-"} blocked={BlocksInventory(contact.Position)} button={MobileJoystickInput.ButtonOwnsContact(contact.Id)}");
 	}
 
-	// Sprite-drawn frameworks have no UIElement click event. Only accept a
-	// down/up that our dispatcher actually assigned to this visible panel layer.
+	// Only a native mouse edge over this visible layer can request the keyboard.
 	internal static bool ClickedCustomTextLayer()
 	{
-		if (drawingUiLayer == null || MobileModPopupTouch.Current is not { Target: null, Untargeted: false } tap
-			|| tap.Phase is not (MobileModPopupTouch.Phase.Down or MobileModPopupTouch.Phase.Up)) return false;
-		if (tap.SilkyUi != null) {
+		if (drawingUiLayer == null || !MobileDirectPointer.InterfaceActive
+			|| PlayerInput.MouseInfo.LeftButton == PlayerInput.MouseInfoOld.LeftButton) return false;
+		var point = MobileDirectPointer.ContactPosition;
+		var ui = FrontmostSilkyUi(point);
+		if (ui != null) {
 			foreach (var panel in visibleSilkyPanels)
-				if (ReferenceEquals(panel.Ui, tap.SilkyUi) && panel.Name == drawingUiLayer) return true;
+				if (ReferenceEquals(panel.Ui, ui) && panel.Name == drawingUiLayer) return true;
 			return false;
 		}
-		foreach (var panel in visibleLegacyBounds)
-			if (panel.Name == drawingUiLayer && panel.Name == tap.Custom.Layer && panel.ModName != "HEROsMod" && panel.Bounds.Contains(tap.Point.ToPoint())) return true;
-		return false;
+		return FrontmostLegacyView(point) is { } legacy && legacy.Name == drawingUiLayer && legacy.ModName != "HEROsMod";
 	}
 
 	internal static bool HitsForeignInterface(Vector2 point)

@@ -57,7 +57,7 @@ internal static partial class MobileJoystickInput
 	private static void CaptureButtons()
 	{
 		foreach (int id in buttonOwners.Keys)
-			if (!HasContactId(id)) buttonOwners.Remove(id);
+			if ((id != PadHudContact || !padHudHeld) && !HasContactId(id)) buttonOwners.Remove(id);
 		foreach (var contact in Contacts) {
 			if (contact.State != TouchPhase.Pressed || MobileInventorySystem.OwnsContact(contact.Id)
 				|| MobileNpcDialogSystem.OwnsContact(contact.Id) || MobileChatSystem.OwnsContact(contact.Id)) continue;
@@ -68,6 +68,7 @@ internal static partial class MobileJoystickInput
 
 	public static bool ContactBelongsToControl(MobileTouchContact contact)
 	{
+		if (contact.Id == PadHudContact) return true;
 		if (MobileInventorySystem.OwnsContact(contact.Id) || MobileNpcDialogSystem.OwnsContact(contact.Id)) return false;
 		if (ButtonOwnsContact(contact.Id) || npcHudContacts.Contains(contact.Id)) return true;
 		if (MobileChatSystem.OwnsContact(contact.Id)) return true;
@@ -81,21 +82,34 @@ internal static partial class MobileJoystickInput
 		return HitsDirectControl(contact, Layout);
 	}
 
-	internal static bool StartsOnDirectControl(MobileTouchContact contact, bool pointerControlsOnly = false)
+	internal static TouchPointerRoute PointerRoute(MobileTouchContact contact)
 	{
 		var config = MobileJoystickConfig.Instance;
-		if (!ShouldUseControls(config)) return false;
+		if (!ShouldUseControls(config)) {
+			if (!Main.gameMenu && !Main.inFancyUI && !Main.ingameOptionsWindow && Main.playerInventory
+				&& config?.EnableMobileControls == true && MobileExternalUiSystem.HitsModPopup(contact.Position))
+				return TouchPointerRoute.Interface;
+			if (MobileInventorySystem.HitsGestureSlot(contact.Position) && !MobileExternalUiSystem.BlocksInventory(contact.Position))
+				return TouchPointerRoute.Control;
+			return TouchPointerRoute.Direct;
+		}
 		var layout = CreateLayout(config);
-		if ((!Main.drawingPlayerChat || MobileChatSystem.IsOpen)
-			&& ForegroundControlAt(contact.Position, layout)) return true;
-		if (MobileExternalUiSystem.HitsModPopup(contact.Position)) return false;
+		var point = contact.Position;
+		if ((!Main.drawingPlayerChat || MobileChatSystem.IsOpen) && ForegroundControlAt(point, layout))
+			return TouchPointerRoute.Control;
 		if (MobileInventorySystem.OwnsContact(contact.Id) || MobileNpcDialogSystem.OwnsContact(contact.Id)
-			|| MobileChatSystem.OwnsContact(contact.Id)) return false;
-		if (MobileInventorySystem.HotbarDetailsContains(contact.Position)) return !pointerControlsOnly;
-		if (ShowNpcControls && HitsHudControl(contact.Position, layout)) return true;
-		return !MobileInventorySystem.BlocksControl(contact.Position) && !MobileNativeInventorySlots.Contains(contact.Position)
-			&& !MobileChatSystem.BlocksControl(contact.Position) && !MobileNpcDialogSystem.ContainsPoint(contact.Position)
-			&& !MobileExternalUiSystem.BlocksInventory(contact.Position) && HitsDirectControl(contact, layout);
+			|| MobileChatSystem.OwnsContact(contact.Id)) return TouchPointerRoute.Direct;
+		if (MobileNativeInventorySlots.Contains(point) || MobileExternalUiSystem.BlocksInventory(point)
+			&& !(MobileInventorySystem.Active && MobileCalamityUiSystem.IsMachineSlot(point)))
+			return TouchPointerRoute.Interface;
+		// A PE drag commits native slot clicks on release. Publishing a second
+		// mouse press lets a late UpdateUI claim steal the finger mid-drag.
+		if (MobileInventorySystem.HitsGestureSlot(point)) return TouchPointerRoute.Control;
+		if (MobileInventorySystem.HotbarDetailsContains(point)) return TouchPointerRoute.Reserved;
+		if (ShowNpcControls && HitsHudControl(point, layout)) return TouchPointerRoute.Control;
+		return !MobileInventorySystem.BlocksControl(point) && !MobileChatSystem.BlocksControl(point)
+			&& !MobileNpcDialogSystem.ContainsPoint(point) && HitsDirectControl(contact, layout)
+			? TouchPointerRoute.Control : TouchPointerRoute.Direct;
 	}
 
 	internal static bool NpcHudCovers(Vector2 point) => ShowNpcControls && HitsHudControl(point, CreateLayout(MobileJoystickConfig.Instance));
@@ -132,6 +146,8 @@ internal static partial class MobileJoystickInput
 		List<MobileTouchContact> touches = MobileTouchInput.GetState();
 		for (int i = 0; i < touches.Count; i++) {
 			MobileTouchContact touch = touches[i];
+			// A panel owns the whole drag, including the release outside its bounds.
+			if (MobileDirectPointer.OwnsInterface(touch.Id)) continue;
 			TouchPhase state = touch.State;
 			Vector2 position = touch.Position;
 			if (state is TouchPhase.Pressed or TouchPhase.Moved) {
@@ -203,11 +219,7 @@ internal static partial class MobileJoystickInput
                 if (stick.Role == MobileJoystickRole.Aim && attackFingerId == int.MinValue) {
                     attackFingerId = contact.Id;
                     activeAimStick = stick;
-                    // A press on the central knob recenters input for this drag
-                    // only. A press farther out aims immediately.
-                    Vector2 press = contact.Position - stick.Center;
-                    float knob = stick.Radius * (24f / 73f);
-                    aimPressOffset = LimitStickRange && press.LengthSquared() <= knob * knob ? press : Vector2.Zero;
+                    aimPressOffset = MobileStickMotion.PressOffset(contact.Position - stick.Center, stick.Radius);
                     HasAnyControlTouch = true;
                 }
             }

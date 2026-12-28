@@ -71,10 +71,9 @@ internal static class MobileSettingsCatalog
 			LabelKey = key, Kind = MobileSettingKind.Slider, Read = get, Write = set, Min = min, Max = max,
 			Display = () => percent ? $"{get() * 100:0}%" : $"{get():0}", ModSetting = mod });
 		void ControlSizeSlider() {
-			float unit = c.IsDefaultLayoutPack ? c.MaxControlScale : 1f;
-			float steps = c.IsDefaultLayoutPack ? 100f : 20f;
+			const float unit = MobileJoystickConfig.MaxControlScale, steps = 100f;
 			Slider("ControlSize", () => c.ControlScale / unit, v => c.ControlScale = MathF.Round(v * steps) / steps * unit,
-				MobileJoystickConfig.MinControlScale / unit, c.MaxControlScale / unit, true);
+				MobileJoystickConfig.MinControlScale / unit, 1f, true);
 		}
 		void Choice(string key, Func<string[]> choices, Func<int> get, Action<int> set) => items.Add(new MobileSetting {
 			LabelKey = key, Kind = MobileSettingKind.Choice, ChoiceTexts = choices,
@@ -181,9 +180,10 @@ internal static class MobileSettingsCatalog
 				Toggle("LeftStickUpToJump", () => c.JoystickUpJumps, v => c.JoystickUpJumps = v, true);
 				Toggle("MoveStickAim", () => c.MoveStickAim, v => c.MoveStickAim = v, true);
 				Action("KeyBindings", keybinds);
-				Choice("AimMode", () => new[] { Text("AimByCategory"), Text("AimAndUse") },
+				Choice("AimMode", () => new[] { Text("AimByCategory"), Text("AimGlobal") },
 					() => (int)c.AimMode, v => c.AimMode = (MobileAimMode)v);
 				items[^1].ModSetting = true;
+				Toggle("IncludeRightClickInAimCycle", () => c.IncludeRightClickInAimCycle, c.SetRightClickInAimCycle, true);
 				items.Add(new MobileSetting {
 					LabelKey = "CursorStyle", Kind = MobileSettingKind.CursorStyle,
 					Read = () => (int)c.CursorStyle, Write = v => c.CursorStyle = (MobileCursorStyle)(int)v, ModSetting = true

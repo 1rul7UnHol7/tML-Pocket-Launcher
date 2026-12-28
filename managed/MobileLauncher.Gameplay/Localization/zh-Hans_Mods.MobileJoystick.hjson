@@ -380,7 +380,7 @@ Configs: {
 
 		AimModeToggle: {
 			Label: 切换瞄准模式
-			Tooltip: 单击切换左右键，双击进入仅瞄准。再次单击恢复之前的左右键模式。
+			Tooltip: 单击切换“瞄准并使用”和“仅瞄准”。可在“游戏控制”设置中加入“右键”。
 		}
 
 		TargetLockToggle: {
@@ -667,15 +667,15 @@ UI: {
 	Advanced: 高级
 	Aim: 瞄准
 	AimAndUse: 瞄准并使用
-	AimByCategory: 按类别（独立放置键）
-	MouseLeftClick: 左键
+	AimByCategory: 按物品类别记忆
+	AimGlobal: 全局切换
 	MouseRightClick: 右键
 	MouseMiddleClick: 鼠标中键
 	MouseLeftAndRightClick: 鼠标左右键同按
 	Dash: 冲刺
-	MouseAimOnly: 仅瞄准
 	AimDistance: 瞄准距离
 	AimMode: 瞄准模式
+	IncludeRightClickInAimCycle: 瞄准模式加入右键
 	AimOnly: 仅瞄准
 	All: 全部
 	AllInputs: 所有输入
@@ -743,7 +743,7 @@ UI: {
 	Controls: 游戏控制
 	CopyToPreset: 复制到方案
 	Corruption: 腐化
-	Craft: 制造
+	Craft: 锻造
 	Crafting: 制作
 	CraftingArea: 制作区
 	CraftingIsProvidedByTheNativeInterface: 制作功能由原版界面提供
@@ -793,7 +793,7 @@ UI: {
 	EnterAValidIPAddressOrHostName: 请输入有效的 IP 地址或主机名。
 	EnterYourName: 输入您的名称……
 	Equip: 装备
-	Unequip: 摘下
+	Unequip: 移除
 	EquipmentVisibility: 装备可见性
 	Equipment: 装备
 	Dyes: 染料
@@ -986,6 +986,7 @@ UI: {
 	KeyboardPanel: 键盘面板
 	MousePanel: 鼠标面板
 	EditCurrentPage: 编辑当前页面
+	ToggleTouchpad: 显示/隐藏触控板
 	MousePanelSize: 鼠标大小
 	MousePanelSensitivity: 鼠标灵敏度
 	KeyboardPanelSize: 键盘大小
@@ -1167,7 +1168,7 @@ UI: {
 	Open: 打开
 	OpenUse: 打开 / 使用
 	DepositSelected: 存放
-	TakeSelected: 拿走
+	TakeSelected: 拾取
 	Other: 其他
 	Pants: 裤子
 	Parallax: 背景视差

@@ -202,7 +202,8 @@ public partial class MobileMenuSystem : MobileSystem
 		MobileControlAction.ToggleGameControls, MobileControlAction.PerformanceDisplay, MobileControlAction.ShowKeyboard,
 		MobileControlAction.PreviousHotbarSlot, MobileControlAction.NextHotbarSlot,
 		MobileControlAction.MouseMiddle, MobileControlAction.MouseLeftAndRight, MobileControlAction.Dash,
-		MobileControlAction.KeyboardPanel, MobileControlAction.MousePanel, MobileControlAction.EditCurrentPage
+		MobileControlAction.KeyboardPanel, MobileControlAction.MousePanel, MobileControlAction.EditCurrentPage,
+		MobileControlAction.ToggleTouchpad
 	};
 	private readonly RasterizerState clip = new() { ScissorTestEnable = true, CullMode = CullMode.None };
 	private MobileMenuLayout layout;

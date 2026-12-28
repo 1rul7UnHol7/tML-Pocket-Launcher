@@ -71,5 +71,6 @@ public enum MobileControlAction
 	Dash,
 	KeyboardPanel,
 	MousePanel,
-	EditCurrentPage
+	EditCurrentPage,
+	ToggleTouchpad
 }

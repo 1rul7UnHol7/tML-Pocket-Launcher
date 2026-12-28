@@ -1,6 +1,5 @@
 using System;
 using System.Collections.Generic;
-using System.Linq;
 using Microsoft.Xna.Framework;
 using Terraria;
 using Terraria.GameInput;
@@ -52,7 +51,7 @@ internal readonly struct MobileHotbarLayout
 		var viewport = new Rectangle(0, 0, width, height);
 		int left = startX - padding - sideButtonSize;
 		inventoryBounds = new Rectangle(left, startY, sideButtonSize, sideButtonSize);
-		Rectangle lastSlot = GetBaseSlot(SlotCount - 1);
+		Rectangle lastSlot = GetBaseSlot(orientation == MobileHotbarOrientation.Horizontal ? SlotCount - 1 : 1);
 		int settingsY = orientation == MobileHotbarOrientation.Horizontal ? lastSlot.Bottom + padding : lastSlot.Bottom - sideButtonSize;
 		settingsBounds = new Rectangle(left, settingsY, sideButtonSize, sideButtonSize);
 		defaultBounds = Rectangle.Union(Rectangle.Union(inventoryBounds, settingsBounds), lastSlot);
@@ -85,10 +84,12 @@ internal readonly struct MobileHotbarLayout
 
 	private Rectangle GetBaseSlot(int slotIndex)
 	{
-		int column = orientation == MobileHotbarOrientation.Horizontal ? slotIndex : slotIndex / Rows;
-		int row = orientation == MobileHotbarOrientation.Horizontal ? 0 : slotIndex % Rows;
+		var (column, row) = orientation == MobileHotbarOrientation.Horizontal ? (slotIndex, 0) : VerticalCell(slotIndex);
 		return new Rectangle(StartX + column * (SlotSize + Padding), StartY + row * (SlotSize + Padding), SlotSize, SlotSize);
 	}
+
+	// The two vertical hotbar columns fill in pairs from the bottom, including in the open bag.
+	internal static (int Column, int Row) VerticalCell(int slot) => (slot % 2, 4 - slot / 2);
 
 	public float EffectiveScale => GetSlot(0).Width / 50f;
 
@@ -106,18 +107,16 @@ internal readonly struct MobileHotbarLayout
 
 internal static class MobileJoystickLayout
 {
-	private const float HotbarLeftMargin = .047f;
-
 	internal static float GetHudScale(int width, int height)
-		=> 1.8f * Math.Min(height / 1080f, width / 1920f) * MobileUiScale.HudRatio;
+		=> ControlLayoutRules.Shared.HudScale * MobileControlViewport.Resolution(width, height) * MobileUiScale.HudRatio;
 
 	public static float GetControlScale(MobileJoystickConfig config)
 		=> GetControlScale(config, PlayerInput.RealScreenWidth, PlayerInput.RealScreenHeight);
 
 	internal static float GetControlScale(MobileJoystickConfig config, int width, int height)
 	{
-		float screenScale = Math.Min(height / 1080f, width / 1920f);
-		return (config?.ControlScale ?? 1.8f) * screenScale;
+		float screenScale = MobileControlViewport.Resolution(width, height);
+		return (config?.ControlScale ?? ControlLayoutRules.Shared.FreeScale) * screenScale;
 	}
 
 	public static MobileHotbarLayout CreateHotbarLayout(MobileJoystickConfig config)
@@ -139,18 +138,27 @@ internal static class MobileJoystickLayout
 		var mode = config?.HotbarMode ?? default;
 		bool horizontal = mode.Orientation == MobileHotbarOrientation.Horizontal;
 		var profile = profileOverride ?? MobileMenuSystem.InterfaceLayoutDraft ?? config?.InterfaceLayout;
-		float fit = horizontal ? Math.Min(width / 590f, height / 110f) : width / 166f;
+		var rules = ControlLayoutRules.Shared.Hotbar;
+		float fit = horizontal ? Math.Min(width / rules.FitWidth, height / rules.FitHeight) : width / rules.VerticalFitWidth;
 		float scale = Math.Min(GetHudScale(width, height), fit);
-		int slotSize = Math.Max(16, (int)(50f * scale));
-		int padding = Math.Max(2, (int)(3f * scale));
-		int sideButtonSize = Math.Max(1, (int)(slotSize * (38f / 50f)));
+		int slotSize = Math.Max(16, (int)(rules.Slot * scale));
+		int padding = Math.Max(2, (int)(rules.Gap * scale));
+		int sideButtonSize = Math.Max(1, (int)(slotSize * (rules.Side / rules.Slot)));
 		int edge = Math.Max(4, (int)((config?.EdgePadding ?? 18) * scale * 0.5f));
-		int startX = Math.Max(edge, (int)(width * HotbarLeftMargin)) + sideButtonSize + padding;
-		int startY = Math.Max(4, (int)(6f * scale));
+		int startX = Math.Max(edge, (int)(width * rules.LeftMargin)) + sideButtonSize + padding;
+		int startY = Math.Max(4, (int)(rules.Top * scale));
 		preset ??= MobileMenuSystem.TouchPreviewPreset ?? MobileMenuSystem.InterfaceControlDraft ?? GetCustomPreset(config);
 		bool useCustomButtons = preset != null && !preset.UseMobileLayoutPositions;
 		var (inventory, settings) = useCustomButtons ? FindHotbarButtons(preset) : (null, null);
 
+		if (!horizontal) {
+			var grid = new MobileInventoryGrid(width, height, config?.EdgePadding ?? 18);
+			slotSize = sideButtonSize = grid.Size;
+			padding = grid.Pitch - slotSize;
+			startX = grid.Inset + grid.Margin + grid.Pitch;
+			startY = grid.Margin;
+			edge = grid.Inset;
+		}
 		int columns = horizontal ? 10 : 2;
 		startX = Math.Clamp(startX, edge + sideButtonSize + padding,
 			Math.Max(edge + sideButtonSize + padding, width - edge - columns * (slotSize + padding) + padding));
@@ -230,7 +238,7 @@ internal static class MobileJoystickLayout
 		MobileInterfaceLayoutProfile profile = MobileMenuSystem.InterfaceLayoutDraft ?? config?.InterfaceLayout;
 		MobileJoystickConfig active = config ?? MobileJoystickConfig.Instance;
 		var key = new ControlsLayoutKey(active, width, height, preset, preset?.Controls, preset?.UseMobileLayoutPositions ?? false, preset?.Controls?.Count ?? 0,
-			config?.ControlScale ?? 1.8f, config?.EdgePadding ?? 18,
+			config?.ControlScale ?? ControlLayoutRules.Shared.FreeScale, config?.EdgePadding ?? 18,
 			active?.LeftStickOffsetX ?? 0f, active?.LeftStickOffsetY ?? 0f, active?.RightStickOffsetX ?? 0f, active?.RightStickOffsetY ?? 0f,
 			config?.ControlLayout ?? default, config?.ShowTopButtons ?? false, config?.ShowModHotkeyWheel ?? false, MobileModKeybinds.WheelSignature,
 			config?.HotbarMode ?? default,
@@ -239,42 +247,23 @@ internal static class MobileJoystickLayout
 		if (hasCachedControlsLayout && key.Equals(cachedControlsLayoutKey)) return cachedControlsLayout;
 
 		MobileControlLayout layout = BuildControlsLayout(config, width, height, null);
-		if (key.OverlayButtons) layout = AddMapOpacityButtons(layout, width, height);
+		if (key.OverlayButtons) layout = MobileToolbarLayout.AddMapOpacityButtons(layout, width, height);
 		cachedControlsLayoutKey = key;
 		cachedControlsLayout = layout;
 		hasCachedControlsLayout = true;
 		return layout;
 	}
 
-	private static MobileControlLayout AddMapOpacityButtons(MobileControlLayout layout, int width, int height)
-	{
-		var anchors = layout.Buttons.Where(b => IsToolbarButton(b)
-			&& b.Center.X >= width * .5f && b.Center.Y < height * .25f)
-			.OrderBy(b => b.Center.X).Take(2).ToArray();
-		if (anchors.Length < 2) return layout;
-		var buttons = new List<MobileControlButton>(layout.Buttons);
-		for (int i = 0; i < anchors.Length; i++) {
-			var anchor = anchors[i];
-			var action = i == 0 ? MobileControlAction.MapAlphaDown : MobileControlAction.MapAlphaUp;
-			string symbol = i == 0 ? "−" : "+";
-			var center = anchor.Center + new Vector2(0, MobileControlGeometry.Bounds(anchor).Height);
-			var style = anchor.Launcher?.Clone();
-			if (style != null) {
-				style.Data["keycode"] = "ACTION_" + action;
-				style.Data["name"] = symbol;
-				style.Data.Remove("nativeTexture");
-			}
-			buttons.Add(new(action, GetDefaultTexture(action), center, anchor.Radius, "overlay-" + action,
-				launcher: style, dimensions: anchor.Dimensions, appearance: anchor.Appearance, name: symbol,
-				showInInventory: anchor.ShowInInventory));
-		}
-		return new(layout.JoystickCenter, layout.JoystickRadius, layout.AttackCenter, layout.AttackRadius, buttons.ToArray(), layout.Scale, layout.Sticks);
-	}
-
 	private static MobileControlLayout BuildControlsLayout(MobileJoystickConfig config, int width, int height, MobileCustomPreset customPreset)
 	{
-		float scale = GetControlScale(config, width, height);
 		customPreset ??= MobileMenuSystem.InterfaceControlDraft ?? GetCustomPreset(config);
+		var layout = BuildBaseLayout(config, width, height, customPreset);
+		return MobileTouchpadLayout.Complete(layout, config, customPreset, width, height);
+	}
+
+	private static MobileControlLayout BuildBaseLayout(MobileJoystickConfig config, int width, int height, MobileCustomPreset customPreset)
+	{
+		float scale = GetControlScale(config, width, height);
 		if (customPreset != null && !customPreset.UseMobileLayoutPositions)
 			return CreateCustomControlsLayout(customPreset, width, height, scale, config);
 
@@ -282,36 +271,25 @@ internal static class MobileJoystickLayout
 		float edge = (config?.EdgePadding ?? 18) * scale * .5f;
 		MobileHotbarLayout hotbar = CreateHotbarLayout(config, width, height, true, null, null, customPreset);
 		MobileJoystickConfig activeConfig = config ?? MobileJoystickConfig.Instance;
+		bool mirrored = customPreset != null || config.ControlLayout == MobileControlLayoutMode.Advanced;
 		Vector2 move = MobileControlViewport.StickCenter(true, width, height, scale, edge,
-			new(activeConfig?.LeftStickOffsetX ?? 0f, activeConfig?.LeftStickOffsetY ?? 0f));
+			new(activeConfig?.LeftStickOffsetX ?? 0f, activeConfig?.LeftStickOffsetY ?? 0f), mirrored);
 		Vector2 attack = MobileControlViewport.StickCenter(false, width, height, scale, edge,
-			new(activeConfig?.RightStickOffsetX ?? 0f, activeConfig?.RightStickOffsetY ?? 0f));
-		float large = 32f * scale;
-		float medium = 25f * scale;
-		float small = 24f * scale;
-		List<MobileControlButton> buttons = new() {
-			new(MobileControlAction.Grapple, "GrappleHook", attack + new Vector2(-106f, -84f) * scale, large),
-			new(MobileControlAction.Jump, "Jump", attack + new Vector2(122f, -84f) * scale, large),
-			new(MobileControlAction.Mount, "Mount", attack + new Vector2(126f, 7f) * scale, small),
-			new(MobileControlAction.TargetLockToggle, "TargetLockOn", attack + new Vector2(-104f, 80f) * scale, small),
-			new(MobileControlAction.SmartCursor, "SmartCursor", attack + new Vector2(104f, 80f) * scale, small),
-			new(MobileControlAction.Interact, "HeldItem", move + new Vector2(-106f, -84f) * scale, large),
-			new(MobileControlAction.AimModeToggle, "AimUseMode", move + new Vector2(-96f, 80f) * scale, small),
-			new(MobileControlAction.UseItem, "HeldItem", attack + new Vector2(-126f, 7f) * scale, medium),
-			new(MobileControlAction.Inventory, "BackpackIcon", MobileHotbarLayout.ButtonCenter(hotbar.InventoryButton), hotbar.InventoryButton.Width * .5f) { PartOfHotbar = true },
-			new(MobileControlAction.Settings, "Settings", MobileHotbarLayout.ButtonCenter(hotbar.SettingsButton), hotbar.SettingsButton.Width * .5f) { PartOfHotbar = true }
-		};
-
-		if (customPreset != null || config.ControlLayout == MobileControlLayoutMode.Advanced) {
-			buttons.Add(new(MobileControlAction.QuickPotions, "QuickPotions", move + new Vector2(110f, -84f) * scale, large));
-			buttons.Add(new(MobileControlAction.Zoom, "ZoomPair", move + new Vector2(104f, 80f) * scale, small));
-		}
-		else {
-			buttons.Add(new(MobileControlAction.Heal, "Heal", move + new Vector2(110f, -84f) * scale, large));
-			buttons.Add(new(MobileControlAction.Mana, "Mana", move + new Vector2(128f, 7f) * scale, small));
-			buttons.Add(new(MobileControlAction.Buff, "Buff", move + new Vector2(106f, 80f) * scale, small));
-			buttons.Add(new(MobileControlAction.ZoomOut, "ZoomOut", move + new Vector2(176f, 80f) * scale, 16f * scale));
-			buttons.Add(new(MobileControlAction.ZoomIn, "ZoomIn", attack + new Vector2(-176f, 80f) * scale, 16f * scale));
+			new(activeConfig?.RightStickOffsetX ?? 0f, activeConfig?.RightStickOffsetY ?? 0f), mirrored);
+		var rules = ControlLayoutRules.Shared;
+		var template = rules.Template(mirrored);
+		float unit = mirrored ? rules.Unit(scale) : scale;
+		var buttons = new List<MobileControlButton>(template.Buttons.Length + rules.Toolbar.Length + 1);
+		foreach (var slot in template.Buttons) {
+			var action = slot.Action;
+			string texture = rules.Textures[action.ToString()];
+			if (action is MobileControlAction.Inventory or MobileControlAction.Settings) {
+				var bounds = action == MobileControlAction.Inventory ? hotbar.InventoryButton : hotbar.SettingsButton;
+				buttons.Add(new(action, texture, MobileHotbarLayout.ButtonCenter(bounds), bounds.Width * .5f) { PartOfHotbar = true });
+				continue;
+			}
+			float diameter = slot.Diameter * unit;
+			buttons.Add(new(action, texture, slot.Center(move, attack, unit), diameter / 2, dimensions: new Vector2(diameter)));
 		}
 
 		if (config.ShowModHotkeyWheel) {
@@ -329,14 +307,12 @@ internal static class MobileJoystickLayout
 						radialKeys[i] = string.Empty;
 					}
 				}
-				Vector2 wheelCenter = (customPreset != null || config.ControlLayout == MobileControlLayoutMode.Advanced)
-					? move + new Vector2(128f, 7f) * scale
-					: attack + new Vector2(-176f, -64f) * scale;
+				var wheel = template.Wheel;
 				buttons.Add(new MobileControlButton(
 					MobileControlAction.RadialMenu,
 					"DirectionalArrowsOriginal",
-					wheelCenter,
-					small,
+					wheel.Center(move, attack, scale),
+					wheel.Diameter * scale * .5f,
 					id: "builtin-mod-hotkey-wheel",
 					radialActions: radialActions,
 					radialModKeybinds: radialKeys));
@@ -356,8 +332,8 @@ internal static class MobileJoystickLayout
 				delta = Math.Max(delta, bar.Bottom + gap - button.Bounds.Top);
 			}
 			if (left != 0 || right != 0) {
-				left = Math.Min(left, (int)(height - move.Y - 104 * scale));
-				right = Math.Min(right, (int)(height - attack.Y - 104 * scale));
+				left = Math.Min(left, Math.Max(0, (int)(height - move.Y - template.Move.Clearance * scale)));
+				right = Math.Min(right, Math.Max(0, (int)(height - attack.Y - template.Aim.Clearance * scale)));
 				move.Y += left;
 				attack.Y += right;
 				for (int i = 0; i < buttons.Count; i++) {
@@ -367,31 +343,42 @@ internal static class MobileJoystickLayout
 				}
 			}
 		}
-		buttons.Add(CreatePerformanceButton(config, width, height));
-		if (config.ShowTopButtons) {
-			for (int i = 0; i < 3; i++) {
-				Rectangle bounds = GetToolbarButton(config, i, width, height);
-				MobileControlAction action = i == 0 ? MobileControlAction.Chat : i == 1 ? MobileControlAction.MapStyle : MobileControlAction.Map;
-				buttons.Add(new MobileControlButton(action, i == 0 ? "Chat" : i == 1 ? "MapStyle" : "Map", MobileHotbarLayout.ButtonCenter(bounds), bounds.Width * 0.5f));
-			}
+		for (int i = 0; i < rules.Toolbar.Length; i++) {
+			var action = rules.Toolbar[i];
+			if (!config.ShowTopButtons && action != MobileControlAction.PerformanceDisplay) continue;
+			Rectangle bounds = GetToolbarButton(config, i - 1, width, height);
+			string texture = rules.Textures[action.ToString()];
+			buttons.Add(new(action, texture, MobileHotbarLayout.ButtonCenter(bounds), bounds.Width * .5f));
 		}
 
-		var layout = new MobileControlLayout(move, 66f * scale, attack, 66f * scale, buttons.ToArray(), scale);
-		if (customPreset == null) return layout;
-		var skins = customPreset.Controls;
-		for (int i = 0; i < layout.Buttons.Length; i++) {
-			var button = layout.Buttons[i];
-			var skin = skins.Find(c => c.Kind == MobileCustomControlKind.Button && c.Action == button.Action);
-			if (skin != null)
-				layout.Buttons[i] = new(button.Action, button.TextureName, button.Center, button.Radius,
+		var skins = customPreset?.Controls;
+		if (skins != null) {
+			for (int i = 0; i < buttons.Count; i++) {
+				var button = buttons[i];
+				var skin = skins.Find(c => c.Kind == MobileCustomControlKind.Button && c.Action == button.Action);
+				if (skin == null) continue;
+				buttons[i] = new(button.Action, SkinTexture(skin, button.TextureName), button.Center, button.Radius,
 					skin.Id, button.RadialActions, button.ModKeybind, button.RadialModKeybinds,
-					customTexture: skin.CustomTexture, appearance: skin.Appearance, name: skin.Name, showInInventory: skin.ShowInInventory, customControl: skin) { PartOfHotbar = button.PartOfHotbar };
+					dimensions: button.Dimensions, customTexture: skin.CustomTexture, appearance: skin.Appearance,
+					name: skin.Name, showInInventory: skin.ShowInInventory, customControl: skin) {
+					PartOfHotbar = button.PartOfHotbar, UsesSlotGeometry = true
+				};
+			}
 		}
-		var sticks = layout.Sticks.Select(stick => {
-			var skin = skins.Find(c => c.Kind == MobileCustomControlKind.Joystick && c.JoystickRole == stick.Role);
-			return skin == null ? stick : stick with { Id = skin.Id, CustomTexture = skin.CustomTexture, Appearance = skin.Appearance, ShowInInventory = skin.ShowInInventory };
-		}).ToArray();
-		return new(move, layout.JoystickRadius, attack, layout.AttackRadius, layout.Buttons, scale, sticks);
+		MobileControlStick Stick(MobileJoystickRole role, Vector2 center, float radius)
+		{
+			var skin = skins?.Find(c => c.Kind == MobileCustomControlKind.Joystick && c.JoystickRole == role);
+			return new(skin?.Id, role, center, radius, SkinTexture(skin, rules.Textures[role.ToString()]),
+				skin?.CustomTexture, skin?.Appearance, skin?.ShowInInventory);
+		}
+		var movement = Stick(MobileJoystickRole.Move, move, template.Move.Radius * unit);
+		var aiming = Stick(MobileJoystickRole.Aim, attack, template.Aim.Radius * unit);
+		return new(move, movement.Radius, attack, aiming.Radius, buttons.ToArray(), scale, new[] { movement, aiming });
+	}
+
+	private static string SkinTexture(MobileCustomControl skin, string fallback)
+	{
+		return string.IsNullOrWhiteSpace(skin?.TextureName) ? fallback : skin.TextureName;
 	}
 
 	private static MobileControlLayout CreateCustomControlsLayout(MobileCustomPreset preset, int width, int height, float scale, MobileJoystickConfig config)
@@ -404,6 +391,7 @@ internal static class MobileJoystickLayout
 		List<MobileControlStick> sticks = new();
 		var (inventory, settings) = FindHotbarButtons(preset);
 		var hotbar = CreateHotbarLayout(config, width, height, true, null, null, preset);
+		bool defaultToolbar = MobileToolbarLayout.HasDefaultRow(preset, config.EdgePadding);
 		foreach (MobileCustomControl control in preset.Controls) {
 			Vector2 dimensions = GetCustomControlDimensions(control, config, width, height);
 			float radius = Math.Max(dimensions.X, dimensions.Y) * .5f;
@@ -414,6 +402,11 @@ internal static class MobileJoystickLayout
 				center = MobileHotbarLayout.ButtonCenter(bounds);
 				radius = bounds.Width * .5f;
 				if (control.Launcher != null) dimensions *= bounds.Width / Math.Max(dimensions.X, dimensions.Y);
+			}
+			else if (defaultToolbar && MobileToolbarLayout.Slot(control) is int slot) {
+				var bounds = GetToolbarButton(config, slot, width, height);
+				center = MobileHotbarLayout.ButtonCenter(bounds);
+				radius = bounds.Width * .5f;
 			}
 			else center = GetCustomControlCenter(control, width, height, dimensions);
 			if (control.Launcher != null) {
@@ -431,35 +424,35 @@ internal static class MobileJoystickLayout
 				continue;
 			}
 			if (control.Kind == MobileCustomControlKind.Joystick) {
-				float joystickRadius = radius;
 				sticks.Add(new(control.Id, control.JoystickRole, center, radius, control.TextureName, control.CustomTexture, control.Appearance, control.ShowInInventory));
-				if (control.JoystickRole == MobileJoystickRole.Grapple)
-					buttons.Add(new(MobileControlAction.Grapple, "GrappleHook", center, radius, control.Id, customTexture: control.CustomTexture,
-						showInInventory: control.ShowInInventory));
+				if (control.JoystickRole == MobileJoystickRole.Grapple) {
+					bool useDefault = NativeControlTheme.UsesDefaultKnob(control.JoystickRole, control.TextureName);
+					buttons.Add(new(MobileControlAction.Grapple, useDefault ? "GrappleHook" : control.TextureName,
+						center, radius, control.Id, customTexture: control.CustomTexture,
+						appearance: control.Appearance is { GameSurface: false } ? control.Appearance : null,
+						showInInventory: control.ShowInInventory, customControl: control));
+				}
 				if (control.JoystickRole == MobileJoystickRole.Move && moveRadius == 0f) {
 					move = center;
-					moveRadius = joystickRadius;
+					moveRadius = radius;
 				}
 				else if (control.JoystickRole == MobileJoystickRole.Aim && aimRadius == 0f) {
 					aim = center;
-					aimRadius = joystickRadius;
+					aimRadius = radius;
 				}
 				continue;
 			}
 
 			MobileControlAction action = control.Kind == MobileCustomControlKind.RadialMenu
 				? MobileControlAction.RadialMenu : control.Action;
-			string textureName = string.IsNullOrWhiteSpace(control.TextureName) ? GetDefaultTexture(action) : control.TextureName;
-			float buttonRadius = radius;
-			buttons.Add(new MobileControlButton(action, textureName, center, buttonRadius, control.Id,
+			string textureName = SkinTexture(control, GetDefaultTexture(action));
+			buttons.Add(new MobileControlButton(action, textureName, center, radius, control.Id,
 				control.Kind == MobileCustomControlKind.RadialMenu ? control.RadialActions : null, control.ModKeybind, control.RadialModKeybinds,
 				keyboardKey: control.KeyboardKey, radialKeyboardKeys: control.RadialKeyboardKeys, customTexture: control.CustomTexture,
 				appearance: control.Appearance, name: control.Name, showInInventory: control.ShowInInventory, customControl: control) { PartOfHotbar = partOfHotbar });
 		}
 
-		if (!buttons.Exists(button => button.Action == MobileControlAction.PerformanceDisplay ||
-			button.Launcher?.Type == "button" && button.Launcher.String("keycode") == "ACTION_PerformanceDisplay"))
-			buttons.Add(CreatePerformanceButton(config, width, height));
+		MobileToolbarLayout.AddMissingPerformanceButton(buttons, config, width, height);
 		return new MobileControlLayout(move, moveRadius, aim, aimRadius, buttons.ToArray(), scale, sticks);
 	}
 
@@ -505,7 +498,7 @@ internal static class MobileJoystickLayout
 
 	// Imported widths and heights are fractions of the reference 1080-high landscape canvas.
 	internal static float LauncherDimensionUnit(MobileCustomControl control, MobileJoystickConfig config, int width, int height)
-		=> (1080f / 1.8f) * CustomControlScale(control, config, width, height) * control.Size;
+		=> (1080f / ControlLayoutRules.Shared.FreeScale) * CustomControlScale(control, config, width, height) * control.Size;
 
 	internal static Vector2 GetCustomControlDimensions(MobileCustomControl control, MobileJoystickConfig config, int width, int height)
 	{
@@ -516,7 +509,7 @@ internal static class MobileJoystickLayout
 		}
 		float size = control.Kind == MobileCustomControlKind.Button && control.Action == MobileControlAction.Inventory
 			? Math.Max(1f, control.Size) : control.Size;
-		return new Vector2((control.Kind == MobileCustomControlKind.Joystick ? 132f : 48f) * scale * size);
+		return new Vector2(ControlLayoutRules.Shared.Diameter(control.Kind) * scale * size);
 	}
 
 	internal static Vector2 ClampCustomControlCenter(Vector2 center, float radius, int width, int height, MobileJoystickConfig config = null)
@@ -544,7 +537,7 @@ internal static class MobileJoystickLayout
 		MobileControlAction.PerformanceDisplay or MobileControlAction.ShowKeyboard
 			or MobileControlAction.KeyboardPanel or MobileControlAction.MousePanel or MobileControlAction.EditCurrentPage
 			or MobileControlAction.PreviousHotbarSlot or MobileControlAction.NextHotbarSlot or MobileControlAction.MouseMiddle or MobileControlAction.MouseLeftAndRight
-			or MobileControlAction.Dash => "PhoneTealCircle",
+			or MobileControlAction.Dash or MobileControlAction.ToggleTouchpad => "PhoneTealCircle",
 		MobileControlAction.Chat => "ChatBubble",
 		MobileControlAction.ZoomIn => "ZoomIn",
 		MobileControlAction.ZoomOut => "ZoomOut",
@@ -558,12 +551,6 @@ internal static class MobileJoystickLayout
 		_ => "ItemButtonFrame"
 	};
 
-	private static MobileControlButton CreatePerformanceButton(MobileJoystickConfig config, int width, int height)
-	{
-		Rectangle bounds = GetToolbarButton(config, -1, width, height);
-		return new(MobileControlAction.PerformanceDisplay, "PhoneTealCircle", MobileHotbarLayout.ButtonCenter(bounds), bounds.Width * .5f);
-	}
-
 	internal static bool IsToolbarButton(MobileControlButton button) => button.Action is MobileControlAction.Chat
 		or MobileControlAction.Map or MobileControlAction.MapStyle or MobileControlAction.PerformanceDisplay or MobileControlAction.EditCurrentPage
 		or MobileControlAction.MapAlphaDown or MobileControlAction.MapAlphaUp
@@ -571,11 +558,12 @@ internal static class MobileJoystickLayout
 
 	public static Rectangle GetToolbarButton(MobileJoystickConfig config, int index, int width, int height)
 	{
-		float scale = GetHudScale(width, height);
-		int size = Math.Max(1, (int)(40f * scale));
-		int edge = Math.Max(4, (int)(config.EdgePadding * scale * .3f));
-		int top = Math.Max(0, (int)MathF.Round(MobileResourceLayoutSystem.ToolbarCenterY(width, height) - size * .5f));
-		return new Rectangle(width - edge - (3 - index) * size, top, size, size);
+		var rules = ControlLayoutRules.Shared;
+		float unit = rules.Unit(rules.AutomaticScale * MobileControlViewport.Resolution(width, height) * MobileUiScale.SliderValue);
+		int size = Math.Max(1, (int)MathF.Round(rules.ToolbarSize * unit));
+		int edge = Math.Max(4, (int)MathF.Round(rules.ToolbarInset * unit * config.EdgePadding / 18f));
+		int top = (int)MathF.Round(Math.Max(rules.ToolbarInset * unit, MobileResourceLayoutSystem.ToolbarCenterY(width, height) - size * .5f));
+		return new Rectangle(width - edge - (rules.Toolbar.Length - 1 - index) * size, top, size, size);
 	}
 
 	public static Rectangle GetMinimapBounds(MobileJoystickConfig config, int width, int height)
@@ -592,8 +580,14 @@ internal static class MobileJoystickLayout
 		Point mapSize = config?.LargeMinimap == true ? MobileUiScale.NativeMinimapSize(size, Main.UIScale, Main.MapScale)
 			: MobileUiScale.CompactMinimapSize(width, height, Main.MapScale);
 		int mapWidth = mapSize.X, mapHeight = mapSize.Y;
+		bool compact = config?.LargeMinimap == false;
+		if (compact) {
+			mapWidth = Math.Max(1, (int)MathF.Round(mapWidth * .866f));
+			mapHeight = Math.Max(1, (int)MathF.Round(mapHeight * .866f));
+		}
 		int edge = Math.Max(4, (int)((config?.EdgePadding ?? 18) * scale * .5f));
 		var bounds = new Rectangle(width - edge - (int)(40f * scale) - mapWidth, (int)(64f * scale), mapWidth, mapHeight);
-		return MobileResourceLayoutSystem.PlaceMinimap(bounds, width, height, Math.Max(1, (int)MathF.Round(3f * scale)));
+		int gap = Math.Max(1, (int)MathF.Round((compact ? 19f : 3f) * scale));
+		return MobileResourceLayoutSystem.PlaceMinimap(bounds, width, height, gap);
 	}
 }

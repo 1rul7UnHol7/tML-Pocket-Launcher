@@ -117,9 +117,12 @@ public partial class MobileInventorySystem
 	{
 		// Direct touch uses the eye button below the grid. Keep the entire cell
 		// available for a swipe, including the corner used by the desktop toggle.
-		if (MobileTouchInput.UsingTouch && !MobileJoystickInput.TouchpadActive) return;
-		if (TryGetEquipmentHidden(context, index, out bool hidden))
-			Visibility(bounds, hidden, () => ToggleEquipmentVisibility(context, index));
+		if (!TryGetEquipmentHidden(context, index, out bool hidden)) return;
+		if (MobileTouchInput.UsingTouch && !MobileJoystickInput.TouchpadActive) {
+			visibilityTicks.Add((PeLayoutMetrics.VisibilityBadge(bounds), hidden));
+			return;
+		}
+		Visibility(bounds, hidden, () => ToggleEquipmentVisibility(context, index));
 	}
 
 	private void DrawEquipmentActions()
@@ -135,7 +138,7 @@ public partial class MobileInventorySystem
 			}
 			if (!current.HasValue) { selectedEquipment = null; selectedEquipmentItem = null; }
 		}
-		if (!dragging && current is { } selected) Border(selected.Bounds, Color.Gold);
+		if (!dragging && current is { } selected && !equipmentFaceDrawn) Border(selected.Bounds, Color.Gold);
 		bool hidden = false;
 		bool canToggle = !dragging && current is { } target && TryGetEquipmentHidden(target.Context, target.Index, out hidden);
 		if (IconButton(layout.EquipmentVisibility, hidden ? "VisibilityOff" : "VisibilityOn", T(hidden ? "Show" : "Hide"), enabled: canToggle))
@@ -150,7 +153,7 @@ public partial class MobileInventorySystem
 		InventoryButtonSurface(bounds, "SlotGreen", tint * .86f, enabled);
 		if (!DrawElement(layout.CraftAction, tint, "UnequipBag"))
 			InventoryGlyph("UnequipBag", ActionInset(bounds, 10, 4, 42, 42), tint);
-		Text(T("Unequip"), ActionInset(bounds, 0, 42, 62, 20), .8f);
+		Text(T("Unequip"), ActionInset(bounds, 0, 42, 62, 20), .8f, tint);
 		Tooltip(bounds, T("Unequip"));
 		if (!enabled || !Click(bounds)) return;
 

@@ -31,10 +31,8 @@ public partial class MobileMenuSystem
 		MobileCustomControl selected = SelectedCustomControl();
 		if (!quickEditing && basicProperties && selected != null && editorControls.TryGetValue(selected.Id, out var selectedButton)) {
 			if (selected.Launcher == null && selected.Kind == MobileCustomControlKind.RadialMenu && pressed && !editorInputBlocked) {
-				float radius = selectedButton.Radius;
-				Vector2 center = selectedButton.Center;
 				for (int slot = 0; slot < 4; slot++) {
-					if (Vector2.DistanceSquared(pressPosition, center + EditorRadialDirection(slot) * radius * EditorRadialOrbit) <= radius * radius * .36f) {
+					if (RadialLayout.EditorTarget(selectedButton, slot).Contains(pressPosition.ToPoint())) {
 						consumed = true;
 						return;
 					}
@@ -198,7 +196,11 @@ public partial class MobileMenuSystem
 			var defaults = config.ForDefaultLayout();
 			defaults.ControlLayout = mode;
 			editorDraft = MobileCustomControls.Snapshot(defaults, PlayerInput.RealScreenWidth, PlayerInput.RealScreenHeight);
-		} else editorDraft = MobileCustomControls.CreateDefaults(config)[selectedCustomPreset];
+			editorDraft.TouchpadLayoutEdited = true;
+		} else {
+			editorDraft = MobileCustomControls.CreateDefaults(config)[selectedCustomPreset];
+			MaterializeControlPositions(config, editorDraft, PlayerInput.RealScreenWidth, PlayerInput.RealScreenHeight);
+		}
 		editorDraft.Name = presetName;
 		editorHotbarProfile.Reset(config.HotbarMode.Region);
 		selectedControlId = null;

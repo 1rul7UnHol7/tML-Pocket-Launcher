@@ -1,18 +1,13 @@
-using System.Collections.Generic;
 using Microsoft.Xna.Framework;
 using Microsoft.Xna.Framework.Graphics;
 using Terraria;
 
 namespace MobileJoystick;
 
-public partial class MobileJoystickSystem
+internal static partial class MobileControlRenderer
 {
-	private readonly Dictionary<RadialMotion.Key, MobileRadialControl> drawnRadials = new();
-	private readonly List<(MobileControlButton Button, RadialPose Pose)> expandedMenus = new();
-
-	private void DrawRadialControl(SpriteBatch spriteBatch, Color color, MobileRadialControl radial, RadialPose pose)
+	internal static void Radial(SpriteBatch spriteBatch, Color color, MobileControlButton button, RadialPose pose, bool active)
 	{
-		var button = radial.Button;
 		bool potions = button.Action == MobileControlAction.QuickPotions;
 		bool custom = button.Action == MobileControlAction.RadialMenu;
 		Vector2 center = button.Center;
@@ -21,34 +16,24 @@ public partial class MobileJoystickSystem
 		bool pe = gameSurface && UiTextureAssets.UseMobileTextures;
 		bool pixel = gameSurface && RadialArtwork.Available;
 		float radius = button.Radius;
-		float diameter = pose.Diameter(radius * 2f, radius * 5.6f);
+		float diameter = pose.Diameter(radius * 2f, radius * (2 * RadialLayout.Expansion));
 		Color tint = Color.White * (.92f * pose.Opacity);
 		if (gameSurface && appearance != null) tint = LauncherControlArtwork.ArtworkTint(appearance, tint);
 		if (pixel)
 			RadialArtwork.Draw(spriteBatch, center, diameter, tint, pose, style: appearance, closedSize: radius * 2f);
 		else if (pe)
-			NativeControlTheme.PeRadial(spriteBatch, center, diameter, radius, tint, radial.Active && pose.Selected < 0);
+			NativeControlTheme.PeRadial(spriteBatch, center, diameter, radius, tint, active && pose.Selected < 0);
 		else if (!gameSurface)
-			LauncherControlArtwork.DrawSurface(spriteBatch, appearance, center, radial.OuterRadius, Color.White * pose.Opacity, false,
-				pose.Diameter(radius, radial.OuterRadius) / radial.OuterRadius);
+			LauncherControlArtwork.DrawSurface(spriteBatch, appearance, center, radius * RadialLayout.Expansion, Color.White * pose.Opacity, false,
+				pose.Diameter(1f, RadialLayout.Expansion) / RadialLayout.Expansion);
 		else
-			NativeControlTheme.Radial(spriteBatch, center, diameter / 5.6f, tint);
+			NativeControlTheme.Radial(spriteBatch, center, diameter / (2 * RadialLayout.Expansion), tint);
 
-		float distance = MathHelper.Lerp(radius * .5f, pixel ? radius * RadialArtwork.FourWayOrbit : radial.OuterRadius * .75f, pose.Travel);
 		for (int i = 0; i < 4; i++) {
-			MobileControlAction? action = custom
-				? button.RadialActions != null && i < button.RadialActions.Count && button.RadialActions[i] != MobileControlAction.Unbound
-					? button.RadialActions[i] : null
-				: i switch {
-					0 => potions ? MobileControlAction.Heal : null,
-					1 => potions ? MobileControlAction.Mana : MobileControlAction.ZoomIn,
-					2 => potions ? MobileControlAction.Buff : null,
-					_ => potions ? null : MobileControlAction.ZoomOut
-				};
+			MobileControlAction? action = RadialLayout.Action(button, i);
 			bool selected = pose.Selected == i;
-			Vector2 direction = LauncherControlArtwork.Direction(i, 4);
-			Vector2 iconPosition = center + direction * distance;
-			float scale = pose.IconScale * (selected && pixel ? 1.08f : 1f);
+			Vector2 iconPosition = RadialLayout.Position(button, i, pose.Travel);
+			float scale = pose.IconScale * (selected ? 1.08f : 1f);
 			float iconSize = radius * scale;
 			Color ink = (selected ? Color.White : color) * pose.Symbols;
 			if (pe && (!action.HasValue || selected)) {
@@ -76,8 +61,8 @@ public partial class MobileJoystickSystem
 				else if (bound is MobileControlAction.Heal or MobileControlAction.Mana or MobileControlAction.Buff)
 					MobileControlArtwork.DrawPotionItemIcon(spriteBatch, bound, iconPosition, iconSize, ink);
 				else if (!MobileControlArtwork.DrawActionIcon(spriteBatch, bound, iconPosition, iconSize, ink))
-					DrawTexture(spriteBatch, MobileJoystickLayout.GetDefaultTexture(bound), iconPosition, iconSize, ink);
-				Vector2 numberPosition = center + direction * distance * (pixel ? .66f : .6f);
+					NativeControlTheme.Legacy(spriteBatch, MobileJoystickLayout.GetDefaultTexture(bound), iconPosition, iconSize, ink);
+				Vector2 numberPosition = Vector2.Lerp(center, iconPosition, .66f);
 				Utils.DrawBorderString(spriteBatch, (i + 1).ToString(), numberPosition,
 					(pixel ? new Color(255, 222, 158) : Color.White) * pose.Symbols, iconSize / 48f, .5f, .5f);
 			}

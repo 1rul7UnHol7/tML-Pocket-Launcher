@@ -97,7 +97,7 @@ internal static partial class MobileJoystickInput
 		Rectangle minimap = MobileMinimapSystem.TouchBounds();
 		foreach (MobileTouchContact contact in touches) {
 			Point point = contact.Position.ToPoint();
-			if (contact.Id < 0 || contact.IsReleased || ButtonOwnsContact(contact.Id) || IsRadialContact(contact.Id) || minimap.Contains(point)
+			if (contact.Id < 0 || contact.Id == PadHudContact || contact.IsReleased || ButtonOwnsContact(contact.Id) || IsRadialContact(contact.Id) || minimap.Contains(point)
 				|| MobileInventorySystem.OwnsContact(contact.Id) || MobileInventorySystem.BlocksControl(contact.Position)
 				|| MobileExternalUiSystem.BlocksInventory(contact.Position) || contact.Id == joystickFingerId
 				|| contact.Id == attackFingerId || TouchesAnyControl(contact)) continue;

@@ -11,6 +11,8 @@
     <Reference Include="../../../external/monomod/*.dll" />
   </ItemGroup>
   <ItemGroup>
+    <None Include="../../../android/app/src/main/assets/control-layouts/*.zip" Link="Layouts/%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
+    <None Update="Fixtures/control-bounds.json" CopyToOutputDirectory="PreserveNewest" />
     <None Update="Fixtures/zh-CN.json" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 </Project>

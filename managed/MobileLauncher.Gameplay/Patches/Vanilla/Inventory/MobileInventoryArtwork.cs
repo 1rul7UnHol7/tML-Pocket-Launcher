@@ -33,6 +33,14 @@ public partial class MobileInventorySystem
 		// The built-in hidden-eye glyph includes its own diagonal stroke.
 		bool needsSlash = hidden && UiTextureAssets.UseMobileTextures;
 		if (needsSlash) key = "VisibilityOn";
+		// Older imports cropped a necklace for every accessory and a ring for the pet.
+		// Read the actual 34px cell from the complete imported sheet when available.
+		if (UiTextureAssets.UseMobileTextures && PeLayoutMetrics.EquipmentFrame(key) is { } frame
+			&& OriginalTexture("EquipmentGlyphs") is { Width: 102, Height: 238 } sheet) {
+			batch.Draw(sheet, bounds.Center.ToVector2(), frame, tint, 0f, frame.Size() * .5f,
+				Math.Min(bounds.Width, bounds.Height) * fit / frame.Width, SpriteEffects.None, 0f);
+			return;
+		}
 		Texture2D icon = key == "Defense" ? NativeDefenseShield : OriginalTexture(key);
 		if (icon == null) return;
 		if (key == "Defense" && UiTextureAssets.UseMobileTextures && icon.Width == 38 && icon.Height == 48) {
@@ -104,7 +112,10 @@ public partial class MobileInventorySystem
 	{
 		string material = selected ? "SlotSelected" : item.IsAir ? "Slot" : "SlotOccupied";
 		var background = ResourcePackUi.FromPack(selected ? TextureAssets.InventoryBack14 : TextureAssets.InventoryBack);
-		Instance.DrawSurface(batch, bounds, material, selected ? Color.White : Color.White * .86f, background);
+		bool pe = UiTextureAssets.UseMobileTextures;
+		if (pe && material == "SlotOccupied" && TextureProfile?.InventoryTextures?.ContainsKey(material) != true)
+			background ??= Instance.OriginalTexture("Slot");
+		Instance.DrawSurface(batch, bounds, material, selected ? Color.White : Color.White * (pe ? .8f : .86f), background);
 	}
 
 	private bool DrawElement(InventoryElement element, Color tint, string material)
@@ -116,26 +127,49 @@ public partial class MobileInventorySystem
 			&& CustomControlTextures.Draw(Main.spriteBatch, png, element.Bounds.Center.ToVector2(), element.Bounds.Size(), tint, stretch: true);
 	}
 
-	private void DrawPhoneSlot(Item item, int context, int index, InventoryElement element, bool locked = false, bool dragHighlight = false, bool dim = false)
+	// Use the same native stack font, offsets and mod callbacks with the bag open or closed.
+	internal static void DrawPeSlotItem(SpriteBatch batch, Item item, Rectangle bounds, Color tint)
+	{
+		float previous = Main.inventoryScale;
+		try {
+			SetSlotScale(bounds);
+			MobileItemDrawing.DrawSlot(batch, ref item, ItemSlot.Context.ChatItem, bounds.TopLeft(), tint);
+		}
+		finally { Main.inventoryScale = previous; }
+	}
+
+	private void DrawPhoneSlot(Item item, int context, int index, InventoryElement element, bool locked = false, bool dragHighlight = false, bool dim = false, Texture2D selection = null)
 	{
 		Rectangle bounds = element;
 		bool selected = dragHighlight || context == ItemSlot.Context.InventoryItem && index == selectedSlot && !dragging && !magicDragging && !ContainerSelectionValid && !HasSelectedMagicSlot
 			|| context == ItemSlot.Context.ShopItem && index == selectedShopSlot;
 		string material = SlotMaterial(item, context, selected);
-		Color tint = locked ? Color.White * .22f : dim ? Color.White * .32f : selected ? Color.White : Color.White * .86f;
-		if (!DrawElement(element, tint, material))
-			InventorySurface(bounds, material, tint, PackSlotBackground(context, index, material));
+		Color tint = locked ? Color.White * .22f : dim ? Color.White * .32f : selected ? Color.White : Color.White * (UiTextureAssets.UseMobileTextures ? .8f : .86f);
+		if (!DrawElement(element, tint, material)) {
+			var background = PackSlotBackground(context, index, material) ?? selection;
+			if (selection != null && !locked && !dim) tint = Color.White;
+			if (UiTextureAssets.UseMobileTextures && !selected && background == null && TextureProfile?.InventoryTextures?.ContainsKey(material) != true)
+				background = material == "SlotOccupied" ? OriginalTexture("Slot") : PeSlotPalette.ForSlot(context, material);
+			InventorySurface(bounds, material, tint, background);
+		}
 		if (!item.IsAir) {
+			Color ink = locked ? Color.Gray : dim ? Color.White * .36f : Color.White;
+			if (UiTextureAssets.UseMobileTextures) {
+				DrawPeSlotItem(Main.spriteBatch, item, bounds, ink);
+				return;
+			}
 			SetSlotScale(bounds);
 			Main.inventoryScale *= .9f;
 			// ChatItem runs native item/stack drawing and mod callbacks without
 			// drawing a desktop background over the original phone frame.
-			MobileItemDrawing.DrawSlot(Main.spriteBatch, ref item, ItemSlot.Context.ChatItem, bounds.TopLeft() + bounds.Size() * .05f,
-				locked ? Color.Gray : dim ? Color.White * .36f : Color.White);
+			MobileItemDrawing.DrawSlot(Main.spriteBatch, ref item, ItemSlot.Context.ChatItem, bounds.TopLeft() + bounds.Size() * .05f, ink);
 			return;
 		}
 		string placeholder = SlotPlaceholder(context, index);
-		if (placeholder != null) InventoryGlyph(placeholder, bounds, Color.White * (locked || dim ? .12f : .3f), .68f);
+		float fit = UiTextureAssets.UseMobileTextures ? placeholder switch {
+			"EmptyCoin" => .32f, "EmptyAmmo" => .58f, "EmptyAccessory" => .6f, _ => .68f
+		} : .68f;
+		if (placeholder != null) InventoryGlyph(placeholder, bounds, Color.White * (locked || dim ? .12f : .3f), fit);
 	}
 
 	// The same mobile material can represent several different ItemSlot backgrounds.
@@ -165,7 +199,7 @@ public partial class MobileInventorySystem
 		});
 	}
 
-	private static string SlotMaterial(Item item, int context, bool selected)
+	private string SlotMaterial(Item item, int context, bool selected)
 		=> selected ? context == ItemSlot.Context.ShopItem ? "SlotShop" : item.favorited ? "SlotFavoriteSelected" : "SlotSelected" : context switch {
 			ItemSlot.Context.InventoryItem when item.favorited => "SlotFavorite",
 			ItemSlot.Context.InventoryItem when item.newAndShiny && ItemSlot.Options.HighlightNewItems => "SlotNew",
@@ -173,7 +207,7 @@ public partial class MobileInventorySystem
 			8 or 10 => LoadoutMaterial(Main.LocalPlayer.CurrentLoadoutIndex),
 			16 or 17 or 18 or 19 or 20 => "SlotGreen",
 			9 or 11 or 12 or 33 => "SlotTeal",
-			3 or 4 or 32 => "SlotPurple",
+			3 or 4 or 32 => UiTextureAssets.UseMobileTextures ? "SlotPink" : "SlotPurple",
 			ItemSlot.Context.ShopItem => "SlotShop",
 			6 => "Tool",
 			_ => "Slot"
@@ -195,14 +229,54 @@ public partial class MobileInventorySystem
 
 	private bool NavigationButton(InventoryElement bounds, string glyph, string hint, bool active, Item itemIcon = null, bool allowDuringItemUse = false)
 	{
-		InventoryButtonSurface(bounds, active ? "TabSelected" : "Slot", Color.White * .9f);
+		var face = active ? "TabSelected" : "Slot";
+		bool pe = UiTextureAssets.UseMobileTextures && TextureProfile?.InventoryTextures?.ContainsKey(face) != true;
+		if (pe) DrawPeTab(bounds, glyph, active);
+		else InventoryButtonSurface(bounds, face, Color.White * .9f);
 		if (!DrawElement(bounds, Color.White, glyph)) {
-			if (itemIcon == null) InventoryGlyph(glyph, bounds, Color.White, .72f);
-			else MobileJoystickSystem.DrawButtonItemIcon(Main.spriteBatch, itemIcon, bounds.Bounds.Center.ToVector2(),
-				Math.Min(bounds.Bounds.Width, bounds.Bounds.Height) * .72f, Color.White);
+			if (itemIcon != null) MobileJoystickSystem.DrawButtonItemIcon(Main.spriteBatch, itemIcon, bounds.Bounds.Center.ToVector2(),
+				Math.Min(bounds.Bounds.Width, bounds.Bounds.Height) * (pe ? .58f : .72f), Color.White);
+			else if (pe && glyph == "Pvp" && TextureProfile?.InventoryTextures?.ContainsKey(glyph) != true
+				&& UiTextureAssets.HasAsset("MobileMenu/PauseInvite") && UiTextureAssets.Request("MobileMenu/PauseInvite").Value is { Width: 32, Height: 32 } invite) {
+				// The invite sprite also contains the profile shared by the two-player tab.
+				var head = new Rectangle(0, 11, 18, 21);
+				Main.spriteBatch.Draw(invite, ActionInset(bounds, 23, 21, 28, 28), head, Color.White * .94f);
+				Main.spriteBatch.Draw(invite, ActionInset(bounds, 9, 15, 28, 28), head, Color.White);
+			}
+			else InventoryGlyph(glyph, bounds, Color.White, pe ? glyph switch {
+				"Bag" => .65f, "House" => .6f, "Craft" => .93f, _ => .72f
+			} : .72f);
+			if (pe && active && glyph is ("Craft" or "Equipment")) {
+				int dot = Math.Max(1, bounds.Bounds.Width / 20);
+				for (int x = 0; x < (glyph == "Craft" && !craftingExpanded ? 1 : 3); x++)
+					for (int y = 0; y < 3; y++)
+						Main.spriteBatch.Draw(TextureAssets.MagicPixel.Value, new Rectangle(bounds.Bounds.Right - (3 + x * 2) * dot,
+							bounds.Bounds.Bottom - (3 + y * 2) * dot, dot, dot), Color.White);
+			}
 		}
 		Tooltip(bounds, hint);
 		return Click(bounds, allowDuringItemUse);
+	}
+
+	private void DrawPeTab(Rectangle bounds, string glyph, bool active)
+	{
+		RecordHitArea(bounds);
+		Color face = glyph switch {
+			"Chest" => new Color(189, 93, 93),
+			"Craft" or "Equipment" when rightPage == 2 => new Color(189, 93, 93),
+			"Craft" or "Equipment" when rightPage == 0 => new Color(114, 94, 211),
+			"Craft" or "Equipment" => new Color(106, 165, 72),
+			_ => new Color(92, 103, 205)
+		};
+		int rim = Math.Max(1, bounds.Width / 20);
+		var pixel = TextureAssets.MagicPixel.Value;
+		Main.spriteBatch.Draw(pixel, bounds, face.MultiplyRGB(new Color(49, 49, 49)) * .88f);
+		bounds.Inflate(-rim, -rim);
+		Main.spriteBatch.Draw(pixel, bounds, active ? face : face.MultiplyRGB(new Color(119, 119, 119)) * .88f);
+		if (active || pointerDown && Hover(bounds)) {
+			Main.spriteBatch.Draw(pixel, new Rectangle(bounds.X, bounds.Y, bounds.Width, rim), Color.White * .2f);
+			Main.spriteBatch.Draw(pixel, new Rectangle(bounds.X, bounds.Y + rim, rim, bounds.Height - rim), Color.White * .16f);
+		}
 	}
 
 	private void DrawCraftCategoryGlyph(int category, Rectangle bounds, Color color)
@@ -230,6 +304,6 @@ public partial class MobileInventorySystem
 		var center = defense.Bounds.Center;
 		int half = Math.Max(1, (int)MathF.Round(side * .37f));
 		var label = new Rectangle(center.X - half, center.Y - half - (int)MathF.Round(side * .045f), half * 2, half * 2);
-		Text(player.statDefense.ToString(), label, side / Math.Max(.01f, 44f * layout.Scale * panelTextScale));
+		Text(player.statDefense.ToString(), label, side / Math.Max(.01f, (UiTextureAssets.UseMobileTextures ? 36f : 44f) * layout.Scale * panelTextScale));
 	}
 }

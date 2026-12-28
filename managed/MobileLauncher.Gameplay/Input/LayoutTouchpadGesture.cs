@@ -1,106 +1,151 @@
 using System;
 using System.Collections.Generic;
 using Microsoft.Xna.Framework;
+using Buttons = MobileJoystick.MobileMouseButtons.Buttons;
 
 namespace MobileJoystick;
 
-// One sample per pad, after all fingers have been assigned. The two-finger
-// midpoint must not depend on which finger SDL happened to enumerate first.
+// Only contacts captured by the same pad participate. Taps click at the
+// parked cursor, never at the position of either finger on the pad.
 internal sealed class LayoutTouchpadGesture
 {
+	internal readonly record struct SampleResult(Vector2 Delta, Buttons Buttons, int Wheel = 0);
+	private enum Phase { Idle, Single, LeftDrag, Pair, Scroll, RightDrag, Chord, ChordRight, Drain }
 	private const int HoldMilliseconds = 400;
 	private const int DragWindowMilliseconds = 280;
-	private int? finger;
-	private Vector2 start, previous;
+	private Phase phase;
+	private int primary, secondary;
+	private Vector2 start, otherStart, previous;
 	private long started, lastTap = -DragWindowMilliseconds - 1;
-	private bool moving, dragging, scrolling;
+	private bool moving, dragCandidate;
 	private float wheelRemainder;
-	private (int, int)? pair;
 
 	internal void Reset()
 	{
-		finger = null;
-		pair = null;
-		moving = dragging = scrolling = false;
+		phase = Phase.Idle;
+		moving = dragCandidate = false;
 		wheelRemainder = 0;
 		lastTap = -DragWindowMilliseconds - 1;
 	}
 
-	internal (Vector2 Delta, bool Left, int Wheel) Sample(List<MobileTouchContact> contacts, long now, float shortSide)
+	internal SampleResult Sample(List<MobileTouchContact> contacts, long now, float shortSide)
 	{
-		MobileTouchContact? first = null, second = null, released = null;
-		Vector2? finalA = null, finalB = null;
-		foreach (var contact in contacts) {
-			if (pair is { } ids && contact.State != TouchPhase.Invalid) {
-				if (contact.Id == ids.Item1) finalA = contact.Position;
-				if (contact.Id == ids.Item2) finalB = contact.Position;
-			}
-			if (contact.IsReleased) {
-				if (contact.Id == finger && contact.State == TouchPhase.Released) released = contact;
-			} else if (!first.HasValue) first = contact;
-			else second ??= contact;
+		if (contacts.Count == 0) {
+			if (phase != Phase.Idle) Reset();
+			return default;
 		}
-		if (first is { } a && second is { } b) {
-			var ids = a.Id < b.Id ? (a.Id, b.Id) : (b.Id, a.Id);
-			var midpoint = (a.Position + b.Position) * .5f;
-			if (ids != pair) {
-				Reset();
-				pair = ids;
-				scrolling = true;
-				previous = midpoint;
-			}
-			return (Vector2.Zero, false, Scroll(midpoint, shortSide));
+		if (phase == Phase.Drain || contacts.Count > 2) return Finish(contacts);
+		foreach (var contact in contacts)
+			if (contact.State == TouchPhase.Invalid) return Finish(contacts);
+
+		var a = contacts[0];
+		var b = contacts.Count == 2 ? contacts[1] : default;
+		if (phase == Phase.Idle) {
+			if (a.State != TouchPhase.Pressed) return Finish(contacts);
+			phase = Phase.Single;
+			primary = a.Id;
+			start = previous = a.Position;
+			started = now;
+			dragCandidate = now - lastTap <= DragWindowMilliseconds;
+			lastTap = -DragWindowMilliseconds - 1;
 		}
-		if (scrolling) {
-			// A short swipe can arrive as DOWN and UP with no intermediate move.
-			int wheel = finalA.HasValue && finalB.HasValue ? Scroll((finalA.Value + finalB.Value) * .5f, shortSide) : 0;
-			// Lifting one finger must not turn the other into a click or a jump.
-			pair = null;
-			if (first == null) Reset();
-			return (Vector2.Zero, false, wheel);
+		if (contacts.Count == 2 && b.Id == primary) (a, b) = (b, a);
+		if (a.Id != primary) return Finish(contacts);
+		if (phase == Phase.ChordRight) {
+			if (contacts.Count != 1 || a.IsReleased) return Finish(contacts);
+			return new(Move(a.Position), Buttons.Right);
 		}
 
 		float slop = Math.Max(4f, shortSide * .008f);
-		bool tap = false;
-		Vector2 delta = Vector2.Zero;
-		if (released is { } up) {
-			delta = Move(up.Position, slop);
-			tap = !moving && !dragging && now - started < HoldMilliseconds;
+		if (phase is Phase.Single or Phase.LeftDrag) {
+			if (contacts.Count == 1) return Single(a, now, slop);
+			if (a.IsReleased || b.State != TouchPhase.Pressed) return Finish(contacts);
+			secondary = b.Id;
+			if (phase == Phase.LeftDrag) {
+				phase = Phase.Chord;
+			} else {
+				phase = Phase.Pair;
+				start = a.Position;
+				otherStart = b.Position;
+				previous = (start + otherStart) * .5f;
+				started = now;
+			}
+		}
+		if (contacts.Count != 2 || b.Id != secondary) return Finish(contacts);
+		if (phase == Phase.Chord) {
+			// A deliberate left hold is already published. The second finger
+			// adds right without starting a scroll or interrupting the drag.
+			if (a.IsReleased) {
+				if (b.IsReleased) return Finish(contacts);
+				phase = Phase.ChordRight;
+				primary = b.Id;
+				previous = b.Position;
+				return new(Vector2.Zero, Buttons.Right);
+			}
+			if (b.IsReleased) phase = Phase.LeftDrag;
+			return new(Move(a.Position), b.IsReleased ? Buttons.Left : Buttons.Left | Buttons.Right);
+		}
+		return Pair(contacts, a, b, now, slop, shortSide);
+	}
+
+	private SampleResult Single(MobileTouchContact touch, long now, float slop)
+	{
+		moving |= Vector2.DistanceSquared(touch.Position, start) > slop * slop;
+		var delta = moving ? Move(touch.Position) : Vector2.Zero;
+		if (touch.IsReleased) {
+			bool tap = !moving && phase == Phase.Single;
+			Reset();
 			if (tap) lastTap = now;
-			finger = null;
+			return new(delta, tap ? Buttons.Left : Buttons.None);
 		}
-		if (first is not { } touch) {
-			if (finger.HasValue) Reset(); // Cancelled or lost contact.
-			return (delta, tap, 0);
+		// Do not press on the second DOWN of a double tap. It may be the
+		// first finger of a two-finger click immediately after a left click.
+		if (moving ? dragCandidate : now - started >= HoldMilliseconds) phase = Phase.LeftDrag;
+		return new(delta, phase == Phase.LeftDrag ? Buttons.Left : Buttons.None);
+	}
+
+	private SampleResult Pair(List<MobileTouchContact> contacts, MobileTouchContact a, MobileTouchContact b,
+		long now, float slop, float shortSide)
+	{
+		var midpoint = (a.Position + b.Position) * .5f;
+		bool ending = a.IsReleased || b.IsReleased;
+		if (phase == Phase.Pair) {
+			// Opposing motion can have a stationary midpoint. It still cancels a tap.
+			if (Vector2.DistanceSquared(a.Position, start) > slop * slop
+				|| Vector2.DistanceSquared(b.Position, otherStart) > slop * slop)
+				phase = Phase.Scroll;
+			else if (!ending && now - started >= HoldMilliseconds)
+				phase = Phase.RightDrag;
 		}
-		if (touch.Id != finger) {
-			if (touch.State != TouchPhase.Pressed) { Reset(); return default; }
-			finger = touch.Id;
-			start = previous = touch.Position;
-			started = now;
-			moving = false;
-			dragging = now - lastTap <= DragWindowMilliseconds;
-			lastTap = -DragWindowMilliseconds - 1;
-		}
-		delta += Move(touch.Position, slop);
-		if (!moving && now - started >= HoldMilliseconds) dragging = true;
-		return (delta, tap || dragging, 0);
+
+		SampleResult result = phase switch {
+			Phase.Scroll => new(Vector2.Zero, Buttons.None, Scroll(midpoint, shortSide)),
+			Phase.RightDrag => new(Move(midpoint), ending ? Buttons.None : Buttons.Right),
+			_ => new(Vector2.Zero, ending ? Buttons.Right : Buttons.None)
+		};
+		if (ending) Finish(contacts);
+		return result;
+	}
+
+	private SampleResult Finish(List<MobileTouchContact> contacts)
+	{
+		Reset();
+		foreach (var contact in contacts)
+			if (!contact.IsReleased) phase = Phase.Drain;
+		return default;
 	}
 
 	private int Scroll(Vector2 midpoint, float shortSide)
 	{
-		wheelRemainder += midpoint.Y - previous.Y;
-		previous = midpoint;
+		wheelRemainder += Move(midpoint).Y;
 		float step = Math.Max(12f, shortSide * .035f);
 		int wheel = (int)(wheelRemainder / step);
 		wheelRemainder -= wheel * step;
 		return wheel;
 	}
 
-	private Vector2 Move(Vector2 point, float slop)
+	private Vector2 Move(Vector2 point)
 	{
-		moving |= Vector2.DistanceSquared(point, start) > slop * slop;
-		if (!moving) return Vector2.Zero;
 		Vector2 delta = point - previous;
 		previous = point;
 		return delta;

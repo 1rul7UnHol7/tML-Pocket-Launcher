@@ -380,7 +380,7 @@ Configs: {
 
 		AimModeToggle: {
 			Label: Aim Mode Toggle
-			Tooltip: Tap to switch left/right click. Double-tap to aim only. Tap again to restore the previous click mode.
+			Tooltip: Tap to switch between “Aim and use” and “Aim only”. You can add “Right click” in Controls settings.
 		}
 
 		TargetLockToggle: {
@@ -666,15 +666,15 @@ UI: {
 	Advanced: Advanced
 	Aim: Aim
 	AimAndUse: Aim and use
-	AimByCategory: By category (separate place button)
-	MouseLeftClick: Left click
+	AimByCategory: By item category
+	AimGlobal: Global
 	MouseRightClick: Right click
 	MouseMiddleClick: Middle mouse button
 	MouseLeftAndRightClick: Left + right mouse buttons
 	Dash: Dash
-	MouseAimOnly: Aim only
 	AimDistance: Aim distance
 	AimMode: Aim Mode
+	IncludeRightClickInAimCycle: Include right click in aim modes
 	AimOnly: Aim only
 	All: All
 	AllInputs: All inputs
@@ -985,6 +985,7 @@ UI: {
 	KeyboardPanel: Keyboard panel
 	MousePanel: Mouse panel
 	EditCurrentPage: Edit current page
+	ToggleTouchpad: Toggle touchpad
 	MousePanelSize: Mouse size
 	MousePanelSensitivity: Mouse sensitivity
 	KeyboardPanelSize: Keyboard size

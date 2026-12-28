@@ -35,12 +35,15 @@ internal object MobileControlArtPreview {
             paths[path] = "$path.rawimg"
         }
         for (id in listOf(28, 110, 2349)) paths["Items/Item_$id"] = "Items/Item_$id.rawimg"
-        if (pe == null) for (name in listOf("ZoomPair", "QuickPotions"))
-            paths["ControlInsets/$name"] = "ControlInsets/$name.rawimg"
+        // PE supplies complete buttons. Drawn themes put these glyphs on a separate plate.
+        for (name in listOf("ZoomPair", "QuickPotions")) {
+            if (pe != null) paths[name] = "MobileControls/$name.rawimg"
+            else paths["ControlInsets/$name"] = "ControlInsets/$name.rawimg"
+        }
         if (pe == null) for (name in listOf("Hub", "Dial", "Divider"))
             paths["Radial/$name"] = "Radial/$name.rawimg"
         val drawings by lazy { if (source == "calamity") TouchDrawings.calamity(context) else TouchDrawings.load(context) }
-        if (pe == null) result.put("theme", source)
+        result.put("theme", if (pe != null) "pe" else source)
         val images = paths.values.toSet().associateWith { path ->
             val name = path.removeSuffix(".rawimg")
             if (pe != null) pe[name]?.let { runCatching { encodePng(it) }.getOrNull() }

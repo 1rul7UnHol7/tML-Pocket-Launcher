@@ -11,6 +11,12 @@ public sealed partial class MobileExternalUiSystem : MobileSystem
 {
 	private const BindingFlags Flags = BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance | BindingFlags.Static;
 
+	// The pinned Magic Storage adapter registers its own scroll handler here.
+	// Standard scrollbars use Terraria's native mouse dispatch.
+	private static readonly System.Collections.Generic.List<Predicate<UIState>> HandlesPanelScroll = new();
+
+	internal static bool BlocksWorldClickThrough => MobileModPopupTouch.Captured;
+
 	internal static bool HasDedicatedKeyboardClick(UIElement field) =>
 		field.GetType().FullName == MagicStorageSearchBarName || browserTextBox?.IsInstanceOfType(field) == true;
 
@@ -108,7 +114,6 @@ public sealed partial class MobileExternalUiSystem : MobileSystem
 		ApplyObservedBeforeInput(self.CurrentState);
 		if (!overlay || !MobileInventorySystem.TryUpdateFargoMode(orig, self, time))
 			MobileSpriteLayerLayout.UpdateInterface(orig, self, time);
-		if (overlay && ReferenceEquals(self.CurrentState, state)) MobileModPopupTouch.CompleteWithdrawal(state);
 	}
 
 	private sealed class LayoutSize { internal Vector2 Value; }
@@ -137,7 +142,6 @@ public sealed partial class MobileExternalUiSystem : MobileSystem
 
 	public override void Unload()
 	{
-		ResetForeignTouchScroll();
 		if (!Main.dedServ) {
 			On_UserInterface.Update -= UpdateExternalInterface;
 			On_UIImageButton.DrawSelf -= ExternalUiElementScale.DrawImageButton;

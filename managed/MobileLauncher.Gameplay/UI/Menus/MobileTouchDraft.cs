@@ -99,12 +99,22 @@ public partial class MobileMenuSystem
 
 	private void MaterializeControlPositions(MobileJoystickConfig config, MobileCustomPreset preset, int width, int height)
 	{
-		if (!preset.UseMobileLayoutPositions) return;
+		bool automatic = preset.UseMobileLayoutPositions;
+		bool toolbar = MobileToolbarLayout.HasDefaultRow(preset, config.EdgePadding);
 		RefreshEditorControls(config, preset, width, height);
+		MobileTouchpadLayout.Materialize(preset, editorControls, config, width, height);
+		if (!automatic && !toolbar) return;
 		preset.UseMobileLayoutPositions = false;
-		foreach (var control in preset.Controls)
-			if (!MobileJoystickLayout.IsHotbarButton(preset, control) && editorControls.TryGetValue(control.Id, out var button))
-				MobileJoystickLayout.SetCustomControlCenter(config, preset, control, width, height, button.Center);
+		foreach (var control in preset.Controls) {
+			if (!automatic && MobileToolbarLayout.Slot(control) == null) continue;
+			if (MobileJoystickLayout.IsHotbarButton(preset, control) || !editorControls.TryGetValue(control.Id, out var button)) continue;
+			if (control.Launcher == null) {
+				float scale = MobileJoystickLayout.CustomControlScale(control, config, width, height);
+				float radius = ControlLayoutRules.Shared.Diameter(control.Kind) * .5f;
+				if (scale > 0) control.Size = Math.Clamp(button.Radius / (radius * scale), MobileCustomControls.MinimumSize, MobileCustomControls.MaximumSize);
+			}
+			MobileJoystickLayout.SetCustomControlCenter(config, preset, control, width, height, button.Center);
+		}
 	}
 
 	private void BeginCustomEdit(MobileCustomPreset current = null)

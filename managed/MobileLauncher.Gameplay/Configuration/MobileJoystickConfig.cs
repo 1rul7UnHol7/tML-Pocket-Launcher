@@ -11,7 +11,9 @@ public enum MobileHotbarOrientation { Vertical, Horizontal }
 public enum MobileHotbarStyle { FollowLayout, Vertical, Horizontal }
 public enum MobileTargetLockPriority { Nearest, NearCursor }
 public enum MobileBossBarMode { Adaptive, Compact, Default }
+// Keep the old value and name for profiles that start with global aim and use.
 public enum MobileAimMode { ByCategory = 0, AimAndUse = 1 }
+internal enum AimStickMode { AimAndUse, AimOnly, RightClick }
 public enum MobileCursorStyle {
 	Vanilla = 0,
 	DottedDiagonalCross = 2,
@@ -213,13 +215,13 @@ public class MobileJoystickConfig
 	internal const string PcLayoutPackId = "041949c1-46a0-3068-9da9-b46c58d4894a";
 	internal const string PeLayoutPackId = "227b1d9c-d7c8-3f61-9974-b871c971b2f1";
 	internal const string CalamityLayoutPackId = "90019757-4f04-32c0-850c-b0d7b0f6f3a4";
-	internal bool IsDefaultLayoutPack => ActiveLayoutPackId is PcLayoutPackId or PeLayoutPackId or CalamityLayoutPackId;
 	internal const float MinControlScale = .6f;
-	internal float MaxControlScale => IsDefaultLayoutPack ? 2.5f : 2f;
+	internal const float MaxControlScale = 2.5f;
 	// Keep the stored physical multiplier so existing layouts retain their button dimensions.
 	private float? controlScale;
 	public float ControlScale {
-		get => controlScale ?? (IsDefaultLayoutPack ? 2f : 1.8f);
+		get => controlScale ?? (MobileJoystickLayout.GetCustomPreset(this) is { UseMobileLayoutPositions: false }
+			? ControlLayoutRules.Shared.FreeScale : ControlLayoutRules.Shared.AutomaticScale);
 		set => controlScale = value;
 	}
 
@@ -257,8 +259,25 @@ public class MobileJoystickConfig
 
 	public float CursorOpacity { get; set; } = 1f;
 
-	public MobileAimMode AimMode { get; set; } = MobileAimMode.AimAndUse;
+	public MobileAimMode AimMode { get; set; } = MobileAimMode.ByCategory;
+	public bool IncludeRightClickInAimCycle { get; set; }
 
+	[JsonProperty(NullValueHandling = NullValueHandling.Ignore)]
+	internal Dictionary<MobileAimCategory, AimStickMode> AimModes { get; private set; } = new();
+
+	[JsonProperty(NullValueHandling = NullValueHandling.Ignore)]
+	internal Dictionary<MobileAimCategory, bool> SmartCursors { get; private set; } = new();
+
+	internal void SetRightClickInAimCycle(bool enabled)
+	{
+		IncludeRightClickInAimCycle = enabled;
+		if (enabled) return;
+		// Clear inactive categories too, so opting in again cannot trigger a surprise alternate use.
+		foreach (var entry in AimModes)
+			if (entry.Value == AimStickMode.RightClick) AimModes[entry.Key] = AimStickMode.AimAndUse;
+	}
+
+	// Non-default preferences in older profiles still apply until a category is customized.
 	public bool WeaponSmartCursor { get; set; } = true;
 	public bool ToolSmartCursor { get; set; } = true;
 	public bool PlaceableSmartCursor { get; set; } = false;
@@ -301,7 +320,7 @@ public class MobileJoystickConfig
 	internal void Apply()
 	{
 		if (!Enum.IsDefined(TargetLockPriority)) TargetLockPriority = MobileTargetLockPriority.Nearest;
-		if (!Enum.IsDefined(AimMode)) AimMode = MobileAimMode.AimAndUse;
+		if (!Enum.IsDefined(AimMode)) AimMode = MobileAimMode.ByCategory;
 		if (!Enum.IsDefined(CursorStyle)) CursorStyle = MobileCursorStyle.Vanilla;
 		if (!Enum.IsDefined(HotbarOrientation)) HotbarOrientation = MobileHotbarOrientation.Vertical;
 		if (!Enum.IsDefined(HotbarStyle)) HotbarStyle = MobileHotbarStyle.FollowLayout;

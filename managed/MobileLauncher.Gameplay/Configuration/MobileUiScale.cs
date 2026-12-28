@@ -14,7 +14,7 @@ internal static class MobileUiScale
 	internal static float Preference(float value) => float.IsFinite(value) ? Math.Clamp(value, Minimum, Maximum) : Default;
 	internal static float SliderValue => Preference(Main.UIScaleWanted);
 	// At 100% the phone HUD uses its existing artwork and spacing calibration.
-	private const float FullHudRatio = 1.05f;
+	private static float FullHudRatio => ControlLayoutRules.Shared.HudRatio;
 	internal static float HudRatio => FullHudRatio * SliderValue;
 
 	internal const float MinimapMinimum = .5f, MinimapMaximum = 1f, MinimapDefault = .7f;
@@ -22,7 +22,7 @@ internal static class MobileUiScale
 
 	internal static float MinimapRatio(float mapPreference)
 	{
-		const float smallest = .5f * FullHudRatio;
+		float smallest = .5f * FullHudRatio;
 		float mapProgress = (MinimapPreference(mapPreference) - MinimapMinimum) / (MinimapMaximum - MinimapMinimum);
 		return (smallest + (2f - smallest) * mapProgress) * SliderValue;
 	}
@@ -197,16 +197,9 @@ internal static class MobileUiScale
 
 	internal static float EditorPixels(int width, int height)
 	{
-		const float fullEditorRatio = 1f + (FullHudRatio - 1f) * .15f;
+		float fullEditorRatio = 1f + (FullHudRatio - 1f) * .15f;
 		float fullSize = Math.Min(width / 1440f, height / 720f) * fullEditorRatio;
 		return Math.Min(fullSize, Math.Min(width, height) / 560f) * SliderValue;
 	}
 
-	internal static float InventoryScale(int width, int height)
-	{
-		// A 48-unit inventory cell was 94 pixels at 1080p on the default 100% layout.
-		float resolution = Math.Min(height / 1080f, width / 1920f);
-		int fullCell = Math.Max(16, (int)(50f * (1.8f * resolution * FullHudRatio)));
-		return fullCell / 48f * SliderValue;
-	}
 }
