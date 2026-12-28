@@ -41,7 +41,9 @@ public sealed class MobileTextInputSystem : MobileSystem
     private static ulong? lastTextReader;
     internal static bool HasTextReader => Main.hasFocus && (HasNativeTextField || owner != null || PlayerInput.WritingText
         || lastTextReader is ulong frame && inputFrame - frame <= 1);
-    internal static bool AutoInput => AutoImeEnabled && Main.hasFocus && !MobileTouchInput.UsingKeyboardMouse && !MobileMenuSystem.DrawingEditorScene;
+    // Physical keyboard/mouse mode must keep text fields working too. Soft IME
+    // presentation is still gated by the Android host request.
+    internal static bool AutoInput => AutoImeEnabled && Main.hasFocus && !MobileMenuSystem.DrawingEditorScene;
     internal static readonly bool AutoImeEnabled = ReadAutoImeEnabled();
     private static bool ReadAutoImeEnabled()
     {
