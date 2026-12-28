@@ -84,7 +84,7 @@ internal class LauncherController(private val context: Context) {
                     .also { activeModRepository = it }
         }
     private val mobileControls get() = MobileControlsSettings(gameStorage.userData())
-    private val controlPacks = ControlLayoutPacks(File(context.filesDir, "control-layout-packs"), context.assets,
+    private val controlPacks = ControlLayoutPacks(File(context.filesDir, "control-layout-packs"),
         selectedSource = {
             // The installed Android app is selectable before its first asset conversion.
             val id = packageStatus().optString("terrariaSource")

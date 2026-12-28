@@ -72,7 +72,7 @@ internal static class MobileControlArtwork
 		string background = entry?.Category == "surface" ? textureName : GetButtonBackground(action);
 		bool pe = PeArtwork && !custom;
 		if (pe && action == MobileControlAction.Zoom) background = "PhoneTealCircle";
-		if (background == null && UiTextureAssets.UseCalamityTextures && action is
+		if (background == null && UiTextureAssets.UseOrnateTextures && action is
 			MobileControlAction.AutoSelect or MobileControlAction.CycleUseProfile or MobileControlAction.MapAlphaCycle)
 			background = "PhoneTealCircle";
 		if (background == null && action == MobileControlAction.AutoSelect)

@@ -36,7 +36,7 @@ internal readonly struct MobileControlButton
 	public MobileCustomControl CustomControl { get; }
 	public string TextureName { get; }
 	public string CustomTexture { get; }
-	public MobileLauncherControl Appearance { get; }
+	public MobileLauncherControl Appearance { get; init; }
 	public string Name { get; }
 
 	public Vector2 Center { get; init; }

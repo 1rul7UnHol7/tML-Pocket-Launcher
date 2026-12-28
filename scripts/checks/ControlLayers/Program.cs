@@ -18,6 +18,11 @@ void Check(bool success, string message)
 foreach (var locale in new[] { "en-US", "zh-Hans", "ru-RU", "es-ES", "pt-BR" })
 {
     var label = MobileControlsText.Format(locale, "Touch");
+    foreach (var key in new[] { "FargoLayoutName", "FargoTextures" }) {
+        var value = MobileControlsText.Format(locale, key);
+        Check(value.Contains("Fargo") && value != key && (locale == "en-US" || value != MobileControlsText.Format("en-US", key)),
+            $"Localized {key} for {locale}");
+    }
     var padLabel = MobileControlsText.Format(locale, "ToggleTouchpad");
     Check(padLabel != "ToggleTouchpad" && (locale == "en-US" || padLabel != MobileControlsText.Format("en-US", "ToggleTouchpad")),
         $"Localized pad switch for {locale}");
@@ -404,17 +409,14 @@ void CheckGrappleArtwork(MobileJoystickConfig config, int width, int height, UiT
 void CheckPackInputParity()
 {
     var packs = new Dictionary<string, MobileJoystickConfig>();
-    foreach (var id in new[] { MobileJoystickConfig.PcLayoutPackId, MobileJoystickConfig.PeLayoutPackId, MobileJoystickConfig.CalamityLayoutPackId })
+    foreach (var id in new[] { MobileJoystickConfig.PcLayoutPackId, MobileJoystickConfig.PeLayoutPackId, MobileJoystickConfig.CalamityLayoutPackId,
+        MobileJoystickConfig.FargoLayoutPackId, MobileJoystickConfig.CompactLayoutPackId })
         packs.Add(id, new MobileJoystickConfig { Extra = new Dictionary<string, JToken> { ["LauncherActiveLayoutPack"] = id } });
-    foreach (var file in Directory.GetFiles(Path.Combine(AppContext.BaseDirectory, "Layouts"), "*.zip")) {
-        using var archive = System.IO.Compression.ZipFile.OpenRead(file);
-        using var reader = new StreamReader(archive.GetEntry("profile.json").Open());
-        var config = JsonConvert.DeserializeObject<MobileJoystickConfig>(reader.ReadToEnd());
-        if (MobileJoystickLayout.GetCustomPreset(config)?.UseMobileLayoutPositions == true)
-            packs.Add(Path.GetFileName(file), config);
+    Check(packs.Count == 5 && packs.ContainsKey("857e9452-a09c-3329-8978-daaa5a6f9415"), "All built-in themes use stable IDs");
+    foreach (var culture in new[] { "en-US", "zh-Hans", "ru-RU", "pt-BR", "es-ES" }) {
+        string labels = UiTextureAssets.ReadText($"Localization/{culture}_Mods.MobileJoystick.hjson");
+        Check(labels.Contains("CompactLayoutName") && labels.Contains("FargoTextures"), $"Theme labels in {culture}");
     }
-    Check(new[] { "calamity-mobile.zip", "compact-small-screen.zip", "low-end-boss-combat.zip", "player-mobile.zip" }
-        .All(packs.ContainsKey), "Exercise all shipped automatic presets");
     var source = typeof(UiTextureAssets).GetProperty("Source", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static);
     var original = UiTextureAssets.Source;
     try {
@@ -424,12 +426,30 @@ void CheckPackInputParity()
             source.SetValue(null, UiTextureSource.Pe);
             var reference = MobileJoystickLayout.CreateControlsLayout(baseline, w, h);
             var referenceBar = MobileJoystickLayout.CreateHotbarLayout(baseline, w, h);
+            var painted = reference.Buttons.Select(CompactControlArtwork.Style).Where(b => b.Appearance != null).ToArray();
+            Check(painted.Length == 16 && reference.Sticks.Count == 2, "Compact covers sixteen actions and both sticks");
+            foreach (var stick in reference.Sticks) {
+                var styled = CompactControlArtwork.Style(stick);
+                Check(styled.Appearance.Number("stickKnobSize") == .36f && stick.Appearance == null
+                    && styled.Radius == stick.Radius && styled.Center == stick.Center, "Compact keeps stick geometry");
+            }
+            foreach (var styled in painted) {
+                var raw = reference.Buttons.Single(b => b.Action == styled.Action);
+                Check(raw.Appearance == null && raw.Bounds == styled.Bounds && styled.Appearance.Number("borderOpacity") == .53f,
+                    $"Compact draws {raw.Action} independently of the input layout");
+            }
+            var user = new MobileControlButton(MobileControlAction.Jump, "Jump", Vector2.Zero, 20, appearance: circle);
+            Check(CompactControlArtwork.Style(user).Appearance == circle, "Keep custom paint");
+            Check(CompactControlArtwork.Style(new MobileControlButton(MobileControlAction.Jump, "Jump", Vector2.Zero, 20,
+                customTexture: "user.png")).Appearance == null, "Keep custom PNGs");
             var targets = reference.Buttons.Select(button => {
                 var corner = button.Center + new Vector2(.85f * button.Radius);
                 return (button.Action, button.Bounds, corner, hit: button.Contains(corner));
             }).ToArray();
             foreach (var theme in Enum.GetValues<UiTextureSource>()) {
                 source.SetValue(null, theme);
+                Check(UiTextureAssets.UseOrnateTextures == (theme is UiTextureSource.Calamity or UiTextureSource.Fargo),
+                    $"Use decorated control surfaces for {theme}");
                 CheckGrappleArtwork(baseline, w, h, theme);
                 Check(!circle.Contains(new(9, 9), Vector2.Zero, new(20)), $"Circular controls keep their corners clear under {theme}");
                 foreach (var (name, config) in packs) {

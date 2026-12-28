@@ -9,17 +9,21 @@ namespace MobileJoystick;
 
 public partial class MobileMenuSystem
 {
-	private static Color InterfaceGold => PcUiPalette.Active ? PcUiPalette.Focus : new Color(255, 214, 132);
+	private static Color InterfaceGold => FargoPalette.Active ? FargoPalette.Highlight
+		: PcUiPalette.Active ? PcUiPalette.Focus : new Color(255, 214, 132);
 	private static Color InterfaceText => PcUiPalette.Active ? PcUiPalette.Text : InterfaceGold;
-	private static Color InterfaceAccent => UiTextureAssets.UseCalamityTextures ? new Color(255, 166, 97)
+	private static Color InterfaceAccent => FargoPalette.Active ? FargoPalette.Accent
+		: UiTextureAssets.Source == UiTextureSource.Calamity ? new Color(255, 166, 97)
 		: MobileInterfaceSkin.Active ? PcUiPalette.Accent : new Color(99, 227, 207);
 	private static Color InterfaceInk => UiTextureAssets.Source switch {
 		UiTextureSource.Calamity => new Color(41, 16, 30),
+		UiTextureSource.Fargo => FargoPalette.Ink,
 		UiTextureSource.Pe => new Color(15, 24, 38),
 		_ => PcUiPalette.Backdrop
 	};
-	private static Color InterfaceMuted => PcUiPalette.Active ? PcUiPalette.Muted
-		: UiTextureAssets.UseCalamityTextures ? new Color(225, 188, 184) : new Color(179, 199, 215);
+	private static Color InterfaceMuted => FargoPalette.Active ? FargoPalette.Muted
+		: PcUiPalette.Active ? PcUiPalette.Muted
+		: UiTextureAssets.Source == UiTextureSource.Calamity ? new Color(225, 188, 184) : new Color(179, 199, 215);
 
 	private static string InterfacePresetName()
 	{

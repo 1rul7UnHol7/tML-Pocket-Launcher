@@ -198,7 +198,7 @@ public partial class MobileJoystickSystem : MobileSystem
 		MobileKeyboardButton.Draw(Main.spriteBatch);
 		InputDeviceHud.Draw(Main.spriteBatch);
 		if (!Main.gameMenu) return;
-		bool trim = UiTextureAssets.UseCalamityTextures && Main.menuMode == 0;
+		bool trim = UiTextureAssets.UseOrnateTextures && Main.menuMode == 0;
 		bool cursorVisible = !HideNativeCursor && !PlayerInput.UsingGamepad && TextureAssets.Cursors[0]?.IsLoaded == true;
 		if (!trim && !cursorVisible) return;
 		Vector2 cursor = MobileTouchInput.UsingKeyboardMouse

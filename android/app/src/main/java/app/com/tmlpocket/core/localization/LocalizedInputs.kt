@@ -12,6 +12,8 @@ internal object LocalizedInputs {
     val compilerError: String get() = labels.getProperty("compilerError")
     val compilerWarning: String get() = labels.getProperty("compilerWarning")
     val chineseName: String get() = labels.getProperty("chineseName")
+    val compactLayoutName: String get() = labels.getProperty("compactLayoutName")
+    val compactLayoutAuthor: String get() = labels.getProperty("compactLayoutAuthor")
     val gogLabels by lazy { reader("gog-labels.json").use { it.readText() } }
 
     fun lines(name: String): List<String> = reader(name).use { it.readLines() }

@@ -228,7 +228,11 @@ internal static partial class MobileMenuFrame
 		int inset = Math.Max(1, (int)(3 * scale));
 		batch.Draw(Terraria.GameContent.TextureAssets.MagicPixel.Value,
 			new Rectangle(x, row.Top + inset, width, row.Height - inset * 2),
-			UiTextureAssets.UseCalamityTextures ? new Color(171, 81, 44) : new Color(66, 86, 151));
+			UiTextureAssets.Source switch {
+				UiTextureSource.Fargo => FargoPalette.Trim,
+				UiTextureSource.Calamity => new Color(171, 81, 44),
+				_ => new Color(66, 86, 151)
+			});
 	}
 
 	internal static void Draw(SpriteBatch batch, Texture2D texture, Rectangle destination, Color tint, float scale, int corner = 20, Color? bottomTint = null)

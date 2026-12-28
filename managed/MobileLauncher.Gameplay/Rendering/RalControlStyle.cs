@@ -57,7 +57,7 @@ internal static class RalControlStyle
 			bool joystick = type == "joystick";
 			bool native = type == "button" && data.Value<bool?>("gameArtwork") == true;
 			bool defaultFace = native && data.Value<bool?>("customShape") != true;
-			if (defaultFace) shape = UiTextureAssets.UseCalamityTextures ? "RECTANGLE" : "CIRCLE";
+			if (defaultFace) shape = UiTextureAssets.UseOrnateTextures ? "RECTANGLE" : "CIRCLE";
 			circle = joystick || type == "radialmenu" || shape == "CIRCLE";
 			ellipse = circle && native;
 			radius = Math.Min(dimensions.X, dimensions.Y) / 2;

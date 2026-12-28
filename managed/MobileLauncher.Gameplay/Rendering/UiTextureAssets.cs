@@ -8,31 +8,35 @@ using Terraria;
 
 namespace MobileJoystick;
 
-internal enum UiTextureSource { Pc, Pe, Calamity }
+internal enum UiTextureSource { Pc, Pe, Calamity, Fargo, Compact }
 
 internal static class UiTextureAssets
 {
     private const string Prefix = "MobileJoystick/Assets/";
     private static readonly Dictionary<string, Asset<Texture2D>> Textures = new(StringComparer.Ordinal);
     private static readonly string PcRoot = Environment.GetEnvironmentVariable("TML_DRAWN_CONTROL_ART");
+    private static readonly string FargoRoot = Environment.GetEnvironmentVariable("TML_FARGO_CONTROL_ART");
     private static readonly string CalamityRoot = Environment.GetEnvironmentVariable("TML_CALAMITY_CONTROL_ART");
     private static readonly Dictionary<string, string> PeFiles =
         JsonConvert.DeserializeObject<Dictionary<string, string>>(Environment.GetEnvironmentVariable("TML_PE_UI_ART") ?? "{}")
         ?? new(StringComparer.Ordinal);
     private static readonly string SourceFile = Environment.GetEnvironmentVariable("TML_CONTROL_TEXTURE_SOURCE_PATH");
     internal static readonly bool HasMobileTextures = PeFiles.Count != 0;
+    private static readonly bool HasFargoTextures = Directory.Exists(FargoRoot);
     internal static readonly bool HasCalamityTextures = Directory.Exists(CalamityRoot);
+    // Prepared once before CoreCLR startup; caching avoids per-frame Directory.Exists() stat() syscalls.
+    private static readonly bool HasPcTextures = !string.IsNullOrEmpty(PcRoot) && Directory.Exists(PcRoot);
     internal static UiTextureSource Source { get; private set; } = Environment.GetEnvironmentVariable("TML_CONTROL_TEXTURE_SOURCE") switch {
+        "compact" when HasPcTextures => UiTextureSource.Compact,
         "pe" when HasMobileTextures => UiTextureSource.Pe,
+        "fargo" when HasFargoTextures => UiTextureSource.Fargo,
         "calamity" when HasCalamityTextures => UiTextureSource.Calamity,
         _ => UiTextureSource.Pc
     };
     internal static bool UseMobileTextures => Source == UiTextureSource.Pe;
-    internal static bool UseCalamityTextures => Source == UiTextureSource.Calamity;
+    internal static bool UseOrnateTextures => Source is UiTextureSource.Calamity or UiTextureSource.Fargo;
     private static readonly Dictionary<string, string> Paths = new(StringComparer.Ordinal);
     private static readonly Dictionary<string, bool> AssetExists = new(StringComparer.Ordinal);
-    // Prepared once before CoreCLR startup; caching avoids per-frame Directory.Exists() stat() syscalls.
-    private static readonly bool HasPcTextures = !string.IsNullOrEmpty(PcRoot) && Directory.Exists(PcRoot);
     internal static bool Available => Source != UiTextureSource.Pc || HasPcTextures;
 
     internal static Stream Open(string name)
@@ -48,9 +52,10 @@ internal static class UiTextureAssets
     }
 
     internal static bool CanSelect(UiTextureSource source) => source switch {
-        UiTextureSource.Pc => HasPcTextures,
+        UiTextureSource.Pc or UiTextureSource.Compact => HasPcTextures,
         UiTextureSource.Pe => HasMobileTextures,
         UiTextureSource.Calamity => HasCalamityTextures,
+        UiTextureSource.Fargo => HasFargoTextures,
         _ => false
     };
 
@@ -60,7 +65,8 @@ internal static class UiTextureAssets
         string temporary = SourceFile + "." + Guid.NewGuid().ToString("N") + ".tmp";
         try {
             File.WriteAllText(temporary, source switch {
-                UiTextureSource.Pe => "pe", UiTextureSource.Calamity => "calamity", _ => "drawn"
+                UiTextureSource.Pe => "pe", UiTextureSource.Calamity => "calamity",
+                UiTextureSource.Fargo => "fargo", UiTextureSource.Compact => "compact", _ => "drawn"
             });
             File.Move(temporary, SourceFile, true);
         }
@@ -79,7 +85,14 @@ internal static class UiTextureAssets
     {
         var name = path.StartsWith(Prefix, StringComparison.Ordinal) ? path[Prefix.Length..] : path;
         if (Paths.TryGetValue(name, out var cached)) return cached;
-        if (!UseMobileTextures) return Paths[name] = Path.Combine(UseCalamityTextures ? CalamityRoot : PcRoot, name + ".rawimg");
+        if (!UseMobileTextures) {
+            var root = Source switch {
+                UiTextureSource.Fargo => FargoRoot,
+                UiTextureSource.Calamity => CalamityRoot,
+                _ => PcRoot
+            };
+            return Paths[name] = Path.Combine(root, name + ".rawimg");
+        }
         // PE stores the pause screen, settings, and player/world cards in MobileMenu.
         var key = name.StartsWith("MenuChrome/", StringComparison.Ordinal)
             ? "MobileMenu/" + name["MenuChrome/".Length..] : name;

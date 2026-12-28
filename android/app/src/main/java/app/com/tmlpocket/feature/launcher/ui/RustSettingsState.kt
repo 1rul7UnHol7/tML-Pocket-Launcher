@@ -100,7 +100,9 @@ internal class RustSettingsState(
         artworkJob = scope.launch {
             try {
                 val textures = ui.request("controls.art", params("source" to previewTextureSource(ui))) as JSONObject
-                val images = withContext(Dispatchers.Default) { renderControlThumbnails(preview, textures, key) }
+                val labels = if (preview.optString("textureSource") == "compact")
+                    preview.previewControls().map { it.controlName(ui) } else emptyList()
+                val images = withContext(Dispatchers.Default) { renderControlThumbnails(preview, textures, key, labels) }
                 if (!isActive || key != controlArtKey(ui) || controlPreview !== preview) return@launch
                 for (image in images.values) uploadThumb(image.id, image.width, image.height, image.rgba)
                 controlThumbs = images.mapValues { it.value.id }
@@ -122,7 +124,7 @@ internal class RustSettingsState(
             ?: ui.preferences.optString("controlTextureSource", "drawn")
 
     private fun controlArtKey(ui: LauncherUi) = listOf(
-        ui.state.optString("activeInstance"), controlSelectedId, previewTextureSource(ui),
+        ui.state.optString("activeInstance"), controlSelectedId, previewTextureSource(ui), ui.language,
         ui.state.optString("packageRevision"), hasPeTextures(ui),
     ).joinToString(":")
 

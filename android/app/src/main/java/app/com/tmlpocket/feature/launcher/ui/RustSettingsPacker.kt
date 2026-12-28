@@ -1575,7 +1575,8 @@ internal object RustSettingsPacker {
             preview.previewControls()
                 .map { c ->
                     val bounds = controlBounds(c, preview, aspect, uiScale)
-                    val data = c.paint
+                    val compact = c.compactPaint(preview.optString("textureSource"))
+                    val data = c.paint ?: compact
                     val pad = data?.takeIf { it.optString("type") == "touchpad" }
                     val b = if (pad == null) bounds else bounds.thumbnailFrame(pad).let {
                         bounds.copy(width = it.spanX / 1920, height = it.spanY / 1080)
@@ -1593,8 +1594,8 @@ internal object RustSettingsPacker {
                     }
                     val bgArgb = (data?.optLong("bgColor", defaultFill) ?: defaultFill).toInt()
                     val strokeArgb = (data?.optLong("strokeColor", 0xAAD8E6FFL) ?: 0xAAD8E6FFL).toInt()
-                    // Touchpad fill, trim and glyph have independent alpha baked into the thumbnail.
-                    val op = if (pad != null) baseOpacity else
+                    // The touchpad and compact faces bake each layer's alpha into the thumbnail.
+                    val op = if (pad != null || compact != null) baseOpacity else
                         (baseOpacity * (data?.num("opacity", 0.85f) ?: 0.85f)).coerceIn(0.15f, 1f)
                     val knob = (data?.num("stickKnobSize", 0.42f) ?: 0.42f).coerceIn(0.2f, 0.75f)
                     val label = if (k == 0 || pad != null) "" else c.controlName(ui).take(8)

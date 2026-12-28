@@ -10,6 +10,7 @@ internal static partial class MobileControlRenderer
 		bool active, bool selected = false, float jumpHintSize = 0)
 	{
 		if (stick.Role == MobileJoystickRole.Grapple || stick.Radius <= 0) return;
+		if (UiTextureAssets.Source == UiTextureSource.Compact) stick = CompactControlArtwork.Style(stick);
 		bool moving = stick.Role == MobileJoystickRole.Move;
 		if (CustomControlTextures.Draw(batch, stick.CustomTexture, stick.Center + offset * stick.Radius * (moving ? .46f : 1f),
 			new Vector2(stick.Radius * 2), LauncherControlArtwork.TextureTint(stick.Appearance, active ? Color.White : color))) return;
@@ -25,6 +26,7 @@ internal static partial class MobileControlRenderer
 	internal static void Button(SpriteBatch batch, MobileControlButton button, Color color, bool active,
 		Vector2? drag = null, bool selected = false)
 	{
+		if (UiTextureAssets.Source == UiTextureSource.Compact) button = CompactControlArtwork.Style(button);
 		if (button.Action == MobileControlAction.Grapple) {
 			if (MobileControlArtwork.GrappleKnob(button, drag ?? Vector2.Zero) is { } knob) {
 				NativeControlTheme.Legacy(batch, "PhoneGrapplePad", button.Center, button.Radius * 2f, NativeControlTheme.PadTint(color));

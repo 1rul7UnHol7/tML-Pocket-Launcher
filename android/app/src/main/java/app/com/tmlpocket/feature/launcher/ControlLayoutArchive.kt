@@ -34,8 +34,6 @@ internal object ControlLayoutArchive {
             .put("textureSource", textureSource)
     }
     data class Pack(val metadata: Metadata, val profile: JSONObject) {
-        // InterfaceLayout.Style belongs to the pack itself. In particular, the custom
-        // Calamity pack uses its own panels on top of the PC artwork.
         val textureSource: String get() = metadata.textureSource ?: "drawn"
     }
 

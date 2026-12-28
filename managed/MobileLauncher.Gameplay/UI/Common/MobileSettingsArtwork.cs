@@ -9,10 +9,16 @@ namespace MobileJoystick;
 // menu, including its scroll capture, save policy and mod configuration flow.
 internal static partial class MobileMenuFrame
 {
-	private static Color SettingsTrim => UiTextureAssets.UseCalamityTextures
-		? new Color(211, 123, 55) : PcUiPalette.Trim;
-	internal static Color SettingsValue => UiTextureAssets.UseCalamityTextures
-		? new Color(255, 220, 149) : new Color(200, 224, 255);
+	private static Color SettingsTrim => UiTextureAssets.Source switch {
+		UiTextureSource.Fargo => FargoPalette.Trim,
+		UiTextureSource.Calamity => new Color(211, 123, 55),
+		_ => PcUiPalette.Trim
+	};
+	internal static Color SettingsValue => UiTextureAssets.Source switch {
+		UiTextureSource.Fargo => FargoPalette.Highlight,
+		UiTextureSource.Calamity => new Color(255, 220, 149),
+		_ => new Color(200, 224, 255)
+	};
 
 	private static void SettingsDividers(SpriteBatch batch, MobileMenuLayout layout)
 	{

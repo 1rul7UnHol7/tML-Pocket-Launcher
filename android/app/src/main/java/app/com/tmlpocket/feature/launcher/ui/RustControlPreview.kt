@@ -91,24 +91,62 @@ internal fun JSONObject.previewControls(): List<JSONObject> {
     return visibleControls(this, 16f / 9f, scale).filter { it.launcherData?.optBoolean("isVisible", true) != false }
 }
 
+// Match the game's independent fill, outline, label and knob opacities.
+internal fun drawCompactFace(canvas: Canvas, w: Float, h: Float, data: JSONObject, label: String) {
+    val brush = Paint(Paint.ANTI_ALIAS_FLAG)
+    fun color(key: String, opacity: String, multiplier: Float = 1f) {
+        brush.color = data.optInt(key, android.graphics.Color.WHITE)
+        brush.alpha = (255 * data.num(opacity, 1f).coerceIn(0f, 1f) * multiplier).roundToInt()
+    }
+    val stick = data.optString("type") == "joystick"
+    val path = previewOutline(w, h, data)
+    color("bgColor", "opacity", if (stick) .8f else 1f)
+    canvas.drawPath(path, brush)
+    brush.style = Paint.Style.STROKE
+    brush.strokeWidth = data.num("strokeWidth", 1.5f)
+    color("strokeColor", "borderOpacity")
+    if (brush.strokeWidth > 0) canvas.drawPath(path, brush)
+    brush.style = Paint.Style.FILL
+    if (stick) {
+        val radius = minOf(w, h) * data.num("stickKnobSize", .36f) / 2
+        brush.color = 0xff7d7d7d.toInt()
+        brush.alpha = (255 * data.num("stickOpacity", .75f).coerceIn(0f, 1f)).roundToInt()
+        canvas.drawCircle(w / 2, h / 2, radius, brush)
+        brush.color = android.graphics.Color.WHITE
+        brush.alpha = (102 * data.num("stickOpacity", .75f).coerceIn(0f, 1f)).roundToInt()
+        brush.style = Paint.Style.STROKE
+        brush.strokeWidth = 1f
+        canvas.drawCircle(w / 2, h / 2, radius * .8f, brush)
+    } else if (label.isNotBlank()) {
+        color("textColor", "textOpacity")
+        brush.textAlign = Paint.Align.CENTER
+        brush.textSize = h * .32f
+        brush.textSize *= minOf(1f, w * .87f / brush.measureText(label).coerceAtLeast(1f))
+        canvas.drawText(label, w / 2, (h - brush.ascent() - brush.descent()) / 2, brush)
+    }
+}
+
 // Rasterize only the controls in the selected layout, off the render and main threads.
-internal suspend fun renderControlThumbnails(profile: JSONObject, textures: JSONObject, key: String): Map<Int, ControlThumbnail> {
+internal suspend fun renderControlThumbnails(profile: JSONObject, textures: JSONObject, key: String,
+                                             labels: List<String> = emptyList()): Map<Int, ControlThumbnail> {
     val result = mutableMapOf<Int, ControlThumbnail>()
     val paint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
     val scale = profile.previewHudRatio
     for ((index, control) in profile.previewControls().withIndex()) {
         currentCoroutineContext().ensureActive()
         val art = controlArtwork(control, textures)
-        val data = control.paint
+        val compact = art.compact
+        val data = control.paint ?: compact
         val base = art.source ?: textures.optString(art.base)
         val overlay = when {
+            compact != null -> textures.optString(art.glyph)
             art.source != null -> ""
             art.wheelGlyph != null -> textures.optString(art.wheelGlyph)
             data == null || art.pixelArt -> textures.optString(art.glyph)
             else -> ""
         }
         val pad = data?.takeIf { it.optString("type") == "touchpad" }
-        if (base.isBlank() && overlay.isBlank() && pad == null) continue
+        if (base.isBlank() && overlay.isBlank() && pad == null && compact == null) continue
         val bounds = controlBounds(control, profile, 16f / 9f, scale)
         val frame = bounds.thumbnailFrame(pad)
         val w = frame.width
@@ -122,10 +160,12 @@ internal suspend fun renderControlThumbnails(profile: JSONObject, textures: JSON
             canvas.translate(-w / 2, -h / 2)
             val rect = RectF(0f, 0f, w, h)
             if (pad != null && art.source == null) drawTouchpadSurface(canvas, w, h, pad)
+            if (compact != null) drawCompactFace(canvas, w, h, compact,
+                if (overlay.isBlank()) labels.getOrNull(index).orEmpty() else "")
             val toolbar = control.kind == 1 && control.index("Action", gameActions) in listOf(13, 14, 16, 37, 48)
             val defaultShape = if (toolbar || control.kind == 4) "RECTANGLE" else "CIRCLE"
             val shape = data?.optString("shape", defaultShape) ?: defaultShape
-            val themed = art.pixelArt || art.source != null
+            val themed = compact != null || art.pixelArt || art.source != null
             if (!themed && shape == "RECTANGLE") {
                 val side = data?.optString("cornerSide", "ALL") ?: "ALL"
                 val radius = data?.num("cornerRadius", 8f)?.coerceIn(0f, 80f) ?: if (toolbar) 0f else 8f
@@ -150,7 +190,7 @@ internal suspend fun renderControlThumbnails(profile: JSONObject, textures: JSON
                     val ratio = minOf(w / src.width, h / src.height) * factor
                     val dst = RectF(rect).apply { inset((w - src.width * ratio) / 2, (h - src.height * ratio) / 2) }
                     if (plate && data != null) drawPreviewPlate(canvas, rect.width(), rect.height(), src, data,
-                        textures.optString("theme") == "calamity")
+                        textures.ornateControls())
                     else canvas.drawBitmap(src, null, dst, paint)
                 } finally { src.recycle() }
                 return true
@@ -165,7 +205,7 @@ internal suspend fun renderControlThumbnails(profile: JSONObject, textures: JSON
             paint.alpha = (255 * art.glyphOpacity).roundToInt()
             val hasGlyph = layer(overlay, art.inset)
             paint.alpha = 255
-            if (!hasBase && !hasGlyph && pad == null) continue
+            if (!hasBase && !hasGlyph && pad == null && compact == null) continue
             val id = RustLibraryState.thumbHash("control:$key:$index")
             result[index] = ControlThumbnail(id, RustUiBridge.bitmapToStraightRgba(bitmap, false), bitmap.width, bitmap.height)
         } finally { bitmap.recycle() }

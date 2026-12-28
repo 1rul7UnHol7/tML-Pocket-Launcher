@@ -28,7 +28,10 @@ internal class TouchDrawings private constructor(val recipes: JSONObject, privat
 
         fun peExtras(context: Context) = read(context, "mobile-controls/pe-extras.json", "pe-touch-v1")
 
-        fun calamity(context: Context) = read(context, "launcher/calamity-drawings.json", "calamity-touch-v1")
+        fun forSource(context: Context, source: String) = when (source) {
+            "calamity", "fargo" -> read(context, "launcher/$source-drawings.json", "$source-touch-v1")
+            else -> load(context)
+        }
 
         private fun read(context: Context, path: String, cache: String) =
             context.assets.open(path).use { stream ->

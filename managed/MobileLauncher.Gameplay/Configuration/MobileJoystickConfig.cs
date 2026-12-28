@@ -212,8 +212,10 @@ public class MobileJoystickConfig
 	[JsonProperty] internal PanelPlacement? KeyboardPanelPlacement { get; set; }
 	[JsonProperty] internal PanelPlacement? MousePanelPlacement { get; set; }
 
+	internal const string CompactLayoutPackId = "857e9452-a09c-3329-8978-daaa5a6f9415";
 	internal const string PcLayoutPackId = "041949c1-46a0-3068-9da9-b46c58d4894a";
 	internal const string PeLayoutPackId = "227b1d9c-d7c8-3f61-9974-b871c971b2f1";
+	internal const string FargoLayoutPackId = "3add2742-6768-3b23-895d-108a8e7e05d8";
 	internal const string CalamityLayoutPackId = "90019757-4f04-32c0-850c-b0d7b0f6f3a4";
 	internal const float MinControlScale = .6f;
 	internal const float MaxControlScale = 2.5f;

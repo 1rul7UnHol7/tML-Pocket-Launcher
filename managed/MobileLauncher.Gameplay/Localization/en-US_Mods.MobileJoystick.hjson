@@ -589,8 +589,8 @@ UI: {
 	PcLayoutName: PC layout
 	PeLayoutName: PE layout
 	ClassicCalamityLayoutName: Calamity layout
-	CalamityLayoutName: Compact Calamity layout
-	PlayerLayoutName: Player-made layout
+	FargoLayoutName: Fargo layout
+	CompactLayoutName: Compact layout
 	FieldLabel: "{0}:"
 	LauncherControl: "Launcher control"
 	MapAlphaCycle: "Cycle map style"
@@ -644,6 +644,7 @@ UI: {
 	ControlTextureSource: Interface and control textures
 	DefaultTextures: PC textures
 	CalamityTextures: Calamity textures
+	FargoTextures: Fargo textures
 	MobileTextures: PE textures
 	MobileTexturesUnavailable: PE textures (import mobile assets first)
 	LauncherControlPacks: Launcher control packs

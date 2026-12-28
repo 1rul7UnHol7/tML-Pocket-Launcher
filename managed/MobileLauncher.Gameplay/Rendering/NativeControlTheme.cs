@@ -62,7 +62,7 @@ internal static class NativeControlTheme
 		string knobTexture = !defaultKnob ? textureName : role switch {
 			MobileJoystickRole.Move => "JoystickKnob",
 			MobileJoystickRole.Aim when !hasRightClickItem => MobileControlArtwork.AimKnobTexture,
-			MobileJoystickRole.Aim when UiTextureAssets.UseCalamityTextures => "AttackAimUse",
+			MobileJoystickRole.Aim when UiTextureAssets.UseOrnateTextures => "AttackAimUse",
 			_ => "ItemButtonFrame"
 		};
 		bool customKnob = DefaultControlTextures.TryDraw(batch, knobTexture, knob, radius,
@@ -275,8 +275,8 @@ internal static class NativeControlTheme
 	internal static void Radial(SpriteBatch batch, Vector2 center, float radius, Color color)
 	{
 		float diameter = radius * (2 * RadialLayout.Expansion);
-		DefaultControlTextures.TryDrawDefault(batch, UiTextureAssets.UseCalamityTextures ? "JoystickPad" : RadialBaseTexture, center, diameter, color);
-		Color ringColor = UiTextureAssets.UseCalamityTextures ? color : color.MultiplyRGB(new Color(142, 124, 220));
+		DefaultControlTextures.TryDrawDefault(batch, UiTextureAssets.UseOrnateTextures ? "JoystickPad" : RadialBaseTexture, center, diameter, color);
+		Color ringColor = UiTextureAssets.UseOrnateTextures ? color : color.MultiplyRGB(new Color(142, 124, 220));
 		DefaultControlTextures.TryDrawDefault(batch, RadialRingTexture, center, diameter, ringColor);
 		DefaultControlTextures.TryDrawDefault(batch, RadialCenterTexture, center, radius * 2f, color);
 	}

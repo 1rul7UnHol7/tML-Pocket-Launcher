@@ -263,6 +263,7 @@ public class MobileSelectionSystem : MobileSystem
 		var divider = ResourcePackUi.FromPack("Images/UI/Divider");
 		Color rule = UiTextureAssets.Source switch {
 			UiTextureSource.Calamity => new Color(215, 126, 64),
+			UiTextureSource.Fargo => FargoPalette.Trim,
 			UiTextureSource.Pc => (expanded ? PcUiPalette.Muted : PcUiPalette.Divider) * .55f,
 			_ => new Color(63, 91, 100)
 		};
@@ -328,7 +329,7 @@ public class MobileSelectionSystem : MobileSystem
 	private void Info(string text, Rectangle r, Color? color = null) { Nine("Stat", r, Color.White); Label(text, r, .95f, true, color); }
 	private void Button(string text, Rectangle r, float size, string icon = null)
 	{
-		bool play = icon == "Images/UI/ButtonPlay" && UiTextureAssets.UseCalamityTextures;
+		bool play = icon == "Images/UI/ButtonPlay" && UiTextureAssets.UseOrnateTextures;
 		Nine(play ? "CreationOptionSelected" : "MultiplayerButton", r, Color.White);
 		if (icon != null) {
 			Rectangle image = new(r.X + (int)(9 * layout.Scale), r.Y + (int)(10 * layout.Scale), (int)(26 * layout.Scale), (int)(26 * layout.Scale));

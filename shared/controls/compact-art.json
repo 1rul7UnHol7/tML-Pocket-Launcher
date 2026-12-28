@@ -1,0 +1,124 @@
+{
+  "styles": {
+    "stick": {
+      "type": "joystick",
+      "shape": "CIRCLE",
+      "bgColor": -14013910,
+      "strokeColor": -5592406,
+      "textColor": -1,
+      "opacity": 0.106,
+      "borderOpacity": 0.53,
+      "textOpacity": 0.9,
+      "strokeWidth": 1.5,
+      "cornerRadius": 6,
+      "stickKnobSize": 0.36,
+      "stickOpacity": 0.75
+    },
+    "outline": {
+      "type": "button",
+      "shape": "RECTANGLE",
+      "bgColor": -14013910,
+      "strokeColor": -5592406,
+      "textColor": -1,
+      "opacity": 0.0,
+      "borderOpacity": 0.53,
+      "textOpacity": 0.9,
+      "strokeWidth": 1.5,
+      "cornerRadius": 6
+    },
+    "button": {
+      "type": "button",
+      "shape": "RECTANGLE",
+      "bgColor": -14013910,
+      "strokeColor": -5592406,
+      "textColor": -1,
+      "opacity": 0.106,
+      "borderOpacity": 0.53,
+      "textOpacity": 0.9,
+      "strokeWidth": 1.5,
+      "cornerRadius": 6
+    },
+    "action": {
+      "type": "button",
+      "shape": "RECTANGLE",
+      "bgColor": -14013910,
+      "strokeColor": -5592406,
+      "textColor": -1,
+      "opacity": 0.102,
+      "borderOpacity": 0.53,
+      "textOpacity": 0.9,
+      "strokeWidth": 1.5,
+      "cornerRadius": 6
+    },
+    "circle": {
+      "type": "button",
+      "shape": "CIRCLE",
+      "bgColor": -14013910,
+      "strokeColor": -5592406,
+      "textColor": -1,
+      "opacity": 0.106,
+      "borderOpacity": 0.53,
+      "textOpacity": 0.9,
+      "strokeWidth": 1.5,
+      "cornerRadius": 6
+    },
+    "item": {
+      "type": "button",
+      "shape": "RECTANGLE",
+      "bgColor": -14013910,
+      "strokeColor": -5592406,
+      "textColor": -1,
+      "opacity": 0.11,
+      "borderOpacity": 0.53,
+      "textOpacity": 0.9,
+      "strokeWidth": 1.5,
+      "cornerRadius": 6
+    },
+    "zoom": {
+      "type": "button",
+      "shape": "CIRCLE",
+      "bgColor": -14013910,
+      "strokeColor": -5592406,
+      "textColor": -1,
+      "opacity": 0.102,
+      "borderOpacity": 0.53,
+      "textOpacity": 0.9,
+      "strokeWidth": 1.5,
+      "cornerRadius": 6
+    },
+    "map": {
+      "type": "button",
+      "shape": "CIRCLE",
+      "bgColor": -14013910,
+      "strokeColor": -5592406,
+      "textColor": -1,
+      "opacity": 0.251,
+      "borderOpacity": 0.53,
+      "textOpacity": 0.9,
+      "strokeWidth": 1.5,
+      "cornerRadius": 6
+    }
+  },
+  "sticks": {
+    "Move": "stick",
+    "Aim": "stick"
+  },
+  "buttons": {
+    "Grapple": "outline",
+    "Jump": "outline",
+    "Mount": "button",
+    "TargetLockToggle": "button",
+    "SmartCursor": "button",
+    "Interact": "action",
+    "AimModeToggle": "circle",
+    "UseItem": "item",
+    "Inventory": "button",
+    "Settings": "circle",
+    "QuickPotions": "action",
+    "Zoom": "zoom",
+    "PerformanceDisplay": "circle",
+    "Chat": "circle",
+    "MapStyle": "map",
+    "Map": "map"
+  }
+}

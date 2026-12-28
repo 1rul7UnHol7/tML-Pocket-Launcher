@@ -590,8 +590,8 @@ UI: {
 	PcLayoutName: PC 布局
 	PeLayoutName: PE 布局
 	ClassicCalamityLayoutName: 灾厄布局
-	CalamityLayoutName: 灾厄实用简洁布局
-	PlayerLayoutName: 玩家自创
+	FargoLayoutName: Fargo 布局
+	CompactLayoutName: 简洁布局
 	FieldLabel: "{0}："
 	LauncherControl: "启动器控件操作"
 	MapAlphaCycle: "循环地图样式"
@@ -645,6 +645,7 @@ UI: {
 	ControlTextureSource: 界面与控件纹理
 	DefaultTextures: PC 纹理
 	CalamityTextures: 灾厄纹理
+	FargoTextures: Fargo 纹理
 	MobileTextures: PE 纹理
 	MobileTexturesUnavailable: PE 纹理（需先导入手机版资源）
 	LauncherControlPacks: 启动器控件包

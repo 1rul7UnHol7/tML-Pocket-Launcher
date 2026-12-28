@@ -104,7 +104,8 @@ internal static class MobileSettingsCatalog
 					v => displayChange(() => LanguageManager.Instance.SetLanguage(GameCulture.FromCultureName(GameLanguages[v]))));
 				if (includeInterfaceLayoutEditor) Action("InterfaceLayoutEditor", MobileMenuSystem.OpenInterfaceLayoutEditor);
 				Choice("ControlTextureSource", () => new[] { Text("DefaultTextures"),
-					Text(UiTextureAssets.HasMobileTextures ? "MobileTextures" : "MobileTexturesUnavailable"), Text("CalamityTextures") },
+					Text(UiTextureAssets.HasMobileTextures ? "MobileTextures" : "MobileTexturesUnavailable"), Text("CalamityTextures"), Text("FargoTextures"),
+					Text("CompactLayoutName") },
 					() => (int)UiTextureAssets.Source, v => UiTextureAssets.SelectTextureSource((UiTextureSource)v));
 				items[^1].ChoiceEnabled = v => UiTextureAssets.CanSelect((UiTextureSource)v);
 				Action("HealthAndManaStyle", () => Main.ResourceSetsManager.CycleResourceSet());

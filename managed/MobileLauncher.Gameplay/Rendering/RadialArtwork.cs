@@ -5,7 +5,7 @@ using Terraria;
 
 namespace MobileJoystick;
 
-// The two drawn themes share a 96-pixel dial. PE continues to use its own
+// The drawn themes share a 96-pixel dial. PE continues to use its own
 // extracted ring, and imported controls can still supply their own surface.
 internal static class RadialArtwork
 {
@@ -29,7 +29,7 @@ internal static class RadialArtwork
 		float pitch = diameter / 96f;
 		float step = MathHelper.TwoPi / count;
 		// Only the ornamental rim turns. Dividers and focus stay aligned with the input.
-		float turn = UiTextureAssets.UseCalamityTextures ? .18f * (1f - pose.Travel) : 0f;
+		float turn = UiTextureAssets.UseOrnateTextures ? .18f * (1f - pose.Travel) : 0f;
 		Layer(batch, UiTextureAssets.Request("Radial/Dial").Value, center, diameter,
 			rotation - turn, tint);
 		if ((uint)pose.Selected < count) {

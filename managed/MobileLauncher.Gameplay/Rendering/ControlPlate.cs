@@ -24,7 +24,7 @@ internal sealed class ControlPlate
 		if (plates.TryGetValue(key, out var plate)) return plate;
 		try {
 			using var stream = UiTextureAssets.OpenDrawing(Path.ChangeExtension(entry.File, null));
-			if (stream != null) plate = Read(stream, UiTextureAssets.UseCalamityTextures);
+			if (stream != null) plate = Read(stream, UiTextureAssets.UseOrnateTextures);
 		}
 		catch (IOException) { /* A partial extraction can still use the normal shape paint. */ }
 		return plates[key] = plate;

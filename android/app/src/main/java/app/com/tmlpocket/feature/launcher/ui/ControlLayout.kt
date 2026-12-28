@@ -1,5 +1,6 @@
 package app.com.tmlpocket.feature.launcher.ui
 
+import app.com.tmlpocket.feature.launcher.CompactArtwork
 import app.com.tmlpocket.feature.launcher.activeInterfaceLayout
 import app.com.tmlpocket.feature.launcher.horizontalHotbar
 import app.com.tmlpocket.feature.launcher.hotbarOverride
@@ -41,6 +42,23 @@ internal val JSONObject.paint
     get() = launcherData ?: optJSONObject("Appearance")?.optJSONObject("Data")
 internal val JSONObject.kind
     get() = optString("Kind").let { controlKinds[it] ?: it.toIntOrNull()?.takeIf(controlKinds.values::contains) ?: 1 }
+
+// Resolve factory paint only while drawing, so editors never save a theme into a preset.
+internal fun JSONObject.compactPaint(source: String?): JSONObject? {
+    if (source != "compact" || !isNull("Launcher") || !isNull("Appearance") ||
+        (!isNull("CustomTexture") && optString("CustomTexture").isNotBlank())) return null
+    val stick = kind == 0
+    val binding = if (stick) stickRoles[index("JoystickRole", stickRoles)] else buttonBinding() ?: return null
+    val face = CompactArtwork.style(binding, stick) ?: return null
+    val texture = optString("TextureName")
+    if (texture.isBlank() || texture == ControlLayoutRules.texture(binding)) return face
+    return when (binding) {
+        "Aim" -> face.takeIf { texture == "AttackAimOnly" }
+        "Interact", "UseItem" -> face.takeIf { texture == "ItemButtonFrame" }
+        "Chat" -> face.takeIf { texture == "ChatBubble" }
+        else -> null
+    }
+}
 
 internal fun JSONObject.modButtonName(): String? {
     if (kind != 1) return null

@@ -42,7 +42,7 @@ internal object MobileControlArtPreview {
         }
         if (pe == null) for (name in listOf("Hub", "Dial", "Divider"))
             paths["Radial/$name"] = "Radial/$name.rawimg"
-        val drawings by lazy { if (source == "calamity") TouchDrawings.calamity(context) else TouchDrawings.load(context) }
+        val drawings by lazy { TouchDrawings.forSource(context, source) }
         result.put("theme", if (pe != null) "pe" else source)
         val images = paths.values.toSet().associateWith { path ->
             val name = path.removeSuffix(".rawimg")

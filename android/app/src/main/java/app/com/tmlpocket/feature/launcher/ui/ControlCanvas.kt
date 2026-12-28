@@ -294,13 +294,16 @@ internal data class ControlArtwork(
     val pad: String? = null,
     val faceScale: Float = 1f,
     val glyphOpacity: Float = 1f,
+    val compact: JSONObject? = null,
 )
 
 internal const val GRAPPLE_PAD_TINT = 0xff1c252b.toInt()
 
 // The 20px glyph fits the 30px button with a five-pixel inset on every side.
-internal fun JSONObject?.pixelControls() = when (this?.optString("theme")) {
-    "drawn", "calamity" -> true
+internal fun JSONObject?.pixelControls() = this?.optString("theme") == "drawn" || ornateControls()
+
+internal fun JSONObject?.ornateControls() = when (this?.optString("theme")) {
+    "calamity", "fargo" -> true
     else -> false
 }
 
@@ -314,6 +317,15 @@ internal fun controlArtwork(c: JSONObject, textures: JSONObject?): ControlArtwor
         c.optString("CustomTexture").takeIf {
             !c.isNull("CustomTexture") && data?.optBoolean("paintOverTexture") != true && it.isNotBlank()
         }
+    c.compactPaint(textures?.optString("theme"))?.let { compact ->
+        val glyph = when (c.buttonBinding()) {
+            "Grapple" -> "PhoneEmptyGrappleGlyph"
+            "Interact" -> "PhoneInteractGlyph"
+            "QuickPotions" -> "ControlInsets/QuickPotions"
+            else -> ""
+        }
+        return ControlArtwork(null, "", null, glyph, modButton = false, pixelArt = false, shaped = false, inset = .675f, compact = compact)
+    }
     // Saved launcher pads can carry the generic ItemButtonFrame in TextureName.
     // Only an explicit launcher texture or a custom PNG overrides the pad artwork.
     if (data?.optString("type") == "touchpad") {
@@ -445,6 +457,16 @@ private fun ControlFace(c: JSONObject, label: String, textures: JSONObject?, opa
     val toolbar = c.kind == 1 && action in listOf(13, 14, 16, 37, 48)
     val defaultShape = if (c.kind == 4 || toolbar) "RECTANGLE" else "CIRCLE"
     val art = controlArtwork(c, textures)
+    if (art.compact != null) {
+        val icon = textures?.optString(art.glyph).orEmpty()
+        Box(Modifier.fillMaxSize().alpha(opacity.coerceIn(0f, 1f)), contentAlignment = Alignment.Center) {
+            Canvas(Modifier.fillMaxSize()) {
+                drawIntoCanvas { drawCompactFace(it.nativeCanvas, size.width, size.height, art.compact, if (icon.isBlank()) label else "") }
+            }
+            if (icon.isNotBlank()) ControlImage(icon, Modifier.fillMaxSize(art.inset))
+        }
+        return
+    }
     if (data?.optString("type") == "touchpad") {
         Box(Modifier.fillMaxSize().alpha(opacity.coerceIn(0f, 1f)).rotate(data.num("rotation", 0f)),
             contentAlignment = Alignment.Center) {
@@ -493,7 +515,7 @@ private fun ControlFace(c: JSONObject, label: String, textures: JSONObject?, opa
             art.pad?.let { ControlImage(textures?.optString(it), Modifier.fillMaxSize(),
                 filter = ColorFilter.tint(Color(GRAPPLE_PAD_TINT), BlendMode.Modulate)) }
             ControlImage(textures?.optString(base), Modifier.fillMaxSize(art.faceScale), if (art.shaped) data else null,
-                textures?.optString("theme") == "calamity")
+                textures.ornateControls())
             if (wheelGlyph != null && !textures?.optString(wheelGlyph).isNullOrBlank())
                 ControlImage(textures.optString(wheelGlyph), Modifier.fillMaxSize(art.inset))
             else if ((data == null || themed) && !textures?.optString(glyph).isNullOrBlank())

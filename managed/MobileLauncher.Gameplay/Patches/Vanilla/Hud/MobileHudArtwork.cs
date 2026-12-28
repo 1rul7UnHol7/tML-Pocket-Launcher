@@ -37,7 +37,7 @@ internal static class MobileHudArtwork
 		if (!MobileToolbarLayout.DefaultFace(action, textureName)) return false;
 		Rectangle face = button.ToolbarFace.Width > 0 ? button.ToolbarFace : bounds;
 		if (!glyphOnly && !MobileInterfaceSkin.DrawPanel(batch, face, tint, pressed || selected)) {
-			if (UiTextureAssets.UseCalamityTextures)
+			if (UiTextureAssets.UseOrnateTextures)
 				batch.Draw(Texture(pressed || selected ? "ToolbarSelected" : "Toolbar"), face, tint);
 			else {
 				// A saved slot and a transient map key can both have an ID on the same PE toolbar.
@@ -52,7 +52,7 @@ internal static class MobileHudArtwork
 		Color ink = action == MobileControlAction.PerformanceDisplay && selected ? tint.MultiplyRGB(new Color(255, 207, 104))
 			: pressed ? tint : tint * .95f;
 		Vector2 center = MobileHotbarLayout.ButtonCenter(face);
-		float size = Math.Min(face.Width, face.Height) * (UiTextureAssets.UseCalamityTextures && !glyphOnly ? 2f / 3f : .72f);
+		float size = Math.Min(face.Width, face.Height) * (UiTextureAssets.UseOrnateTextures && !glyphOnly ? 2f / 3f : .72f);
 		if (opacityButton || !DefaultControlTextures.TryDraw(batch, glyph, center, size, ink))
 			MobileControlArtwork.DrawActionIcon(batch, action, center, size, selected ? tint.MultiplyRGB(new Color(244, 218, 106)) : ink);
 		return true;
@@ -160,7 +160,7 @@ internal static class MobileHudArtwork
 		const string chatToolbar = "MenuIcons/MobileHud/Toolbar";
 		Texture2D texture = name == "Toolbar" && PcUiPalette.Active && UiTextureAssets.HasAsset(chatToolbar)
 			? UiTextureAssets.Request(chatToolbar).Value
-			: Texture(name == "Toolbar" && UiTextureAssets.UseCalamityTextures ? "EmoteSlot" : name);
+			: Texture(name == "Toolbar" && UiTextureAssets.UseOrnateTextures ? "EmoteSlot" : name);
 		// Corners follow the UI scale, never the stretched panel dimensions.
 		MobileMenuFrame.Draw(Main.spriteBatch, texture, bounds, color, scale, 10);
 	}

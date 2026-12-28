@@ -294,7 +294,7 @@ internal class GameInstances(private val root: File) {
             TerrariaSource.GOG, TerrariaSource.STEAM -> "drawn"
         }
 
-        val CONTROL_TEXTURE_SOURCES = setOf("drawn", "pe", "calamity")
+        val CONTROL_TEXTURE_SOURCES = setOf("drawn", "pe", "calamity", "fargo", "compact")
         fun controlTextureSourceFile(userData: File) = File(userData, "mobile-control-texture-source.txt")
         fun renderResolutionFile(userData: File) = File(userData, "mobile-render-resolution.txt")
     }

@@ -62,15 +62,14 @@ internal class MobileControlsSettings(val userData: File) {
         return current
     }
 
-    fun clearActivePack(settings: JSONObject) {
-        settings.remove(ACTIVE_PACK)
-        settings.remove(AUTOMATIC_LAYOUT)
-        ModRepository.write(target, boundedJson(settings))
-    }
-
     fun backupRetiredLayout(settings: JSONObject) {
         val backup = File(userData, "MobileControls.retired.json")
-        if (!backup.exists()) ModRepository.write(backup, boundedJson(settings))
+        val json = boundedJson(settings)
+        if (!backup.exists()) ModRepository.write(backup, json)
+        else if (backup.length() > MAX_BYTES || backup.readText() != json) {
+            val extra = File(userData, "MobileControls.retired-${java.util.UUID.randomUUID()}.json")
+            ModRepository.write(extra, json)
+        }
     }
 
     fun applyPack(profile: JSONObject, id: String, textureSource: String? = null, automatic: Boolean = false) {
@@ -82,7 +81,7 @@ internal class MobileControlsSettings(val userData: File) {
         settings.put(ACTIVE_PACK, id)
         settings.put(AUTOMATIC_LAYOUT, automatic)
         val json = boundedJson(settings)
-        // Seeding and appearance migrations must keep the user's current in-game override.
+        // Updates without an explicit theme keep the user's current in-game override.
         if (textureSource == null) return ModRepository.write(target, json)
         require(textureSource in GameInstances.CONTROL_TEXTURE_SOURCES)
         val file = GameInstances.controlTextureSourceFile(userData)

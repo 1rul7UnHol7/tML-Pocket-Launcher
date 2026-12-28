@@ -186,10 +186,17 @@ public partial class MobileMenuSystem
 		// The launcher assigns stable IDs to shipped packs. Imported copies get their own IDs.
 		if (slot == 0) {
 			return (MobileJoystickConfig.Instance?.ActiveLayoutPackId, name) switch {
-				(MobileJoystickConfig.PcLayoutPackId or MobileJoystickConfig.PeLayoutPackId or MobileJoystickConfig.CalamityLayoutPackId, var title) when title == "PC layout" || title == MobileControlsText.LegacyName("PcLayoutName")
-					=> T(UiTextureAssets.UseCalamityTextures ? "ClassicCalamityLayoutName" : UiTextureAssets.UseMobileTextures ? "PeLayoutName" : "PcLayoutName"),
-				("5455188a-9162-3731-801d-a71107b44bf9", var title) when title == "Compact Calamity layout" || title == MobileControlsText.LegacyName("CalamityLayoutName") => T("CalamityLayoutName"),
-                ("1bd16ab0-b88d-3a75-919f-cb0646ea8329", var title) when title == "Player-made layout" || title == MobileControlsText.LegacyName("PlayerLayoutName") => T("PlayerLayoutName"),
+				(MobileJoystickConfig.PcLayoutPackId or MobileJoystickConfig.PeLayoutPackId or MobileJoystickConfig.CalamityLayoutPackId
+					or MobileJoystickConfig.FargoLayoutPackId or MobileJoystickConfig.CompactLayoutPackId, var title)
+					when title is "PC layout" or "Compact layout"
+						|| title == MobileControlsText.LegacyName("PcLayoutName")
+					=> T(UiTextureAssets.Source switch {
+						UiTextureSource.Compact => "CompactLayoutName",
+						UiTextureSource.Fargo => "FargoLayoutName",
+						UiTextureSource.Calamity => "ClassicCalamityLayoutName",
+						UiTextureSource.Pe => "PeLayoutName",
+						_ => "PcLayoutName"
+					}),
 				_ => name
 			};
 		}
