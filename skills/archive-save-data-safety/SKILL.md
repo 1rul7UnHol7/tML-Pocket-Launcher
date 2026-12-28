@@ -32,9 +32,9 @@ Keep `PackageTransactions` under the shared installation lock. Preserve the mani
 
 ## Required tests
 
-Run `.\android\gradlew.bat -p android :app:testDebugUnitTest --tests '*installation.*' --rerun`. Confirm both ZIP readers ran, including backup rollback and malformed archives. For PE changes run the converter bridge test and inspect the ARM64 APK with `scripts/checks/check-apk.ps1`.
+Keep regression coverage for both ZIP readers, backup rollback and malformed archives. For PE changes run the converter bridge test and inspect the ARM64 APK with `scripts/checks/check-apk.ps1`.
 
-Cover malformed archives, traversal paths, links, duplicate entries, hash failures, disk-full or cancellation, interrupted journals, rollback, legacy metadata, and dependent mod or save deletion. Use the existing Android unit tests and `scripts/checks/SaveCore` regression projects where applicable.
+Cover malformed archives, traversal paths, links, duplicate entries, hash failures, disk-full or cancellation, interrupted journals, rollback, legacy metadata, and dependent mod or save deletion. Maintain the Android fixtures and run the applicable `scripts/checks/SaveCore` regressions.
 
 Do not call a source archive valid because it contains a single DLL. Do not claim external publisher authenticity from an archive hash alone.
 

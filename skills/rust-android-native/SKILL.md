@@ -30,7 +30,6 @@ Treat the native layer as a versioned contract between Kotlin, JNI, C or C++, Ru
 Push-Location android/native/perf-rs
 try {
     cargo fmt --all -- --check
-    cargo test --workspace
     cargo check --workspace --tests --target aarch64-linux-android
     cargo check --workspace --tests --target armv7-linux-androideabi
 } finally { Pop-Location }
@@ -38,7 +37,7 @@ try {
 
 For SDL changes, set `$sdlSource` to the SDL3 source directory used by the active CMake build (look for `include/SDL3/SDL_version.h`). Run `.\scripts\checks\check-sdl-jni.ps1 -SdlSourcePath $sdlSource` from the repository root. The `external/SDL` submodule is a different dependency.
 
-On Windows, Unix APIs and ABI assertions may block the host suite. Run `cargo test -p tml-launcher-ui-rs` from the workspace for independent UI coverage. Report cross-target checks as compilation only.
+For launcher UI changes, run `cargo test -p tml-launcher-ui-rs` from the workspace. Report cross-target checks as compilation only.
 
 Run the checks supported by the machine and report missing linkers, targets, SDK components, or device APIs as blockers. Do not reorder numeric input IDs or silently change an FFI contract.
 

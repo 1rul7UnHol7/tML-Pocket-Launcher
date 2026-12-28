@@ -25,7 +25,7 @@ Keep catalog browsing, metadata parsing, dependency planning, transport, validat
 
 ## Required checks
 
-Run relevant Android tests such as `ModDependenciesTest`, `LocalModUpdateTest` and `WorkshopModNamesTest`. Use `scripts/checks/SaveCore/SaveCoreChecks.csproj` for local mod metadata. Separate fixture coverage from live Steam transport on a device. Verify catalog access and file downloads independently.
+Maintain Android regression coverage in `ModDependenciesTest`, `LocalModUpdateTest` and `WorkshopModNamesTest`. Use `scripts/checks/SaveCore/SaveCoreChecks.csproj` for local mod metadata. Separate fixture coverage from live Steam transport on a device. Verify catalog access and file downloads independently.
 
 ## Completion report
 

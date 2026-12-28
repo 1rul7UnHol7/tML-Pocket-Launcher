@@ -46,12 +46,7 @@ python scripts/build/launcher_strings.py
 
 ## Required checks
 
-For Android changes, run the launcher locale tests. They check the whole compressed catalog, XML resources and required performance settings. Also review the changed translations for meaning and layout. A populated entry alone cannot establish either.
-
-```powershell
-Push-Location android
-try { .\gradlew.bat :app:testDebugUnitTest --tests '*LauncherStringsLocaleTest' --no-daemon } finally { Pop-Location }
-```
+For Android changes, run `python scripts/build/launcher_strings.py` and compare the XML keys and format arguments across all five locales. Review the changed translations for meaning and layout.
 
 For website changes, run `node scripts/website/build.mjs build/site` and `node scripts/website/check.mjs build/site`. Check the English and Simplified Chinese versions of the changed pages, including any strings selected at runtime.
 

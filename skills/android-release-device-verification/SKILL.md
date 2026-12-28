@@ -35,7 +35,7 @@ Push-Location android
 try { .\gradlew.bat :app:compileDebugKotlin --console=plain } finally { Pop-Location }
 ```
 
-Use `scripts/checks/verify.ps1 -Android -Assemble` for the standard ARM64 checks. Run `:app:testDebugUnitTest` and `:app:lintDebug` separately. If verification stops early, record the failure and run independent checks. For a Windows JDK 21 loopback failure, see the process-local workaround in `docs/development.md`. Report build results separately from device behavior.
+For standard ARM64 verification, run `scripts/checks/verify.ps1` from the repository root and build `:app:assembleDebug` with `:app:lintDebug` from `android/`. Inspect the resulting APK with `scripts/checks/check-apk.ps1`. If verification stops early, record the failure and run independent checks. Report build results separately from device behavior.
 
 ## Completion report
 

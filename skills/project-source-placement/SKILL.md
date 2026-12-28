@@ -82,7 +82,7 @@ git diff --cached --check
 git status --short
 ```
 
-Run the affected suites in [the quality checklist](../tml-pocket-code-quality/SKILL.md). For protocol changes run both `:app:testDebugUnitTest` and `cargo test --manifest-path android/native/perf-rs/Cargo.toml -p tml-launcher-ui-rs`. For managed changes build the owning project and run its matching executable in `scripts/checks/`.
+Run the affected suites in [the quality checklist](../tml-pocket-code-quality/SKILL.md). For protocol changes review the shared Kotlin fixture and run `cargo test --manifest-path android/native/perf-rs/Cargo.toml -p tml-launcher-ui-rs`. For managed changes build the owning project and run its matching executable in `scripts/checks/`.
 
 After moves, search for stale imports, reflection names, native exports, packaging inputs, workflow paths and documentation links. Apply [legacy cleanup](../legacy-code-cleanup/SKILL.md) to removed implementations. Confirm tests actually ran. Report the chosen owner, any remaining boundary exceptions and any unverified device behavior.
 

@@ -18,7 +18,7 @@ Use measurements to support performance claims. The existing code-quality skill 
 
 ## Required checks
 
-Run the existing Kotlin and Rust tests for resolver correctness before measuring. Use device logs, frame statistics, and reproducible scripts where available. Do not claim a universal improvement from one device or one short run.
+Check resolver behavior against the Kotlin fixtures and run the affected Rust package tests before measuring. Use device logs, frame statistics, and reproducible scripts where available. Do not claim a universal improvement from one device or one short run.
 
 ## Completion report
 

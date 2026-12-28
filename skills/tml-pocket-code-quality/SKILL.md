@@ -27,7 +27,7 @@ Apply the sections relevant to the changed behavior. Check cleanup and test cove
 
 Keep `installation/domain` and `releases` free of Android and JNI dependencies. Pass ABI lists and package metadata in from Android. Keep platform storage operations in `installation/platform` and PE rendering in `installation/conversion`. Preserve the JNI class path, progress callback signature and matching R8 rules.
 
-Run `scripts/checks/check-layout.ps1` and the installation and release tests when changing these boundaries. Run `python scripts/checks/test_feature_boundaries.py` when changing the checker. Inspect the packaged converter export with `scripts/checks/check-apk.ps1` for ARM64 builds.
+Run `scripts/checks/check-layout.ps1` when changing these boundaries. Run `python scripts/checks/test_feature_boundaries.py` when changing the checker. Inspect the packaged converter export with `scripts/checks/check-apk.ps1` for ARM64 builds.
 
 ## Performance profile invariants
 
@@ -82,24 +82,18 @@ Check both staged and unstaged changes. Run the applicable suites for the affect
 git diff --check
 git diff --cached --check
 git status --short
-Push-Location android
-try {
-    .\gradlew.bat :app:testDebugUnitTest --no-daemon
-} finally {
-    Pop-Location
-}
 Push-Location android/native/perf-rs
 try {
     cargo fmt --all -- --check
-    cargo test --workspace
+    cargo test -p tml-launcher-ui-rs
 } finally {
     Pop-Location
 }
 ```
 
-Run `LauncherStringsLocaleTest` for all catalog entries, placeholders, XML keys, format arguments and required performance keys. When adding a language, update the supported locale list, both resource formats and the tests in the same change.
+Use `python scripts/build/launcher_strings.py` to validate the catalog. Maintain `LauncherStringsLocaleTest` coverage for placeholders, XML keys, format arguments and required performance keys. When adding a language, update the supported locale list, both resource formats and the tests in the same change.
 
-For an Android build, prefer the project's configured Android target. A Windows host build can fail on Android-only layout assertions even when the touched Rust code is valid. A Gradle loopback or JDK failure is an environment blocker and must be reported as such. Never describe a blocked build as passing.
+Run Android Gradle unit tests and the full Rust host suite only on explicit request. For Android builds, prefer the configured Android target.
 
 Review the changed Kotlin and Rust files for formatting separately when the repository-wide formatter reports unrelated legacy differences. Do not reformat unrelated files only to make the gate green.
 

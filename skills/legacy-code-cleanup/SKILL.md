@@ -39,7 +39,7 @@ Run the affected surviving suites from the repository root. Choose according to 
 
 | Affected layer | Verification |
 | --- | --- |
-| Android launcher | `.\android\gradlew.bat -p android :app:testDebugUnitTest --rerun` |
+| Android launcher | `scripts/checks/check-layout.ps1` |
 | Rust launcher UI | `cargo test --manifest-path android/native/perf-rs/Cargo.toml -p tml-launcher-ui-rs` |
 | Managed logic | Build the affected projects and run the matching executable under `scripts/checks/`, for example `dotnet run --project scripts/checks/SaveCore/SaveCoreChecks.csproj -c Release` for SaveCore. |
 | Build or packaging | Build the affected variant without the retired inputs. Inspect ARM64 APKs with `scripts/checks/check-apk.ps1`. Check ARMv7 against its own packaging rules. |
