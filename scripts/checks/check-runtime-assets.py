@@ -43,15 +43,51 @@ def valid_operation(op):
     return len(indices) == w * h and max(indices) < len(palette)
 
 
+def check_theme_coverage(calamity, fargo):
+    if calamity.keys() != fargo.keys():
+        raise ValueError(f'Fargo and Calamity layer mismatch: {sorted(calamity.keys() ^ fargo.keys())}')
+    for name, (size, viewport, ops) in fargo.items():
+        expected_size, expected_viewport, reference = calamity[name]
+        for theme, layers in (('Fargo', ops), ('Calamity', reference)):
+            if not layers or not all(valid_operation(op) for op in layers):
+                raise ValueError(f'Invalid {theme} drawing: {name}')
+        grids = [op[1:3] for op in ops if op[0] == 'pixels']
+        if (size != expected_size or viewport != expected_viewport or
+                grids != [op[1:3] for op in reference if op[0] == 'pixels']):
+            raise ValueError(f'Fargo geometry mismatch: {name}')
+    for name in ('MobileControls/JoystickKnob', 'MobileControls/Jump', 'MobileHud/Thorn',
+                 'MobileInventory/Slot', 'MobileMenu/EditorButton', 'MenuChrome/Panel', 'Radial/Hub'):
+        if name not in fargo or fargo[name] == calamity[name]:
+            raise ValueError(f'Missing distinct Fargo artwork: {name}')
+    for group, first, second in (
+            ('MobileControls', 'PhoneTealCircle', 'PhonePressedCircle'),
+            ('MobileInventory', 'Slot', 'SlotSelected'),
+            ('MobileInventory', 'Slot', 'SlotFavorite'),
+            ('MobileInventory', 'SlotSelected', 'SlotFavoriteSelected'),
+            ('MobileHud', 'Toolbar', 'ToolbarSelected'),
+            ('MenuChrome', 'ToggleOff', 'SwitchOn')):
+        if fargo[f'{group}/{first}'] == fargo[f'{group}/{second}']:
+            raise ValueError(f'Indistinguishable Fargo states: {first} and {second}')
+
+
 def check(path):
     with zipfile.ZipFile(path) as apk:
         # Reject a stale managed payload even when the APK has the current preview resource.
         layout = apk.read('control-layout.json')
+        compact = apk.read('compact-art.json')
+        art = json.loads(compact)
+        rules = json.loads(layout)
+        actions = {slot['action'] for slot in rules['advanced']['buttons']} | set(rules['toolbar'])
+        if set(art['buttons']) != actions or set(art['sticks']) != {'Move', 'Aim'}:
+            raise ValueError('Incomplete compact control art')
+        if any(name.startswith('assets/control-layouts/') or name == 'assets/legacy-control-textures.json'
+               for name in apk.namelist()):
+            raise ValueError('Retired control assets in APK')
         if not json.loads(layout).get('advanced', {}).get('buttons'):
             raise ValueError('Missing automatic control slots')
         with tarfile.open(fileobj=io.BytesIO(apk.read('assets/launcher/payload.tar.xz')), mode='r:xz') as payload:
             gameplay = payload.extractfile('MobileLauncher.Gameplay.dll').read()
-            if layout not in gameplay:
+            if layout not in gameplay or compact not in gameplay:
                 raise ValueError('Android preview and gameplay embed different control layouts')
         bridge = b'Java_app_com_tmlpocket_core_platform_NativeCoreClr_nativeRegisterBridgeActivity'
         if not exports(apk.read('lib/arm64-v8a/libmain.so'), bridge):
@@ -60,6 +96,8 @@ def check(path):
         if not exports(apk.read('lib/arm64-v8a/libterraria_converter.so'), converter):
             raise ValueError('Missing PE converter JNI export')
         drawings = json.loads(apk.read('assets/launcher/touch-drawings.json'))
+        check_theme_coverage(json.loads(apk.read('assets/launcher/calamity-drawings.json')),
+                             json.loads(apk.read('assets/launcher/fargo-drawings.json')))
         if not drawings.get('MobileControls/JoystickPad'):
             raise ValueError('Default joystick drawing is missing')
         sprites = json.loads(apk.read('assets/mobile-controls/control-sprites.json'))['assets']
