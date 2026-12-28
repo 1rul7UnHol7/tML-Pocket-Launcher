@@ -85,6 +85,16 @@ jobs:
         with:
           python-version: "3.12"
 
+      - name: Set up Rust Android target
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ "${{ matrix.variant }}" == "armeabi-v7a" ]]; then
+            rustup target add armv7-linux-androideabi
+          else
+            rustup target add aarch64-linux-android
+          fi
+
       - name: Check source placement and launcher contracts
         if: matrix.variant == 'standard-arm64-v8a'
         shell: pwsh
@@ -92,7 +102,7 @@ jobs:
           ./scripts/checks/check-layout.ps1
           python -m unittest discover -s scripts/checks -p 'test_*.py'
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          python scripts/checks/check_managed_format.py
+          python -m unittest discover -s external/tML-Pocket-Patches/scripts/checks -p 'test_*.py'
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           cargo test --manifest-path android/native/perf-rs/Cargo.toml -p tml-launcher-ui-rs
 
