@@ -1,7 +1,8 @@
 [CmdletBinding()]
 param(
     [Parameter(Mandatory = $true)]
-    [string]$ApkPath
+    [string]$ApkPath,
+    [switch]$DeckOnDemand
 )
 
 $ErrorActionPreference = 'Stop'
@@ -18,6 +19,28 @@ if ($null -ne $jarCommand) {
         $entries = @($archive.Entries | ForEach-Object { $_.FullName })
     } finally {
         $archive.Dispose()
+    }
+}
+
+if ($entries -match '^assets/(steam/gamescope[^/]*\.tar\.(xz|sha256)|runtime/gamescope-.*\.pack)$') {
+    throw 'The Linux runtime must be downloaded on demand'
+}
+
+if ($DeckOnDemand -or $entries -contains 'assets/steam/tool/launch') {
+    if ($entries -match '^lib/arm64-v8a/lib(deck_turnip|deck_drm|gamescope_android|gamescope_reaper)\.so$') {
+        throw 'Deck must use only the system Vulkan bridge and Xwayland'
+    }
+    foreach ($entry in @(
+        'assets/steam/MaliBridge-LICENSE.txt', 'assets/steam/MaliBridge-NOTICE.txt',
+        'assets/steam/Deck-Pocket-LICENSE.txt', 'assets/steam/tool/launch',
+        'assets/steam/tool/compatibilitytool.vdf', 'assets/steam/tool/toolmanifest.vdf',
+        'assets/wayland/keymap.xkb', 'assets/steam/libddnatv-hook.so',
+        'assets/steam/libdeck_sysv.so', 'assets/steam/steam-lsof', 'assets/steam/taskset',
+        'steam/1793740892.txt', 'steam/1793740892.manifest',
+        'lib/arm64-v8a/libddexec.so', 'lib/arm64-v8a/libvkbridge_server.so',
+        'lib/arm64-v8a/libdeck_glibc_loader.so', 'lib/arm64-v8a/libvulkan_droidbridge.so'
+    )) {
+        if ($entries -notcontains $entry) { throw "Missing Deck runtime dependency: $entry" }
     }
 }
 

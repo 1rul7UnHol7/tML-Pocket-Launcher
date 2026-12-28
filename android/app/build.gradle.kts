@@ -6,6 +6,15 @@ plugins {
 }
 
 val arm32 = providers.gradleProperty("arm32").isPresent
+val deckDistribution = rootDir.resolve("../build/deck-pocket-zink")
+val deckPocket = !arm32 && (providers.gradleProperty("deckPocket").isPresent ||
+    deckDistribution.resolve("assets/steam/tool/launch").isFile)
+val deckAssets = listOf(
+    "steam/MaliBridge-LICENSE.txt", "steam/MaliBridge-NOTICE.txt",
+    "wayland/keymap.xkb", "steam/Deck-Pocket-LICENSE.txt", "steam/libddnatv-hook.so",
+    "steam/libdeck_sysv.so", "steam/steam-lsof", "steam/taskset", "steam/tool/launch",
+    "steam/tool/compatibilitytool.vdf", "steam/tool/toolmanifest.vdf",
+)
 val inferTester = providers.gradleProperty("inferTester").isPresent
 abstract class DotnetRuntimeAssets : Exec() {
     @get:OutputDirectory
@@ -25,7 +34,7 @@ val prepareDotnet11Runtime by tasks.registering(DotnetRuntimeAssets::class) {
     }
 }
 
-abstract class MobileControlAssets : Sync() {
+abstract class GeneratedAssets : Sync() {
     @get:OutputDirectory
     abstract val assetsDirectory: DirectoryProperty
 }
@@ -65,7 +74,16 @@ val prepareLauncherAssets by tasks.registering(Exec::class) {
     }
 }
 
-val prepareMobileControlAssets by tasks.registering(MobileControlAssets::class) {
+val prepareDeckAssets by tasks.registering(GeneratedAssets::class) {
+    assetsDirectory.set(layout.buildDirectory.dir("generated/deckAssets"))
+    from(deckDistribution.resolve("assets")) {
+        // Older staging directories can also contain an entire Linux runtime.
+        include(deckAssets)
+    }
+    into(assetsDirectory)
+}
+
+val prepareMobileControlAssets by tasks.registering(GeneratedAssets::class) {
     assetsDirectory.set(layout.buildDirectory.dir("generated/mobileControlAssets"))
     from("../../managed/MobileLauncher.Gameplay/Assets/APK-SPRITES.json") {
         into("mobile-controls")
@@ -83,7 +101,7 @@ val prepareMobileControlAssets by tasks.registering(MobileControlAssets::class) 
     }
     into(assetsDirectory)
 }
-val preparePatchCatalog by tasks.registering(MobileControlAssets::class) {
+val preparePatchCatalog by tasks.registering(GeneratedAssets::class) {
     from("../../external/tML-Pocket-Patches") {
         include("Game/manifest.json", "Mods/*/manifest.json")
         into("patches")
@@ -99,6 +117,7 @@ val preparePatchCatalog by tasks.registering(MobileControlAssets::class) {
 
 androidComponents {
     onVariants(selector().all()) { variant ->
+        if (deckPocket) variant.sources.assets?.addGeneratedSourceDirectory(prepareDeckAssets) { it.assetsDirectory }
         variant.sources.assets?.addGeneratedSourceDirectory(preparePatchCatalog) { it.assetsDirectory }
         variant.sources.assets?.addGeneratedSourceDirectory(prepareMobileControlAssets) { it.assetsDirectory }
         if (arm32) variant.sources.assets?.addGeneratedSourceDirectory(prepareDotnet11Runtime) { it.assetsDirectory }
@@ -149,6 +168,10 @@ android {
             "DISCORD_LARGE_IMAGE",
             "\"${discordLargeImage.replace("\\", "\\\\").replace("\"", "\\\"")}\""
         )
+        buildConfigField("boolean", "DECK_POCKET", deckPocket.toString())
+        val fullClient = providers.gradleProperty("deckFullClient").isPresent
+        buildConfigField("boolean", "DECK_COMPACT_CLIENT", (deckPocket && !fullClient).toString())
+        buildConfigField("boolean", "DECK_RESTORE_CLIENT", fullClient.toString())
         minSdk = if (arm32) 25 else 28
         targetSdk = 37
         versionCode = 1040437
@@ -257,12 +280,28 @@ android {
 
     if (!arm32) sourceSets["main"].assets.directories.add("src/arm64/assets")
 
+    if (deckPocket) {
+        require(deckAssets.all { deckDistribution.resolve("assets/$it").isFile } &&
+            listOf("libddexec.so", "libvkbridge_server.so", "libvulkan_droidbridge.so").all {
+                deckDistribution.resolve("jniLibs/arm64-v8a/$it").isFile
+            }) {
+            "Run build_deck_bridge.py and prepare_deck_pocket.py before building Deck Pocket."
+        }
+        sourceSets["main"].apply {
+            jniLibs.srcDir(deckDistribution.resolve("jniLibs"))
+        }
+    }
+
     packaging {
         dex {
             useLegacyPackaging = true
         }
         jniLibs {
             useLegacyPackaging = true
+            if (deckPocket) {
+                keepDebugSymbols += deckDistribution.resolve("jniLibs/arm64-v8a")
+                    .listFiles().orEmpty().map { "**/" + it.name }
+            }
         }
         resources {
             excludes += listOf(
