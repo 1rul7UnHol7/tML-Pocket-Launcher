@@ -23,4 +23,6 @@
 
 ## 设计与历史
 
+- [Deck Pocket 登录与 Bionic ARM64 启动方案](steam-deck-pocket.zh-CN.md) 说明 ARM64 构建、Steam 登录、游戏交接和内存验收流程。
+
 [`branding/tml-pocket-launcher`](branding/tml-pocket-launcher) 保存图标提案、当前试装素材与可重现导出脚本说明。`superpowers/` 保存实现设计和验证记录，属于历史上下文；当前行为以源码、上述使用文档及实际设备结果为准。
