@@ -43,3 +43,6 @@
 -dontwarn org.brotli.dec.**
 -dontwarn org.objectweb.asm.**
 -dontwarn javax.naming.**
+
+# Native Wayland callbacks use their original binary names.
+-keep class com.droiddeck.launcher.wayland.WaylandCompositor { *; }

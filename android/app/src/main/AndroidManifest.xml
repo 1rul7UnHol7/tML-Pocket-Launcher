@@ -81,6 +81,16 @@
             android:grantUriPermissions="true" android:permission="android.permission.MANAGE_DOCUMENTS">
             <intent-filter><action android:name="android.content.action.DOCUMENTS_PROVIDER" /></intent-filter>
         </provider>
+        <service android:name=".feature.stores.deck.DeckOnlineService"
+            android:process=":deck" android:exported="false" />
+        <activity android:name=".feature.stores.deck.DeckManagerActivity"
+            android:exported="false" android:screenOrientation="sensorLandscape"
+            android:configChanges="orientation|screenSize|keyboard|keyboardHidden|screenLayout|smallestScreenSize|uiMode|density"
+            android:theme="@android:style/Theme.Material.NoActionBar" />
+        <activity android:name=".feature.stores.deck.DeckActivity"
+            android:process=":deck" android:exported="false" android:screenOrientation="sensorLandscape"
+            android:configChanges="orientation|screenSize|keyboard|keyboardHidden|screenLayout|smallestScreenSize|uiMode|density"
+            android:theme="@android:style/Theme.Material.NoActionBar.Fullscreen" />
         <activity android:name="app.com.tmlpocket.feature.stores.GogLoginActivity"
             android:exported="false" android:theme="@android:style/Theme.Material.Light.Dialog.NoActionBar"
             android:windowSoftInputMode="adjustResize"

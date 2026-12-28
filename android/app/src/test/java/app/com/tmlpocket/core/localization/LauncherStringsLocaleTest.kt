@@ -102,6 +102,12 @@ class LauncherStringsLocaleTest {
         val args = Regex("""%(?:\d+\$)?[a-zA-Z]""")
         fun formats(text: String) = args.findAll(text.replace("%%", "")).map { it.value }.sorted().toList()
         val defaults = strings("values")
+        assertTrue(defaults.keys.containsAll(listOf("deck_unavailable", "deck_runtime_download", "deck_extract",
+            "deck_download", "deck_progress", "deck_start", "deck_wait", "deck_closing",
+            "deck_error", "deck_graphics_failed", "deck_missing", "deck_missing_tml", "deck_missing_terraria",
+            "deck_missing_runtime", "deck_verification", "deck_online_failed",
+            "deck_setup", "deck_usage", "deck_check", "deck_repair", "deck_pause", "deck_storage", "deck_transfer",
+            "deck_wait_frame", "deck_failed", "deck_resume", "deck_rollback")))
         for (locale in listOf("zh-rCN", "ru", "es", "pt")) {
             val local = strings("values-$locale")
             assertEquals(locale, defaults.keys, local.keys)
