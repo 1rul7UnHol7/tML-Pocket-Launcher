@@ -37,11 +37,11 @@ public sealed partial class MobileExternalUiSystem
 		RegisterCheatSheetViews();
 	}
 
-	private static void RegisterLegacyView(Mod mod, string typeName, string layer, Func<IEnumerable<(string Name, object View)>> roots,
+	private static LegacyViewApi RegisterLegacyView(Mod mod, string typeName, string layer, Func<IEnumerable<(string Name, object View)>> roots,
 		string containerRoot = null, Func<Type, LegacyViewApi, Func<object, Vector2>> shownPosition = null)
 	{
 		Type type = mod.Code.GetType(typeName);
-		if (type == null) return;
+		if (type == null) return null;
 		var api = new LegacyViewApi {
 			Layer = layer, ModName = mod.Name, BaseView = type,
 			Roots = roots, ContainerRoot = containerRoot, ShownPosition = shownPosition,
@@ -61,8 +61,10 @@ public sealed partial class MobileExternalUiSystem
 			InParent = CompileZeroArgMethod<bool>(type.GetMethod("InParent", Flags, null, Type.EmptyTypes, null)),
 			UpdateWhenOutOfBounds = CompilePropertyGetter<bool>(type.GetProperty("UpdateWhenOutOfBounds"))
 		};
-		if (api.Position != null && api.Origin != null && api.Width != null && api.Height != null
-			&& api.Visible != null && api.OverridesMouse != null && api.Children != null) legacyViews.Add(api);
+		if (api.Position == null || api.Origin == null || api.Width == null || api.Height == null
+			|| api.Visible == null || api.OverridesMouse == null || api.Children == null) return null;
+		legacyViews.Add(api);
+		return api;
 	}
 
 	private static bool HasSavedLegacyLayer(string layerName)
@@ -129,6 +131,9 @@ public sealed partial class MobileExternalUiSystem
 			bounds.Y -= extra;
 			bounds.Height += extra;
 			drawingLegacyBounds.Add(new(name, Rectangle.Intersect(bounds, screen), ModName: api.ModName) { Button = api.CollapseButton });
+		} else if (heroPrefix?.Slot(view) is { } slot && bounds.Intersects(screen)) {
+			// Keep the exact cell even when its parent already covers this rectangle.
+			drawingLegacyBounds.Add(new(name, Rectangle.Intersect(bounds, screen), ModName: api.ModName) { ItemSlot = slot });
 		} else if (!containerOnly && api.OverridesMouse(view) && !viewport)
 			AddBounds(drawingLegacyBounds, name, bounds, screen, modName: api.ModName);
 		if (api.Children(view) is not IEnumerable children) return;
@@ -167,6 +172,14 @@ public sealed partial class MobileExternalUiSystem
 		Check(visibleLegacyBounds, true);
 		Check(drawingLegacyBounds, false);
 		return best.HasValue && SpriteAbove(point, highest) ? null : best;
+	}
+
+	internal static LegacyUiButton LegacyItemSlotAt(Vector2 point)
+	{
+		if (heroPrefix == null || FrontmostLegacyView(point)?.ItemSlot is not { } slot
+			|| !ReferenceEquals(heroPrefix.Slot(slot.View), slot) || FrontmostSilkyUi(point) != null
+			|| HotbarAbovePanels(point) || FrontmostModRoot(point) != null) return null;
+		return slot.ExclusiveControl?.GetValue(null) is { } owner && !ReferenceEquals(owner, slot.View) ? null : slot;
 	}
 
 	private static bool HitsLegacyView(Vector2 point, int minLayer = -1)

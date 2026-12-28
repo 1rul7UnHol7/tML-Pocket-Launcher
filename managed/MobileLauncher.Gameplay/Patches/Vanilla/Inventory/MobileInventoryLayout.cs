@@ -322,6 +322,13 @@ internal readonly struct MobileInventoryLayout
 	public InventoryElement PvpToggle => ElementAt("PvpToggle", MobileInterfaceRegion.Pvp, 62, 28, 54, 60);
 	public InventoryElement Team(int index) => ElementAt($"Team{index}", MobileInterfaceRegion.Pvp, 148 + index % 3 * 56, 28 + index / 3 * 56);
 	public Rectangle ReforgePanel => WithinRight(MobileInterfaceRegion.Reforge, 58, 8, 350, 224);
+	// Mod windows use UI units. Align their top-right corner with the PE panel.
+	internal Vector2 ReforgeWindowPosition(Vector2 size, float uiScale)
+	{
+		var area = ReforgePanel;
+		return new Vector2(Math.Max(0, area.Right / uiScale - size.X),
+			Math.Clamp(area.Top / uiScale, 0, Math.Max(0, Height / uiScale - size.Y)));
+	}
 	public InventoryElement ReforgeSlot => ElementRight("ReforgeSlot", MobileInterfaceRegion.Reforge, 324, 24, 68, 68);
 	public InventoryElement ReforgeAction => ElementRight("ReforgeAction", MobileInterfaceRegion.Reforge, 74, 156, 318, 60);
 	public InventoryElement ReforgeClose => Element("ReforgeClose", MobileInterfaceRegion.Reforge, RightTabDefault(0));

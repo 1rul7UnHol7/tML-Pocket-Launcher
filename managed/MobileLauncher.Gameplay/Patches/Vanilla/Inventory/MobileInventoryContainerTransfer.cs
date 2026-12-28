@@ -17,7 +17,7 @@ public partial class MobileInventorySystem
 	}
 
 	private bool CanUseContainerAction => Active && rightPage == 2 && !editorRendering && !MobileShop
-		&& display.Owner == null && !Main.InReforgeMenu && Main.mouseItem.IsAir
+		&& display.Owner == null && !ReforgePageOpen && Main.mouseItem.IsAir
 		&& !dragSource.HasValue && !magicDragging
 		&& Main.LocalPlayer.itemAnimation == 0 && Main.LocalPlayer.ItemTimeIsZero && !Main.LocalPlayer.HasLockedInventory();
 

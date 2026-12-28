@@ -12,6 +12,7 @@ namespace MobileJoystick;
 internal readonly record struct ExternalUiBounds(string Name, Rectangle Bounds, string AdapterId = null, string ModName = null)
 {
 	internal LegacyUiButton Button { get; init; }
+	internal LegacyUiButton ItemSlot { get; init; }
 }
 
 public sealed partial class MobileExternalUiSystem

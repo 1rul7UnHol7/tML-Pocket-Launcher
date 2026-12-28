@@ -98,7 +98,7 @@ public partial class MobileInventorySystem
 		// and expandable mod tooltips interactive, even when they cover a slot.
 		if (!recipeDetailsOpen || itemDetailsSource is not { } source || source.Item.ModItem != null
 			|| recipeDetailsDragging || recipeDetailsMaxScroll > 0 || !recipeDetailsBounds.Contains(pointer.ToPoint())
-			|| MobileShop || Main.InReforgeMenu || display.Owner != null || ModLoader.Mods is { Length: > 1 }) return;
+			|| MobileShop || ReforgePageOpen || display.Owner != null || ModLoader.Mods is { Length: > 1 }) return;
 		foreach (var slot in gestureSlots) {
 			if (!slot.Bounds.Contains(pointer.ToPoint()) || slot.Locked) continue;
 			CloseRecipeDetails();
@@ -110,7 +110,7 @@ public partial class MobileInventorySystem
 	{
 		// Item details are handled before the crafting draw. Use the recipe page
 		// already on screen to decide whether to leave this press for crafting.
-		if (rightPage == 0 && display.Owner == null && !MobileShop && !Main.InReforgeMenu
+		if (rightPage == 0 && display.Owner == null && !MobileShop && !ReforgePageOpen
 			&& !guideSession && MobileInventoryNative.CanCraft)
 		{
 			if (pointerPressed && !used && !craftingCategoryOpen && layout.CraftAction.Contains(pointer.ToPoint())) {

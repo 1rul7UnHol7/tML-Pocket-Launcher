@@ -27,6 +27,8 @@ public partial class MobileInventorySystem
 	private bool ExternalReforgeVisible => externalReforgePanel?.Parent is UIState state
 		&& ReferenceEquals(reforgeInterface?.CurrentState, state);
 
+	internal bool ReforgePageOpen => Main.InReforgeMenu || FargoReforgeVisible || MobileExternalUiSystem.HeroPrefixVisible;
+
 	// Move the actual panel before native event dispatch. The mod still owns
 	// its item, prefix list, prices, and all mouse events.
 	internal void PlaceReforgePanel(UserInterface ui, float scale)
@@ -42,13 +44,12 @@ public partial class MobileInventorySystem
 		}
 		if (!ExternalReforgeVisible || reforgeInterface != ui) return;
 		var panel = externalReforgePanel;
-		var area = new MobileInventoryLayout(PlayerInput.RealScreenWidth, PlayerInput.RealScreenHeight).ReforgePanel;
+		var inventory = new MobileInventoryLayout(PlayerInput.RealScreenWidth, PlayerInput.RealScreenHeight);
 		var size = panel.GetOuterDimensions();
-		float left = Math.Max(0, area.Right / scale - size.Width);
-		float top = Math.Clamp(area.Top / scale, 0, Math.Max(0, PlayerInput.RealScreenHeight / scale - size.Height));
-		if (panel.Left.Pixels == left && panel.Top.Pixels == top) return;
-		panel.Left.Set(left, 0);
-		panel.Top.Set(top, 0);
+		var position = inventory.ReforgeWindowPosition(new Vector2(size.Width, size.Height), scale);
+		if (panel.Left.Pixels == position.X && panel.Top.Pixels == position.Y) return;
+		panel.Left.Set(position.X, 0);
+		panel.Top.Set(position.Y, 0);
 		panel.Recalculate();
 	}
 

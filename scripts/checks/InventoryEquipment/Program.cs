@@ -439,6 +439,16 @@ void CheckModDrop(object source, Action<Action<GameTime>, GameTime> updateUi)
         Check((bool)type.GetProperty("ExternalReforgeVisible", flags).GetValue(bag), "active panel replaces PE reforge");
         ui.SetState(null);
         Check(!(bool)type.GetProperty("ExternalReforgeVisible", flags).GetValue(bag), "inactive mod restores PE reforge");
+        roots.Clear();
+        FargoReforgeChecks.Run(bag, player, target => { point = target; Drop(); }, state => {
+            roots.Clear();
+            ui.SetState(state);
+            ui.Recalculate();
+            roots.Add(Activator.CreateInstance(root, state, ui, true, layer));
+            return ui;
+        }, Check);
+        roots.Clear();
+        PrefixWindowChecks.Run(layer, player, target => { point = target; Drop(); }, Check);
     } finally {
         roots.Clear();
         layers.Remove(layer);
@@ -456,6 +466,12 @@ foreach (var (width, height) in new[] { (854, 384), (1280, 720), (2400, 1080), (
     {
         wanted.SetValue(null, scale);
         var pe = new MobileInventoryLayout(width, height, 18);
+        float ui = Math.Min(width / 900f, height / 600f) * scale;
+        var size = new Vector2(280, 279);
+        var window = pe.ReforgeWindowPosition(size, ui);
+        Check(window.X > 0 && window.Y >= 0 && (window.Y + size.Y) * ui <= height &&
+            Math.Abs((window.X + size.X) * ui - pe.ReforgePanel.Right) < 1 && window.Y * ui < height * .1f,
+            $"HERO prefix and AutoReroll share the upper right anchor {width}x{height} at {scale}");
         Check(screen.Contains(pe.ReforgePanel) && pe.ReforgePanel.Contains(pe.ReforgeSlot.Bounds)
             && pe.ReforgePanel.Contains(pe.ReforgeAction.Bounds) && !pe.ReforgePanel.Intersects(pe.ReforgeClose.Bounds)
             && !pe.ReforgePanel.Intersects(pe.PlacedBounds(MobileInterfaceRegion.CoinAmmo))

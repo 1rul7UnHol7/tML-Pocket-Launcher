@@ -240,7 +240,7 @@ public partial class MobileInventorySystem
 		|| Main.keyState.IsKeyDown(Keys.LeftAlt) || Main.keyState.IsKeyDown(Keys.RightAlt);
 	private static bool IsContainerSlot(InventoryGestureSlot slot) => slot.Context is ItemSlot.Context.ChestItem or ItemSlot.Context.BankItem or ItemSlot.Context.VoidItem;
 	private bool SplittingContainer => splitSource is { } source && IsContainerSlot(source);
-	private bool OnContainerPage => rightPage == 2 && Main.LocalPlayer.chest != -1 && display.Owner == null && !MobileShop && !Main.InReforgeMenu;
+	private bool OnContainerPage => rightPage == 2 && Main.LocalPlayer.chest != -1 && display.Owner == null && !MobileShop && !ReforgePageOpen;
 	private Rectangle SplitPanel => SplittingContainer ? layout.ContainerSplitPanel : layout.PlacedBounds(MobileInterfaceRegion.StackSplit);
 	private InventoryElement SplitInput => SplittingContainer ? layout.ContainerSplitInput : layout.SplitInput;
 	private InventoryElement SplitOutput => SplittingContainer ? layout.ContainerSplitOutput : layout.SplitOutput;
@@ -409,7 +409,7 @@ public partial class MobileInventorySystem
 			&& (uint)selectedShopSlot < selectedShopStock.Length && !selectedShopStock[selectedShopSlot].IsAir)
 			return new(selectedShopStock, ItemSlot.Context.ShopItem, selectedShopSlot, layout.ShopSlot(selectedShopSlot), false);
 		if (ContainerSelectionValid) return selectedContainerSlot;
-		if (rightPage == 1 && !MobileShop && !Main.InReforgeMenu && display.Owner == null && selectedEquipment.HasValue)
+		if (rightPage == 1 && !MobileShop && !ReforgePageOpen && display.Owner == null && selectedEquipment.HasValue)
 			foreach (var slot in gestureSlots)
 				if (IsSelectedEquipment(slot) && !slot.Item.IsAir) return slot;
 		if (leftPage == 0 && (uint)selectedSlot < 50)
@@ -507,7 +507,7 @@ public partial class MobileInventorySystem
 	private void DrawSelectedItemAction()
 	{
 		if (MobileShop) { DrawShopSellAction(); return; }
-		if (rightPage == 2 && display.Owner == null && !Main.InReforgeMenu && TryGetOpenContainer(out _)) {
+		if (rightPage == 2 && display.Owner == null && !ReforgePageOpen && TryGetOpenContainer(out _)) {
 			if (ContainerTransferButton(layout.SelectedAction, deposit: true, enabled: CanDepositSelected)) DepositSelected();
 			return;
 		}

@@ -66,7 +66,7 @@ public partial class MobileInventorySystem : MobileSystem
 	internal static bool LoadoutPickerOpen => Active && Instance.loadoutOpen;
 	internal static bool AllowsWorldItem => !Active || !Instance.HousingCursorActive && !Instance.inventoryToolsOpen && !Instance.infoPanelOpen && !Instance.loadoutOpen
 		&& !Instance.craftingCategoryOpen && !Instance.splitSource.HasValue && !Instance.dragSource.HasValue;
-	internal static bool MinimapVisible => Instance.rightPage < 0 && Instance.display.Owner == null && !MobileShop && !Main.InReforgeMenu;
+	internal static bool MinimapVisible => Instance.rightPage < 0 && Instance.display.Owner == null && !MobileShop && !Instance.ReforgePageOpen;
 	private static readonly string[] LeftTabIcons = { "Bag", "House", "Pvp" };
 	internal static bool OwnsContact(int id) => id >= 0 && Active
 		&& (Instance.touchId == id || Instance.worldUseFinger == id || Instance.magicScrollFinger == id || Instance.magicDragFinger == id);
@@ -161,6 +161,7 @@ public partial class MobileInventorySystem : MobileSystem
 	}
 	public override void OnWorldUnload()
 	{
+		RestoreFargoReforge();
 		FinishChestRename(false);
 		worldInfoPlayer = null;
 		DisposeHotbarDetails();
@@ -432,7 +433,7 @@ public partial class MobileInventorySystem : MobileSystem
 	{
 		drawnDetailBounds = Rectangle.Empty;
 		trashDropConsumed = false;
-		if (rightPage != 1 || MobileShop || Main.InReforgeMenu || display.Owner != null) infoPanelOpen = loadoutOpen = false;
+		if (rightPage != 1 || MobileShop || ReforgePageOpen || display.Owner != null) infoPanelOpen = loadoutOpen = false;
 		bool phoneWasOpen = infoPanelOpen;
 		bool loadoutWasOpen = loadoutOpen;
 		BeginInventoryGestureFrame(fresh);
@@ -455,7 +456,7 @@ public partial class MobileInventorySystem : MobileSystem
 		visibilityTicks.Clear();
 		equipmentFaceDrawn = false;
 		DrawNavigation();
-		if (rightPage != 0 || MobileShop || Main.InReforgeMenu || display.Owner != null) EndRecipeTouch();
+		if (rightPage != 0 || MobileShop || ReforgePageOpen || display.Owner != null) EndRecipeTouch();
 		if (!editorRendering && !Main.playerInventory) return;
 		if (rightPage != 0 && !itemDetailsSource.HasValue) CloseRecipeDetails();
 		panelTextScale = layout.PanelPlacement(MobileInterfaceRegion.InventoryLeftPanel).Scale;
@@ -466,7 +467,7 @@ public partial class MobileInventorySystem : MobileSystem
 		bool drewReforgeSlot = false;
 		if (display.Owner != null) DrawDisplayInventory();
 		else if (MobileShop) DrawShop();
-		else if (Main.InReforgeMenu) drewReforgeSlot = DrawReforge();
+		else if (ReforgePageOpen) drewReforgeSlot = Main.InReforgeMenu && DrawReforge();
 		else if (rightPage is 0 or 1) {
 			panelTextScale = layout.PanelPlacement(MobileInterfaceRegion.InventoryRightPanel).Scale;
 			if (rightPage == 0) DrawCrafting();
@@ -515,7 +516,7 @@ public partial class MobileInventorySystem : MobileSystem
 				leftPage = index; Main.EquipPage = index == 1 ? 1 : 0;
 			}
 		}
-		if (display.Owner != null || MobileShop || Main.InReforgeMenu || guideSession) return;
+		if (display.Owner != null || MobileShop || ReforgePageOpen || guideSession) return;
 		bool containerOpen = TryGetOpenContainer(out _);
 		if (containerOpen && NavigationButton(layout.RightTab(2, 0), "Chest", T("Container"), rightPage == 2, OpenContainerIcon())) {
 			rightPage = 2;

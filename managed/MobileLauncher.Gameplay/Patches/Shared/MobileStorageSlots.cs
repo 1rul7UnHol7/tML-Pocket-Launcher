@@ -171,15 +171,17 @@ public partial class MobileInventorySystem
 	{
 		var native = MobileExternalUiSystem.StorageSlotAt(position);
 		var silky = native.HasValue ? null : MobileExternalUiSystem.SilkySlotAt(position);
-		if (!native.HasValue && !silky.HasValue) return QueueCellDrop(position);
+		var legacy = native.HasValue || silky.HasValue ? null : MobileExternalUiSystem.LegacyItemSlotAt(position);
+		if (!native.HasValue && !silky.HasValue && legacy == null) return QueueCellDrop(position);
 		var target = native.GetValueOrDefault();
 		if (native.HasValue && MobileExternalUiSystem.CellAt(position).HasValue && !MobileExternalUiSystem.UsesSlotEvents(target))
 			return QueueCellDrop(position);
 		if (MobileModPopupTouch.Busy || queuedDrop != null || Main.mapFullscreen || Main.ingameOptionsWindow || Main.inFancyUI) return true;
 		var source = dragSource.Value;
 		bool split = dragAmount > 0 && dragAmount < dragStack;
-		if (silky.HasValue && (!ReferenceEquals(source.Items, Main.LocalPlayer.inventory) || (uint)source.Index >= 50
+		if ((silky.HasValue || legacy != null) && (!ReferenceEquals(source.Items, Main.LocalPlayer.inventory) || (uint)source.Index >= 50
 			|| source.Context != ItemSlot.Context.InventoryItem || Main.ingameOptionsWindow || Main.inFancyUI)) return true;
+		if (legacy != null && split) return true;
 		if (target.Rule is { } rule && (!ReferenceEquals(source.Items, Main.LocalPlayer.inventory)
 			|| rule.WholeBagStack && (source.Context != ItemSlot.Context.InventoryItem || dragAmount != 0))) return true;
 		if (!Main.hasFocus || !Active || Main.hideUI || Main.LocalPlayer.HasLockedInventory() || source.Locked || !Main.mouseItem.IsAir || Main.LocalPlayer.itemAnimation != 0 || Main.LocalPlayer.itemTime != 0
@@ -195,8 +197,12 @@ public partial class MobileInventorySystem
 			// A pickup callback can rebuild the grid. Do not dispatch to a detached cell.
 			bool StillOverSlot() => MobileExternalUiSystem.StorageSlotAt(position) is { } hit
 				&& target.SameSlot(hit) && ReferenceEquals(hit.Element, target.Element);
-			if (silky is { } slot) MobileExternalUiSystem.DispatchSilkyDrop(slot, position, split);
-			else if (StillOverSlot()) {
+			if (legacy != null) {
+				if (ReferenceEquals(MobileExternalUiSystem.LegacyItemSlotAt(position), legacy))
+					legacy.Click(legacy.View, EventArgs.Empty);
+			}
+			else if (silky is { } slot) MobileExternalUiSystem.DispatchSilkyDrop(slot, position, split);
+			else if (StillOverSlot() && !TryFargoReforgeDrop(target)) {
 				using var viewport = new MobileUiScale.ViewportScope(target.Scale);
 				var down = new MobileModPopupTouch.Sample(MobileSpriteLayerLayout.NativeScreenPoint(target.Root, position), MobileModPopupTouch.Phase.Down, target.State);
 				var evt = new UIMouseEvent(target.Element, target.Point);

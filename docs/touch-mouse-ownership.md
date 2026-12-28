@@ -95,6 +95,10 @@ The PE inventory registers drop targets after content loads. A drag from a PE ce
 
 Reforge layout adapters register the actual UI state and panel types. Placement runs before native input. The PE reforge slot is hidden only while the registered panel is attached to the current state. Closing the panel or using the default menu restores the PE layout.
 
+Fargo's Mutant Mod can intercept the Goblin Tinkerer dialogue before Terraria opens its reforge menu. Its active AutoReforgeUI reserves the right page. The panel and its separate item slot move together, leaving space for savings above the panel. Bag drops use the slot's native HandleItem method so Fargo retains ownership of item validation, prefix choices and automatic reforging.
+
+The HEROsMod toolbar opens its own UIKit prefix window independently of the Goblin Tinkerer. Its default position follows the same top-right anchor as AutoReroll and the PE reforge panel. A saved window layout or a manual drag takes precedence. The visible window reserves the right inventory page and accepts whole bag stacks through its functional slot's own click event. Closing it restores the previous page.
+
 `MobileModPopupTouch` retains scoped input for explicit inventory transfers, dialogue and editor previews. Its coordinate types are used by the pinned InnoVault and SilkyUI adapters. Ordinary clicks never enter a per-panel queue. Standard scrollbars use the engine mouse. Magic Storage has its own scroll integration.
 
 ## Regression checks

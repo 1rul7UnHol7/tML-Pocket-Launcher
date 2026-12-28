@@ -230,6 +230,8 @@ public sealed partial class MobileExternalUiSystem
 		MobileSpriteLayerLayout.Unload();
 		ClearObservedLayouts();
 		UnbindHeroSearch();
+		heroPrefix?.Reset();
+		heroPrefix = null;
 		UnloadHeroHotbar();
 		cheatSheetClipHook?.Dispose();
 		cheatSheetClipHook = null;
@@ -296,7 +298,13 @@ public sealed partial class MobileExternalUiSystem
 		drawingLegacyBounds.Clear();
 	}
 
-	public override void OnWorldUnload() { ClearForeignInterfaces(); ClearObservedLayouts(); }
+	public override void OnWorldUnload()
+	{
+		heroPrefix?.Reset();
+		ClearForeignInterfaces();
+		ClearObservedLayouts();
+		heroPrefix?.Bind();
+	}
 
 	private static void ClearForeignInterfaces()
 	{
