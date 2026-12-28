@@ -926,6 +926,8 @@ UI: {
 	Invite: 邀请
 	InviteFriends: 邀请好友
 	InviteOnly: 仅限邀请
+	SteamFriends: Steam 好友
+	NoSteamLobbies: 暂无好友公开的 tModLoader 房间
 	InviteOnlyRequiresSteamNetworking: 仅限邀请需要启用 Steam 联机。
 	ItemGrid: 物品栏
 	ItemNames: 物品名称

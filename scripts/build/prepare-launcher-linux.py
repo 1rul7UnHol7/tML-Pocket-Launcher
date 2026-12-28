@@ -29,6 +29,7 @@ REQUIRED_REFERENCES = [
     "Newtonsoft.Json",
     "log4net",
     "Hjson",
+    "Steamworks.NET",
 ]
 
 

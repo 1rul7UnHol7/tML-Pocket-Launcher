@@ -53,11 +53,12 @@ public sealed class ImportedGameCompatibility : IDisposable
                     }
                 }));
             }
+            var online = ImportedSteamSession.Connect(game, _hooks);
             Patch("Terraria.ModLoader.Engine.InstallVerifier", "Startup", (_, _) =>
             {
                 var verifier = game.GetType("Terraria.ModLoader.Engine.InstallVerifier", true)!;
                 var distribution = verifier.GetField("DistributionPlatform", Flags)!;
-                distribution.SetValue(null, Enum.Parse(distribution.FieldType, "GoG"));
+                distribution.SetValue(null, Enum.Parse(distribution.FieldType, online ? "Steam" : "GoG"));
                 verifier.GetField("vanillaExePath", Flags)!.SetValue(null,
                     Path.Combine(Directory.GetParent(content)!.FullName, "Terraria.exe"));
                 Console.WriteLine($"[ImportedGame] Using validated Terraria resources: {content}");
@@ -92,22 +93,27 @@ public sealed class ImportedGameCompatibility : IDisposable
                 }));
             }
 
-            // SocialMode.None still calls SteamedWraps.Initialize in desktop tML.
-            // Preserve tag initialization while preventing its native SteamGameServer fallback.
-            Patch("Terraria.Social.Steam.SteamedWraps", "Initialize", (_, _) =>
+            if (!online)
             {
-                ImportedWorkshopCompatibility.Initialize(game.GetType("Terraria.Social.Steam.SteamedWraps", true)!);
-                return null;
-            });
+                // SocialMode.None still calls SteamedWraps.Initialize in desktop tML.
+                // Preserve tag initialization while preventing its native SteamGameServer fallback.
+                Patch("Terraria.Social.Steam.SteamedWraps", "Initialize", (_, _) =>
+                {
+                    ImportedWorkshopCompatibility.Initialize(game.GetType("Terraria.Social.Steam.SteamedWraps", true)!);
+                    return null;
+                });
+                ImportedWorkshopCompatibility.InstallModSync(game, _hooks);
+                ImportedWorkshopCompatibility.InstallSteamworksGuards(_hooks);
+            }
             Patch("Terraria.Social.Steam.SteamedWraps", "TryInitViaGameServer", (_, _) => false);
-            ImportedWorkshopCompatibility.InstallModSync(game, _hooks);
-            ImportedWorkshopCompatibility.InstallSteamworksGuards(_hooks);
             Patch("Terraria.Social.SocialAPI", "Initialize", (args, next) =>
             {
                 var method = Find(game, "Terraria.Social.SocialAPI", "Initialize")!;
                 var enumType = Nullable.GetUnderlyingType(method.GetParameters()[0].ParameterType)!;
-                args[0] = Enum.Parse(enumType, "None");
-                return next();
+                args[0] = Enum.Parse(enumType, online ? "Steam" : "None");
+                var result = next();
+                if (online) ImportedSteamSession.ReportModules(game);
+                return result;
             }, required: true);
             Patch("Terraria.ModLoader.Core.ModOrganizer", "DetectAbnormalSteamWorkshopDownloads", (args, _) =>
             {

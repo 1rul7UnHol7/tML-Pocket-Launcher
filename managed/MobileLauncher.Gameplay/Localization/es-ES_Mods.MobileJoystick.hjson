@@ -811,6 +811,8 @@
     "Invite": "Invitar",
     "InviteFriends": "Invitar amigos",
     "InviteOnly": "Invitar sólo",
+    "SteamFriends": "Amigos de Steam",
+    "NoSteamLobbies": "No hay salas visibles de amigos en tModLoader",
     "InviteOnlyRequiresSteamNetworking": "Solo para invitados se necesita Steam networking.",
     "ItemGrid": "Cuadrícula de elementos",
     "ItemNames": "Nombres de los artículos",

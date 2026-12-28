@@ -45,6 +45,16 @@ internal sealed partial class MobileMultiplayerSystem
 		listClip ??= new RasterizerState { ScissorTestEnable = true, CullMode = CullMode.None };
 		batch.Begin(SpriteSortMode.Deferred, BlendState.AlphaBlend, SamplerState.LinearClamp, DepthStencilState.None, listClip);
 		try {
+			if (SteamOnline) {
+				Header(layout.ListRow(-scroll, HeaderHeight), T("SteamFriends"), steamExpanded);
+				if (steamExpanded && steamRooms.Rooms.Count == 0) Label(T("NoSteamLobbies"), SteamCard(0), layout.Scale);
+				if (steamExpanded) for (int i = 0; i < steamRooms.Rooms.Count; i++) {
+					Rectangle row = SteamCard(i);
+					if (!row.Intersects(layout.List)) continue;
+					Nine("MultiplayerRow", row, Color.White);
+					Label(steamRooms.Rooms[i].Name, row, 1.12f * layout.Scale);
+				}
+			}
 			Header(LocalHeader, T("Local"), localExpanded);
 			if (localExpanded) {
 				if (localServers.Rooms.Count == 0) Label(T("UseAddToJoinALocalTModLoaderSessionByIP"), LocalCard(0), layout.Scale);

@@ -925,6 +925,8 @@ UI: {
 	Invite: Invite
 	InviteFriends: Invite friends
 	InviteOnly: Invite only
+	SteamFriends: Steam friends
+	NoSteamLobbies: No friends with a visible tModLoader lobby
 	InviteOnlyRequiresSteamNetworking: Invite-only requires Steam networking.
 	ItemGrid: Item grid
 	ItemNames: Item names

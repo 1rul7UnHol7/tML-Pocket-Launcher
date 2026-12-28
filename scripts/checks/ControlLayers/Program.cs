@@ -22,6 +22,10 @@ foreach (var locale in new[] { "en-US", "zh-Hans", "ru-RU", "es-ES", "pt-BR" })
         $"Format texture diagnostics in {locale}");
 }
 
+Check(SteamFriendLobbies.IsTmlLobby(1281930, 42), "Show tModLoader friend lobbies");
+Check(!SteamFriendLobbies.IsTmlLobby(105600, 42), "Reject vanilla Terraria friend lobbies");
+Check(!SteamFriendLobbies.IsTmlLobby(1281930, 0), "A running game alone is not a lobby");
+
 Check(!MobileTouchInput.SelectHardware(false, false), "A virtual key or wheel cannot activate hardware input");
 Check(!MobileTouchInput.SelectHardware(true, true), "Keep the touch owner until its last release is delivered");
 Check(MobileTouchInput.SelectHardware(true, false), "Hand off to the hardware mouse after the last contact");

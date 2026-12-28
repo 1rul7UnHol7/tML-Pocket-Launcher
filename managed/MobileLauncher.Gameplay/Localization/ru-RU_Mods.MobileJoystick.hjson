@@ -811,6 +811,8 @@
     "Invite": "Пригласить",
     "InviteFriends": "Пригласить друзей",
     "InviteOnly": "Только по приглашению",
+    "SteamFriends": "Друзья в Steam",
+    "NoSteamLobbies": "Нет видимых лобби tModLoader у друзей",
     "InviteOnlyRequiresSteamNetworking": "Для игры по приглашению требуется подключение через Steam.",
     "ItemGrid": "Сетка предметов",
     "ItemNames": "Названия предметов",
