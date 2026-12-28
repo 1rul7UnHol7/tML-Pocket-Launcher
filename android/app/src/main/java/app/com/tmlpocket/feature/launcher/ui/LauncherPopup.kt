@@ -86,6 +86,7 @@ internal fun LauncherPopupHost(preferences: JSONObject, content: @Composable () 
                 val keyboard = LocalSoftwareKeyboardController.current
                 val windowInfo = LocalWindowInfo.current
                 val liquid = preferences.launcherThemeStyle == "liquid"
+                val aero = preferences.launcherThemeStyle == "aero"
                 val radiusPx = with(LocalDensity.current) { 4.dp.roundToPx() }
                 val window = (view.parent as? DialogWindowProvider)?.window
                 DisposableEffect(window, liquid, radiusPx) {
@@ -141,13 +142,14 @@ internal fun LauncherPopupHost(preferences: JSONObject, content: @Composable () 
                                 val radius = when (entry.kind) {
                                     LauncherPopupKind.SteamCloud -> 6.dp
                                     LauncherPopupKind.Files, LauncherPopupKind.FullScreen -> 0.dp
-                                    else -> if (liquid) 28.dp else if (preferences.launcherThemeStyle == "tml") 6.dp else if (compact) 20.dp else 24.dp
+                                    else -> if (liquid) 28.dp else if (preferences.launcherThemeStyle == "tml" || aero) 6.dp else if (compact) 20.dp else 24.dp
                                 }
                                 val pivot = if (!sheet) TransformOrigin.Center else if (compact) TransformOrigin(.5f,1f) else TransformOrigin(1f,.5f)
                                 val shape = if (liquid && radius > 0.dp) GlassSquircleShape(radius)
                                     else androidx.compose.foundation.shape.RoundedCornerShape(radius)
                                 val surface = if (entry.kind == LauncherPopupKind.SteamCloud) Modifier
                                     else if (liquid) Modifier.launcherGlass(GlassRole.Popup, radius)
+                                    else if (aero) Modifier.aeroPanel(radius)
                                     else Modifier.background(MaterialTheme.colorScheme.surface, shape).border(1.dp, MaterialTheme.colorScheme.outlineVariant, shape)
                                 Box(Modifier.align(position).then(if (liquid && entry.kind == LauncherPopupKind.Sheet) Modifier.padding(10.dp) else Modifier).then(dimensions).popupTransform(motion, pivot)
                                     .clip(shape).then(surface).blockPopupInput(!top)
@@ -217,9 +219,13 @@ internal fun LauncherAlertDialog(
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 icon?.invoke()
                 Box(Modifier.weight(1f)) { ProvideTextStyle(MaterialTheme.typography.headlineSmall) { title?.invoke() } }
-                IconButton(onClick = onDismissRequest, modifier = Modifier.size(34.dp)) {
-                    val close = stringResource(app.com.tmlpocket.R.string.close)
-                    Text("×", Modifier.clearAndSetSemantics { contentDescription = close }, style = MaterialTheme.typography.titleLarge)
+                if (LocalLauncherSkin.current == "aero") {
+                    PackButton("×", accessibility = stringResource(app.com.tmlpocket.R.string.close), click = onDismissRequest)
+                } else {
+                    IconButton(onClick = onDismissRequest, modifier = Modifier.size(34.dp)) {
+                        val close = stringResource(app.com.tmlpocket.R.string.close)
+                        Text("×", Modifier.clearAndSetSemantics { contentDescription = close }, style = MaterialTheme.typography.titleLarge)
+                    }
                 }
             }
             Box(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState())) {
@@ -324,10 +330,16 @@ internal fun LauncherSelectMenu(expanded: Boolean, onDismissRequest: () -> Unit,
     }
     Popup(popupPositionProvider = position, onDismissRequest = { if (expanded) onDismissRequest() }, properties = PopupProperties(focusable = true)) {
         val focus = LocalFocusManager.current
-        val liquid = LocalLauncherSkin.current == "liquid"
-        val shape = if (liquid) GlassSquircleShape(20.dp) else androidx.compose.foundation.shape.RoundedCornerShape(12.dp)
-        val surface = if (liquid) Modifier.launcherGlass(GlassRole.Popup, 20.dp)
-            else Modifier.background(MaterialTheme.colorScheme.surface,shape).border(1.dp,MaterialTheme.colorScheme.outlineVariant,shape)
+        val skin = LocalLauncherSkin.current
+        val liquid = skin == "liquid"
+        val aero = skin == "aero"
+        val menuRadius = if (aero) 6.dp else 12.dp
+        val shape = if (liquid) GlassSquircleShape(20.dp) else androidx.compose.foundation.shape.RoundedCornerShape(menuRadius)
+        val surface = when {
+            liquid -> Modifier.launcherGlass(GlassRole.Popup, 20.dp)
+            aero -> Modifier.aeroPanel(menuRadius)
+            else -> Modifier.background(MaterialTheme.colorScheme.surface,shape).border(1.dp,MaterialTheme.colorScheme.outlineVariant,shape)
+        }
         CompositionLocalProvider(LocalContentColor provides MaterialTheme.colorScheme.onSurface) {
             GameOptionContent {
                 Column(modifier.width(IntrinsicSize.Max).widthIn(min = 120.dp, max = 350.dp).heightIn(max = 330.dp)

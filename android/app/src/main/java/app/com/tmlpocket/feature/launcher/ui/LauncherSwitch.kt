@@ -2,6 +2,7 @@ package app.com.tmlpocket.feature.launcher.ui
 
 import androidx.compose.animation.core.*
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
@@ -18,17 +19,29 @@ import androidx.compose.ui.unit.dp
 internal fun LauncherSwitch(checked: Boolean, onCheckedChange: ((Boolean)->Unit)?, enabled: Boolean = true) {
     val scheme = MaterialTheme.colorScheme
     val dark = scheme.background.luminance() < .45f
-    val liquid = LocalLauncherSkin.current == "liquid"
-    val track = if (liquid) {
-        if (checked) scheme.primary
-        else Color(0xff787880).copy(alpha = if (dark) .36f else .28f)
-    } else if (checked && LocalLauncherSkin.current == "tml" && !dark) scheme.primary
-    else if (checked) Color(0xff779cda) else scheme.outline
+    val skin = LocalLauncherSkin.current
+    val liquid = skin == "liquid"
+    val aero = skin == "aero"
+    val track = when {
+        aero -> if (checked) Color(0xFF28B33C) else if (dark) Color(0xFF0B2546) else Color(0xFFC4DDF5)
+        liquid -> if (checked) scheme.primary else Color(0xff787880).copy(alpha = if (dark) .36f else .28f)
+        checked && skin == "tml" && !dark -> scheme.primary
+        checked -> Color(0xff779cda)
+        else -> scheme.outline
+    }
+    val edge = if (aero) {
+        if (checked) Color(0xFF88FF9C).copy(alpha = 0.80f)
+        else if (dark) Color(0xFF52C4FF).copy(alpha = 0.60f)
+        else Color(0xFF2870C4).copy(alpha = 0.72f)
+    } else {
+        Color.Transparent
+    }
     val thumb by animateDpAsState(if (checked && liquid) 23.dp else if (checked) 27.dp else 3.dp,
         if (LocalLauncherMotion.current) tween(180, easing = FastOutSlowInEasing) else snap(),label = "switch thumb")
     val touch = if (onCheckedChange == null) Modifier else Modifier.toggleable(checked,enabled = enabled,role = Role.Switch,onValueChange = onCheckedChange)
     Box(Modifier.size(if (liquid) 56.dp else 48.dp, 48.dp).then(touch),contentAlignment = Alignment.CenterStart) {
-        Spacer(Modifier.size(if (liquid) 56.dp else 48.dp, if (liquid) 28.dp else 26.dp).background(track.copy(alpha = track.alpha * if (enabled) 1f else .5f),CircleShape))
-        Spacer(Modifier.offset(x = thumb).size(if (liquid) 30.dp else 18.dp, if (liquid) 22.dp else 18.dp).background(if (liquid) Color.White else Color(0xffedf4ff),CircleShape))
+        Spacer(Modifier.size(if (liquid) 56.dp else 48.dp, if (liquid) 28.dp else 26.dp).background(track.copy(alpha = track.alpha * if (enabled) 1f else .5f),CircleShape)
+            .then(if (aero) Modifier.border(1.dp, edge, CircleShape) else Modifier))
+        Spacer(Modifier.offset(x = thumb).size(if (liquid) 30.dp else 18.dp, if (liquid) 22.dp else 18.dp).background(if (liquid || aero) Color.White else Color(0xffedf4ff),CircleShape))
     }
 }

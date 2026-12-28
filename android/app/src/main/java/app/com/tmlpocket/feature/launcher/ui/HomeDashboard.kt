@@ -36,14 +36,18 @@ internal fun Modifier.tmlRim(shape: Shape): Modifier {
 @Composable
 internal fun LauncherPanel(modifier: Modifier = Modifier, content: @Composable ColumnScope.() -> Unit) {
     val skin = LocalLauncherSkin.current
+    val aero = skin == "aero"
     val shape = if (skin == "liquid") GlassSquircleShape(DefaultSquircleRadius) else MaterialTheme.shapes.medium
-    val panel = if (skin == "liquid") Modifier.launcherGlass(GlassRole.Panel, DefaultSquircleRadius)
-    else Modifier.background(MaterialTheme.colorScheme.surface, shape)
-        .border(
-            if (skin == "tml") 2.dp else 1.dp,
-            if (skin == "tml" && MaterialTheme.colorScheme.background.luminance() > .45f) Color(0xff8b9bb6) else MaterialTheme.colorScheme.outline,
-            shape,
-        )
+    val panel = when {
+        skin == "liquid" -> Modifier.launcherGlass(GlassRole.Panel, DefaultSquircleRadius)
+        aero -> Modifier.aeroPanel(radius = 6.dp)
+        else -> Modifier.background(MaterialTheme.colorScheme.surface, shape)
+            .border(
+                if (skin == "tml") 2.dp else 1.dp,
+                if (skin == "tml" && MaterialTheme.colorScheme.background.luminance() > .45f) Color(0xff8b9bb6) else MaterialTheme.colorScheme.outline,
+                shape,
+            )
+    }
     Column(
         modifier.then(if (skin == "tml") Modifier.tmlRim(shape) else Modifier).clip(shape)
             .then(panel).padding(if (skin == "tml") 2.dp else 0.dp),

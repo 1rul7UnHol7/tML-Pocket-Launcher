@@ -12,6 +12,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -184,7 +185,9 @@ internal fun StoreWorkshopDownload(
             else -> ui.t("下载并安装")
         }
     val click: () -> Unit = { if (task != null) queue.focused = task.id else check() }
-    val compactPillShape = if (LocalLauncherSkin.current == "liquid") RoundedCornerShape(999.dp) else MaterialTheme.shapes.small
+    val skin = LocalLauncherSkin.current
+    val aero = skin == "aero"
+    val compactPillShape = if (skin == "liquid") RoundedCornerShape(999.dp) else MaterialTheme.shapes.small
     if (compact) {
         val compactLabel = when {
             task?.status == "paused" -> ui.t("已暂停")
@@ -202,12 +205,15 @@ internal fun StoreWorkshopDownload(
             compactLabel,
             Modifier
                 .clip(compactPillShape)
-                .background(if (task != null) colors.primaryContainer else colors.primary)
+                .then(
+                    if (aero) Modifier.aeroControl(radius = 6.dp, primary = task == null, selected = task != null)
+                    else Modifier.background(if (task != null) colors.primaryContainer else colors.primary)
+                )
                 .clickable(enabled = !checking, onClick = click)
-                .padding(horizontal = 10.dp, vertical = 4.dp),
+                .padding(horizontal = 10.dp, vertical = if (aero) 5.dp else 4.dp),
             fontSize = 11.sp,
             fontWeight = FontWeight.SemiBold,
-            color = if (task != null) colors.primary else colors.onPrimary,
+            color = if (aero) Color.White else if (task != null) colors.primary else colors.onPrimary,
             maxLines = 1,
         )
     } else {

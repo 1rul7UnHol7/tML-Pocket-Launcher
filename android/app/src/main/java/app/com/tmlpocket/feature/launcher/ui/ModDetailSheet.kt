@@ -70,7 +70,12 @@ internal fun ModDetailSheet(
     val colors = MaterialTheme.colorScheme
     val shape = MaterialTheme.shapes.small
     val skin = LocalLauncherSkin.current
+    val aero = skin == "aero"
     val btnShape = if (skin == "liquid") RoundedCornerShape(999.dp) else shape
+    val roundShape = if (aero) btnShape else CircleShape
+    val insetSurface = if (aero) Modifier.aeroPanel(radius = 6.dp, inset = true)
+        else Modifier.background(colors.surfaceVariant.copy(alpha = 0.35f), shape)
+            .border(1.dp, colors.outline, shape)
 
     val localMod = target.localMod
     val localId = localMod?.optString("id").orEmpty()
@@ -285,8 +290,12 @@ internal fun ModDetailSheet(
                                 Modifier
                                     .size(38.dp)
                                     .clip(shape)
-                                    .background(colors.surfaceVariant)
-                                    .border(1.dp, colors.outline, shape),
+                                    .then(
+                                        if (aero) Modifier.aeroPanel(radius = 6.dp, inset = true)
+                                        else Modifier.background(colors.surfaceVariant)
+                                            .border(1.dp, colors.outline, shape)
+                                    )
+                                    .then(if (aero) Modifier.aeroFrame(radius = 6.dp) else Modifier),
                                 contentAlignment = Alignment.Center,
                             ) {
                                 when {
@@ -305,11 +314,15 @@ internal fun ModDetailSheet(
                                         Text(
                                             if (target.appId == 1281930) "tML Workshop" else "Workshop",
                                             Modifier
-                                                .background(colors.primaryContainer, shape)
-                                                .padding(horizontal = 6.dp, vertical = 1.dp),
+                                                .clip(shape)
+                                                .then(
+                                                    if (aero) Modifier.aeroControl(radius = 4.dp, primary = true)
+                                                    else Modifier.background(colors.primaryContainer, shape)
+                                                )
+                                                .padding(horizontal = if (aero) 7.dp else 6.dp, vertical = if (aero) 2.dp else 1.dp),
                                             fontSize = 10.sp,
                                             fontWeight = FontWeight.SemiBold,
-                                            color = colors.primary,
+                                            color = if (aero) Color.White else colors.primary,
                                             maxLines = 1,
                                         )
                                     }
@@ -385,8 +398,7 @@ internal fun ModDetailSheet(
                                         Column(
                                             Modifier
                                                 .fillMaxWidth()
-                                                .background(colors.surfaceVariant.copy(alpha = 0.35f), shape)
-                                                .border(1.dp, colors.outline, shape)
+                                                .then(insetSurface)
                                                 .padding(10.dp),
                                             verticalArrangement = Arrangement.spacedBy(4.dp),
                                         ) {
@@ -436,10 +448,16 @@ internal fun ModDetailSheet(
                                     Text(
                                         ui.t(if (steamSignedIn) "已登录：$steamAccount" else "公开只读"),
                                         Modifier
-                                            .background(colors.primaryContainer, shape)
-                                            .padding(horizontal = 7.dp, vertical = 2.dp),
+                                            .clip(shape)
+                                            .then(
+                                                if (aero) Modifier.aeroControl(radius = 4.dp)
+                                                else Modifier.background(colors.primaryContainer, shape)
+                                            )
+                                            .padding(horizontal = 7.dp, vertical = if (aero) 3.dp else 2.dp),
                                         fontSize = 10.sp,
-                                        color = colors.primary,
+                                        color = if (aero) {
+                                            if (colors.background.isDarkSurface()) Color.White else colors.onSurface
+                                        } else colors.primary,
                                     )
                                 }
                                 HorizontalDivider(color = colors.outline)
@@ -462,8 +480,14 @@ internal fun ModDetailSheet(
                                             Row(
                                                 Modifier
                                                     .fillMaxWidth()
-                                                    .background(colors.surfaceVariant.copy(alpha = 0.35f), shape)
-                                                    .border(1.dp, if (isCreator) colors.primary else colors.outline, shape)
+                                                    .then(
+                                                        if (aero) Modifier.aeroPanel(
+                                                            radius = 6.dp, inset = true,
+                                                            accent = if (isCreator) colors.primary else null,
+                                                        )
+                                                        else Modifier.background(colors.surfaceVariant.copy(alpha = 0.35f), shape)
+                                                            .border(1.dp, if (isCreator) colors.primary else colors.outline, shape)
+                                                    )
                                                     .padding(10.dp),
                                                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                                             ) {
@@ -471,8 +495,12 @@ internal fun ModDetailSheet(
                                                 Box(
                                                     Modifier
                                                         .size(30.dp)
-                                                        .clip(CircleShape)
-                                                        .background(colors.primaryContainer),
+                                                        .clip(roundShape)
+                                                        .then(
+                                                            if (aero) Modifier.aeroPanel(radius = 6.dp, inset = true)
+                                                            else Modifier.background(colors.primaryContainer)
+                                                        )
+                                                        .then(if (aero) Modifier.aeroFrame(radius = 6.dp) else Modifier),
                                                     contentAlignment = Alignment.Center,
                                                 ) {
                                                     if (avatar.isNotBlank()) StoreImage(avatar, null, Modifier.fillMaxSize())
@@ -499,11 +527,20 @@ internal fun ModDetailSheet(
                                         }
                                         if (comments.size < commentsTotal) {
                                             Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
-                                                TextButton(
-                                                    onClick = { loadComments(comments.size, append = true) },
-                                                    enabled = !commentsLoading,
-                                                ) {
-                                                    Text(ui.t(if (commentsLoading) "正在加载…" else "加载更多评论"), fontSize = 12.sp)
+                                                if (aero) {
+                                                    AeroActionButton(
+                                                        onClick = { loadComments(comments.size, append = true) },
+                                                        enabled = !commentsLoading,
+                                                    ) {
+                                                        Text(ui.t(if (commentsLoading) "正在加载…" else "加载更多评论"), fontSize = 12.sp)
+                                                    }
+                                                } else {
+                                                    TextButton(
+                                                        onClick = { loadComments(comments.size, append = true) },
+                                                        enabled = !commentsLoading,
+                                                    ) {
+                                                        Text(ui.t(if (commentsLoading) "正在加载…" else "加载更多评论"), fontSize = 12.sp)
+                                                    }
                                                 }
                                             }
                                         }
@@ -516,8 +553,11 @@ internal fun ModDetailSheet(
                                         Row(
                                             Modifier
                                                 .fillMaxWidth()
-                                                .background(colors.surfaceVariant.copy(alpha = 0.4f), shape)
-                                                .border(1.dp, colors.outline, shape)
+                                                .then(
+                                                    if (aero) Modifier.aeroPanel(radius = 6.dp, inset = true)
+                                                    else Modifier.background(colors.surfaceVariant.copy(alpha = 0.4f), shape)
+                                                        .border(1.dp, colors.outline, shape)
+                                                )
                                                 .padding(horizontal = 12.dp, vertical = 8.dp),
                                             horizontalArrangement = Arrangement.SpaceBetween,
                                             verticalAlignment = Alignment.CenterVertically,
@@ -571,6 +611,7 @@ internal fun ModDetailSheet(
                                                 singleLine = true,
                                                 placeholder = { Text(ui.t("添加 Steam 创意工坊评论…"), fontSize = 12.sp) },
                                                 textStyle = LocalTextStyle.current.copy(fontSize = 12.sp),
+                                                shape = if (aero) RoundedCornerShape(6.dp) else RoundedCornerShape(4.dp),
                                                 keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
                                                 keyboardActions = KeyboardActions(onSend = { submitComment() }),
                                             )
@@ -604,7 +645,10 @@ internal fun ModDetailSheet(
                                                 )
                                                 .clip(shape)
                                                 .background(Color(0xFF070B14))
-                                                .border(1.dp, colors.outline, shape),
+                                                .then(
+                                                    if (aero) Modifier.aeroFrame(radius = 6.dp)
+                                                    else Modifier.border(1.dp, colors.outline, shape)
+                                                ),
                                             contentAlignment = Alignment.Center,
                                         ) {
                                             // Subtle dimmed backdrop + uncropped Fit foreground so screenshot titles/art are never sliced off
@@ -654,11 +698,16 @@ internal fun ModDetailSheet(
                                                         .align(Alignment.CenterStart)
                                                         .padding(start = 6.dp)
                                                         .size(28.dp)
-                                                        .clip(CircleShape)
-                                                        .background(Color(0xBF080C18))
+                                                        .clip(roundShape)
+                                                        .then(
+                                                            if (aero) Modifier.aeroPanel(radius = 6.dp, inset = true)
+                                                            else Modifier.background(Color(0xBF080C18))
+                                                        )
                                                         .clickable { shotIndex = (safeShot - 1 + previews.size) % previews.size }
                                                         .wrapContentSize(Alignment.Center),
-                                                    color = Color.White,
+                                                    color = if (aero) {
+                                                        if (darkSurface) Color.White else colors.onSurface
+                                                    } else Color.White,
                                                     fontSize = 16.sp,
                                                     fontWeight = FontWeight.Bold,
                                                 )
@@ -668,11 +717,16 @@ internal fun ModDetailSheet(
                                                         .align(Alignment.CenterEnd)
                                                         .padding(end = 6.dp)
                                                         .size(28.dp)
-                                                        .clip(CircleShape)
-                                                        .background(Color(0xBF080C18))
+                                                        .clip(roundShape)
+                                                        .then(
+                                                            if (aero) Modifier.aeroPanel(radius = 6.dp, inset = true)
+                                                            else Modifier.background(Color(0xBF080C18))
+                                                        )
                                                         .clickable { shotIndex = (safeShot + 1) % previews.size }
                                                         .wrapContentSize(Alignment.Center),
-                                                    color = Color.White,
+                                                    color = if (aero) {
+                                                        if (darkSurface) Color.White else colors.onSurface
+                                                    } else Color.White,
                                                     fontSize = 16.sp,
                                                     fontWeight = FontWeight.Bold,
                                                 )
@@ -690,7 +744,13 @@ internal fun ModDetailSheet(
                                                             .size(width = 82.dp, height = 46.dp)
                                                             .clip(shape)
                                                             .background(Color(0xFF0A0E1C))
-                                                            .border(if (active) 2.dp else 1.dp, if (active) colors.primary else colors.outline, shape)
+                                                            .then(
+                                                                if (aero) Modifier.aeroFrame(
+                                                                    radius = 6.dp,
+                                                                    accent = if (active) colors.primary else null,
+                                                                )
+                                                                else Modifier.border(if (active) 2.dp else 1.dp, if (active) colors.primary else colors.outline, shape)
+                                                            )
                                                             .clickable { shotIndex = idx },
                                                     ) {
                                                         StoreImage(p.optString("url"), null, Modifier.fillMaxSize())
@@ -792,12 +852,18 @@ internal fun ModDetailSheet(
                                                 Text(
                                                     chip,
                                                     Modifier
-                                                        .background(colors.primaryContainer.copy(alpha = 0.65f), shape)
-                                                        .border(1.dp, colors.primary.copy(alpha = 0.35f), shape)
-                                                        .padding(horizontal = 8.dp, vertical = 3.dp),
+                                                        .clip(shape)
+                                                        .then(
+                                                            if (aero) Modifier.aeroControl(radius = 6.dp)
+                                                            else Modifier.background(colors.primaryContainer.copy(alpha = 0.65f), shape)
+                                                                .border(1.dp, colors.primary.copy(alpha = 0.35f), shape)
+                                                        )
+                                                        .padding(horizontal = 8.dp, vertical = 4.dp),
                                                     fontSize = 10.sp,
                                                     fontWeight = FontWeight.Medium,
-                                                    color = colors.primary,
+                                                    color = if (aero) {
+                                                        if (colors.background.isDarkSurface()) Color.White else colors.onSurface
+                                                    } else colors.primary,
                                                 )
                                             }
                                         }
@@ -807,8 +873,7 @@ internal fun ModDetailSheet(
                                     Column(
                                         Modifier
                                             .fillMaxWidth()
-                                            .background(colors.surfaceVariant.copy(alpha = 0.32f), shape)
-                                            .border(1.dp, colors.outline, shape)
+                                            .then(insetSurface)
                                             .padding(10.dp),
                                         verticalArrangement = Arrangement.spacedBy(5.dp),
                                     ) {
@@ -926,28 +991,53 @@ internal fun ModDetailSheet(
                                             verticalAlignment = Alignment.CenterVertically,
                                         ) {
                                             if (isInstalled && !isBuiltin) {
-                                                OutlinedButton(
-                                                    onClick = {
-                                                        if (!deleteArmed) {
-                                                            deleteArmed = true
-                                                        } else {
-                                                            deleteArmed = false
-                                                            ui.action("mods.delete", params("id" to localId))
-                                                            onDeleted?.invoke(localId)
-                                                            onClose()
-                                                        }
-                                                    },
-                                                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
-                                                    colors = ButtonDefaults.outlinedButtonColors(
-                                                        contentColor = colors.error,
-                                                        containerColor = if (deleteArmed) colors.errorContainer else Color.Transparent,
-                                                    ),
-                                                ) {
-                                                    Text(
-                                                        ui.t(if (deleteArmed) "再次点击确认删除" else "删除"),
-                                                        fontSize = 11.sp,
-                                                        fontWeight = if (deleteArmed) FontWeight.Bold else FontWeight.Medium,
-                                                    )
+                                                val deleteAction: () -> Unit = {
+                                                    if (!deleteArmed) {
+                                                        deleteArmed = true
+                                                    } else {
+                                                        deleteArmed = false
+                                                        ui.action("mods.delete", params("id" to localId))
+                                                        onDeleted?.invoke(localId)
+                                                        onClose()
+                                                    }
+                                                }
+                                                if (aero) {
+                                                    Box(
+                                                        Modifier
+                                                            .heightIn(min = 40.dp)
+                                                            .clip(btnShape)
+                                                            .aeroControl(
+                                                                radius = 6.dp,
+                                                                destructive = true,
+                                                                strongDestructive = deleteArmed,
+                                                            )
+                                                            .clickable(onClick = deleteAction)
+                                                            .padding(horizontal = 12.dp, vertical = 6.dp),
+                                                        contentAlignment = Alignment.Center,
+                                                    ) {
+                                                        Text(
+                                                            ui.t(if (deleteArmed) "再次点击确认删除" else "删除"),
+                                                            fontSize = 11.sp,
+                                                            fontWeight = if (deleteArmed) FontWeight.Bold else FontWeight.Medium,
+                                                            color = if (deleteArmed) Color(0xFFFFF2F2) else colors.error,
+                                                        )
+                                                    }
+                                                } else {
+                                                    OutlinedButton(
+                                                        onClick = deleteAction,
+                                                        shape = btnShape,
+                                                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                                                        colors = ButtonDefaults.outlinedButtonColors(
+                                                            contentColor = colors.error,
+                                                            containerColor = if (deleteArmed) colors.errorContainer else Color.Transparent,
+                                                        ),
+                                                    ) {
+                                                        Text(
+                                                            ui.t(if (deleteArmed) "再次点击确认删除" else "删除"),
+                                                            fontSize = 11.sp,
+                                                            fontWeight = if (deleteArmed) FontWeight.Bold else FontWeight.Medium,
+                                                        )
+                                                    }
                                                 }
                                             }
                                             val updTarget = modUpdateTarget(localMod, target.updateMatch, title)
@@ -977,12 +1067,15 @@ internal fun ModDetailSheet(
                                                     "✓ ${ui.t("已安装")}",
                                                     Modifier
                                                         .clip(btnShape)
-                                                        .background(colors.primaryContainer)
-                                                        .border(1.dp, colors.primary.copy(alpha = 0.5f), btnShape)
-                                                        .padding(horizontal = 12.dp, vertical = 6.dp),
+                                                        .then(
+                                                            if (aero) Modifier.aeroControl(radius = 6.dp, selected = true)
+                                                            else Modifier.background(colors.primaryContainer)
+                                                                .border(1.dp, colors.primary.copy(alpha = 0.5f), btnShape)
+                                                        )
+                                                        .padding(horizontal = 12.dp, vertical = if (aero) 8.dp else 6.dp),
                                                     fontSize = 12.sp,
                                                     fontWeight = FontWeight.SemiBold,
-                                                    color = colors.primary,
+                                                    color = if (aero) Color.White else colors.primary,
                                                 )
                                             }
                                         }
@@ -1026,17 +1119,24 @@ private fun DetailTabButton(
     onClick: () -> Unit,
 ) {
     val colors = MaterialTheme.colorScheme
+    val aero = LocalLauncherSkin.current == "aero"
+    val surface = if (aero) Modifier.aeroControl(radius = 6.dp, selected = active)
+    else Modifier.background(if (active) colors.primaryContainer else colors.surfaceVariant.copy(alpha = 0.4f))
+        .border(1.dp, if (active) colors.primary else colors.outline, shape)
     Text(
         label,
         Modifier
             .clip(shape)
-            .background(if (active) colors.primaryContainer else colors.surfaceVariant.copy(alpha = 0.4f))
-            .border(1.dp, if (active) colors.primary else colors.outline, shape)
+            .then(surface)
             .clickable(onClick = onClick)
-            .padding(horizontal = 10.dp, vertical = 5.dp),
+            .padding(horizontal = 10.dp, vertical = if (aero) 6.dp else 5.dp),
         fontSize = 11.sp,
         fontWeight = if (active) FontWeight.SemiBold else FontWeight.Medium,
-        color = if (active) colors.primary else colors.onSurface,
+        color = if (aero) {
+            if (active) Color.White else if (colors.background.isDarkSurface()) Color(0xFFEAF6FF) else colors.onSurface
+        } else {
+            if (active) colors.primary else colors.onSurface
+        },
         maxLines = 1,
     )
 }

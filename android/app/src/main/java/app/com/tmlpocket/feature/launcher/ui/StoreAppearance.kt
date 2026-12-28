@@ -92,8 +92,18 @@ internal fun StoreDialog(
         Column(Modifier.fillMaxWidth().padding(16.dp)) {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 Text(title, Modifier.weight(1f), style = MaterialTheme.typography.titleLarge)
-                IconButton(onClick = close, modifier = Modifier.size(36.dp)) {
-                    StoreIcon("close", label = ui.t("关闭"))
+                if (LocalLauncherSkin.current == "aero") {
+                    AeroActionButton(
+                        onClick = close,
+                        modifier = Modifier.size(36.dp),
+                        contentPadding = PaddingValues(0.dp),
+                    ) {
+                        StoreIcon("close", label = ui.t("关闭"))
+                    }
+                } else {
+                    IconButton(onClick = close, modifier = Modifier.size(36.dp)) {
+                        StoreIcon("close", label = ui.t("关闭"))
+                    }
                 }
             }
             Column(
@@ -113,40 +123,60 @@ internal fun StoreAction(
     primary: Boolean = false,
     content: @Composable RowScope.() -> Unit,
 ) {
-    val liquid = LocalLauncherSkin.current == "liquid"
-    val radius = if (liquid) 22.dp else 9.dp
-    val shape = if (liquid) androidx.compose.foundation.shape.CircleShape else RoundedCornerShape(radius)
-    val surface =
-        if (liquid)
-            modifier
-                .launcherGlass(if (primary) GlassRole.Selected else GlassRole.Control, radius, capsule = true)
-                .then(if (enabled) Modifier.launcherGlassPress(radius, capsule = true) else Modifier)
-        else modifier
-    if (primary && !liquid) {
-        Button(onClick, surface, enabled = enabled, shape = shape, content = content)
-    } else {
-        OutlinedButton(
-            onClick,
-            surface,
+    val skin = LocalLauncherSkin.current
+    val liquid = skin == "liquid"
+    if (skin == "aero") {
+        LauncherButton(
+            onClick = onClick,
+            modifier = modifier,
             enabled = enabled,
-            shape = shape,
-            border = if (liquid) null else ButtonDefaults.outlinedButtonBorder(enabled),
-            contentPadding = PaddingValues(horizontal = if (liquid) 14.dp else 10.dp, vertical = 4.dp),
+            highlighted = primary,
+            contentPadding = PaddingValues(horizontal = if (primary) 14.dp else 10.dp, vertical = 4.dp),
             content = content,
         )
+    } else {
+        val radius = if (liquid) 22.dp else 9.dp
+        val shape = if (liquid) androidx.compose.foundation.shape.CircleShape else RoundedCornerShape(radius)
+        val surface =
+            if (liquid)
+                modifier
+                    .launcherGlass(if (primary) GlassRole.Selected else GlassRole.Control, radius, capsule = true)
+                    .then(if (enabled) Modifier.launcherGlassPress(radius, capsule = true) else Modifier)
+            else modifier
+        if (primary && !liquid) {
+            Button(onClick, surface, enabled = enabled, shape = shape, content = content)
+        } else {
+            OutlinedButton(
+                onClick,
+                surface,
+                enabled = enabled,
+                shape = shape,
+                border = if (liquid) null else ButtonDefaults.outlinedButtonBorder(enabled),
+                contentPadding = PaddingValues(horizontal = if (liquid) 14.dp else 10.dp, vertical = 4.dp),
+                content = content,
+            )
+        }
     }
 }
 
 @Composable
 internal fun StoreCard(content: @Composable ColumnScope.() -> Unit) {
-    val liquid = LocalLauncherSkin.current == "liquid"
-    val radius = if (liquid) 24.dp else 12.dp
+    val skin = LocalLauncherSkin.current
+    val liquid = skin == "liquid"
+    val aero = skin == "aero"
+    val radius = if (liquid) 24.dp else if (aero) 6.dp else 12.dp
     val shape = if (liquid) GlassSquircleShape(radius) else RoundedCornerShape(radius)
     Surface(
-        modifier = Modifier.fillMaxWidth().then(if (liquid) Modifier.launcherGlass(GlassRole.Panel, radius) else Modifier),
-        color = if (liquid) Color.Transparent else MaterialTheme.colorScheme.surface,
+        modifier = Modifier.fillMaxWidth().then(
+            when {
+                liquid -> Modifier.launcherGlass(GlassRole.Panel, radius)
+                aero -> Modifier.aeroPanel(radius)
+                else -> Modifier
+            }
+        ),
+        color = if (liquid || aero) Color.Transparent else MaterialTheme.colorScheme.surface,
         shape = shape,
-        border = if (liquid) null else BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+        border = if (liquid || aero) null else BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
     ) {
         Column(content = content)
     }

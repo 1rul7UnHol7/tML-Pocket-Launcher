@@ -30,6 +30,7 @@ internal fun LauncherButton(
 ) {
     val skin = LocalLauncherSkin.current
     val liquid = skin == "liquid"
+    val aero = skin == "aero"
     val colors = MaterialTheme.colorScheme
     val dark = colors.background.luminance() < .45f
     val input = remember { MutableInteractionSource() }
@@ -70,13 +71,19 @@ internal fun LauncherButton(
             )
             .clip(shape)
             .then(
-                if (liquid)
-                    Modifier.launcherGlass(
+                when {
+                    aero -> Modifier.aeroControl(
+                        radius = 6.dp,
+                        primary = highlighted,
+                        selected = selected,
+                    )
+                    liquid -> Modifier.launcherGlass(
                         if (selected) GlassRole.Selected else GlassRole.Control,
                         effectiveRadius,
                         capsule = isCapsule,
                     )
-                else Modifier.background(fill)
+                    else -> Modifier.background(fill)
+                }
             )
             .then(
                 if (liquid && (selected || highlighted))
@@ -88,7 +95,7 @@ internal fun LauncherButton(
                 else Modifier
             )
             .then(
-                if (!liquid) Modifier.border(if (selected) 2.dp else 1.dp, edge, shape)
+                if (!liquid && !aero) Modifier.border(if (selected) 2.dp else 1.dp, edge, shape)
                 else Modifier
             )
             .then(if (liquid && enabled) Modifier.launcherGlassPress(effectiveRadius, capsule = isCapsule) else Modifier)
@@ -102,6 +109,7 @@ internal fun LauncherButton(
         ) {
             val contentColor = when {
                 liquid && highlighted -> Color.White
+                aero && (highlighted || selected) -> Color.White
                 selected -> colors.onPrimaryContainer
                 else -> colors.onSurface
             }

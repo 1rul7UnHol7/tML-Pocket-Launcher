@@ -17,6 +17,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalConfiguration
@@ -156,12 +157,20 @@ internal fun Choice(
 
 @Composable
 internal fun SettingsBadge(text: String) {
+    val colors = MaterialTheme.colorScheme
+    val aero = LocalLauncherSkin.current == "aero"
+    val shape = MaterialTheme.shapes.small
     Text(
         text,
-        Modifier.background(MaterialTheme.colorScheme.primaryContainer, MaterialTheme.shapes.small)
+        Modifier
+            .clip(shape)
+            .then(
+                if (aero) Modifier.aeroControl(radius = 4.dp, selected = true)
+                else Modifier.background(colors.primaryContainer, shape)
+            )
             .padding(horizontal = 7.dp, vertical = 3.dp),
         fontSize = 11.sp,
-        color = MaterialTheme.colorScheme.onPrimaryContainer,
+        color = if (aero) Color.White else colors.onPrimaryContainer,
     )
 }
 

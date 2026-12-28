@@ -160,6 +160,7 @@ internal fun ModConfigEditorTab(
     val colors = MaterialTheme.colorScheme
     val shape = MaterialTheme.shapes.small
     val skin = LocalLauncherSkin.current
+    val aero = skin == "aero"
     val btnShape = if (skin == "liquid") RoundedCornerShape(999.dp) else shape
     val scope = rememberCoroutineScope()
     val gameRunning = ui.state.optBoolean("gameRunning")
@@ -290,7 +291,11 @@ internal fun ModConfigEditorTab(
                             color = colors.onSurfaceVariant,
                         )
                         if (errorMsg.isNotEmpty()) Text(errorMsg, fontSize = 11.sp, color = colors.error)
-                        TextButton(onClick = { loadSchema() }) { Text(ui.t("重新扫描")) }
+                        if (aero) {
+                            AeroActionButton(onClick = { loadSchema() }) { Text(ui.t("重新扫描")) }
+                        } else {
+                            TextButton(onClick = { loadSchema() }) { Text(ui.t("重新扫描")) }
+                        }
                     }
                 }
             }
@@ -311,10 +316,13 @@ internal fun ModConfigEditorTab(
                             Row(
                                 Modifier
                                     .clip(btnShape)
-                                    .background(if (active) colors.primaryContainer else colors.surfaceVariant.copy(alpha = 0.4f))
-                                    .border(1.dp, if (active) colors.primary else colors.outline, btnShape)
+                                    .then(
+                                        if (aero) Modifier.aeroControl(radius = 6.dp, selected = active)
+                                        else Modifier.background(if (active) colors.primaryContainer else colors.surfaceVariant.copy(alpha = 0.4f))
+                                            .border(1.dp, if (active) colors.primary else colors.outline, btnShape)
+                                    )
                                     .clickable { if (idx != activeIndex) selectTab(configTabs, idx) }
-                                    .padding(horizontal = 9.dp, vertical = 5.dp),
+                                    .padding(horizontal = 9.dp, vertical = if (aero) 6.dp else 5.dp),
                                 horizontalArrangement = Arrangement.spacedBy(5.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                             ) {
@@ -322,41 +330,69 @@ internal fun ModConfigEditorTab(
                                     stripTerrariaAndBbCode(tab.displayName).ifBlank { tab.className },
                                     fontSize = 11.sp,
                                     fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal,
-                                    color = if (active) colors.primary else colors.onSurface,
+                                    color = if (aero) {
+                                        if (active) Color.White else if (colors.background.isDarkSurface()) Color(0xFFEAF6FF) else colors.onSurface
+                                    } else {
+                                        if (active) colors.primary else colors.onSurface
+                                    },
                                     maxLines = 1,
                                 )
-                                Text(scopeTag, fontSize = 9.sp, color = colors.onSurfaceVariant)
+                                Text(
+                                    scopeTag,
+                                    fontSize = 9.sp,
+                                    color = if (aero && active) Color(0xFFD6EEFF) else colors.onSurfaceVariant,
+                                )
                             }
                         }
                     }
                     Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
-                        TextButton(
-                            enabled = draftJson != null || dirty,
-                            onClick = {
-                                if (rawMode) {
-                                    val parsed = runCatching { parseModConfigDraft(rawJson) }.getOrNull()
-                                    if (parsed == null) {
-                                        errorMsg = ui.t("当前 Raw JSON 有语法错误，请修正后再切回可视化视图")
-                                    } else {
-                                        draftJson = parsed
-                                        errorMsg = ""
-                                        rawMode = false
-                                    }
+                        val rawEnabled = draftJson != null || dirty
+                        val toggleRaw: () -> Unit = {
+                            if (rawMode) {
+                                val parsed = runCatching { parseModConfigDraft(rawJson) }.getOrNull()
+                                if (parsed == null) {
+                                    errorMsg = ui.t("当前 Raw JSON 有语法错误，请修正后再切回可视化视图")
                                 } else {
-                                    rawJson = draftJson?.toString(2) ?: rawJson
-                                    rawMode = true
+                                    draftJson = parsed
+                                    errorMsg = ""
+                                    rawMode = false
                                 }
-                            },
-                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
-                        ) {
-                            Text(ui.t(if (rawMode) "可视化" else "Raw JSON"), fontSize = 11.sp)
+                            } else {
+                                rawJson = draftJson?.toString(2) ?: rawJson
+                                rawMode = true
+                            }
                         }
-                        TextButton(
-                            onClick = { confirmReset = true },
-                            enabled = !gameRunning && !saving,
-                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
-                        ) {
-                            Text(ui.t("重置默认"), fontSize = 11.sp, color = colors.error)
+                        if (aero) {
+                            AeroActionButton(
+                                onClick = toggleRaw,
+                                enabled = rawEnabled,
+                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 5.dp),
+                            ) {
+                                Text(ui.t(if (rawMode) "可视化" else "Raw JSON"), fontSize = 11.sp)
+                            }
+                            AeroActionButton(
+                                onClick = { confirmReset = true },
+                                enabled = !gameRunning && !saving,
+                                destructive = true,
+                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 5.dp),
+                            ) {
+                                Text(ui.t("重置默认"), fontSize = 11.sp, color = colors.error)
+                            }
+                        } else {
+                            TextButton(
+                                enabled = rawEnabled,
+                                onClick = toggleRaw,
+                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
+                            ) {
+                                Text(ui.t(if (rawMode) "可视化" else "Raw JSON"), fontSize = 11.sp)
+                            }
+                            TextButton(
+                                onClick = { confirmReset = true },
+                                enabled = !gameRunning && !saving,
+                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
+                            ) {
+                                Text(ui.t("重置默认"), fontSize = 11.sp, color = colors.error)
+                            }
                         }
                     }
                 }
@@ -382,8 +418,11 @@ internal fun ModConfigEditorTab(
                                 .widthIn(min = 120.dp, max = 200.dp)
                                 .height(28.dp)
                                 .clip(btnShape)
-                                .background(colors.surfaceVariant.copy(alpha = 0.45f))
-                                .border(1.dp, colors.outline, btnShape)
+                                .then(
+                                    if (aero) Modifier.aeroPanel(radius = 6.dp, inset = true)
+                                    else Modifier.background(colors.surfaceVariant.copy(alpha = 0.45f))
+                                        .border(1.dp, colors.outline, btnShape)
+                                )
                                 .padding(horizontal = 8.dp),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(4.dp),
@@ -425,6 +464,7 @@ internal fun ModConfigEditorTab(
                         },
                         enabled = !gameRunning,
                         modifier = Modifier.weight(1f).fillMaxWidth(),
+                        shape = if (aero) RoundedCornerShape(6.dp) else RoundedCornerShape(4.dp),
                         textStyle = LocalTextStyle.current.copy(fontFamily = FontFamily.Monospace, fontSize = 12.sp),
                     )
                 } else {
@@ -512,7 +552,13 @@ internal fun ModConfigEditorTab(
                     fontSize = 12.sp,
                 )
             },
-            dismissButton = { TextButton(onClick = { confirmReset = false }) { Text(ui.t("取消")) } },
+            dismissButton = {
+                if (aero) {
+                    AeroActionButton(onClick = { confirmReset = false }) { Text(ui.t("取消")) }
+                } else {
+                    TextButton(onClick = { confirmReset = false }) { Text(ui.t("取消")) }
+                }
+            },
             confirmButton = {
                 LauncherButton(onClick = {
                     confirmReset = false
@@ -602,7 +648,9 @@ private fun SchemaConfigFieldRow(
 ) {
     val colors = MaterialTheme.colorScheme
     val shape = MaterialTheme.shapes.small
-    val btnShape = if (LocalLauncherSkin.current == "liquid") RoundedCornerShape(999.dp) else shape
+    val skin = LocalLauncherSkin.current
+    val aero = skin == "aero"
+    val btnShape = if (skin == "liquid") RoundedCornerShape(999.dp) else shape
     // opt returns the JSON null sentinel for an explicit null and Kotlin null for an absent key.
     val currentValue = container.opt(field.key) ?: field.defaultValue
     val modified = valuesDiffer(currentValue, field.defaultValue)
@@ -628,9 +676,15 @@ private fun SchemaConfigFieldRow(
                 if (field.reloadRequired) {
                     Text(
                         ui.t("需重载"),
-                        Modifier.background(colors.primaryContainer, shape).padding(horizontal = 4.dp, vertical = 1.dp),
+                        Modifier
+                            .clip(shape)
+                            .then(
+                                if (aero) Modifier.aeroControl(radius = 4.dp, selected = true)
+                                else Modifier.background(colors.primaryContainer, shape)
+                            )
+                            .padding(horizontal = 5.dp, vertical = if (aero) 2.dp else 1.dp),
                         fontSize = 9.sp,
-                        color = colors.primary,
+                        color = if (aero) Color.White else colors.primary,
                     )
                 }
                 if (modified && field.defaultValue != null && enabled) {
@@ -658,10 +712,15 @@ private fun SchemaConfigFieldRow(
     }
 
     val borderCol = if (modified) colors.primary.copy(alpha = 0.65f) else colors.outline
+    val fieldSurface = if (aero) {
+        Modifier.aeroPanel(radius = 6.dp, inset = true, accent = if (modified) colors.primary else null)
+    } else {
+        Modifier.background(colors.surfaceVariant.copy(alpha = 0.35f), shape).border(1.dp, borderCol, shape)
+    }
 
     if (currentValue === JSONObject.NULL && field.kind != "string") {
         Row(
-            Modifier.fillMaxWidth().border(1.dp, borderCol, shape).padding(horizontal = 10.dp, vertical = 8.dp),
+            Modifier.fillMaxWidth().then(fieldSurface).padding(horizontal = 10.dp, vertical = 8.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Box(Modifier.weight(1f)) { headerLabel() }
@@ -676,8 +735,7 @@ private fun SchemaConfigFieldRow(
             Row(
                 Modifier
                     .fillMaxWidth()
-                    .background(colors.surfaceVariant.copy(alpha = 0.35f), shape)
-                    .border(1.dp, borderCol, shape)
+                    .then(fieldSurface)
                     .clickable(enabled = enabled) { onUpdate(!checked) }
                     .padding(horizontal = 10.dp, vertical = 8.dp),
                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -702,8 +760,7 @@ private fun SchemaConfigFieldRow(
                 Column(
                     Modifier
                         .fillMaxWidth()
-                        .background(colors.surfaceVariant.copy(alpha = 0.35f), shape)
-                        .border(1.dp, borderCol, shape)
+                        .then(fieldSurface)
                         .padding(horizontal = 10.dp, vertical = 8.dp),
                     verticalArrangement = Arrangement.spacedBy(3.dp),
                 ) {
@@ -716,12 +773,16 @@ private fun SchemaConfigFieldRow(
                         Text(
                             displayText,
                             Modifier
-                                .background(colors.primaryContainer, shape)
-                                .padding(horizontal = 7.dp, vertical = 2.dp),
+                                .clip(shape)
+                                .then(
+                                    if (aero) Modifier.aeroControl(radius = 4.dp, selected = true)
+                                    else Modifier.background(colors.primaryContainer, shape)
+                                )
+                                .padding(horizontal = 7.dp, vertical = if (aero) 3.dp else 2.dp),
                             fontSize = 11.sp,
                             fontWeight = FontWeight.Bold,
                             fontFamily = FontFamily.Monospace,
-                            color = colors.primary,
+                            color = if (aero) Color.White else colors.primary,
                         )
                     }
                     Slider(
@@ -754,8 +815,7 @@ private fun SchemaConfigFieldRow(
                 Row(
                     Modifier
                         .fillMaxWidth()
-                        .background(colors.surfaceVariant.copy(alpha = 0.35f), shape)
-                        .border(1.dp, borderCol, shape)
+                        .then(fieldSurface)
                         .padding(horizontal = 10.dp, vertical = 7.dp),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically,
@@ -766,8 +826,10 @@ private fun SchemaConfigFieldRow(
                             Modifier
                                 .size(26.dp)
                                 .clip(btnShape)
-                                .background(colors.surface)
-                                .border(1.dp, colors.outline, btnShape)
+                                .then(
+                                    if (aero) Modifier.aeroControl(radius = 6.dp)
+                                    else Modifier.background(colors.surface).border(1.dp, colors.outline, btnShape)
+                                )
                                 .clickable(enabled = enabled) {
                                     val rawNext = numVal - step
                                     val next = if (field.hasRange) rawNext.coerceIn(field.min, field.max) else rawNext
@@ -794,16 +856,20 @@ private fun SchemaConfigFieldRow(
                             modifier = Modifier
                                 .width(68.dp)
                                 .height(28.dp)
-                                .background(colors.surface, shape)
-                                .border(1.dp, colors.outline, shape)
+                                .then(
+                                    if (aero) Modifier.clip(btnShape).aeroPanel(radius = 6.dp, inset = true)
+                                    else Modifier.background(colors.surface, shape).border(1.dp, colors.outline, shape)
+                                )
                                 .padding(horizontal = 6.dp, vertical = 5.dp),
                         )
                         Box(
                             Modifier
                                 .size(26.dp)
                                 .clip(btnShape)
-                                .background(colors.surface)
-                                .border(1.dp, colors.outline, btnShape)
+                                .then(
+                                    if (aero) Modifier.aeroControl(radius = 6.dp)
+                                    else Modifier.background(colors.surface).border(1.dp, colors.outline, btnShape)
+                                )
                                 .clickable(enabled = enabled) {
                                     val rawNext = numVal + step
                                     val next = if (field.hasRange) rawNext.coerceIn(field.min, field.max) else rawNext
@@ -824,8 +890,7 @@ private fun SchemaConfigFieldRow(
             Row(
                 Modifier
                     .fillMaxWidth()
-                    .background(colors.surfaceVariant.copy(alpha = 0.35f), shape)
-                    .border(1.dp, borderCol, shape)
+                    .then(fieldSurface)
                     .padding(horizontal = 10.dp, vertical = 8.dp),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically,
@@ -836,13 +901,15 @@ private fun SchemaConfigFieldRow(
                         "$currentLabel ⌄",
                         Modifier
                             .clip(btnShape)
-                            .background(colors.primaryContainer)
-                            .border(1.dp, colors.primary, btnShape)
+                            .then(
+                                if (aero) Modifier.aeroControl(radius = 6.dp, selected = true)
+                                else Modifier.background(colors.primaryContainer).border(1.dp, colors.primary, btnShape)
+                            )
                             .clickable(enabled = enabled && field.enumValues.isNotEmpty()) { menuOpen = true }
-                            .padding(horizontal = 9.dp, vertical = 4.dp),
+                            .padding(horizontal = 9.dp, vertical = if (aero) 5.dp else 4.dp),
                         fontSize = 11.sp,
                         fontWeight = FontWeight.SemiBold,
-                        color = colors.primary,
+                        color = if (aero) Color.White else colors.primary,
                         maxLines = 1,
                     )
                     LauncherSelectMenu(menuOpen, { menuOpen = false }) {
@@ -873,8 +940,7 @@ private fun SchemaConfigFieldRow(
             Column(
                 Modifier
                     .fillMaxWidth()
-                    .background(colors.surfaceVariant.copy(alpha = 0.35f), shape)
-                    .border(1.dp, borderCol, shape)
+                    .then(fieldSurface)
                     .padding(horizontal = 10.dp, vertical = 8.dp),
                 verticalArrangement = Arrangement.spacedBy(6.dp),
             ) {
@@ -925,8 +991,7 @@ private fun SchemaConfigFieldRow(
             Column(
                 Modifier
                     .fillMaxWidth()
-                    .background(colors.surfaceVariant.copy(alpha = 0.28f), shape)
-                    .border(1.dp, borderCol, shape)
+                    .then(fieldSurface)
                     .padding(horizontal = 10.dp, vertical = 8.dp),
                 verticalArrangement = Arrangement.spacedBy(6.dp),
             ) {
@@ -964,8 +1029,7 @@ private fun SchemaConfigFieldRow(
             Column(
                 Modifier
                     .fillMaxWidth()
-                    .background(colors.surfaceVariant.copy(alpha = 0.35f), shape)
-                    .border(1.dp, borderCol, shape)
+                    .then(fieldSurface)
                     .padding(horizontal = 10.dp, vertical = 8.dp),
                 verticalArrangement = Arrangement.spacedBy(5.dp),
             ) {
@@ -977,6 +1041,7 @@ private fun SchemaConfigFieldRow(
                     enabled = enabled,
                     singleLine = true,
                     textStyle = LocalTextStyle.current.copy(fontSize = 12.sp),
+                    shape = if (aero) RoundedCornerShape(6.dp) else RoundedCornerShape(4.dp),
                     modifier = Modifier.fillMaxWidth(),
                 )
             }
@@ -994,8 +1059,7 @@ private fun SchemaConfigFieldRow(
             Column(
                 Modifier
                     .fillMaxWidth()
-                    .background(colors.surfaceVariant.copy(alpha = 0.28f), shape)
-                    .border(1.dp, borderCol, shape)
+                    .then(fieldSurface)
                     .padding(horizontal = 10.dp, vertical = 8.dp),
                 verticalArrangement = Arrangement.spacedBy(6.dp),
             ) {
@@ -1017,6 +1081,7 @@ private fun SchemaConfigFieldRow(
                         },
                         enabled = enabled,
                         textStyle = LocalTextStyle.current.copy(fontSize = 11.sp, fontFamily = FontFamily.Monospace),
+                        shape = if (aero) RoundedCornerShape(6.dp) else RoundedCornerShape(4.dp),
                         modifier = Modifier.fillMaxWidth().heightIn(min = 64.dp, max = 180.dp),
                     )
                 }

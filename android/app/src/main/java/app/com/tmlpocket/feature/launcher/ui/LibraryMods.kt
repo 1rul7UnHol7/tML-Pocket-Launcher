@@ -77,13 +77,24 @@ internal fun CompactModToggle(
     onToggle: () -> Unit,
 ) {
     val colors = MaterialTheme.colorScheme
+    val aero = LocalLauncherSkin.current == "aero"
+    val dark = colors.background.isDarkSurface()
+    val track = if (aero) {
+        if (checked) Color(0xFF28B33C)
+        else if (dark) Color(0xFF0B2546) else Color(0xFFC4DDF5)
+    } else if (checked) colors.primary else Color(0xB30F172A)
+    val edge = if (aero) {
+        if (checked) Color(0xFF88FF9C).copy(alpha = 0.8f)
+        else if (dark) Color(0xFF52C4FF).copy(alpha = 0.6f)
+        else Color(0xFF2870C4).copy(alpha = 0.72f)
+    } else if (checked) colors.primary else Color.White.copy(alpha = 0.28f)
     val knobOffset by animateDpAsState(if (checked) 16.dp else 0.dp, tween(140), label = "toggle")
     Box(
         Modifier
             .size(width = 38.dp, height = 22.dp)
             .clip(CircleShape)
-            .background(if (checked) colors.primary else Color(0xB30F172A))
-            .border(1.dp, if (checked) colors.primary else Color.White.copy(alpha = 0.28f), CircleShape)
+            .background(track)
+            .border(1.dp, edge, CircleShape)
             .clickable(enabled = enabled, onClick = onToggle)
             .padding(3.dp),
         contentAlignment = Alignment.CenterStart,
