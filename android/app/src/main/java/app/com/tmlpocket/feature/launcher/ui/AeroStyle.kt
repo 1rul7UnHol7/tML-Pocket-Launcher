@@ -41,9 +41,6 @@ private fun Modifier.aeroBox(
     outer: Color,
     inner: Color,
     sheen: Color,
-    cut: Color,
-    streak: Color,
-    drawHeadline: Boolean,
     drawCut: Boolean,
     alpha: Float,
 ): Modifier = graphicsLayer { this.alpha = alpha }.then(
@@ -67,43 +64,6 @@ private fun Modifier.aeroBox(
                     ),
                     size = Size(w, glossHeight),
                 )
-                if (streak.alpha > 0.001f) {
-                    val ribbon = Path().apply {
-                        moveTo(-w * 0.18f, h * 0.10f)
-                        lineTo(w * 0.20f, 0f)
-                        lineTo(w * 0.54f, 0f)
-                        lineTo(w * 0.02f, h)
-                        lineTo(-w * 0.28f, h)
-                        close()
-                    }
-                    drawPath(ribbon, streak)
-                    val thin = Path().apply {
-                        moveTo(w * 0.40f, 0f)
-                        lineTo(w * 0.49f, 0f)
-                        lineTo(w * 0.27f, h)
-                        lineTo(w * 0.18f, h)
-                        close()
-                    }
-                    drawPath(thin, streak.copy(alpha = streak.alpha * 0.55f))
-                }
-                if (drawCut) {
-                    drawLine(
-                        cut,
-                        Offset(radius.toPx(), glossHeight),
-                        Offset((w - radius.toPx()).coerceAtLeast(0f), glossHeight),
-                        strokeWidth = 1.dp.toPx(),
-                    )
-                }
-                if (drawHeadline && h > 34.dp.toPx()) {
-                    val strip = 24.dp.toPx()
-                    drawRect(Color(0xFF3F8FE6).copy(alpha = 0.13f), size = Size(w, strip))
-                    drawLine(
-                        Color(0xFFC7EEFF).copy(alpha = 0.32f),
-                        Offset(radius.toPx() + 6.dp.toPx(), strip),
-                        Offset((w - radius.toPx() - 6.dp.toPx()).coerceAtLeast(0f), strip),
-                        strokeWidth = 1.dp.toPx(),
-                    )
-                }
             }
             drawRoundRect(color = outer, cornerRadius = corner, style = Stroke(width = outline))
             if (w > inset * 2f && h > inset * 2f) {
@@ -160,14 +120,11 @@ internal fun Modifier.aeroPanel(
     val outer = if (dark) Color(0xFF020B18).copy(alpha = 0.96f) else Color(0xFF071C38).copy(alpha = 0.90f)
     val sheen = if (dark) Color.White.copy(alpha = if (inset) 0.08f else 0.14f)
     else Color.White.copy(alpha = if (inset) 0.36f else 0.66f)
-    val streak = if (dark) Color(0xFF7FD2FF).copy(alpha = if (inset) 0.035f else 0.065f)
-    else Color.White.copy(alpha = if (inset) 0.18f else 0.28f)
-    val cut = Color(0xFFAEE6FF).copy(alpha = if (dark) 0.16f else 0.50f)
     val borderColor = accent ?: inner
     val base = aeroBox(
         radius = radius, top = top, mid = mid, bottom = bottom, outer = outer,
-        inner = borderColor, sheen = sheen, cut = cut, streak = streak,
-        drawHeadline = !inset, drawCut = false, alpha = 1f,
+        inner = borderColor, sheen = sheen,
+        drawCut = false, alpha = 1f,
     )
     if (accent == null) return base
     return base.then(
@@ -247,7 +204,6 @@ internal fun Modifier.aeroControl(
         else -> if (strong) 0.52f else 0.62f
     }
     val sheen = Color.White.copy(alpha = sheenAlpha)
-    val cut = Color(0xFFB8EEFF).copy(alpha = if (dark) 0.38f else 0.68f)
     // Subtle bottom glow is painted in the accent colour of the control.
     val bottomGlow = when {
         destructive -> colors.error
@@ -256,8 +212,8 @@ internal fun Modifier.aeroControl(
     }.copy(alpha = if (dark) 0.16f else 0.20f)
     val base = aeroBox(
         radius = radius, top = top, mid = mid, bottom = bottom, outer = outer,
-        inner = inner, sheen = sheen, cut = cut, streak = Color.Transparent,
-        drawHeadline = false, drawCut = true, alpha = 1f,
+        inner = inner, sheen = sheen,
+        drawCut = true, alpha = 1f,
     )
     return base.then(
         Modifier.drawWithCache {
