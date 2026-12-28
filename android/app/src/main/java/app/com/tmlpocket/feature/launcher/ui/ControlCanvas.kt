@@ -293,7 +293,6 @@ internal data class ControlArtwork(
     val inset: Float,
     val pad: String? = null,
     val faceScale: Float = 1f,
-    val glyphOpacity: Float = 1f,
     val compact: JSONObject? = null,
 )
 
@@ -329,12 +328,8 @@ internal fun controlArtwork(c: JSONObject, textures: JSONObject?): ControlArtwor
     // Saved launcher pads can carry the generic ItemButtonFrame in TextureName.
     // Only an explicit launcher texture or a custom PNG overrides the pad artwork.
     if (data?.optString("type") == "touchpad") {
-        val rules = ControlLayoutRules.pad
-        val native = data.optString("nativeTexture")
-        return ControlArtwork(custom, "", null, native.ifEmpty { rules.getString("glyph") },
-            modButton = false, pixelArt = true, shaped = false,
-            inset = if (native.isEmpty()) rules.number("glyphSize") else 1f,
-            glyphOpacity = if (native.isEmpty()) rules.number("glyphOpacity") * data.touchpadInk() else 1f)
+        return ControlArtwork(custom, "", null, data.optString("nativeTexture"),
+            modButton = false, pixelArt = true, shaped = false, inset = 1f)
     }
     val modButton = c.modButtonName() != null || (c.kind == 1 && gameActions[action] == "ModKeybind")
     val wheelGlyph = if (c.kind != 1) null else when (c.launcherData?.optString("keycode") ?: gameActions[action]) {
@@ -476,7 +471,7 @@ private fun ControlFace(c: JSONObject, label: String, textures: JSONObject?, opa
                 Canvas(Modifier.fillMaxSize()) {
                     drawIntoCanvas { drawTouchpadSurface(it.nativeCanvas, size.width, size.height, data) }
                 }
-                ControlImage(textures?.optString(art.glyph), Modifier.fillMaxSize(art.inset).alpha(art.glyphOpacity))
+                if (art.glyph.isNotBlank()) ControlImage(textures?.optString(art.glyph), Modifier.fillMaxSize())
             }
         }
         return

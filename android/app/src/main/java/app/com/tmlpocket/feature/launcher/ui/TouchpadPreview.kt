@@ -6,10 +6,10 @@ import androidx.core.graphics.withClip
 import kotlin.math.roundToInt
 import org.json.JSONObject
 
-internal fun JSONObject.touchpadInk() =
+private fun JSONObject.touchpadInk() =
     (num("opacity", .35f) / ControlLayoutRules.pad.number("fullInkAt")).coerceIn(0f, 1f)
 
-// Match the game's cached touchpad surface. The theme glyph is a separate, square layer.
+// Match the game's cached touchpad surface.
 internal fun drawTouchpadSurface(canvas: Canvas, w: Float, h: Float, data: JSONObject) {
     val path = previewOutline(w, h, data)
     val paint = Paint(Paint.ANTI_ALIAS_FLAG)
@@ -24,16 +24,12 @@ internal fun drawTouchpadSurface(canvas: Canvas, w: Float, h: Float, data: JSONO
         val pitch = side * rules.number("dotPitch")
         if (pitch >= 1f && data.optString("shape", "RECTANGLE") == "RECTANGLE" && data.optString("nativeTexture").isEmpty()) {
             val radius = pitch * rules.number("dotSize") / 2
-            val clear = (side * rules.number("glyphSize") + pitch) / 2
             val cols = (w / (2 * pitch) - .5f).toInt()
             val rows = (h / (2 * pitch) - .5f).toInt()
             paint.alpha = alpha(rules.number("dotOpacity") * data.touchpadInk())
             for (row in -rows..rows) for (col in -cols..cols) {
-                val dx = col * pitch
-                val dy = row * pitch
-                if (dx * dx + dy * dy <= clear * clear) continue
-                val x = w / 2 + dx
-                val y = h / 2 + dy
+                val x = w / 2 + col * pitch
+                val y = h / 2 + row * pitch
                 canvas.drawRect(x - radius, y - radius, x + radius, y + radius, paint)
             }
         }

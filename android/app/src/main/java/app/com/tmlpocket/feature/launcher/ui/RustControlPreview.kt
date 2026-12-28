@@ -202,9 +202,8 @@ internal suspend fun renderControlThumbnails(profile: JSONObject, textures: JSON
             paint.alpha = if (pad != null && art.source != null)
                 (255 * pad.num("textureOpacity", 1f).coerceIn(0f, 1f)).roundToInt() else 255
             val hasBase = layer(base, art.faceScale, art.shaped)
-            paint.alpha = (255 * art.glyphOpacity).roundToInt()
-            val hasGlyph = layer(overlay, art.inset)
             paint.alpha = 255
+            val hasGlyph = layer(overlay, art.inset)
             if (!hasBase && !hasGlyph && pad == null && compact == null) continue
             val id = RustLibraryState.thumbHash("control:$key:$index")
             result[index] = ControlThumbnail(id, RustUiBridge.bitmapToStraightRgba(bitmap, false), bitmap.width, bitmap.height)

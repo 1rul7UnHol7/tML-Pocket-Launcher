@@ -24,7 +24,7 @@ internal sealed record HotbarRules(float Slot, float Gap, float Side, float Top,
 
 internal sealed record TouchpadRules(float Gap, float Toggle, float Width, float MinimumWidth,
 	float MinimumHeight, float[] Bottoms, float[] Heights, float CenterPenalty, float FallbackTop,
-	string Glyph, float GlyphSize, float GlyphOpacity, float FullInkAt, float DotPitch, float DotSize, float DotOpacity)
+	float FullInkAt, float DotPitch, float DotSize, float DotOpacity)
 {
 	internal float Ink(float opacity) => MathHelper.Clamp(opacity / FullInkAt, 0, 1);
 }

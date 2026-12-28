@@ -339,13 +339,6 @@ internal static class LauncherControlArtwork
 		return float.IsPositiveInfinity(min.X) ? (Vector2.Zero, font.MeasureString(text)) : (min, max);
 	}
 
-	internal static (string Glyph, float Size, float Opacity) TouchpadFace(MobileLauncherControl style, Vector2 dimensions)
-	{
-		var rules = ControlLayoutRules.Shared.Touchpad;
-		float side = Math.Min(dimensions.X, dimensions.Y);
-		return (rules.Glyph, side * rules.GlyphSize, rules.GlyphOpacity * rules.Ink(style.Number("opacity", .35f)));
-	}
-
 	internal static void Draw(SpriteBatch batch, MobileControlButton button, Color color, bool selected = false, bool hideLabel = false)
 	{
 		MobileLauncherControl data = button.Launcher;
@@ -388,11 +381,6 @@ internal static class LauncherControlArtwork
 		}
 		else if (!custom && data.String("nativeTexture") is { Length: > 0 } nativeTexture && data.Type != "joystick")
 			NativeControlTheme.Legacy(batch, nativeTexture, center, Math.Min(dimensions.X, dimensions.Y), color);
-		else if (!custom && data.Type == "touchpad") {
-			var face = TouchpadFace(data, dimensions);
-			if (face.Opacity > 0 && DefaultControlTextures.GetTexture(face.Glyph) is { } texture)
-				Sprite(batch, texture, center, new Vector2(face.Size), rotation, color * face.Opacity);
-		}
 		else if (!custom && !data.GameSurface && data.Type == "radialmenu" && gesture == null && !selected)
 			NativeControlTheme.Legacy(batch, "PhoneRadialGlyph", center, Math.Min(dimensions.X, dimensions.Y) * .7f, color);
 		if (!custom && data.Type == "joystick") {

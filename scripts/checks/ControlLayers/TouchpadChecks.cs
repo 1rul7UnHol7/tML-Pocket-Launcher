@@ -135,10 +135,9 @@ internal static class TouchpadChecks
     {
         var pad = layout.Buttons.Single(b => b.Launcher?.Type == "touchpad");
         var toggle = layout.Buttons.Single(b => b.Action == MobileControlAction.ToggleTouchpad);
-        var face = LauncherControlArtwork.TouchpadFace(pad.Launcher, pad.Dimensions);
-        check(face.Glyph == "TrackpadGlyph" && face.Opacity is > 0 and < 1
-            && Math.Abs(face.Size - Math.Min(pad.Dimensions.X, pad.Dimensions.Y) * .38f) < .001f,
-            "The pad uses the same centered theme glyph at every scale");
+        check(string.IsNullOrEmpty(pad.Launcher.String("nativeTexture"))
+            && MobileControlArtwork.GetActionGlyph(toggle.Action) == "TrackpadGlyph",
+            "Only the toggle has a default touchpad icon");
         var bag = new MobileInventoryLayout(w, h, config.EdgePadding, config.InterfaceLayout);
         foreach (var key in new[] { pad, toggle }) {
             var bounds = MobileControlGeometry.Bounds(key);
@@ -162,13 +161,13 @@ internal static class TouchpadChecks
         var size = new Vector2(400, 200);
         var paint = new RalControlStyle.SurfacePaint(style.Data, size, false);
         var center = new Vector2(.5f);
-        check(paint.Sample(new Vector2(.75f, .5f), 1).A > paint.Sample(center, 1).A
-            && paint.Sample(new Vector2(.55f, .5f), 1) == paint.Sample(center, 1),
-            "The pad has a textured surface with a clear area under the glyph");
+        check(paint.Sample(center, 1).A > paint.Sample(new Vector2(.525f, .5f), 1).A
+            && paint.Sample(new Vector2(.75f, .5f), 1) == paint.Sample(center, 1),
+            "The grip pattern continues through the center of the pad");
         style.Data["opacity"] = 0;
         paint = new RalControlStyle.SurfacePaint(style.Data, size, false);
-        check(LauncherControlArtwork.TouchpadFace(style, size).Opacity == 0 && paint.Sample(new Vector2(.75f, .5f), 1).A == 0,
-            "A transparent touchpad hides both grip and glyph");
+        check(paint.Sample(center, 1).A == 0 && paint.Sample(new Vector2(.75f, .5f), 1).A == 0,
+            "A transparent touchpad hides the entire grip pattern");
         var moved = new MobileJoystickConfig { InterfaceLayout = new() };
         moved.InterfaceLayout.Set(MobileInterfaceRegion.InventoryLeftPanel, new() { CenterX = .5f, CenterY = .8f, Scale = .5f });
         CheckLayout(MobileJoystickLayout.CreateControlsLayout(moved, 2400, 1080), moved, 2400, 1080, check);

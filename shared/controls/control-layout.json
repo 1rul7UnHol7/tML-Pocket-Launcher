@@ -17,7 +17,7 @@
   "toolbar": ["PerformanceDisplay", "Chat", "MapStyle", "Map"],
   "toolbarSize": 32, "toolbarInset": 8,
   "touchpad": {
-    "glyph": "TrackpadGlyph", "glyphSize": 0.38, "glyphOpacity": 0.72, "fullInkAt": 0.25,
+    "fullInkAt": 0.25,
     "dotPitch": 0.10, "dotSize": 0.16, "dotOpacity": 0.13,
     "gap": 0.012, "toggle": 0.084, "width": 0.42, "minimumWidth": 0.12, "minimumHeight": 0.1,
     "bottoms": [0.88, 0.80, 0.72, 0.64, 0.56, 0.48, 0.40, 0.32, 0.24],

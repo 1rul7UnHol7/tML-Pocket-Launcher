@@ -48,7 +48,7 @@ internal static class RalControlStyle
 		private readonly float radius, corner, width;
 		private readonly Color fill, border, tint;
 		private readonly Color dot;
-		private readonly float pitch, dotRadius, clearRadius;
+		private readonly float pitch, dotRadius;
 
 		internal SurfacePaint(JObject data, Vector2 dimensions, bool pressed)
 		{
@@ -87,7 +87,6 @@ internal static class RalControlStyle
 				var rules = ControlLayoutRules.Shared.Touchpad;
 				pitch = radius * 2 * rules.DotPitch;
 				dotRadius = pitch * rules.DotSize * .5f;
-				clearRadius = radius * rules.GlyphSize + pitch * .5f;
 				dot = Paint(stroke, rules.DotOpacity * rules.Ink(opacity));
 			}
 		}
@@ -126,10 +125,8 @@ internal static class RalControlStyle
 				// Keep the grip pattern centered as the pad changes aspect ratio.
 				Vector2 p = (uv - new Vector2(.5f)) * dimensions;
 				float x = MathF.Round(p.X / pitch) * pitch, y = MathF.Round(p.Y / pitch) * pitch;
-				if (x * x + y * y > clearRadius * clearRadius) {
-					float d = Math.Max(Math.Abs(p.X - x), Math.Abs(p.Y - y)) - dotRadius;
-					interior = Over(dot * Coverage(d, footprint), interior);
-				}
+				float d = Math.Max(Math.Abs(p.X - x), Math.Abs(p.Y - y)) - dotRadius;
+				interior = Over(dot * Coverage(d, footprint), interior);
 			}
 			return Over(border * edge, interior * coverage);
 		}

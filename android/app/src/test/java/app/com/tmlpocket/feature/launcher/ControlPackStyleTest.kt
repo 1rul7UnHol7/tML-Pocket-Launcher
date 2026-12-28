@@ -194,12 +194,10 @@ class ControlPackStyleTest {
             val art = controlArtwork(key, textures.put("theme", theme.source))
             assertNull(art.source)
             assertEquals("", art.base)
-            assertEquals("TrackpadGlyph", art.glyph)
-            assertEquals(.38f, art.inset, .0001f)
-            assertEquals(.72f, art.glyphOpacity, .0001f)
+            assertEquals("", art.glyph)
         }
         data.put("opacity", 0)
-        assertEquals(0f, controlArtwork(key, textures).glyphOpacity, 0f)
+        assertEquals("", controlArtwork(key, textures).glyph)
         data.put("nativeTexture", "MouseMiddleGlyph")
         assertEquals("MouseMiddleGlyph", controlArtwork(key, textures).glyph)
         assertEquals("user", controlArtwork(key.put("CustomTexture", "user"), textures).source)
@@ -226,9 +224,9 @@ class ControlPackStyleTest {
                 val keys = visibleControls(profile, aspect, scale)
                 val pad = keys.single { it.launcherData?.optString("type") == "touchpad" }
                 val toggle = keys.single { it.buttonBinding() == "ToggleTouchpad" }
-                val art = controlArtwork(pad, JSONObject().put("theme", theme.source))
-                assertEquals("TrackpadGlyph", art.glyph)
-                assertTrue(art.glyphOpacity in .5f..1f)
+                val textures = JSONObject().put("theme", theme.source)
+                assertEquals("", controlArtwork(pad, textures).glyph)
+                assertEquals("TrackpadGlyph", controlArtwork(toggle, textures).glyph)
                 for (key in listOf(pad, toggle)) {
                     assertTrue(key.getBoolean("ShowInInventory"))
                     val b = controlBounds(key, profile, aspect, scale)
