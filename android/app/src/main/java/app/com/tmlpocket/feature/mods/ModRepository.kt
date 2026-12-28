@@ -89,11 +89,13 @@ class ModRepository @JvmOverloads constructor(
         }
     }
 
+    private fun File.isTmodExtension(): Boolean = extension.equals("tmod", ignoreCase = true)
+
     private fun directoryTime() = runCatching { Files.getLastModifiedTime(root.toPath()) }.getOrNull()
 
     @Synchronized private fun scan(): List<Pair<File, Result<TmodMetadata>>> {
         val directoryTime = directoryTime()
-        val files = root.listFiles().orEmpty().filter { it.extension == "tmod" && it.isFile }.sortedBy { it.name }
+        val files = root.listFiles().orEmpty().filter { it.isTmodExtension() && it.isFile }.sortedBy { it.name }
         val saved = restoreIndex()
         for (removed in cache.keys - files.toSet()) invalidate(removed)
         val scanned = files.map { file ->
@@ -115,7 +117,7 @@ class ModRepository @JvmOverloads constructor(
         byName[id]?.firstOrNull { it.isFile }?.let { return it }
         byName.entries.firstOrNull { it.key.equals(id, ignoreCase = true) }?.value?.firstOrNull { it.isFile }?.let { return it }
         return root.listFiles()?.firstOrNull {
-            it.isFile && it.extension.equals("tmod", ignoreCase = true) && it.nameWithoutExtension.equals(id, ignoreCase = true)
+            it.isFile && it.isTmodExtension() && it.nameWithoutExtension.equals(id, ignoreCase = true)
         }
     }
 
@@ -144,7 +146,7 @@ class ModRepository @JvmOverloads constructor(
         // A file may have been replaced in place or have readable artwork but invalid metadata.
         if (pending.isNotEmpty()) for (file in root.listFiles().orEmpty().sortedBy { it.name }) {
             if (pending.isEmpty()) break
-            if (file.extension != "tmod" || Files.isSymbolicLink(file.toPath()) || !file.isFile) continue
+            if (!file.isTmodExtension() || Files.isSymbolicLink(file.toPath()) || !file.isFile) continue
             val (id, icon) = runCatching { TmodReader.readIcon(file, pending) }.getOrNull() ?: continue
             result.put(id, icon)
             pending.remove(id)
@@ -282,7 +284,7 @@ class ModRepository @JvmOverloads constructor(
         val canonical = File(root, "${meta.name}.tmod")
         val ignoreCase = sourceId != null
         val existing = root.listFiles().orEmpty().filter { candidate ->
-            if (candidate.extension != "tmod") return@filter false
+            if (!candidate.isTmodExtension()) return@filter false
             val attrs = attributes(candidate)
             if (!attrs.isRegularFile) return@filter false
             // A directory timestamp misses in-place edits. Check each file and always
@@ -395,9 +397,10 @@ class ModRepository @JvmOverloads constructor(
         require(id.matches(modInternalName)) { "Invalid mod name" }
         if (id in metadata()) setEnabled(setOf(id), false)
         // Metadata name, rather than a user-supplied path, selects the file.
+        var deletedAny = false
         root
             .listFiles()
-            ?.filter { it.extension == "tmod" }
+            ?.filter { it.isTmodExtension() }
             ?.forEach { file ->
                 val result = runCatching { TmodReader.read(file).name }
                 if (
@@ -407,8 +410,14 @@ class ModRepository @JvmOverloads constructor(
                 {
                     sourceRecord(file)?.let { Files.deleteIfExists(it.toPath()) }
                     check(file.delete()) { "Could not delete the mod." }
+                    invalidate(file)
+                    deletedAny = true
                 }
             }
+        if (deletedAny) {
+            byName = byName.filterKeys { it != id }
+            saveIndex()
+        }
     }
 
     fun packs(): JSONArray = if (packsFile.isFile) JSONArray(packsFile.readText()) else JSONArray()
