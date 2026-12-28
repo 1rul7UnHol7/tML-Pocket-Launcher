@@ -11,6 +11,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import app.com.tmlpocket.BuildConfig
 import app.com.tmlpocket.R
+import app.com.tmlpocket.feature.installation.platform.GameInstances.ResetTarget
 import app.com.tmlpocket.feature.releases.LauncherRelease
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -334,12 +335,12 @@ internal class RustSettingsState(
         }
     }
 
-    fun resetGameConfig(ui: LauncherUi, instance: String, includeSettings: Boolean) {
+    fun resetGameConfig(ui: LauncherUi, instance: String, target: ResetTarget) {
         scope.launch {
             ui.libraryCall {
-                val changed = ui.request("gameConfig.reset", params("instance" to instance, "includeSettings" to includeSettings)) as Boolean
+                val changed = ui.request("gameConfig.reset", params("instance" to instance, "target" to target.name)) as Boolean
                 // Control previews read UIScale from config.json. Rebuild on the next visit.
-                if (changed && includeSettings) loadedControlPackInstance = ""
+                if (changed && target == ResetTarget.GAME_AND_INPUT) loadedControlPackInstance = ""
                 ui.notify(if (changed) "Settings backed up and reset. Changes take effect the next time you start the game." else "There are no matching settings to reset in this instance.")
             }
         }

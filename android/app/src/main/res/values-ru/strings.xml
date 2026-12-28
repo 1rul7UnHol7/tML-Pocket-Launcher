@@ -36,7 +36,7 @@
     <string name="game_crash_report">Отчёт о сбое игры</string>
     <string name="share">Поделиться</string>
     <string name="game_tools">Игровые инструменты</string>
-    <string name="game_tools_back_hint">Кнопка «Назад» показывает и скрывает плавающую кнопку</string>
+    <string name="game_tools_back_hint">Два нажатия «Назад» скроют или покажут плавающую кнопку</string>
     <string name="game_tools_keyboard">Открыть клавиатуру</string>
     <string name="game_tools_edit_controls">Изменить текущий экран</string>
     <string name="game_tools_edit_inventory">Изменить интерфейс инвентаря</string>

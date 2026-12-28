@@ -71,6 +71,25 @@ class LocalModUpdateTest {
         localRevision = request.optJSONObject("localRevision"),
     )
 
+    @Test fun disablingDeletingAndReinstallingKeepModSettings() {
+        mods.importFile(file("1.0"))
+        mods.setEnabled(setOf("Example"), true)
+        val config = instance.resolve("ModConfigs/Example_Client.json")
+        config.parentFile!!.mkdirs()
+        val settings = """{"volume":0.25}"""
+        config.writeText(settings)
+        mods.setEnabled(setOf("Example"), false)
+        assertFalse(row().getBoolean("enabled"))
+        assertEquals(settings, config.readText())
+        mods.delete("Example")
+        assertFalse(installed.exists())
+        assertEquals(settings, config.readText())
+        mods.importFile(file("2.0"))
+        mods.setEnabled(setOf("Example"), true)
+        assertTrue(row().getBoolean("enabled"))
+        assertEquals(settings, config.readText())
+    }
+
     @Test fun firstUpdateAdoptsWorkshopSourceAndKeepsEnabledState() {
         mods.importFile(file("1.0"))
         mods.setEnabled(setOf("Example"), true)

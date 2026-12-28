@@ -502,7 +502,7 @@ internal object RustUiBridge {
                         when (page) {
                             "home", "games" -> "Add assets from Steam, GOG, or the Android edition"
                             "mods", "workshop" -> "Check that your Terraria, tModLoader, and mod versions are compatible before importing them."
-                            else -> "Export backups outside the launcher folder before reinstalling or clearing app data. Shared storage keeps only characters, worlds and mod files."
+                            else -> "Export backups outside the launcher folder before reinstalling or clearing app data. Shared storage keeps saves, mods and mod settings."
                         },
                     )
                     modalPrimary = ui.t("Close")
@@ -738,7 +738,7 @@ internal object RustUiBridge {
         w.str(ui.t("Dashboard"))
         w.str(ui.t("Profile overview"))
         w.str(ui.t("Release announcements"))
-        w.str(ui.t("Grant access to use shared storage. After a reinstall or clearing app data, only characters, worlds and mod files are kept. Settings and backups are deleted."))
+        w.str(ui.t("Grant access to use shared storage. Reinstalling or clearing app data keeps saves, mods and mod settings. Other settings and backups are removed."))
         w.str(ui.t("Grant file access"))
         w.str(ui.t(if (ui.isDownloadingDotnetRuntime) ui.runtimeStatus else "No .NET runtime is installed yet. Download .NET 10 or .NET 11 to launch the game and store features."))
         w.str(ui.t(if (ui.isDownloadingDotnetRuntime) "View progress" else "Download runtime"))

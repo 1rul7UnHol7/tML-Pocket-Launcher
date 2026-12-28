@@ -31,14 +31,19 @@ class SharedInstallResetTest {
         writeText(contents)
     }
 
-    @Test fun freshInstallRetainsOnlySavesAndModPackagesInEveryInstance() {
+    @Test fun freshInstallRetainsSavesModsSettingsAndSelectionsInEveryInstance() {
         prepare()
         val instances = GameInstances(shared)
         val custom = instances.create("Second", null, JSONObject().put("rendererPlugin", "custom")).getString("id")
-        val kept = listOf("Players/A.plr", "Players/A.tplr", "Players/A/1.map", "Worlds/B.wld", "Worlds/B.twld", "Mods/Example.tmod")
+        val kept = listOf(
+            "Players/A.plr", "Players/A.tplr", "Players/A/1.map", "Worlds/B.wld", "Worlds/B.twld",
+            "Mods/Example.tmod", "Mods/enabled.json", "Mods/Example/options.json",
+            "ModConfigs/MobileJoystick_MobileJoystickConfig.json", "ModConfigs/Example_Client.json",
+            "ModConfigs/Disabled_Server.json", "ModConfigs/Example/custom.ini",
+            "ModPacks/Example.json", "launcher-mod-packs.json",
+        )
         val removed = listOf(
-            "MobileControls.json", "ModConfigs/MobileJoystick_MobileJoystickConfig.json", "config.json",
-            "input profiles.json", "Mods/enabled.json", "Mods/Example/options.json", "ResourcePacks/a.zip",
+            "MobileControls.json", "config.json", "input profiles.json", "ResourcePacks/a.zip",
             "ConfigBackups/old/config.json", "Logs/client.log", "PerfConfig.json", "mobile-control-texture-source.txt",
         )
         val roots = listOf(GameInstances.DEFAULT, custom).map { id ->
@@ -60,6 +65,84 @@ class SharedInstallResetTest {
             kept.forEach { assertEquals(id + it, File(roots[index], it).readText()) }
             removed.forEach { assertFalse(it, File(roots[index], it).exists()) }
         }
+    }
+
+    @Test fun explicitModResetBacksUpOnlyActiveInstanceModSettings() {
+        val instances = GameInstances(folder.root)
+        val original = write(instances.userData(), "ModConfigs/Example_Client.json", "original")
+        val id = instances.create("Second", null, JSONObject()).getString("id")
+        instances.select(id)
+        val data = instances.userData()
+        val target = GameInstances.ResetTarget.MOD_CONFIGS
+        assertFalse(instances.resetGameConfig(id, target) { false })
+        assertFalse(File(data, "ConfigBackups").exists())
+        val kept = listOf(
+            "Mods/enabled.json", "Mods/Example.tmod", "launcher-mod-packs.json", "config.json",
+            "input profiles.json", "Players/A.plr", "Worlds/B.wld", "ModConfigs/notes.txt",
+            "ModConfigs/MobileJoystick_MobileJoystickConfig.json", "ModConfigs/MobileJoystick_Servers.json",
+            "ModConfigs/MobileJoystick/ControlPacks/game.json",
+        )
+        kept.forEach { write(data, it) }
+        val configs = listOf("Example_Client.json", "Disabled_Server.JSON")
+        configs.forEach { write(data, "ModConfigs/$it", it) }
+        assertThrows(IllegalStateException::class.java) {
+            instances.resetGameConfig(GameInstances.DEFAULT, target) { false }
+        }
+        assertTrue(instances.resetGameConfig(id, target) { false })
+        val backup = File(data, "ConfigBackups").listFiles()!!.single()
+        configs.forEach {
+            assertFalse(File(data, "ModConfigs/$it").exists())
+            assertEquals(it, File(backup, it).readText())
+        }
+        kept.forEach { assertEquals(it, File(data, it).readText()) }
+        assertEquals("original", original.readText())
+        assertFalse(instances.resetGameConfig(id, target) { false })
+    }
+
+    @Test fun gameAndInputResetsNeverMoveModSettings() {
+        val instances = GameInstances(folder.root)
+        val config = write(instances.userData(), "ModConfigs/Example_Client.json")
+        val input = write(instances.userData(), "input profiles.json")
+        val game = write(instances.userData(), "config.json")
+        assertTrue(instances.resetGameConfig(GameInstances.DEFAULT, GameInstances.ResetTarget.INPUT) { false })
+        assertFalse(input.exists())
+        assertTrue(game.isFile)
+        assertTrue(instances.resetGameConfig(GameInstances.DEFAULT, GameInstances.ResetTarget.GAME_AND_INPUT) { false })
+        assertFalse(game.exists())
+        assertTrue(config.isFile)
+    }
+
+    @Test fun failedOrCancelledModResetKeepsEveryConfig() {
+        val instances = GameInstances(folder.root)
+        val data = instances.userData()
+        val target = GameInstances.ResetTarget.MOD_CONFIGS
+        val files = listOf("A.json", "B.json").map { write(data, "ModConfigs/$it", it) }
+        assertThrows(CancellationException::class.java) {
+            instances.resetGameConfig(GameInstances.DEFAULT, target) { files.any { !it.exists() } }
+        }
+        files.forEach { assertEquals(it.name, it.readText()) }
+        val backups = File(data, "ConfigBackups")
+        assertTrue(backups.listFiles()!!.isEmpty())
+        assertTrue(backups.delete())
+        write(data, "ConfigBackups")
+        assertThrows(IllegalStateException::class.java) {
+            instances.resetGameConfig(GameInstances.DEFAULT, target) { false }
+        }
+        files.forEach { assertEquals(it.name, it.readText()) }
+    }
+
+    @Test fun modResetRejectsInvalidPathsBeforeMovingAnything() {
+        val instances = GameInstances(folder.root)
+        val data = instances.userData()
+        val config = write(data, "ModConfigs/Example_Client.json")
+        val invalid = File(data, "ModConfigs/Invalid.json")
+        assertTrue(invalid.mkdir())
+        assertThrows(IllegalStateException::class.java) {
+            instances.resetGameConfig(GameInstances.DEFAULT, GameInstances.ResetTarget.MOD_CONFIGS) { false }
+        }
+        assertTrue(config.isFile)
+        assertTrue(invalid.isDirectory)
+        assertFalse(File(data, "ConfigBackups").exists())
     }
 
     @Test fun updatesFirstMigrationAndFolderRecognitionKeepSettings() {

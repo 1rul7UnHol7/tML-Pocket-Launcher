@@ -58,7 +58,7 @@ internal class GameInstances(private val root: File) {
             val id = entry.getString("id")
             retained.put(JSONObject().put("id", id).put("name", entry.getString("name")))
             val folder = directory(id)
-            for (name in listOf("Players", "Worlds", "Mods")) {
+            for (name in listOf("Players", "Worlds", "Mods", "ModConfigs", "ModPacks")) {
                 val path = folder.toPath().resolve(name)
                 require(Files.notExists(path, NOFOLLOW_LINKS) || Files.isDirectory(path, NOFOLLOW_LINKS)) {
                     "Invalid game settings file. Reset canceled."
@@ -86,30 +86,27 @@ internal class GameInstances(private val root: File) {
         Files.newDirectoryStream(data).use { entries ->
             for (path in entries) {
                 when (path.fileName.toString().lowercase(Locale.ROOT)) {
-                    "players", "worlds", ".save-backup.lock" -> continue
-                    "mods" -> {
-                        check(Files.isDirectory(path, NOFOLLOW_LINKS)) { "Symbolic links are not allowed for mod directories." }
-                        Files.newDirectoryStream(path).use { mods ->
-                            for (mod in mods) {
-                                if (Files.isRegularFile(mod, NOFOLLOW_LINKS) && mod.fileName.toString().endsWith(".tmod", true)) continue
-                                deleteTree(mod.toFile())
-                            }
-                        }
-                    }
+                    "players", "worlds", ".save-backup.lock",
+                    "mods", "modconfigs", "modpacks", "launcher-mod-packs.json" -> continue
                     else -> deleteTree(path.toFile())
                 }
             }
         }
     }
 
-    /** Move only tML's own preferences. The launcher layout and mod configs are independent. */
-    fun resetGameConfig(id: String, includeSettings: Boolean): Boolean {
+    enum class ResetTarget { INPUT, GAME_AND_INPUT, MOD_CONFIGS }
+
+    fun resetGameConfig(id: String, target: ResetTarget, cancelled: () -> Boolean): Boolean {
         check(activeId() == id) { "The active instance changed. Refresh and try again." }
         val root = directory(id).toPath()
-        val names = if (includeSettings) listOf("input profiles.json", "config.json") else listOf("input profiles.json")
-        val files = names.map { root.resolve(it) }.filterNot { Files.notExists(it, NOFOLLOW_LINKS) }
+        val files = when (target) {
+            ResetTarget.INPUT -> listOf(root.resolve("input profiles.json"))
+            ResetTarget.GAME_AND_INPUT -> listOf(root.resolve("input profiles.json"), root.resolve("config.json"))
+            ResetTarget.MOD_CONFIGS -> modConfigFiles(root.resolve("ModConfigs"))
+        }.filterNot { Files.notExists(it, NOFOLLOW_LINKS) }
         if (files.isEmpty()) return false
         check(files.all { Files.isRegularFile(it, NOFOLLOW_LINKS) }) { "Invalid game settings file. Reset canceled." }
+        if (cancelled()) throw CancellationException("Operation canceled.")
 
         val backups = root.resolve("ConfigBackups")
         if (Files.notExists(backups, NOFOLLOW_LINKS)) Files.createDirectory(backups)
@@ -119,6 +116,7 @@ internal class GameInstances(private val root: File) {
         val moved = mutableListOf<Path>()
         try {
             for (file in files) {
+                if (cancelled()) throw CancellationException("Operation canceled.")
                 Files.move(file, backup.resolve(file.fileName))
                 moved.add(file)
             }
@@ -127,9 +125,22 @@ internal class GameInstances(private val root: File) {
                 runCatching { Files.move(backup.resolve(file.fileName), file) }.onFailure(failure::addSuppressed)
             }
             runCatching { Files.delete(backup) }.onFailure(failure::addSuppressed)
+            if (failure is CancellationException && failure.suppressed.isEmpty()) throw failure
             throw IllegalStateException("Reset failed. Check file permissions and the settings backup folder.", failure)
         }
         return true
+    }
+
+    private fun modConfigFiles(directory: Path): List<Path> {
+        if (Files.notExists(directory, NOFOLLOW_LINKS)) return emptyList()
+        check(Files.isDirectory(directory, NOFOLLOW_LINKS)) { "Invalid game settings file. Reset canceled." }
+        return Files.newDirectoryStream(directory).use { entries ->
+            entries.filter { path ->
+                val name = path.fileName.toString()
+                // MobileJoystick stores legacy touch controls and saved servers here.
+                name.endsWith(".json", true) && !name.startsWith("MobileJoystick_", true)
+            }
+        }
     }
 
     fun ensureModsDirectory(id: String) {

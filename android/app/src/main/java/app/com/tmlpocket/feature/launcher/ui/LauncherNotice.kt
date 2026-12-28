@@ -127,7 +127,7 @@ private fun NoticeContent(ui: LauncherUi) {
     HorizontalDivider(color = colors.outline)
     section("Usage notes") {
         item("•", "Check that your Terraria, tModLoader, and mod versions are compatible before importing them.")
-        item("•", "Export backups outside the launcher folder before reinstalling or clearing app data. Shared storage keeps only characters, worlds and mod files.")
+        item("•", "Export backups outside the launcher folder before reinstalling or clearing app data. Shared storage keeps saves, mods and mod settings.")
         Spacer(Modifier.height(8.dp))
     }
     HorizontalDivider(color = colors.outline)

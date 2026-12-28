@@ -72,6 +72,7 @@ internal object RustSettingsPacker {
         SearchHit("Controls", "Game patches", "Built-in patches are updated with the launcher.", "patch perfconfig optimization suite", flag = "patches"),
         SearchHit("Storage", "Storage & Downloads", "Save backups, Wi-Fi-only downloads, and cache cleanup", "storage folder backup wifi cache downloads"),
         SearchHit("Storage", "Reset game settings", "If menu buttons light up but don't respond, try resetting input first.", "reset controls keybinds input mouse profiles.json config.json"),
+        SearchHit("Storage", "Reset mod settings", "Mod settings are kept by default. Resetting them keeps your enabled mods.", "mods modconfigs json reset clear"),
         SearchHit("Storage", "Game & User Data", "View the locations of game assets, saves, and mods.", "paths directory root userdata mods", flag = "paths"),
         SearchHit("About", "About the Launcher", "Updates, diagnostic logs, community links, and open-source licenses", "about version update logs license qq discord github"),
         SearchHit("Performance and runtime", "Settings preset", "Export or import performance and rendering settings", "import export settings preset json performance rendering dotnet angle low mid high custom"),
@@ -1314,10 +1315,10 @@ internal object RustSettingsPacker {
         val instance = ui.state.optString("activeInstance")
         val running = ui.state.optBoolean("gameRunning")
         val canReset = instance.isNotBlank() && !running && !ui.state.optBoolean("busy")
-        fun resetButton(label: String, action: String, message: String, style: Int): BtnOut {
+        fun resetButton(label: String, action: String, message: String, style: Int, button: String = label): BtnOut {
             val title = ui.t(label)
             val body = ui.t(message) + "\n" + ui.t("Original files will move to userdata/ConfigBackups. Saves, mods and touch layouts will stay intact.")
-            return BtnOut(title, "confirm:$action:$instance\u001f$title\u001f$body\u001f${ui.t("Reset")}\u001f1", style, canReset)
+            return BtnOut(ui.t(button), "confirm:$action:$instance\u001f$title\u001f$body\u001f${ui.t("Reset")}\u001f1", style, canReset)
         }
         panel.blocks.add(
             BlockOut.ActionRow(
@@ -1326,6 +1327,19 @@ internal object RustSettingsPacker {
                 buttons = listOf(
                     resetButton("Reset input only", "storage.resetInput", "Reset only the key bindings for this instance (input profiles.json).", 2),
                     resetButton("Reset settings & input", "storage.resetGame", "Reset game settings and key bindings for this instance (config.json and input profiles.json).", 3),
+                ),
+            ),
+        )
+        panel.blocks.add(
+            BlockOut.ActionRow(
+                ui.t("Reset mod settings"),
+                ui.t(if (running) "Close the game and server before resetting settings." else "Mod settings are kept by default. Resetting them keeps your enabled mods."),
+                buttons = listOf(
+                    resetButton(
+                        "Reset mod settings", "storage.resetMods",
+                        "Reset all mod settings in this instance's ModConfigs folder? The enabled mod list will stay unchanged.",
+                        style = 3, button = "Reset",
+                    ),
                 ),
             ),
         )

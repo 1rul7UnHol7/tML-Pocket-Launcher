@@ -1,5 +1,6 @@
 package app.com.tmlpocket.feature.launcher.actions
 
+import app.com.tmlpocket.feature.installation.platform.GameInstances.ResetTarget
 import app.com.tmlpocket.feature.launcher.ui.LauncherUi
 import app.com.tmlpocket.feature.launcher.ui.RustSettingsState
 import app.com.tmlpocket.feature.launcher.ui.objects
@@ -9,8 +10,9 @@ internal fun handleUtilityAction(action: String, ui: LauncherUi, rustCfg: RustSe
     when {
         // Storage & About
         action == "storage.clearCache" -> rustCfg.clearCache(ui)
-        action.startsWith("storage.resetInput:") -> rustCfg.resetGameConfig(ui, action.substringAfter(':'), includeSettings = false)
-        action.startsWith("storage.resetGame:") -> rustCfg.resetGameConfig(ui, action.substringAfter(':'), includeSettings = true)
+        action.startsWith("storage.resetInput:") -> rustCfg.resetGameConfig(ui, action.substringAfter(':'), ResetTarget.INPUT)
+        action.startsWith("storage.resetGame:") -> rustCfg.resetGameConfig(ui, action.substringAfter(':'), ResetTarget.GAME_AND_INPUT)
+        action.startsWith("storage.resetMods:") -> rustCfg.resetGameConfig(ui, action.substringAfter(':'), ResetTarget.MOD_CONFIGS)
         action.startsWith("storage.open:") -> ui.action("storage.openFolder", params("folder" to action.removePrefix("storage.open:")))
         action == "storage.enableShared" -> rustCfg.enableSharedStorage(ui)
         action == "about.checkUpdate" -> rustCfg.checkLauncherUpdate(ui)

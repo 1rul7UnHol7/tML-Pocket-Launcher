@@ -36,7 +36,7 @@
     <string name="game_crash_report">Informe de error del juego</string>
     <string name="share">Compartir</string>
     <string name="game_tools">Herramientas del juego</string>
-    <string name="game_tools_back_hint">Pulsa Atrás para mostrar u ocultar el botón flotante</string>
+    <string name="game_tools_back_hint">Pulsa Atrás dos veces para mostrar u ocultar el botón flotante</string>
     <string name="game_tools_keyboard">Abrir teclado</string>
     <string name="game_tools_edit_controls">Editar página actual</string>
     <string name="game_tools_edit_inventory">Editar la interfaz del inventario</string>

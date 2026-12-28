@@ -29,6 +29,8 @@ class LauncherStringsLocaleTest {
         assertTrue(keys.isNotEmpty() && keys.none(String::isBlank))
         assertEquals(keys, (0 until keys.size).map(catalog.getJSONArray("en")::getString))
         assertEquals("Duplicate launcher keys", keys.size, keys.toSet().size)
+        assertTrue("Missing touchpad toggle", "Toggle touchpad" in keys)
+        assertTrue("MaliBridge by ASEbrahim" in keys)
         val fields = Regex("""\{[A-Za-z0-9_]+\}""")
         fun placeholders(text: String) = fields.findAll(text).map { it.value }.sorted().toList()
         for (locale in listOf("en", "zh", "ru", "es", "pt")) {
@@ -60,11 +62,14 @@ class LauncherStringsLocaleTest {
     }
 
     @Test
-    fun sharedStorageNoticesAreTranslated() {
+    fun sharedStorageNoticesAndModResetAreTranslated() {
         val strings = LauncherCatalog(catalog)
         for (notice in listOf(
-            "Grant access to use shared storage. After a reinstall or clearing app data, only characters, worlds and mod files are kept. Settings and backups are deleted.",
-            "Export backups outside the launcher folder before reinstalling or clearing app data. Shared storage keeps only characters, worlds and mod files.",
+            "Grant access to use shared storage. Reinstalling or clearing app data keeps saves, mods and mod settings. Other settings and backups are removed.",
+            "Export backups outside the launcher folder before reinstalling or clearing app data. Shared storage keeps saves, mods and mod settings.",
+            "Reset mod settings",
+            "Mod settings are kept by default. Resetting them keeps your enabled mods.",
+            "Reset all mod settings in this instance's ModConfigs folder? The enabled mod list will stay unchanged.",
         )) {
             for (locale in listOf("zh-CN", "ru", "es", "pt")) assertTrue(locale, strings.translate(locale, notice) != notice)
         }

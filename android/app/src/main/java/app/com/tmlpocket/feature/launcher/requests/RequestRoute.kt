@@ -30,7 +30,7 @@ internal fun requestRoute(name: String): RequestRoute = when (name) {
 private val stoppedGameRequests = setOf(
     "versions.select", "versions.uninstall", "instances.create",
     "instances.select", "instances.rename", "instances.archive",
-    "instances.delete", "saves.manage", "backups.create",
+    "instances.delete", "saves.manage", "gameConfig.reset", "backups.create",
     "backups.list", "backups.restore", "backups.import",
     "backups.export", "backups.exportCurrent", "backups.delete",
     "mods.delete", "textures.manage", "patches.configure",

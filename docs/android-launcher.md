@@ -64,12 +64,20 @@ independently so an unidentified package cannot replace another by accident.
 ## Reinstalling the Android launcher
 
 After uninstalling the launcher or clearing its Android app data, the first
-reconnection to its shared game folder keeps each instance's Players, Worlds
-and installed .tmod files. It removes settings, layouts, mod enable lists, mod
-configuration, resource packs, logs, caches and backups. The default instance
+reconnection to its shared game folder keeps each instance's Players, Worlds,
+Mods (including enabled.json), ModConfigs, ModPacks and launcher-mod-packs.json.
+It removes other settings, layouts, resource packs, logs, caches and backups. The default instance
 is selected again. Export any backups you want to keep outside the launcher
 folder first. App updates and individual game version changes skip this cleanup.
 Android deletes private app storage on uninstall or data clearing.
+
+To reset mod settings, close the game and server and choose **Settings → Storage
+→ Reset mod settings**. After confirmation, the launcher moves the current
+instance's top-level mod JSON files from `userdata/ModConfigs` to a dated
+folder under `userdata/ConfigBackups`. This includes disabled mods. It leaves
+the enabled list, mod packages, MobileJoystick controls and servers, and nested
+folders alone. To restore a configuration, close the game and copy the file
+back to `ModConfigs` before reinstalling or clearing app data.
 
 ## Game and mod management pages
 

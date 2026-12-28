@@ -1173,7 +1173,11 @@ internal class LauncherController(private val context: Context) {
             }
             "gameConfig.reset" -> {
                 check(gameAndServerStopped()) { "Close the game and server before resetting settings." }
-                instances.resetGameConfig(params.getString("instance"), params.getBoolean("includeSettings"))
+                instances.resetGameConfig(
+                    params.getString("instance"),
+                    GameInstances.ResetTarget.valueOf(params.getString("target")),
+                    cancelled,
+                )
             }
             "cache.clear" -> {
                 // Only launcher-owned temporary files; never WebView data, saves or mods.

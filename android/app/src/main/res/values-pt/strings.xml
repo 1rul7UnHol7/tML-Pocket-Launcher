@@ -36,7 +36,7 @@
     <string name="game_crash_report">Relatório de falha do jogo</string>
     <string name="share">Compartilhar</string>
     <string name="game_tools">Ferramentas do jogo</string>
-    <string name="game_tools_back_hint">Pressione Voltar para mostrar ou ocultar o botão flutuante</string>
+    <string name="game_tools_back_hint">Toque duas vezes em Voltar para mostrar ou ocultar o botão flutuante</string>
     <string name="game_tools_keyboard">Abrir teclado</string>
     <string name="game_tools_edit_controls">Editar página atual</string>
     <string name="game_tools_edit_inventory">Editar a interface do inventário</string>

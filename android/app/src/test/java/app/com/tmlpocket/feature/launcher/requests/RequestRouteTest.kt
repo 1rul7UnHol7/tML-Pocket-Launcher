@@ -29,7 +29,7 @@ class RequestRouteTest {
 
     @Test fun storageChangesCannotBypassTheStoppedGameCheck() {
         for (name in listOf(
-            "backups.restore", "backups.exportCurrent", "instances.delete", "saves.manage",
+            "backups.restore", "backups.exportCurrent", "instances.delete", "saves.manage", "gameConfig.reset",
             "versions.uninstall", "terraria.mobile.convert", "mods.delete", "storage.enable", "patches.toggle",
         )) {
             assertEquals(name, RequestRoute.SERIALIZED, requestRoute(name))
