@@ -5,10 +5,12 @@ plugins {
     alias(libs.plugins.compose.compiler)
 }
 
-val arm32 = providers.gradleProperty("arm32").isPresent
+fun gradleFlag(name: String): Boolean? =
+    providers.gradleProperty(name).orNull?.trim()?.lowercase()?.let { it.isEmpty() || it == "true" || it == "1" }
+
+val arm32 = gradleFlag("arm32") == true
 val deckDistribution = rootDir.resolve("../build/deck-pocket-zink")
-val deckPocket = !arm32 && (providers.gradleProperty("deckPocket").isPresent ||
-    deckDistribution.resolve("assets/steam/tool/launch").isFile)
+val deckPocket = !arm32 && (gradleFlag("deckPocket") ?: deckDistribution.resolve("assets/steam/tool/launch").isFile)
 val deckAssets = listOf(
     "steam/MaliBridge-LICENSE.txt", "steam/MaliBridge-NOTICE.txt",
     "wayland/keymap.xkb", "steam/Deck-Pocket-LICENSE.txt", "steam/libddnatv-hook.so",
@@ -170,7 +172,7 @@ android {
             "\"${discordLargeImage.replace("\\", "\\\\").replace("\"", "\\\"")}\""
         )
         buildConfigField("boolean", "DECK_POCKET", deckPocket.toString())
-        val fullClient = providers.gradleProperty("deckFullClient").isPresent
+        val fullClient = gradleFlag("deckFullClient") == true
         buildConfigField("boolean", "DECK_COMPACT_CLIENT", (deckPocket && !fullClient).toString())
         buildConfigField("boolean", "DECK_RESTORE_CLIENT", fullClient.toString())
         minSdk = if (arm32) 25 else 28

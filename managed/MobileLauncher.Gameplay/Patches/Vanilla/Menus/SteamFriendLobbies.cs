@@ -27,7 +27,7 @@ internal sealed class SteamFriendLobbies
             if (!SteamFriends.GetFriendGamePlayed(friend, out var info) ||
                 !IsTmlLobby(info.m_gameID.m_GameID, info.m_steamIDLobby.m_SteamID) ||
                 !info.m_steamIDLobby.IsLobby()) continue;
-            var name = SteamFriends.GetFriendPersonaName(friend);
+            var name = SteamFriends.GetFriendPersonaName(friend) ?? string.Empty;
             Rooms.Add(new Room(new string(name.Where(c => !char.IsControl(c)).Take(48).ToArray()),
                 info.m_steamIDLobby.m_SteamID));
         }
