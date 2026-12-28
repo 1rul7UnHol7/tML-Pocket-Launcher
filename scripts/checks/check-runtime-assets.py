@@ -64,6 +64,20 @@ def check(path):
                       'Radial/Divider'} | {f'Radial/Focus{i}' for i in range(4, 13)}
         if not drawn_only <= drawings.keys():
             raise ValueError(f'Missing drawn control layers: {sorted(drawn_only - drawings.keys())}')
+        for button, glyph in (('BackpackIcon', 'PhoneInventoryGlyph'), ('Settings', 'PhoneMenuGlyph')):
+            if drawings['MobileControls/' + button] != drawings['MobileControls/' + glyph]:
+                raise ValueError(f'PC hotbar icon must not include a button frame: {button}')
+        for name in ('Radial/Dial', 'Radial/Hub'):
+            op = drawings[name][2][0]
+            if op[0] != 'pixels' or not valid_operation(op):
+                raise ValueError(f'Invalid PC wheel layer: {name}')
+            _, width, height, palette, data = op
+            pixels = base64.b64decode(data)
+            center = (height // 2) * width + width // 2
+            # The plain translucent center stays clear of gems and direction markers.
+            color = palette[pixels[center]]
+            if len(color) != 9 or not 0 < int(color[1:3], 16) < 255 or len(set(pixels[center-2:center+2])) != 1:
+                raise ValueError(f'Expected a plain translucent PC wheel center: {name}')
         # PC-only menu variants share a base asset with a gameplay control.
         # Both the base asset and the PE equivalent must remain available.
         for name, recipe in drawings.items():

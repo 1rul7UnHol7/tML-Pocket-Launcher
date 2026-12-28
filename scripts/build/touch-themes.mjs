@@ -51,6 +51,7 @@ function build(path,recipe,themed) {
     if(fills[k])return art(themed?button(/Pressed|Yellow/.test(k)):roundButton(fills[k]));
     if(actions[k]){
       const kind=actions[k],mark=icon(kind,themed);
+      if(!themed && (k==='BackpackIcon'||k==='Settings'))return art(mark);
       const fill=['hook','mount'].includes(kind)?'green':
         ['heal','mana','buff'].includes(kind)?'purple':'teal';
       const plate=themed?button(k==='TargetLockOn'):roundButton(fill);

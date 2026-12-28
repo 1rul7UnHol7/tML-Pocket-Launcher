@@ -3,11 +3,25 @@ import { Tile, ramp } from './pixel-tile.mjs';
 // The dial is independent of the binding count. Only the selected slice
 // varies in width. All parts are drawn at the same final pixel pitch.
 const brass = ramp('110e1b 371c28 71332b a55632 d88741 f5b957 ffde87 fff3bd');
-const ocean = ramp('121226 202960 373b7b 454a9b 5269b5 708dd3 a4c1eb');
 const wine = ramp('170c1b 2a1022 401526 57192b 782331 a6373a d0624b');
-const tide = ramp('121a37 22366f 355ca3 4384bb 54a9d5 7bd0ed b7eafe f2fcff');
-const sun = ramp('1e1905 9d601a edbf49 f9db4c f9e454 fff174 fffc92 fffed1');
 const fire = ramp('230d1b 480d25 86142a bb1a31 e73337 ff6c42 ffad57 fff2aa');
+
+function pcDisc(size, radius) {
+  const t=new Tile(size), c=(size-1)/2;
+  for(let y=0;y<size;y++) for(let x=0;x<size;x++) {
+    const d=Math.hypot(x-c,y-c);
+    if(d>radius)continue;
+    t.put(x,y,d>radius-1?'#ed15243a':d>radius-2?'#b18caec4':'#d324354e');
+  }
+  return t;
+}
+
+function pcDirections() {
+  const t=new Tile(20);
+  for(const [x,y] of [[8,1],[15,8],[8,15],[1,8]])
+    t.stamp(x,y,['.00.','0000','0000','.00.'],['#d6eaf6']);
+  return t;
+}
 
 function medallion(t, m, g) {
   const c=t.n/2;
@@ -32,7 +46,8 @@ function medallion(t, m, g) {
 // Four split prongs cradle a concave star. The highlight is deliberately
 // off-centre; the bottom facet and the claws stay dark against a light map.
 export function radialGlyph(red) {
-  const g=red?fire:tide, t=new Tile(20);
+  if(!red)return pcDirections();
+  const g=fire, t=new Tile(20);
   const palette={...brass,a:g[1],b:g[2],c:g[3],d:g[4],e:g[5],f:g[6],w:g[7]};
   t.stamp(0,0,[
     '.........00.........',
@@ -60,15 +75,16 @@ export function radialGlyph(red) {
 }
 
 export function radialHub(red) {
-  const t=new Tile(30);
-  medallion(t,red?wine:ocean,red?fire:tide);
+  const t=red?new Tile(30):pcDisc(30,14.9);
+  if(red)medallion(t,wine,fire);
   const gem=radialGlyph(red);
   gem.p.forEach((color,i)=>{if(color!=='#00000000')t.put(5+i%20,5+Math.floor(i/20),color);});
   return t;
 }
 
 export function radialDial(red) {
-  const t=new Tile(96), m=red?wine:ocean, g=red?fire:tide;
+  if(!red)return pcDisc(96,46);
+  const t=new Tile(96), m=wine, g=fire;
   for(let y=0;y<96;y++) for(let x=0;x<96;x++) {
     const u=x-47.5,v=y-47.5,d=Math.hypot(u,v);
     if(d>45.9)continue;
@@ -112,10 +128,14 @@ export function radialDial(red) {
 // Crop to the top sector's bounding square instead of storing nine full
 // transparent dials. The pivot is (32,48), shared with RadialArtwork.
 export function radialFocus(red,count) {
-  const t=new Tile(64), g=red?fire:sun;
+  const t=new Tile(64), g=fire;
   for(let y=0;y<48;y++)for(let x=0;x<64;x++) {
     const u=Math.abs(x-31.5),v=47.5-y,d=Math.hypot(u,v);
     const edge=(Math.PI/count-Math.atan2(u,v))*d;
+    if(!red) {
+      if(d>=15 && d<=45 && edge>=.85)t.put(x,y,d>42?'#ffdf80':'#de40789a');
+      continue;
+    }
     if(d<18 || d>44.9 || edge<.85) continue;
     const shade=d>37?4:d>29?3:2;
     let ink=g[shade];
@@ -125,7 +145,7 @@ export function radialFocus(red,count) {
     else if(d<21 || edge<2.8)ink=g[1];
     t.put(x,y,ink);
   }
-  t.stamp(25,0,[
+  if(red)t.stamp(25,0,[
     '.....0000.....','....067760....','...06566540...','..0542112340..',
     '.04310ff01330.','031.0fwfe0.120','00...0ec0...00','......00......'
   ],{...brass,w:g[7],f:g[6],e:g[5],c:g[3]});
@@ -133,7 +153,11 @@ export function radialFocus(red,count) {
 }
 
 export function radialDivider(red) {
-  const t=new Tile(28), m=red?wine:ocean;
+  const t=new Tile(28), m=wine;
+  if(!red) {
+    t.rect(13,0,2,27,'#628caec4');
+    return t;
+  }
   t.rect(13,1,2,26,m[0]);
   t.rect(14,4,1,18,m[4]);
   t.stamp(11,0,['.0000.','054320','.0310.','..00..'],brass);
