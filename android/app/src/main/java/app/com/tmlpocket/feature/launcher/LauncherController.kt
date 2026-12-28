@@ -46,7 +46,6 @@ import app.com.tmlpocket.feature.releases.readReleaseCatalog
 import app.com.tmlpocket.feature.renderers.AndroidRendererPluginPackageSource
 import app.com.tmlpocket.feature.renderers.CombinedRendererPluginPackageSource
 import app.com.tmlpocket.feature.renderers.DownloadedRendererPluginPackageSource
-import app.com.tmlpocket.feature.renderers.Fna3dVersion
 import app.com.tmlpocket.feature.renderers.ImportedVulkanDrivers
 import app.com.tmlpocket.feature.renderers.RemoteRendererPlugin
 import app.com.tmlpocket.feature.renderers.RendererPluginAssetStager
@@ -1408,7 +1407,6 @@ internal class LauncherController(private val context: Context) {
         controlPacks.prepareBundled(mobileControls)
         val preferences = settings.read()
         val renderer = preferences.optString("rendererPlugin", "native")
-        val engine = Fna3dVersion.forLaunch(preferences.optString("fna3dVersion"), renderer, rendererOptions)
         val args =
             preferences.optJSONArray("launchArguments")?.strings().orEmpty() +
                 patches.arguments(installed.version) { mods.list() }
@@ -1422,7 +1420,7 @@ internal class LauncherController(private val context: Context) {
         }
         launchProgress("handoff", "Opening the game…")
         return JSONObject().put("arguments", JSONArray(args)).put("version", installed.version)
-            .put("rendererPlugin", renderer).put("fna3dVersion", engine.id)
+            .put("rendererPlugin", renderer)
             .put("backgroundModLoading", preferences.optBoolean("backgroundModLoading"))
             .put("instance", instance).put("packId", pack.ifEmpty { active })
             .put("modsDir", File(gameStorage.userData(), "Mods").absolutePath)

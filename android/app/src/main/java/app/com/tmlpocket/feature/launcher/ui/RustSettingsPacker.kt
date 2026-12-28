@@ -13,7 +13,6 @@ import app.com.tmlpocket.core.runtime.GameRuntime
 import app.com.tmlpocket.feature.launcher.LoadingArtwork
 import app.com.tmlpocket.feature.launcher.PE_TEXTURES_UNAVAILABLE
 import app.com.tmlpocket.feature.launcher.protocol.LauncherStateWriter
-import app.com.tmlpocket.feature.renderers.Fna3dVersion
 import app.com.tmlpocket.feature.settings.LauncherSettings
 import app.com.tmlpocket.feature.settings.launcherThemeMode
 import app.com.tmlpocket.feature.settings.launcherThemeStyle
@@ -57,7 +56,6 @@ internal object RustSettingsPacker {
         SearchHit("Performance and runtime", "Swappy frame pacing", "Controls VSync pacing; disable to present directly", "swappy frame pacing vsync fps stutter", flag = "adv"),
         SearchHit("Performance and runtime", "Faster Mod Loading", "Accelerates mod compilation and asset loading for faster modpack startup (enabled by default)", "faster mod loading fast mod load parallel lazy jit preload startup boot speed", flag = "adv"),
         SearchHit("Performance and runtime", ".NET runtime", "Choose .NET 10 / .NET 11 runtime per instance", "dotnet runtime 10 11", flag = "adv"),
-        SearchHit("Game Rendering", "FNA3D Engine Version", "Saved per instance. Restart the game to apply. Version numbers refer to launcher releases.", "fna3d engine version 0.1.16 0.1.17"),
         SearchHit("Game Rendering", "Save texture memory (Experimental)", "ASTC texture compression to reduce GPU and RAM usage", "astc texture compression memory"),
         SearchHit("Game Rendering", "Store texture backups on disk (Experimental)", "Store texture backups on disk to reduce resident RAM", "texture originals disk cache"),
         SearchHit("Performance and runtime", "Disable child process restrictions", "Check Android Developer options child process restrictions", "child process phantom developer options", flag = "adv"),
@@ -309,8 +307,7 @@ internal object RustSettingsPacker {
         val renderer = p.optString("rendererPlugin", "native").takeIf { it in renderers } ?: "native"
         val isAngle = rendererOpts.any { it.optString("identity") == renderer && it.optString("backend") == "angle" }
         val dxvk = rendererOpts.any { it.optString("identity") == renderer && it.optString("backend") == "dxvk" }
-        val engine = Fna3dVersion.find(p.optString("fna3dVersion")) ?: Fna3dVersion.CURRENT
-        val supportsAstc = renderer == "native" || isAngle || (renderer == "vulkan" && engine.supportsVulkanAstc)
+        val supportsAstc = renderer == "native" || isAngle || renderer == "vulkan"
 
         val dispPanel = PanelOut(title = ui.t("Display"))
         val customEn = p.optBoolean("customResolutionEnabled")
@@ -390,7 +387,7 @@ internal object RustSettingsPacker {
             ),
         )
         val filters = linkedMapOf("smooth" to "Smooth (Bilinear)", "crisp" to "Crisp Pixels (Nearest)")
-        if (engine == Fna3dVersion.CURRENT && (renderer == "native" || renderer == "vulkan" || isAngle)) {
+        if (supportsAstc) {
             filters["cas"] = "CAS Sharpen (Crisp Details)"
         }
         val filter = p.optString("worldUpscaleFilter").takeIf { it in filters } ?: "smooth"
@@ -431,17 +428,6 @@ internal object RustSettingsPacker {
         out.add(dispPanel)
 
         val driversPanel = PanelOut(title = ui.t("Game Rendering"))
-        // Advanced Rendering & Drivers
-        if (!dxvk) {
-            driversPanel.blocks.add(
-                BlockOut.ChipsRow(
-                    title = ui.t("FNA3D Engine Version"),
-                    chips = Fna3dVersion.entries.map { v ->
-                        ChipOut(if (v == Fna3dVersion.CURRENT) ui.t("Current version") else "v${v.id}", "pref.set:fna3dVersion=${v.id}", engine == v)
-                    },
-                ),
-            )
-        }
         if (supportsAstc) {
             val astc = p.optBoolean("textureMemorySaving", false)
             driversPanel.blocks.add(BlockOut.ToggleRow(ui.t("Save texture memory (Experimental)"), ui.t("Compresses game and mod textures on devices that support ASTC. First launch may be slower and some texture detail may change. Applies after restarting the game."), astc, action = "pref.bool:textureMemorySaving=${if (astc) 0 else 1}"))
@@ -449,11 +435,9 @@ internal object RustSettingsPacker {
             driversPanel.blocks.add(BlockOut.ToggleRow(ui.t("Store texture backups on disk (Experimental)"), checked = disk, action = "pref.bool:textureOriginalsOnDisk=${if (disk) 0 else 1}"))
         }
         if (renderer == "native" || isAngle) {
-            if (engine == Fna3dVersion.CURRENT) {
-                val low = p.optBoolean("shaderLowPrecision", false)
-                driversPanel.blocks.add(BlockOut.ToggleRow(ui.t("Low-Precision Shaders (mediump, Experimental)"),
-                    checked = low, action = "pref.bool:shaderLowPrecision=${if (low) 0 else 1}"))
-            }
+            val low = p.optBoolean("shaderLowPrecision", false)
+            driversPanel.blocks.add(BlockOut.ToggleRow(ui.t("Low-Precision Shaders (mediump, Experimental)"),
+                checked = low, action = "pref.bool:shaderLowPrecision=${if (low) 0 else 1}"))
             val gles = p.optBoolean("glesDiscardTargets", false)
             driversPanel.blocks.add(BlockOut.ToggleRow(ui.t("GLES offscreen rendering optimization (experimental)"), checked = gles, action = "pref.bool:glesDiscardTargets=${if (gles) 0 else 1}"))
         }

@@ -4,7 +4,6 @@ import app.com.tmlpocket.core.config.DotnetRuntime
 import app.com.tmlpocket.core.config.EngineEffectsConfig
 import app.com.tmlpocket.core.config.PerfCustomConfig
 import app.com.tmlpocket.feature.patches.PatchRepository
-import app.com.tmlpocket.feature.renderers.Fna3dVersion
 import app.com.tmlpocket.feature.renderers.RendererSelection
 import java.util.Locale
 import org.json.JSONArray
@@ -167,7 +166,6 @@ internal object SettingsTransfer {
             .put("gameFrameRateCap", preferences.optInt("gameFrameRateCap", 60))
             .put("highRefreshRate", preferences.optBoolean("highRefreshRate", true))
             .put("rendererPlugin", preferences.optString("rendererPlugin", "native"))
-            .put("fna3dVersion", preferences.optString("fna3dVersion", Fna3dVersion.CURRENT.id))
             .put("vulkanDriver", preferences.optString("vulkanDriver", "system"))
             .put("turnipSysmem", preferences.optBoolean("turnipSysmem", false))
             .put("vulkanDiagnostics", preferences.optBoolean("vulkanDiagnostics", false))
@@ -548,9 +546,6 @@ internal object SettingsTransfer {
             val cap = (renderIn.opt("gameFrameRateCap") as Number).toInt()
             if (cap in FRAME_RATE_CAPS) prefPatch.put("gameFrameRateCap", cap)
         }
-
-        val engine = Fna3dVersion.find(renderIn.optString("fna3dVersion"))
-        if (engine != null) prefPatch.put("fna3dVersion", engine.id)
 
         var pendingRenderer: String? = null
         if (renderIn.has("rendererPlugin") && renderIn.opt("rendererPlugin") is String) {

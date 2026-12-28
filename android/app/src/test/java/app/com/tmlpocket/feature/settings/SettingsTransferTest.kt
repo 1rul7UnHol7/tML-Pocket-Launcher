@@ -45,12 +45,26 @@ class SettingsTransferTest {
         .put("gameFrameRateCap", 120)
         .put("highRefreshRate", true)
         .put("rendererPlugin", "dev.tml.renderer.angle:angle")
-        .put("fna3dVersion", "current")
         .put("vulkanDriver", "system")
         .put("textureMemorySaving", true)
         .put("textureOriginalsOnDisk", true)
         .put("shaderLowPrecision", true)
         .put("glesDiscardTargets", true)
+
+    @Test
+    fun oldEngineSelectionIsIgnoredWithoutLosingRenderingSettings() {
+        val prefs = samplePreferences().put("rendererPlugin", "vulkan").put("fna3dVersion", "0.2.1")
+        val effects = EngineEffectsConfig.preset("mid")
+        val preset = JSONObject(SettingsTransfer.exportPreset(prefs, effects, mobilePerfEnabled = true).json)
+        val rendering = preset.getJSONObject("rendering")
+        assertFalse(rendering.has("fna3dVersion"))
+
+        rendering.put("fna3dVersion", "0.2.1")
+        val patch = SettingsTransfer.parseImport(preset.toString(), sampleDevice).preferencesPatch
+        assertFalse(patch.has("fna3dVersion"))
+        assertEquals("vulkan", patch.getString("rendererPlugin"))
+        assertTrue(patch.getBoolean("textureMemorySaving"))
+    }
 
     @Test
     fun ultraEffectsRoundTripWithSeparateWorldScaleAndIndependentCpuSettings() {

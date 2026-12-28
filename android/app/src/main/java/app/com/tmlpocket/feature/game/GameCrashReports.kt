@@ -11,7 +11,6 @@ import app.com.tmlpocket.core.config.EngineEffectsConfig
 import app.com.tmlpocket.feature.settings.LauncherSettings
 import app.com.tmlpocket.core.runtime.GameRuntime
 import app.com.tmlpocket.feature.patches.PatchRepository
-import app.com.tmlpocket.feature.renderers.Fna3dVersion
 import android.os.Build
 import android.os.Process
 import android.util.AtomicFile
@@ -28,10 +27,9 @@ internal object GameCrashReports {
     internal const val STAGE_RUNNING = "Game running"
     private const val LIMIT = 512 * 1024
 
-    internal fun rendererSupportsAstc(renderer: String, fna3dVersion: String): Boolean {
+    internal fun rendererSupportsAstc(renderer: String): Boolean {
         val isAngle = renderer == "angle" || renderer.endsWith(":angle")
-        return renderer == "native" || isAngle ||
-            (renderer == "vulkan" && (Fna3dVersion.find(fna3dVersion) ?: Fna3dVersion.CURRENT).supportsVulkanAstc)
+        return renderer == "native" || isAngle || renderer == "vulkan"
     }
     private const val LOGCAT_FLUSH_BYTES = 4096
     private const val LOGCAT_FLUSH_INTERVAL_MS = 1000L
@@ -83,7 +81,7 @@ internal object GameCrashReports {
         check(diagnosticsState(context).edit().putBoolean("armed", enabled).commit())
     }
 
-    fun begin(context: Context, version: String, renderer: String, fna3dVersion: String): String {
+    fun begin(context: Context, version: String, renderer: String): String {
         stopCapture()
         val session = UUID.randomUUID().toString()
         val folder = directory(context, session).apply { mkdirs() }
@@ -134,7 +132,6 @@ internal object GameCrashReports {
                     .put("performanceProfile", prefs.optString("performanceProfile", "balanced"))
                     .put("gameFrameRateCap", prefs.optInt("gameFrameRateCap", 60))
                     .put("fna3dSdl", "sdl3")
-                    .put("fna3dVersion", fna3dVersion)
                     .put("vulkanDriver", prefs.optString("vulkanDriver", "system"))
                     .put("adpfEnabled", prefs.optBoolean("adpfEnabled", true))
                     .put("swappyEnabled", prefs.optBoolean("swappyEnabled", true))
@@ -144,7 +141,7 @@ internal object GameCrashReports {
                     .put("worldUpscaleFilter", prefs.optString("worldUpscaleFilter", "smooth"))
                     .put("shaderLowPrecision", prefs.optBoolean("shaderLowPrecision", false))
                     .put("highRefreshRate", prefs.optBoolean("highRefreshRate", true))
-                    .put("astc", prefs.optBoolean("textureMemorySaving", false) && rendererSupportsAstc(renderer, fna3dVersion))
+                    .put("astc", prefs.optBoolean("textureMemorySaving", false) && rendererSupportsAstc(renderer))
                     .put("managedMemoryMode", prefs.optString("managedMemoryMode", "default"))
                     .put("managedHeapLimitMiB", prefs.optInt("managedHeapLimitMiB", 0))
                     .put("mobilePerfEnabled", mobilePerfEnabled)

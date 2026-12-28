@@ -22,7 +22,6 @@ import app.com.tmlpocket.feature.installation.platform.GameStorage
 import app.com.tmlpocket.feature.mods.ModDevelopmentPack
 import app.com.tmlpocket.feature.patches.PatchRepository
 import app.com.tmlpocket.feature.renderers.CombinedRendererPluginPackageSource
-import app.com.tmlpocket.feature.renderers.Fna3dVersion
 import app.com.tmlpocket.feature.renderers.RendererBackend
 import app.com.tmlpocket.feature.renderers.RendererLaunchEnvironment
 import app.com.tmlpocket.feature.renderers.RendererPluginAssetStager
@@ -44,7 +43,6 @@ object GameRuntime {
         arguments: Array<String>,
         diagnose: Boolean = false,
         renderer: String? = null,
-        engine: Fna3dVersion = Fna3dVersion.CURRENT,
     ) {
         val launcherSettings = LauncherSettings(context)
         val preferences = launcherSettings.read()
@@ -115,8 +113,10 @@ object GameRuntime {
         val deviceMemInfo = ActivityManager.MemoryInfo()
         runCatching { context.getSystemService(ActivityManager::class.java)?.getMemoryInfo(deviceMemInfo) }
         val totalRamMiB = deviceMemInfo.totalMem.coerceAtLeast(0L) / (1024L * 1024L)
+        val socModel = EngineEffectsConfig.currentSocName()
+        setEnvironment("TML_GPU_SOC", socModel)
         val recommendedTier = EngineEffectsConfig.recommendTier(
-            soc = EngineEffectsConfig.currentSocName(),
+            soc = socModel,
             gpu = EngineEffectsConfig.readCachedGpuRenderer(context),
             cpuCores = Runtime.getRuntime().availableProcessors(),
             totalRamMiB = totalRamMiB,
@@ -282,9 +282,8 @@ object GameRuntime {
         setEnvironment("FNA3D_MOJOSHADER_PROFILE", "glsles3")
         // A renderer can fall back to GLES after selection. The driver checks ES3 support.
         setEnvironment("TML_RENDER_DIAGNOSTICS", if (diagnose) "1" else "0")
-        val supportsAstc = applyRendererSelection(context, preferences, effectiveNativeProfile, diagnose, engine)
-        val supportsCas = engine == Fna3dVersion.CURRENT && supportsAstc
-        val worldUpscaleFilter = if (requestedUpscaleFilter == "cas" && !supportsCas) "smooth" else requestedUpscaleFilter
+        val supportsAstc = applyRendererSelection(context, preferences, effectiveNativeProfile, diagnose)
+        val worldUpscaleFilter = if (requestedUpscaleFilter == "cas" && !supportsAstc) "smooth" else requestedUpscaleFilter
         val backbufferCasEnabled = shouldEnableBackbufferCas(
             worldUpscaleFilter = worldUpscaleFilter,
             decoupledWorldScale = decoupledWorldScale,
@@ -299,7 +298,7 @@ object GameRuntime {
         val isVulkanDirect = preferences.optString("rendererPlugin", "native") == RendererSelection.VULKAN
         setEnvironment(
             "FNA3D_SHADER_LOW_PRECISION",
-            if (engine == Fna3dVersion.CURRENT && supportsAstc && !isVulkanDirect && preferences.optBoolean("shaderLowPrecision", false)) "1" else "0",
+            if (supportsAstc && !isVulkanDirect && preferences.optBoolean("shaderLowPrecision", false)) "1" else "0",
         )
         val glesDiscardTargets = supportsAstc && preferences.optBoolean("glesDiscardTargets", true)
         setEnvironment("TML_GLES_DISCARD_TARGETS", if (glesDiscardTargets) "1" else "0")
@@ -318,9 +317,9 @@ object GameRuntime {
         setEnvironment("TML_TEXTURE_MEMORY_SAVING", if (textureMemorySaving) "1" else "0")
         setEnvironment("TML_ASTC_ORIGINALS_ON_DISK", if (textureMemorySaving && preferences.optBoolean("textureOriginalsOnDisk", true)) "1" else "0")
         if (textureMemorySaving) {
-            val textureCache = File(context.cacheDir, astcCacheDirName(engine))
+            val textureCache = File(context.cacheDir, "astc-6x6-v1")
             if (textureCache.isDirectory || textureCache.mkdirs()) {
-                if (engine == Fna3dVersion.CURRENT) cleanOrphanAstcFiles(textureCache)
+                cleanOrphanAstcFiles(textureCache)
                 setEnvironment("TML_ASTC_CACHE", textureCache.absolutePath)
             } else {
                 setEnvironment("TML_ASTC_CACHE", "")
@@ -360,9 +359,6 @@ object GameRuntime {
             error(strings.getString(R.string.runtime_coreclr_failure, result, detail))
         }
     }
-
-    internal fun astcCacheDirName(engine: Fna3dVersion): String =
-        if (engine == Fna3dVersion.CURRENT) "astc-6x6-v1" else "astc-6x6-legacy-v1"
 
     internal fun shouldEnableBackbufferCas(
         worldUpscaleFilter: String,
@@ -751,7 +747,6 @@ object GameRuntime {
         preferences: org.json.JSONObject,
         performanceProfile: String,
         diagnose: Boolean,
-        engine: Fna3dVersion,
     ): Boolean {
         unsetEnvironment("DXVK_CONFIG")
         val identity = preferences.optString("rendererPlugin", "native")
@@ -789,7 +784,7 @@ object GameRuntime {
             setEnvironment("TML_VULKAN_GLES_FALLBACK", "1")
             setEnvironment("TML_VULKAN_DIAGNOSTICS", if (diagnose || preferences.optBoolean("vulkanDiagnostics")) "1" else "0")
             Log.i(TAG, "Requesting SDL_GPU Vulkan with driver capability checks and GLES fallback")
-            return engine.supportsVulkanAstc
+            return true
         }
         try {
             val repository = RendererPluginRepository(
@@ -799,9 +794,6 @@ object GameRuntime {
                 RendererPluginRepository.processAbis(),
             )
             val staged = repository.stage(identity)
-            check(staged.backend != RendererBackend.DXVK || engine == Fna3dVersion.CURRENT) {
-                "DXVK requires the current FNA3D version"
-            }
             RendererLaunchEnvironment.forRenderer(staged, cacheRoot = context.cacheDir, diagnostics = diagnose).forEach { (name, value) ->
                 setEnvironment(name, value)
             }

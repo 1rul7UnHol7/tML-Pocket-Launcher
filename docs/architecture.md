@@ -122,6 +122,33 @@ The Android application ID and source namespace are `app.com.tmlpocket`. Manifes
 
 FNA.dll comes from the selected tML release. The launcher builds FNA3D and FAudio against SDL3. It loads sdl2-compat to translate the game's SDL2 API calls to SDL3. Windows/Linux native libraries included in release ZIPs cannot replace the APK's Android libraries.
 
+### GPU profiles
+
+The bundled SDL3 engine (`libFNA3D_sdl3.so`) owns its [device profiles](../external/FNA3D/src/GPUProfiles). The [FNA3D build](../external/FNA3D/CMakeLists.txt) compiles them for Android with SDL3 using the same [sources](../external/FNA3D/src/GPUProfiles/FNA3D_GPUProfiles.cmake) as its tests. The launcher supplies `TML_GPU_SOC` for diagnostics. The actual GPU and driver determine the profile.
+
+| Module | Responsibility |
+| --- | --- |
+| [FNA3D_GPUIdentification.c](../external/FNA3D/src/GPUProfiles/FNA3D_GPUIdentification.c) | Identify the active GL context and GPU model. |
+| [FNA3D_OpenGL_Translation.c](../external/FNA3D/src/GPUProfiles/FNA3D_OpenGL_Translation.c) | Detect wrappers before native GPU names and enforce ANGLE and Zink upload restrictions. |
+| [FNA3D_OpenGL_Profile.c](../external/FNA3D/src/GPUProfiles/FNA3D_OpenGL_Profile.c) | Resolve per-field overrides against hardware and safety limits once per renderer. |
+| [FNA3D_OpenGL_Adreno.c](../external/FNA3D/src/GPUProfiles/FNA3D_OpenGL_Adreno.c) | Select Adreno family, series, model and exact driver settings. |
+| [FNA3D_OpenGL_ARM.c](../external/FNA3D/src/GPUProfiles/FNA3D_OpenGL_ARM.c) | Configure Mali and Immortalis uploads independently of Adreno stream packing. |
+| [FNA3D_OpenGL_Xclipse.c](../external/FNA3D/src/GPUProfiles/FNA3D_OpenGL_Xclipse.c) and [FNA3D_OpenGL_PowerVR.c](../external/FNA3D/src/GPUProfiles/FNA3D_OpenGL_PowerVR.c) | Keep separate profiles for Xclipse and PowerVR. Unknown GPUs keep generic settings. |
+| [FNA3D_Vulkan_Drivers.c](../external/FNA3D/src/GPUProfiles/FNA3D_Vulkan_Drivers.c) | Distinguish Qualcomm, ARM, Turnip and PanVK using the selected Vulkan driver. |
+| [FNA3D_Vulkan_Profile.c](../external/FNA3D/src/GPUProfiles/FNA3D_Vulkan_Profile.c) | Resolve transfer sizes, mailbox eligibility, direct uploads and pipeline caching. |
+
+Each rule specifies only the fields it owns. A driver-specific vertex change inherits the model's index mode, the series settings and the family ring limit. Hardware limits and translation safety checks always win. For experiments set `TML_GLES_VERTEX_UPLOAD` or `TML_GLES_INDEX_UPLOAD` to `map` or `subdata` before creation. Partial updates without overwrite information and failed maps use the driver upload path.
+
+The [OpenGL driver](../external/FNA3D/src/FNA3D_Driver_OpenGL.c) selects the upload paths and stream offsets. The launcher build enables its additional texture storage, sampler, discard and MojoShader cache capabilities. The [SDL GPU driver](../external/FNA3D/src/FNA3D_Driver_SDL.c) uses the same per-renderer limits for transfer allocation and rollover and checks presentation mode support on swapchain recreation. The [SDL bridge](../android/native/cmake/sdl-vulkan-gpu-profile.patch) supplies the selected Vulkan device to FNA3D through a synchronous [callback](../external/FNA3D/src/GPUProfiles/FNA3D_Vulkan_ProfileBridge.h). SDL retains no profile pointer. Unmodified SDL uses the generic Vulkan defaults.
+
+Run the standalone resolver tests from a shell with a C11 compiler.
+
+```sh
+cmake -S external/FNA3D/tests/GPUProfiles -B build/fna3d-profile-tests
+cmake --build build/fna3d-profile-tests --config Release
+ctest --test-dir build/fna3d-profile-tests -C Release --output-on-failure
+```
+
 ## Repository scope
 
 Keep only the current launcher implementation and its dependencies in the working tree. Retired source-port code, design drafts, screenshots and investigation files belong in an external backup. Generated launcher output goes under the ignored `build/` directory; Gradle and .NET keep their conventional local output directories. External source trees retain their upstream layout and licenses.

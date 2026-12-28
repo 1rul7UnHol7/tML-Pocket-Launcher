@@ -85,12 +85,11 @@ class CrashRecoveryTest {
     }
 
     @Test fun astcSupportRecognizesPluginAngleIdentity() {
-        assertTrue(GameCrashReports.rendererSupportsAstc("native", "current"))
-        assertTrue(GameCrashReports.rendererSupportsAstc("angle", "current"))
-        assertTrue(GameCrashReports.rendererSupportsAstc("dev.tml.renderer.angle:angle", "current"))
-        assertTrue(GameCrashReports.rendererSupportsAstc("vulkan", "current"))
-        assertFalse(GameCrashReports.rendererSupportsAstc("vulkan", "0.1.16"))
-        assertFalse(GameCrashReports.rendererSupportsAstc("dev.tml.renderer.dxvk:dxvk", "current"))
+        assertTrue(GameCrashReports.rendererSupportsAstc("native"))
+        assertTrue(GameCrashReports.rendererSupportsAstc("angle"))
+        assertTrue(GameCrashReports.rendererSupportsAstc("dev.tml.renderer.angle:angle"))
+        assertTrue(GameCrashReports.rendererSupportsAstc("vulkan"))
+        assertFalse(GameCrashReports.rendererSupportsAstc("dev.tml.renderer.dxvk:dxvk"))
     }
 
     @Test fun postMortemLogcatTriggersWhenLiveCaptureDiedOrWentStale() {

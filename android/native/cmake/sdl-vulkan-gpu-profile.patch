@@ -1,0 +1,37 @@
+--- a/src/gpu/vulkan/SDL_gpu_vulkan.c
++++ b/src/gpu/vulkan/SDL_gpu_vulkan.c
+@@ -31,4 +31,5 @@
+
+ #include <SDL3/SDL_vulkan.h>
++#include "FNA3D_Vulkan_ProfileBridge.h"
+
+ #include "../SDL_sysgpu.h"
+@@ -13712,4 +13713,16 @@
+     renderer->singleSubmitEnabled = SDL_GetHintBoolean("TML_VULKAN_SINGLE_SUBMIT", true);
+     renderer->umaBuffersEnabled = SDL_GetHintBoolean("TML_VULKAN_UMA_BUFFERS", true);
++    FNA3D_VulkanProfile *profile = SDL_GetPointerProperty(props, FNA3D_VULKAN_PROFILE_PROPERTY, NULL);
++    if (profile) {
++        const VkPhysicalDeviceProperties *gpu = &renderer->physicalDeviceProperties.properties;
++        const VkPhysicalDeviceDriverProperties *driver = &renderer->physicalDeviceDriverProperties;
++        const bool known = renderer->supports.KHR_driver_properties;
++        FNA3D_ResolveVulkanProfile(profile, known ? driver->driverID : 0, known ? driver->driverName : NULL,
++                     gpu->vendorID, gpu->deviceID, gpu->driverVersion);
++        profile->uma &= renderer->umaBuffersEnabled;
++        renderer->umaBuffersEnabled = profile->uma;
++        SDL_LogInfo(SDL_LOG_CATEGORY_GPU, "Vulkan profile=%s GPU=%s vendor=%x device=%x driver=%x",
++                    profile->driver, gpu->deviceName, gpu->vendorID, gpu->deviceID, gpu->driverVersion);
++    }
+     renderer->nextCommandBufferId = 0;
+     renderer->hasUmaCoherentMemory = false;
+@@ -13930,5 +13943,10 @@
+         renderer->allocationsToDefragCapacity * sizeof(VulkanMemoryAllocation *));
+
+-    VULKAN_INTERNAL_InitPipelineCache(renderer);
++    if (!profile || profile->pipelineCache) {
++        VULKAN_INTERNAL_InitPipelineCache(renderer);
++        if (profile) {
++            profile->pipelineCache = renderer->pipelineCache != VK_NULL_HANDLE;
++        }
++    }
+
+     return result;

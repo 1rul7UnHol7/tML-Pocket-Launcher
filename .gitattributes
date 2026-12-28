@@ -10,6 +10,9 @@
 *.cpp text eol=lf
 *.hpp text eol=lf
 *.cmake text eol=lf
+# A unified diff prefixes tab-indented context with a space.
+android/native/cmake/fna3d-v*.patch text eol=lf whitespace=-space-before-tab
+android/native/cmake/fna3d-legacy-*.patch text eol=lf whitespace=-space-before-tab
 CMakeLists.txt text eol=lf
 *.ps1 text eol=lf
 *.md text eol=lf

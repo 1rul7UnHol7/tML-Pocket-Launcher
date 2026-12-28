@@ -37,7 +37,6 @@ import android.view.inputmethod.InputMethodManager
 import android.widget.EditText
 import android.widget.FrameLayout
 import app.com.tmlpocket.feature.settings.SettingsTransfer
-import app.com.tmlpocket.feature.renderers.Fna3dVersion
 import androidx.activity.ComponentActivity
 import androidx.activity.OnBackPressedCallback
 import androidx.activity.result.contract.ActivityResultContracts
@@ -1024,10 +1023,9 @@ class MainActivity : ComponentActivity() {
             if (soc.isNotEmpty()) append(" · $soc (${cpuCores}C)") else append(" · ${cpuCores}C")
             if (gpu.isNotEmpty()) append(" · $gpu")
         }
-        val engineVer = Fna3dVersion.find(p.optString("fna3dVersion")) ?: Fna3dVersion.CURRENT
         val rendererOpts = ui.state.optJSONArray("renderers").objects()
         val isAngle = rendererOpts.any { it.optString("identity") == rName && it.optString("backend") == "angle" }
-        val supportsAstc = rName == "native" || isAngle || (rName == "vulkan" && engineVer.supportsVulkanAstc)
+        val supportsAstc = rName == "native" || isAngle || rName == "vulkan"
         val astcEnabled = supportsAstc && p.optBoolean("textureMemorySaving", false)
         val report = buildString {
             appendLine("Device: $deviceLine")
@@ -1991,7 +1989,6 @@ class MainActivity : ComponentActivity() {
                         applicationContext,
                         it.optString("version"),
                         plan.getString("rendererPlugin"),
-                        plan.getString("fna3dVersion"),
                     )
                     val modsDir = plan.optString("modsDir")
                     ui.launchModsDir = modsDir
@@ -2002,7 +1999,6 @@ class MainActivity : ComponentActivity() {
                             Intent(this, GameActivity::class.java)
                                 .putExtra("launcherArguments", args)
                                 .putExtra("rendererPlugin", plan.getString("rendererPlugin"))
-                                .putExtra("fna3dVersion", plan.getString("fna3dVersion"))
                                 .putExtra("backgroundModLoading", plan.optBoolean("backgroundModLoading"))
                                 .putExtra("launchProgress", launchProgressReceiver())
                                 .putExtra("crashSession", crashSession)

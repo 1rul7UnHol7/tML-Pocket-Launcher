@@ -178,7 +178,7 @@ index 87bedb0..053dfe2 100644
  	GLuint resolveFramebufferRead;
  	GLuint resolveFramebufferDraw;
  	GLuint currentAttachments[MAX_RENDERTARGET_BINDINGS];
-@@ -1946,13 +1948,14 @@ static void OPENGL_DrawIndexedPrimitives(
+@@ -1946,12 +1948,13 @@ static void OPENGL_DrawIndexedPrimitives(
  		renderer->glTexEnvi(GL_POINT_SPRITE, GL_COORD_REPLACE, GL_TRUE);
  	}
  
@@ -196,8 +196,7 @@ index 87bedb0..053dfe2 100644
 -			minVertexIndex + numVertices - 1,
  			PrimitiveVerts(primitiveType, primitiveCount),
  			XNAToGL_IndexType[indexElementSize],
- 			(void*) (size_t) (startIndex * IndexSize(indexElementSize)),
-@@ -1961,10 +1964,8 @@ static void OPENGL_DrawIndexedPrimitives(
+@@ -1961,9 +1964,7 @@ static void OPENGL_DrawIndexedPrimitives(
  	}
  	else
  	{
@@ -208,7 +207,6 @@ index 87bedb0..053dfe2 100644
 -			minVertexIndex + numVertices - 1,
  			PrimitiveVerts(primitiveType, primitiveCount),
  			XNAToGL_IndexType[indexElementSize],
- 			(void*) (size_t) (startIndex * IndexSize(indexElementSize))
 @@ -3159,6 +3160,24 @@ static void OPENGL_SetRenderTargets(
  		}
  		renderer->currentRenderbuffer = handle;
@@ -262,18 +260,6 @@ index 87bedb0..053dfe2 100644
  
  	/* Check for a possible ES/Core context */
  	SDL_GL_GetAttribute(SDL_GL_CONTEXT_PROFILE_MASK, &flags);
-@@ -6520,6 +6548,11 @@ FNA3D_Device* OPENGL_CreateDevice(
- 		FNA3D_LogInfo("glMapBufferRange optimization disabled via FNA3D_OPENGL_USE_MAP_BUFFER_RANGE=0");
- 	}
- 
-+	renderer->discardTargetOnBind = renderer->useES3 &&
-+		renderer->supports_ARB_invalidate_subdata &&
-+		SDL_GetHintBoolean("TML_GLES_DISCARD_TARGETS", 0);
-+	renderer->loggedTargetDiscard = 0;
-+
- 	/* Runtime diagnostics for FPS overlay */
- 	{
- 		const char *perfDiagnosticsStr = SDL_getenv("RAL_GL_DIAGNOSTICS");
 diff --git a/src/FNA3D_Driver_OpenGL_glfuncs.h b/src/FNA3D_Driver_OpenGL_glfuncs.h
 index cba98b4..7ebabcb 100644
 --- a/src/FNA3D_Driver_OpenGL_glfuncs.h

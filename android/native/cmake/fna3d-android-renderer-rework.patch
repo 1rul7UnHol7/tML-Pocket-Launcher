@@ -756,56 +756,6 @@ index cf815ce..58503e4 100644
  			);
  		}
  
-@@ -5540,11 +5550,24 @@ static void OPENGL_SetVertexBufferData(
- 		renderer, glBuffer, GL_ARRAY_BUFFER, (intptr_t) offsetInBytes + dataLength, options
- 	);
- 
--	if (renderer->supports_ARB_map_buffer_range)
-+	/* On GLES, glMapBufferRange with only GL_MAP_WRITE_BIT (SetDataOptions.None) forces
-+	 * a full CPU-GPU sync stall. Orphan full non-streamed overwrites; route partial NONE
-+	 * updates through glBufferSubData so the driver can stage them asynchronously. */
-+	const uint8_t fullOverwriteNone =
-+		options == FNA3D_SETDATAOPTIONS_NONE &&
-+		offsetInBytes == 0 &&
-+		dataLength == glBuffer->size &&
-+		glBuffer->streamSpace == 0;
-+	/* Keep ring appends on the driver-managed upload path. */
-+	if (renderer->supports_ARB_map_buffer_range &&
-+		!(renderer->streamDiscardWrites &&
-+			glBuffer->streamSpace != 0 &&
-+			options == FNA3D_SETDATAOPTIONS_NOOVERWRITE) &&
-+		(options != FNA3D_SETDATAOPTIONS_NONE || fullOverwriteNone))
- 	{
- 		GLbitfield mapFlags = GL_MAP_WRITE_BIT;
- 
--		if (options == FNA3D_SETDATAOPTIONS_DISCARD)
-+		if (options == FNA3D_SETDATAOPTIONS_DISCARD || fullOverwriteNone)
- 		{
-             // when discarding, we don't care about the existing buffer contents, so we can invalidate the entire buffer
-             mapFlags |= GL_MAP_INVALIDATE_BUFFER_BIT;
-@@ -5784,11 +5803,20 @@ static void OPENGL_SetIndexBufferData(
- 		renderer, glBuffer, GL_ELEMENT_ARRAY_BUFFER, (intptr_t) offsetInBytes + dataLength, options
- 	);
- 
--	if (renderer->supports_ARB_map_buffer_range)
-+	const uint8_t fullOverwriteNone =
-+		options == FNA3D_SETDATAOPTIONS_NONE &&
-+		offsetInBytes == 0 &&
-+		dataLength == glBuffer->size &&
-+		glBuffer->streamSpace == 0;
-+	if (renderer->supports_ARB_map_buffer_range &&
-+		!(renderer->streamDiscardWrites &&
-+			glBuffer->streamSpace != 0 &&
-+			options == FNA3D_SETDATAOPTIONS_NOOVERWRITE) &&
-+		(options != FNA3D_SETDATAOPTIONS_NONE || fullOverwriteNone))
- 	{
- 		GLbitfield mapFlags = GL_MAP_WRITE_BIT;
- 
--		if (options == FNA3D_SETDATAOPTIONS_DISCARD)
-+		if (options == FNA3D_SETDATAOPTIONS_DISCARD || fullOverwriteNone)
- 		{
-             // when discarding, we don't care about the existing buffer contents, so we can invalidate the entire buffer
-             mapFlags |= GL_MAP_INVALIDATE_BUFFER_BIT;
 @@ -7045,7 +7070,11 @@ static uint8_t OPENGL_PrepareWindowAttributes(uint32_t *flags)
  		SDL_GL_SetAttribute(SDL_GL_RETAINED_BACKING, 0);
  		SDL_GL_SetAttribute(SDL_GL_ACCELERATED_VISUAL, 1);
@@ -883,19 +833,3 @@ index cf815ce..58503e4 100644
  	if (renderer->context == NULL)
  	{
  		FNA3D_LogError("Failed to create OpenGL context: %s", SDL_GetError());
-diff --git a/src/FNA3D_Driver_SDL.c b/src/FNA3D_Driver_SDL.c
-index 44feb4d..0dfc1b1 100644
---- a/src/FNA3D_Driver_SDL.c
-+++ b/src/FNA3D_Driver_SDL.c
-@@ -33,9 +33,9 @@
- #include "astc_texture.h"
- 
- #define MAX_FRAMES_IN_FLIGHT 3
--#define MAX_UPLOAD_CYCLE_COUNT 2
-+#define MAX_UPLOAD_CYCLE_COUNT 4
- #define TEXTURE_TRANSFER_BUFFER_SIZE 4194304 /* 4 MiB */
--#define BUFFER_TRANSFER_BUFFER_SIZE 2097152 /* 2 MiB */
-+#define BUFFER_TRANSFER_BUFFER_SIZE 4194304 /* 4 MiB */
- 
- static inline SDL_GPUSampleCount XNAToSDL_SampleCount(int32_t sampleCount)
- {

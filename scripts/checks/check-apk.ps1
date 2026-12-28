@@ -33,6 +33,10 @@ if ($entries -match '^lib/[^/]+/lib(SDL2_native|FNA3D_sdl2|FAudio_sdl2)\.so$') {
     throw 'APK contains the retired native SDL2 backend'
 }
 
+if ($entries -match '^lib/[^/]+/libFNA3D_[0-9]+[.]so$') {
+    throw 'APK contains a retired FNA3D engine'
+}
+
 foreach ($required in @(
     'lib/arm64-v8a/libmain.so',
     'lib/arm64-v8a/libtml_ui.so',
@@ -46,8 +50,6 @@ foreach ($required in @(
     'lib/arm64-v8a/libSDL3.so',
     'lib/arm64-v8a/libSDL2_compat.so',
     'lib/arm64-v8a/libFNA3D_sdl3.so',
-    'lib/arm64-v8a/libFNA3D_017.so',
-    'lib/arm64-v8a/libFNA3D_016.so',
     'lib/arm64-v8a/libFAudio_sdl3.so',
     'lib/arm64-v8a/libc++_shared.so',
     'lib/arm64-v8a/libterraria_converter.so',

@@ -89,7 +89,7 @@ execute_process(
 )
 set_property(TARGET FNA3D PROPERTY SOURCES "${fna_sources}")
 execute_process(
-    COMMAND "${GIT_EXECUTABLE}" --git-dir=.unused-git-dir apply --ignore-space-change "${fna_texture_patch}" "${fna_vulkan_astc_patch}" "${fna_perf_wave2_patch}" "${fna_hyperos_mailbox_patch}"
+    COMMAND "${GIT_EXECUTABLE}" --git-dir=.unused-git-dir apply --ignore-space-change "${fna_texture_patch}" "${fna_vulkan_astc_patch}" "${fna_perf_wave2_patch}"
     WORKING_DIRECTORY "${fna_overlay}"
     COMMAND_ERROR_IS_FATAL ANY
 )
@@ -99,7 +99,18 @@ execute_process(
     COMMAND_ERROR_IS_FATAL ANY
 )
 execute_process(
-    COMMAND "${GIT_EXECUTABLE}" --git-dir=.unused-git-dir apply --ignore-space-change "${gles_texture_sampler_patch}" "${gles_tbdr_discard_patch}" "${gles_shader_state_fastpath_patch}" "${gles_stream_discard_patch}" "${prerotation_patch}" "${fna_vulkan_perf_wave4_patch}" "${renderer_rework_patch}" "${fna_perf_wave3_patch}"
+    COMMAND "${GIT_EXECUTABLE}" --git-dir=.unused-git-dir apply --ignore-space-change "${gles_texture_sampler_patch}" "${gles_tbdr_discard_patch}" "${gles_shader_state_fastpath_patch}" "${prerotation_patch}" "${fna_vulkan_perf_wave4_patch}" "${renderer_rework_patch}" "${fna_perf_wave3_patch}"
+    WORKING_DIRECTORY "${fna_overlay}"
+    COMMAND_ERROR_IS_FATAL ANY
+)
+
+# The Android overlay supplies GL extensions used by the engine's device profiles.
+target_compile_definitions(FNA3D PRIVATE
+    FNA3D_GL_TEXTURE_SAMPLERS FNA3D_GL_TARGET_DISCARD FNA3D_GL_PROGRAM_CACHE)
+set(mojo_program_cache_patch "${CMAKE_CURRENT_LIST_DIR}/mojoshader-gl-program-cache.patch")
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${mojo_program_cache_patch}")
+execute_process(
+    COMMAND "${GIT_EXECUTABLE}" --git-dir=.unused-git-dir apply --ignore-space-change "${mojo_program_cache_patch}"
     WORKING_DIRECTORY "${fna_overlay}"
     COMMAND_ERROR_IS_FATAL ANY
 )
@@ -159,7 +170,4 @@ target_include_directories(tml_astc_texture INTERFACE "${CMAKE_CURRENT_LIST_DIR}
 target_link_libraries(tml_astc_texture INTERFACE tml_astc_rs ${astc_target} z)
 target_link_libraries(FNA3D PRIVATE tml_astc_texture)
 add_dependencies(FNA3D tml_astc_rs_build)
-if(BUILD_SDL3)
-    target_compile_definitions(FNA3D PRIVATE SDL_setenv=SDL_setenv_unsafe)
-endif()
 set(CMAKE_SKIP_INSTALL_RULES OFF)

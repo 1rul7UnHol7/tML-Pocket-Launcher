@@ -1,10 +1,8 @@
 package app.com.tmlpocket.core.runtime
 
-import app.com.tmlpocket.feature.renderers.Fna3dVersion
 import java.io.File
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
-import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -88,17 +86,6 @@ class GameRuntimeHeapLimitTest {
 
         // Unsupported renderer always resolves OFF.
         assertFalse(GameRuntime.resolveTextureMemorySaving(true, false, "low", 2800L, true).enabled)
-    }
-
-    @Test
-    fun astcCacheDirectoryIsolatesCurrentAndLegacyEngines() {
-        val currentDir = GameRuntime.astcCacheDirName(Fna3dVersion.CURRENT)
-        val v017Dir = GameRuntime.astcCacheDirName(Fna3dVersion.V017)
-        val v016Dir = GameRuntime.astcCacheDirName(Fna3dVersion.V016)
-        assertEquals("astc-6x6-v1", currentDir)
-        assertEquals("astc-6x6-legacy-v1", v017Dir)
-        assertEquals("astc-6x6-legacy-v1", v016Dir)
-        assertNotEquals(currentDir, v017Dir)
     }
 
     @Test
