@@ -47,7 +47,7 @@ internal data class StoreTask(
 }
 
 private val methods =
-    setOf("download", "store.steam.download", "store.gog.download", "workshop.download")
+    setOf("download", "store.gog.download", "workshop.download")
 private val statuses = setOf("queued", "running", "paused", "cancelled", "failed", "completed")
 private const val TASK_HISTORY_LIMIT = 200
 
@@ -171,7 +171,6 @@ internal class StoreDownloads(
                 task.instance == session.state.optString("activeInstance") &&
                 (task.active || task.resumable && task.status == "paused") &&
                 when (method) {
-                    "store.steam.download" -> true
                     "workshop.download" ->
                         task.args.optInt("appId") == args.optInt("appId") &&
                             if (task.args.has("id") && args.has("id"))

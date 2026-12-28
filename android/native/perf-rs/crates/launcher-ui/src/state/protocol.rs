@@ -83,39 +83,6 @@ impl GogState {
     }
 }
 
-impl SteamState {
-    fn decode(r: &mut BinReader<'_>) -> Option<Self> {
-        let mut s = Self {
-            phase: r.read_str()?, width_dp: r.read_i32()?, ime_bottom: r.read_i32()?,
-            pending: r.read_bool()?, error: r.read_str()?, account: r.read_str()?, ..Self::default()
-        };
-        let count = if s.phase == "ready" {
-            s.owned = r.read_bool()?;
-            s.queued = r.read_bool()?;
-            s.loading = r.read_bool()?;
-            s.header = r.read_u64()?;
-            s.game = r.read_str()?;
-            s.description = r.read_str()?;
-            s.facts = r.read_str()?;
-            s.details_error = r.read_str()?;
-            s.stale = r.read_str()?;
-            14
-        } else {
-            s.message = r.read_str()?;
-            s.can_reconnect = r.read_bool()?;
-            s.username = r.read_str()?;
-            s.password_len = r.read_u32()?;
-            s.guard = r.read_str()?;
-            if s.password_len > 256 || s.username.chars().count() > 128 || s.guard.chars().count() > 10 { return None; }
-            s.diagnostics = r.read_bool()?;
-            s.report = r.read_str()?;
-            19
-        };
-        for _ in 0..count { s.labels.push(r.read_str()?); }
-        Some(s)
-    }
-}
-
 impl UiState {
     pub fn decode(bytes: &[u8]) -> Option<Self> {
         let mut r = BinReader::new(bytes);
@@ -164,7 +131,7 @@ impl UiState {
             20 => ScreenMode::Downloads,
             21 => ScreenMode::ModProjects,
             22 => ScreenMode::Notice,
-            23 => ScreenMode::Steam,
+            23 => return None,
             24 => ScreenMode::Gog,
             _ => ScreenMode::Home,
         };
@@ -1058,7 +1025,6 @@ impl UiState {
                 });
             }
             ScreenMode::Gog => st.library = LibraryPayload::Gog(GogState::decode(&mut r)?),
-            ScreenMode::Steam => st.library = LibraryPayload::Steam(SteamState::decode(&mut r)?),
             ScreenMode::Notice => {
                 let saving = r.read_bool()?;
                 let failed = r.read_bool()?;

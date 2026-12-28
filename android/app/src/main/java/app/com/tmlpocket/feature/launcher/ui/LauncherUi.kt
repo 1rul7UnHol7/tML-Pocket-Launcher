@@ -290,7 +290,18 @@ internal class LauncherUi(
             toast = ""
         }
     }
+    private val launcherSettings by lazy { app.com.tmlpocket.feature.settings.LauncherSettings(activity) }
+    val steamVerificationMessage get() = launcherSettings.localizedContext()
+            .getString(app.com.tmlpocket.R.string.deck_verification)
+
+    var openSteam: (() -> Unit)? = null
+    var manageSteam: (() -> Unit)? = null
+
     fun navigate(page: String) {
+        if (page == "steam") {
+            openSteam?.invoke()
+            return
+        }
         if (guidedSetupStage == GuidedSetupStage.ChooseTml && page != "versions" && page != "installed-versions") {
             cancelGuidedSetup()
         } else if (guidedSetupStage == GuidedSetupStage.ManualAssets && page == "home") {

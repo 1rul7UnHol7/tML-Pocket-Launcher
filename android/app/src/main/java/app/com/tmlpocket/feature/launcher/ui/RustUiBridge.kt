@@ -72,7 +72,6 @@ internal object RustUiBridge {
         "mods",
         "workshop",
         "workshop-resources",
-        "steam",
         "gog",
         "downloads",
         "mod-projects",
@@ -147,9 +146,6 @@ internal object RustUiBridge {
             IconResource(33, R.drawable.launcher_layout, true, ico),
             IconResource(34, R.drawable.launcher_copy, true, ico),
             IconResource(35, R.drawable.launcher_pocket_launcher, false, logo),
-            IconResource(36, R.drawable.steam_icon, true, logo),
-            IconResource(37, R.drawable.steam_cloud_import, true, ico),
-            IconResource(38, R.drawable.steam_lock, true, ico),
         )
     }
 
@@ -396,7 +392,6 @@ internal object RustUiBridge {
                 "patches" -> 13
                 "settings", "storage", "about" -> 14
                 "gog" -> 24
-                "steam" -> 23
                 "controls" -> 15
                 "logs" -> 16
                 "activity" -> 17
@@ -436,7 +431,7 @@ internal object RustUiBridge {
                     modalPrimary = ui.t(
                         when {
                             ui.missingPe -> "Open Google Play"
-                            ui.launchError.contains("Steam") -> "Open Steam"
+                            ui.launchError == ui.steamVerificationMessage -> "Games"
                             else -> "Try again"
                         },
                     )
@@ -670,7 +665,6 @@ internal object RustUiBridge {
             20 -> RustStorePacker.packDownloads(w, ui)
             21 -> RustStorePacker.packModProjects(w, context, ui, store)
             22 -> RustStorePacker.packNotice(w, ui, store)
-            23 -> RustStorePacker.packSteam(w, ui, store, context.resources.configuration.screenWidthDp)
         }
 
         return w.toByteArray()
@@ -823,7 +817,7 @@ internal object RustUiBridge {
             val secLabel: String
             val secEnabled: Boolean
             if (!isAndroid) {
-                priLabel = ui.t("Sign in to") + " " + label
+                priLabel = if (id == "steam") "Deck Pocket" else ui.t("Sign in to") + " " + label
                 priEnabled = ready
                 secLabel = ui.t("Local import")
                 secEnabled = resourceReady

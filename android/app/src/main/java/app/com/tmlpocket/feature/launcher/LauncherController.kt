@@ -3,16 +3,15 @@ package app.com.tmlpocket.feature.launcher
 import android.app.ActivityManager
 import android.content.Context
 import android.content.pm.PackageInfo
-import android.content.res.Resources
 import android.net.Uri
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
-import android.telephony.TelephonyManager
 import android.util.Log
 import app.com.tmlpocket.core.config.DotnetRuntime
 import app.com.tmlpocket.core.config.EngineEffectsConfig
+import app.com.tmlpocket.core.platform.regionalReleaseSource
 import app.com.tmlpocket.core.runtime.AssetBootstrap
 import app.com.tmlpocket.core.runtime.GameRuntime
 import app.com.tmlpocket.feature.files.FileBrowserAccess
@@ -29,6 +28,7 @@ import app.com.tmlpocket.feature.installation.platform.MobileConversionProfile
 import app.com.tmlpocket.feature.installation.platform.MobileTerrariaPackage
 import app.com.tmlpocket.feature.installation.platform.androidSaveBackups
 import app.com.tmlpocket.feature.launcher.requests.RequestRoute
+import app.com.tmlpocket.feature.launcher.requests.checkDeckLaunch
 import app.com.tmlpocket.feature.launcher.requests.requestRoute
 import app.com.tmlpocket.feature.launcher.requests.requiresStoppedGame
 import app.com.tmlpocket.feature.launcher.requests.runBackup
@@ -56,7 +56,6 @@ import app.com.tmlpocket.feature.renderers.RendererSelection
 import app.com.tmlpocket.feature.renderers.TurnipDriver
 import app.com.tmlpocket.feature.settings.LauncherSettings
 import app.com.tmlpocket.feature.settings.SettingsTransfer
-import app.com.tmlpocket.feature.stores.SteamGameDetailsClient
 import app.com.tmlpocket.feature.stores.StoreRepository
 import java.io.File
 import java.io.InterruptedIOException
@@ -95,16 +94,10 @@ internal class LauncherController(private val context: Context) {
     private var migratedTouchMod: File? = null
     private val patches = PatchRepository(context)
     @Volatile private var cachedReleaseSource: TmlReleaseSource? = null
-    private fun resolveReleaseSource(): TmlReleaseSource =
-        TmlReleaseSource.forCountry(
-            runCatching { context.getSystemService(TelephonyManager::class.java)?.networkCountryIso }.getOrNull(),
-            Resources.getSystem().configuration.locales[0].country,
-        ).also { cachedReleaseSource = it }
-    private val releaseSource get() = cachedReleaseSource ?: resolveReleaseSource()
+    private val releaseSource get() = cachedReleaseSource ?: context.regionalReleaseSource().also { cachedReleaseSource = it }
     private val client get() = TmlReleaseClient(releaseSource)
     private val releases = java.util.concurrent.ConcurrentHashMap<String, TmlRelease>()
     private val stores = StoreRepository(context)
-    private val steamDetails = SteamGameDetailsClient(File(context.cacheDir, "steam-details"))
     private val detailsWorker = Executors.newSingleThreadExecutor()
     private val workshopReadWorker = Executors.newFixedThreadPool(2)
     private val modUpdateWorker = Executors.newSingleThreadExecutor()
@@ -383,10 +376,6 @@ internal class LauncherController(private val context: Context) {
         }
     }
 
-    fun resumeStores() {
-        if (!closed) worker.execute { if (!closed) runCatching { stores.onResume() } }
-    }
-
     fun refreshRendererCatalog() {
         if (!closed) worker.execute {
             refreshDiscoveredRenderers()
@@ -566,8 +555,7 @@ internal class LauncherController(private val context: Context) {
             "logs",
             "storage",
             "terraria.mobile.inspect",
-            "controls.art",
-            "store.steam.details" -> {
+            "controls.art" -> {
                 if (!closed)
                     detailsWorker.execute {
                         val result = runCatching {
@@ -581,9 +569,7 @@ internal class LauncherController(private val context: Context) {
                                 }
                                 "terraria.mobile.inspect" -> MobileTerrariaPackage.inspect(context, installer)
                                     .put("targetTml", MobileTerrariaPackage.TARGET_TML)
-                                else -> steamDetails.details(
-                                    params.optBoolean("refresh"), settings.localizedContext().resources.configuration.locales[0].language,
-                                )
+                                else -> error("Unsupported details request")
                             }
                         }
                         main.post { if (!closed) reply(result) }
@@ -1150,20 +1136,28 @@ internal class LauncherController(private val context: Context) {
                 modDevelopment.install(context.cacheDir, cancelled, ::progress)
                 true
             }
-            "store.steam.login",
-            "store.steam.guard",
-            "store.steam.reconnect",
-            "store.steam.probe",
-            "store.steam.verify",
-            "store.steam.logout",
+            "store.deck.manage" -> true
+            "store.deck.prepare" -> {
+                checkDownloadNetwork()
+                instances.activeId()
+            }
+            "store.deck.check" -> {
+                val same = params.getString("instance") == instances.activeId()
+                if (same) installer.discoverSteamGames(cancelled)
+                checkDeckLaunch(
+                    sameInstance = same,
+                    installation = ::currentInstallation,
+                    packages = { packageStatus(useCache = false) },
+                    hasRuntime = { AssetBootstrap.anyRuntimeAvailable(context) },
+                )
+            }
             "store.gog.auth",
             "store.gog.login",
             "store.gog.logout" ->
                 stores.request(name.removePrefix("store."), params, cancelled, ::progress)
-            "state", "refresh" -> null
-            "steam.cloud.import" -> {
-                check(!gameRunning()) { "Close the game before importing Steam Cloud saves" }
-                importSteamCloudFiles(params.getJSONArray("files"), cancelled)
+            "state", "refresh" -> {
+                if (app.com.tmlpocket.BuildConfig.DECK_POCKET && !gameRunning()) installer.discoverSteamGames(cancelled)
+                null
             }
             "storage.enable" -> {
                 progress("Preparing the shared game folder…", -1)
@@ -1207,7 +1201,6 @@ internal class LauncherController(private val context: Context) {
             val id = params.getLong("taskId")
             val contentKey = when (name) {
                 "workshop.download" -> "${params.getInt("appId")}:${params.optString("id", params.optString("expectedMod"))}"
-                "store.steam.download" -> "steam"
                 else -> params.getString("id")
             }
             check(id > 0 && id !in downloads && downloads.values.none { it.method == name && it.contentKey == contentKey }) {
@@ -1321,13 +1314,11 @@ internal class LauncherController(private val context: Context) {
             }
         }
         if (name != "workshop.download") {
-            val steam = name == "store.steam.download"
-            val args = if (steam) JSONObject().put("installedContent",
-                if (gameStorage.packageRoot.isDirectory) installer.desktopContentForSteamDownload()?.absolutePath else null) else params
-            val archive = stores.downloadedArchive(stores.request(name.removePrefix("store."), args, cancelled, progress))
+            check(name == "store.gog.download")
+            val archive = stores.downloadedArchive(stores.request(name.removePrefix("store."), params, cancelled, progress))
             return StagedDownload(archive) {
                 installer.importPackage(PackageKind.TERRARIA, archive, cancelled = cancelled, progress = progress,
-                    source = if (steam) TerrariaSource.STEAM else TerrariaSource.GOG, verifiedSteamDownload = steam)
+                    source = TerrariaSource.GOG)
                 true
             }
         }
@@ -1399,12 +1390,13 @@ internal class LauncherController(private val context: Context) {
                 return JSONObject().put("missingTerrariaPe", true)
             }
         }
-        if (installed.requiresSteamVerification) {
-            launchProgress("ownership", "Verifying Terraria ownership with Steam…")
-            check(stores.request("steam.verify", JSONObject(), cancelled) == true) {
-                "Steam could not verify Terraria ownership. Sign in with an account that owns the game and try again."
+        if (params.has("deckVersion")) {
+            check(installed.version == params.getString("deckVersion") && !installed.requiresSteamVerification) {
+                settings.localizedContext().getString(app.com.tmlpocket.R.string.deck_missing)
             }
-            installed.legacySteamTransaction?.let(installer::rememberLegacySteamVerification)
+        }
+        check(!installed.requiresSteamVerification) {
+            settings.localizedContext().getString(app.com.tmlpocket.R.string.deck_verification)
         }
         check(!cancelled()) { "Launch canceled." }
         launchProgress("controls", "Preparing touch controls and launch arguments…")
@@ -1953,33 +1945,6 @@ internal class LauncherController(private val context: Context) {
             )
         }
         return result
-    }
-
-    private fun importSteamCloudFiles(files: JSONArray, cancelled: () -> Boolean): JSONObject {
-        val instance = instances.activeId()
-        // Re-evaluate on each import, including after a change of mobile network.
-        val mainland = app.com.tmlpocket.feature.releases.isMainlandChina(
-            runCatching { context.getSystemService(TelephonyManager::class.java)?.networkCountryIso }.getOrNull(),
-            Resources.getSystem().configuration.locales[0].country,
-        )
-        return backups.importCloud(files, context.cacheDir, cancelled) { index, entry, staged ->
-            val filename = entry.getString("filename")
-            val leaf = filename.replace('\\', '/').substringAfterLast('/')
-            progress("Importing cloud saves (${index + 1}/${files.length()}): $leaf", index * 100 / files.length())
-            stores.request(
-                "steam.cloud.download",
-                JSONObject()
-                    .put("appId", entry.getInt("appId"))
-                    .put("filename", filename)
-                    .put("destination", staged.absolutePath)
-                    .put("preferCloudProxy", mainland)
-                    .put("sha", entry.optString("sha"))
-                    .put("url", entry.optString("url")),
-                cancelled,
-            )
-            check(!gameRunning()) { "Close the game before importing Steam Cloud saves" }
-            check(instance == instances.activeId()) { "The active instance changed. Refresh the list." }
-        }
     }
 
     private fun gameAndServerStopped(): Boolean {

@@ -7,22 +7,21 @@ internal enum class RequestRoute {
 
 internal fun requestRoute(name: String): RequestRoute = when (name) {
     "releases", "workshop.query", "workshop.details",
-    "workshop.changeHistory", "workshop.comments.get", "workshop.comments.post",
-    "workshop.vote", "steam.cloud.list", "mods.configs.schema",
+    "workshop.changeHistory", "workshop.comments.get", "mods.configs.schema",
     "store.gog.installers", "store.profiles" -> RequestRoute.CATALOG
     "files.roots", "files.list", "files.image",
     "files.export", "mods.icons", "mods.configs.list",
     "mods.configs.read", "textures.list", "import",
     "controls.read", "controls.packs.list", "controls.packs.preview" -> RequestRoute.FILES
     "workshop.checkMods", "logs", "storage",
-    "terraria.mobile.inspect", "controls.art", "store.steam.details",
+    "terraria.mobile.inspect", "controls.art",
     "store.status" -> RequestRoute.DETAILS
     "cancel", "renderDiagnostics.arm", "retry" -> RequestRoute.SESSION
     "settings.save", "settings.importPreset", "settings.exportPreset",
     "engineEffects.save", "engineEffects.applyRecommended" -> RequestRoute.SETTINGS
     "turnip.delete", "renderers.catalog", "renderers.download",
     "renderers.delete" -> RequestRoute.RENDERERS
-    "download", "store.steam.download", "store.gog.download",
+    "download", "store.gog.download",
     "workshop.download" -> RequestRoute.DOWNLOAD
     else -> RequestRoute.SERIALIZED
 }
@@ -36,7 +35,7 @@ private val stoppedGameRequests = setOf(
     "mods.delete", "textures.manage", "patches.configure",
     "patches.toggle", "patches.delete", "runtime.download10",
     "runtime.download11", "controls.save", "controls.packs.save",
-    "controls.packs.apply", "storage.enable", "launch.check",
+    "controls.packs.apply", "storage.enable", "launch.check", "store.deck.prepare", "store.deck.manage", "store.deck.check",
     "terraria.mobile.use", "terraria.mobile.convert", "terraria.select",
     "terraria.uninstall",
 )

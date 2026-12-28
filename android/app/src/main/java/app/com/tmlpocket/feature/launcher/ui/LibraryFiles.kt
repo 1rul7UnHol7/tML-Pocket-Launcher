@@ -147,9 +147,8 @@ internal fun LibraryImportButton(ui: LauncherUi, kind: String, label: String = "
         onComplete()
     }
     if (showSteam) LauncherAlertDialog(onDismissRequest = { showSteam = false }, title = { Text(t("Steam assets imported")) },
-        text = { Text(t("Sign in to a Steam account that owns Terraria before launching. The launcher checks ownership online each time you start the game.")) },
-        confirmButton = { Button(onClick = { showSteam = false; ui.navigate("steam") }) { Text(t("Open Steam")) } },
-        dismissButton = { TextButton(onClick = { showSteam = false }) { Text(t("Close")) } })
+        text = { Text(ui.steamVerificationMessage) },
+        confirmButton = { TextButton(onClick = { showSteam = false }) { Text(t("Close")) } })
 }
 
 @Composable

@@ -96,7 +96,7 @@ internal object StoreRuntime {
         progress: (String, Int) -> Unit = { _, _ -> },
     ): Any {
         val endpoint = ensureStarted(context.applicationContext)
-        val transferId = if (method in setOf("steam.download", "gog.download", "workshop.download", "gog.import"))
+        val transferId = if (method in setOf("gog.download", "workshop.download", "gog.import"))
             UUID.randomUUID().toString() else null
         if (cancelled()) throw java.io.InterruptedIOException("Operation canceled.")
         LocalSocket().use { socket ->

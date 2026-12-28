@@ -27,6 +27,13 @@ class RequestRouteTest {
         }
     }
 
+    @Test fun deckPreflightAndGameLaunchShareTheStoppedGameBoundary() {
+        for (name in listOf("store.deck.prepare", "store.deck.manage", "store.deck.check", "launch.check")) {
+            assertEquals(name, RequestRoute.SERIALIZED, requestRoute(name))
+            assertTrue(name, requiresStoppedGame(name))
+        }
+    }
+
     @Test fun storageChangesCannotBypassTheStoppedGameCheck() {
         for (name in listOf(
             "backups.restore", "backups.exportCurrent", "instances.delete", "saves.manage", "gameConfig.reset",

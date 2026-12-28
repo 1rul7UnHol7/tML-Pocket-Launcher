@@ -54,6 +54,7 @@ import app.com.tmlpocket.BuildConfig
 import app.com.tmlpocket.R
 import app.com.tmlpocket.feature.files.FileBrowserAccess
 import app.com.tmlpocket.feature.game.GameActivity
+import app.com.tmlpocket.feature.stores.deck.SteamOnlineInstall
 import app.com.tmlpocket.feature.game.GameCrashReports
 import app.com.tmlpocket.feature.game.GameHostActivity
 import app.com.tmlpocket.feature.game.GameLayoutEditor
@@ -130,6 +131,7 @@ class MainActivity : ComponentActivity() {
     private val wallpaperWorker = java.util.concurrent.Executors.newSingleThreadExecutor()
     private val gameStorage by lazy { GameStorage(applicationContext) }
     private var hadFileAccess = false
+    private val deck = DeckLauncher(this)
     private var launchPending = false
     private var returningFromGame = false
     private var launchMusicPlayer: LoadingMusicPlayer? = null
@@ -264,6 +266,8 @@ class MainActivity : ComponentActivity() {
         applyOrientation()
         noticeAccepted = controller.settings.hasAcceptedNotice()
         ui = LauncherUi(this, session, ::request)
+        ui.openSteam = { deck.open(ui) }
+        ui.manageSteam = { deck.manage(ui) }
         rustLib = RustLibraryState(this, lifecycleScope) { tid, w, h, rgba ->
             rustView?.uploadThumb(tid, w, h, rgba)
         }
@@ -292,7 +296,7 @@ class MainActivity : ComponentActivity() {
             root.addView(rv, lp)
         }
         val cv = ComposeView(this).apply {
-            setContent { LauncherApp(ui, noticeAccepted, pendingCrash, rustOwnsScreen, rustLib, rustCfg, rustStore) }
+            setContent { LauncherApp(ui, noticeAccepted, pendingCrash, rustOwnsScreen, rustLib, rustCfg) }
         }
         composeView = cv
         root.addView(cv, lp)
@@ -368,9 +372,6 @@ class MainActivity : ComponentActivity() {
                 gogKeyboardTop = if (imeVisible && ui.page == "gog")
                     (v.rootView.height - insets.getInsets(WindowInsetsCompat.Type.ime()).bottom).coerceAtLeast(0)
                 else 0
-                rustStore.steamImeBottom = if (imeVisible && activeSearchKey.startsWith("steam.")) {
-                    (v.rootView.height - insets.getInsets(WindowInsetsCompat.Type.ime()).bottom).coerceAtLeast(0)
-                } else 0
             }
             if (!imeVisible && activeSearchKey.isNotEmpty() &&
                 SystemClock.uptimeMillis() - inlineSearchOpenedAtMs > 550L
@@ -483,12 +484,6 @@ class MainActivity : ComponentActivity() {
 
     override fun onPause() {
         rustView?.renderState?.resumed = false
-        if (::rustStore.isInitialized) {
-            if (activeSearchKey.startsWith("steam.")) closeInlineSearch()
-            rustStore.steamPassword = ""
-            rustStore.steamCode = ""
-            rustStore.stopStatusPolling()
-        }
         super.onPause()
     }
 
@@ -505,17 +500,6 @@ class MainActivity : ComponentActivity() {
                 if (enabled && file == null && !rustCfg.wallpaperVideoBusy)
                     ui.notify("Background video not found. Select it again.")
             }
-        }
-        lifecycleScope.launch {
-            snapshotFlow { ui.page to rustStore.storeStatus?.optJSONObject("steam")?.optString("phase") }
-                .distinctUntilChanged().collect { (page, phase) ->
-                    if (activeSearchKey.startsWith("steam.")) closeInlineSearch()
-                    if (page != "steam" || phase == "ready") rustStore.clearSteamInput()
-                    else {
-                        rustStore.steamCode = ""
-                        if (phase in setOf("email", "device", "confirmation")) rustStore.steamPassword = ""
-                    }
-                }
         }
         lifecycleScope.launch {
             snapshotFlow {
@@ -582,7 +566,6 @@ class MainActivity : ComponentActivity() {
                     !ui.rustOverlayCustomize &&
                     !rustLib.hasComposeOverlay &&
                     !rustCfg.hasComposeOverlay &&
-                    !rustStore.hasComposeOverlay &&
                     (!noticeAccepted || ui.runtimeDownloadScreenVisible || rustCfg.updateDownloadActive || ui.page in RustUiBridge.supportedPages)
                 val bytes = if (owns) {
                     RustUiBridge.packState(
@@ -752,21 +735,6 @@ class MainActivity : ComponentActivity() {
             }
             .setNegativeButton(ui.t("Cancel"), null)
             .show()
-    }
-
-    private fun focusSteamField(field: String) {
-        if (ui.page != "steam" || rustStore.steamPending) return
-        when (field) {
-            "steam.user" -> openInlineSearch(field, rustStore.steamUsername, { rustStore.steamUsername = it }) {
-                focusSteamField("steam.password")
-            }
-            "steam.password" -> openInlineSearch(field, rustStore.steamPassword, { rustStore.steamPassword = it }) {
-                rustStore.submitSteam(ui, guard = false)
-            }
-            "steam.guard" -> openInlineSearch(field, rustStore.steamCode, { rustStore.steamCode = it }) {
-                rustStore.submitSteam(ui, guard = true)
-            }
-        }
     }
 
     private fun importLoadingArtworkFromRust(uri: Uri, background: Boolean) {
@@ -1052,22 +1020,13 @@ class MainActivity : ComponentActivity() {
         inlineSearchOnSubmit = onSubmit
         inlineSearchOpenedAtMs = SystemClock.uptimeMillis()
         inlineSearchSyncing = true
-        val steam = key.startsWith("steam.")
         val limit = when (key) {
-            "steam.user" -> 128
-            "steam.password" -> 256
-            "steam.guard" -> 10
             "saveName" -> if (ui.page == "players") 20 else 40
             else -> null
         }
         edit.filters = if (limit != null) arrayOf(android.text.InputFilter.LengthFilter(limit)) else emptyArray()
-        edit.inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS or
-            if (key == "steam.password") InputType.TYPE_TEXT_VARIATION_PASSWORD else 0
-        edit.imeOptions = EditorInfo.IME_FLAG_NO_EXTRACT_UI or EditorInfo.IME_FLAG_NO_FULLSCREEN or when {
-            key == "steam.user" -> EditorInfo.IME_ACTION_NEXT
-            steam -> EditorInfo.IME_ACTION_DONE or EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING
-            else -> EditorInfo.IME_ACTION_SEARCH
-        }
+        edit.inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
+        edit.imeOptions = EditorInfo.IME_FLAG_NO_EXTRACT_UI or EditorInfo.IME_FLAG_NO_FULLSCREEN or EditorInfo.IME_ACTION_SEARCH
         edit.setText(initial)
         edit.setSelection(edit.text?.length ?: 0)
         inlineSearchSyncing = false
@@ -1083,12 +1042,7 @@ class MainActivity : ComponentActivity() {
 
     private fun closeInlineSearch(hideIme: Boolean = true) {
         if (activeSearchKey.isEmpty() && !hideIme) return
-        val steam = activeSearchKey.startsWith("steam.")
         activeSearchKey = ""
-        if (steam) {
-            rustStore.steamImeBottom = 0
-            inlineSearchEdit?.text?.clear()
-        }
         inlineSearchOnChange = null
         inlineSearchOnSubmit = null
         val edit = inlineSearchEdit
@@ -1282,9 +1236,9 @@ class MainActivity : ComponentActivity() {
                 }
                 ui.launchError.isNotEmpty() -> when {
                     ui.missingPe -> ui.action("terraria.mobile.openStore")
-                    ui.launchError.contains("Steam") -> {
+                    ui.launchError == ui.steamVerificationMessage -> {
                         ui.finishLaunch()
-                        ui.navigate("steam")
+                        ui.navigate("games")
                     }
                     else -> {
                         ui.finishLaunch()
@@ -1615,9 +1569,6 @@ class MainActivity : ComponentActivity() {
                     }
                 },
             )
-            // Steam & GOG Store
-            action in setOf("prompt:steam.user", "prompt:steam.password", "prompt:steam.guard") ->
-                focusSteamField(action.removePrefix("prompt:"))
             // Mod Source Projects
             action == "prompt:modproj.new" -> showNativeTextPrompt(
                 title = ui.t("Create source project"),
@@ -1642,7 +1593,6 @@ class MainActivity : ComponentActivity() {
     private fun resumeLauncher() {
         if (!ui.state.has("appVersion") && !ui.state.optBoolean("busy")) ui.action("state")
         controller.launcherResumed()
-        controller.resumeStores()
         controller.refreshRendererCatalog()
         checkGameCrash()
         if (returningFromGame) {
@@ -1744,10 +1694,6 @@ class MainActivity : ComponentActivity() {
     }
     override fun onDestroy() {
         if (::rustLib.isInitialized) rustLib.saves.closeDetails()
-        if (::rustStore.isInitialized) {
-            rustStore.clearSteamInput()
-            rustStore.stopStatusPolling()
-        }
         releaseGogBrowser()
         rustView?.release()
         rustView = null
@@ -1997,6 +1943,8 @@ class MainActivity : ComponentActivity() {
                     try {
                         startActivity(
                             Intent(this, GameActivity::class.java)
+                                .putExtra(SteamOnlineInstall.EXTRA, params.has("deckVersion") &&
+                                    params.optBoolean(SteamOnlineInstall.EXTRA))
                                 .putExtra("launcherArguments", args)
                                 .putExtra("rendererPlugin", plan.getString("rendererPlugin"))
                                 .putExtra("backgroundModLoading", plan.optBoolean("backgroundModLoading"))

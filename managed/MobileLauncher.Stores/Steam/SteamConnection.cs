@@ -1,6 +1,4 @@
-using System.Security.Cryptography;
 using SteamKit2;
-using SteamKit2.Authentication;
 using SteamKit2.Discovery;
 
 namespace MobileLauncher.Stores.Steam;
@@ -15,19 +13,13 @@ internal sealed class SteamConnectionException(string message, bool retryable = 
     public bool Retryable { get; } = retryable;
 }
 
-internal sealed record SteamTokens(string Account, string RefreshToken);
-
 internal interface ISteamConnection : IDisposable
 {
     SteamClient Client { get; }
     bool IsConnected { get; }
-    string AvatarUrl => "";
     event Action<SteamConnectionException>? Disconnected;
     Task ConnectAsync(CancellationToken ct);
-    Task<SteamTokens> AuthenticateAsync(string username, string password, IAuthenticator authenticator, CancellationToken ct);
-    Task LogOnAsync(string username, string token, CancellationToken ct);
     Task LogOnAnonymousAsync(CancellationToken ct);
-    Task<bool> OwnsTerrariaAsync(CancellationToken ct);
 }
 
 /** A connection owns its callbacks/waiters; an old disconnect cannot fail a new attempt. */
@@ -38,16 +30,12 @@ internal sealed class SteamConnection : ISteamConnection, IDebugListener
     private readonly SteamUser user;
     private readonly CallbackManager callbacks;
     private readonly CancellationTokenSource lifetime = new();
-    private readonly CancellationTokenSource lost = new();
     private readonly TaskCompletionSource<bool> connected = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private readonly TaskCompletionSource<SteamUser.LoggedOnCallback> loggedOn = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private readonly List<IDisposable> subscriptions = [];
-    private readonly uint loginId = BitConverter.ToUInt32(RandomNumberGenerator.GetBytes(4)) | 0x80000000;
     private volatile string diagnostic = "Steam CM connection failed.";
     private SteamConnectionException? disconnectReason;
     private int disposed;
-    private volatile string avatarUrl = "";
-    public string AvatarUrl => avatarUrl;
     public SteamClient Client { get; }
     public bool IsConnected => Client.IsConnected && disconnectReason == null;
     public event Action<SteamConnectionException>? Disconnected;
@@ -69,18 +57,11 @@ internal sealed class SteamConnection : ISteamConnection, IDebugListener
         callbacks = new CallbackManager(Client);
         subscriptions.Add(callbacks.Subscribe<SteamClient.ConnectedCallback>(_ => connected.TrySetResult(true)));
         subscriptions.Add(callbacks.Subscribe<SteamUser.LoggedOnCallback>(c => loggedOn.TrySetResult(c)));
-        subscriptions.Add(callbacks.Subscribe<SteamFriends.PersonaStateCallback>(c =>
-        {
-            if (c.FriendID != Client.SteamID || c.AvatarHash is not { Length: 20 } hash) return;
-            avatarUrl = hash.Any(b => b != 0)
-                ? $"https://avatars.steamstatic.com/{Convert.ToHexStringLower(hash)}_medium.jpg"
-                : "";
-        }));
         subscriptions.Add(callbacks.Subscribe<SteamUser.LoggedOffCallback>(c =>
             OnLost(new SteamConnectionException($"Steam ended the session: {c.Result}", CanRetry(c.Result)))));
         subscriptions.Add(callbacks.Subscribe<SteamClient.DisconnectedCallback>(c =>
         {
-            if (!c.UserInitiated) OnLost(new SteamConnectionException($"{route.Label}：{diagnostic}"));
+            if (!c.UserInitiated) OnLost(new SteamConnectionException($"{route.Label}: {diagnostic}"));
         }));
         DebugLog.Enabled = true;
         DebugLog.AddListener(this);
@@ -97,7 +78,6 @@ internal sealed class SteamConnection : ISteamConnection, IDebugListener
         if (Volatile.Read(ref disposed) != 0 || Interlocked.CompareExchange(ref disconnectReason, error, null) != null) return;
         connected.TrySetException(error);
         loggedOn.TrySetException(error);
-        lost.Cancel();
         Disconnected?.Invoke(error);
     }
 
@@ -108,69 +88,12 @@ internal sealed class SteamConnection : ISteamConnection, IDebugListener
         catch (TimeoutException) { throw new SteamConnectionException($"{route.Label}: connection or server lookup timed out"); }
     }
 
-    public async Task<SteamTokens> AuthenticateAsync(string username, string password, IAuthenticator authenticator, CancellationToken ct)
-    {
-        using var attempt = CancellationTokenSource.CreateLinkedTokenSource(ct, lost.Token);
-        try
-        {
-            var session = await Client.Authentication.BeginAuthSessionViaCredentialsAsync(new AuthSessionDetails
-            {
-                Username = username,
-                Password = password,
-                IsPersistentSession = true,
-                Authenticator = authenticator,
-                DeviceFriendlyName = "tML Pocket Launcher"
-            }).WaitAsync(attempt.Token);
-            var response = await session.PollingWaitForResultAsync(attempt.Token);
-            return new SteamTokens(response.AccountName, response.RefreshToken);
-        }
-        catch (OperationCanceledException) when (!ct.IsCancellationRequested && lost.IsCancellationRequested)
-        { throw disconnectReason ?? new SteamConnectionException("Steam authentication connection interrupted."); }
-    }
-
-    public async Task LogOnAsync(string username, string token, CancellationToken ct)
-    {
-        // WebSocket LocalIP is IPAddress.None for every instance. A random LoginID
-        // prevents colliding with other SteamKit clients behind the same public IP.
-        user.LogOn(new SteamUser.LogOnDetails
-        {
-            Username = username,
-            AccessToken = token,
-            ShouldRememberPassword = true,
-            LoginID = loginId
-        });
-        var result = await loggedOn.Task.WaitAsync(TimeSpan.FromSeconds(35), ct);
-        if (result.Result != EResult.OK)
-            throw new SteamConnectionException($"Steam session login failed: {result.Result} / {result.ExtendedResult}", CanRetry(result.Result));
-        // Persona data arrives asynchronously and must never delay or fail sign-in.
-        if (Client.SteamID is { } self)
-        {
-            try { Client.GetHandler<SteamFriends>()?.RequestFriendInfo(self, EClientPersonaStateFlag.PlayerName | EClientPersonaStateFlag.Presence); }
-            catch (Exception) { /* The profile can fall back to the platform icon. */ }
-        }
-    }
-
     public async Task LogOnAnonymousAsync(CancellationToken ct)
     {
         user.LogOnAnonymous();
         var result = await loggedOn.Task.WaitAsync(TimeSpan.FromSeconds(35), ct);
         if (result.Result != EResult.OK)
             throw new SteamConnectionException($"Anonymous Steam sign-in failed: {result.Result}", CanRetry(result.Result));
-    }
-
-    public async Task<bool> OwnsTerrariaAsync(CancellationToken ct)
-    {
-        using var attempt = CancellationTokenSource.CreateLinkedTokenSource(ct, lost.Token);
-        try
-        {
-            var ticket = await Client.GetHandler<SteamApps>()!.GetAppOwnershipTicket(105600).ToTask()
-                .WaitAsync(TimeSpan.FromSeconds(30), attempt.Token);
-            if (ticket.Result == EResult.OK) return true;
-            if (ticket.Result is EResult.AccessDenied) return false;
-            throw new SteamConnectionException($"Steam license check failed: {ticket.Result}", CanRetry(ticket.Result));
-        }
-        catch (OperationCanceledException) when (!ct.IsCancellationRequested && lost.IsCancellationRequested)
-        { throw disconnectReason ?? new SteamConnectionException("Connection interrupted while checking the Steam game license."); }
     }
 
     internal static bool CanRetry(EResult result) => result is EResult.NoConnection or EResult.ServiceUnavailable or
@@ -199,11 +122,11 @@ internal sealed class SteamConnection : ISteamConnection, IDebugListener
     {
         if (Interlocked.Exchange(ref disposed, 1) != 0) return;
         DebugLog.RemoveListener(this);
-        lifetime.Cancel(); lost.Cancel();
+        lifetime.Cancel();
         foreach (var subscription in subscriptions) subscription.Dispose();
         // SteamKit waits synchronously for server discovery during Disconnect.
         // Detach first, then clean up independently so a slow directory request
-        // cannot block fallback, logout, or the session state lock.
+        // cannot block fallback or the session state lock.
         _ = Task.Run(() =>
         {
             try { Client.Disconnect(); }

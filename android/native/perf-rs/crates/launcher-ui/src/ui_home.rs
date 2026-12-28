@@ -94,7 +94,6 @@ pub struct UiController {
     pub home_tab: u8, // 0 = dashboard, 1 = overview
     pub selected_dotnet_major: u8,
     pub gog_panel: Option<[i32; 4]>,
-    pub steam_focus: Option<(u8, i32)>,
     pub scroll_y: f32,
     pub scroll_vel: f32,
     pub max_scroll: f32,
@@ -150,7 +149,6 @@ impl UiController {
             home_tab: 0,
             selected_dotnet_major: 10,
             gog_panel: None,
-            steam_focus: None,
             scroll_y: 0.0,
             scroll_vel: 0.0,
             max_scroll: 0.0,
@@ -207,13 +205,10 @@ impl UiController {
             self.pressed_hit_id = None;
         }
         let screen_changed = next.screen_mode != self.state.screen_mode;
-        let steam_phase_changed = matches!((&self.state.library, &next.library),
-            (LibraryPayload::Steam(old), LibraryPayload::Steam(new)) if old.phase != new.phase);
         let gog_phase_changed = matches!((&self.state.library, &next.library),
             (LibraryPayload::Gog(old), LibraryPayload::Gog(new)) if old.ready != new.ready);
-        if screen_changed || steam_phase_changed || gog_phase_changed {
+        if screen_changed || gog_phase_changed {
             self.gog_panel = None;
-            self.steam_focus = None;
             self.save_view = Default::default();
             self.scroll_y = 0.0;
             self.scroll_vel = 0.0;

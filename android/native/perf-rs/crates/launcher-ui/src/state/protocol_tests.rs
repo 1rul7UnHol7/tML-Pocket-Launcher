@@ -40,46 +40,12 @@ fn gog_decodes_both_phases_and_rejects_incomplete_payloads() {
 }
 
 #[test]
-fn steam_payload_decodes_login_and_library_separately() {
-    fn string(buf: &mut Vec<u8>, value: &str) {
-        buf.extend_from_slice(&(value.len() as u32).to_le_bytes());
-        buf.extend_from_slice(value.as_bytes());
-    }
-    for ready in [false, true] {
-        let mut buf = vec![8];
-        buf.extend_from_slice(&[0; 8 + 4 + 9 * 4]);
-        buf.extend_from_slice(&[23, 0]);
-        string(&mut buf, "Steam");
-        buf.extend_from_slice(&[1, 1, 0]);
-        for _ in 0..6 { string(&mut buf, ""); }
-        buf.extend_from_slice(&[0; 11]);
-        string(&mut buf, if ready { "ready" } else { "signedOut" });
-        buf.extend_from_slice(&850i32.to_le_bytes());
-        buf.extend_from_slice(&[0; 5]);
-        string(&mut buf, "");
-        string(&mut buf, "example");
-        if ready {
-            buf.extend_from_slice(&[1, 0, 0]);
-            buf.extend_from_slice(&42u64.to_le_bytes());
-            for text in ["Terraria", "description", "facts", "", ""] { string(&mut buf, text); }
-        } else {
-            string(&mut buf, "");
-            buf.push(0);
-            string(&mut buf, "example");
-            buf.extend_from_slice(&6u32.to_le_bytes());
-            string(&mut buf, "");
-            buf.push(1);
-            string(&mut buf, "report");
-        }
-        for _ in 0..if ready { 14 } else { 19 } { string(&mut buf, "label"); }
-        let state = UiState::decode(&buf).expect("Steam page");
-        let LibraryPayload::Steam(s) = state.library else { panic!("expected Steam") };
-        assert_eq!(s.owned, ready);
-        assert_eq!(s.password_len, if ready { 0 } else { 6 });
-        assert_eq!(s.header, if ready { 42 } else { 0 });
-        buf.pop();
-        assert!(UiState::decode(&buf).is_none());
-    }
+fn rejects_retired_steam_screen_id() {
+    let mut buf = vec![8];
+    buf.extend_from_slice(&[0; 8 + 4 + 9 * 4]);
+    buf.extend_from_slice(&[23, 0]);
+    buf.extend_from_slice(&[0; 128]);
+    assert!(UiState::decode(&buf).is_none());
 }
 
 #[test]

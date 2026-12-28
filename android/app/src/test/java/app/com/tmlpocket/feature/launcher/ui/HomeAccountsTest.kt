@@ -13,6 +13,13 @@ class HomeAccountsTest {
         assertSame(steam, listOf(steam, gog.copy(phase = "signedOut")).primaryAccount("android"))
     }
 
+    @Test fun deckPocketNeverClaimsALocalAccount() {
+        val deck = HomeAccount("steam", "external")
+        assertEquals("Deck Pocket", deck.status)
+        assertFalse(deck.ready)
+        assertNull(listOf(deck).primaryAccount("steam"))
+    }
+
     @Test fun bothReadyPreferGameSourceThenSteam() {
         val both = listOf(steam, gog)
         assertSame(gog, both.primaryAccount("gog"))

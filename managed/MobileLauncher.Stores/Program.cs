@@ -2,7 +2,6 @@ using System.Net.Sockets;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json.Nodes;
-using MobileLauncher.Stores.CloudSaves;
 using MobileLauncher.Stores.Gog;
 using MobileLauncher.Stores.ModConfigs;
 using MobileLauncher.Stores.Resources;
@@ -60,9 +59,9 @@ async Task HandleAsync(Socket socket)
                 await ReplyAsync(found);
                 return;
             }
-            var isTransfer = method is "steam.download" or "workshop.download" or "gog.download" or "gog.import";
-            // The caller's timeout includes queueing. A probe uses its own connection, independent of account state.
-            var budget = TimeSpan.FromSeconds(method == "steam.probe" ? 120 : 90);
+            var isTransfer = method is "workshop.download" or "gog.download" or "gog.import";
+            // The caller's timeout includes queueing.
+            var budget = TimeSpan.FromSeconds(90);
             var deadline = Environment.TickCount64 + (long)budget.TotalMilliseconds;
             using var timeout = new CancellationTokenSource(budget);
             var ct = timeout.Token;
@@ -90,7 +89,7 @@ async Task HandleAsync(Socket socket)
                 return;
             }
 
-            if (!isTransfer && method is not ("steam.probe" or "steam.verify" or "steam.cloud.list" or "steam.cloud.download" or "workshop.query" or "workshop.details" or "workshop.checkMods" or "workshop.changeHistory" or "workshop.comments.get" or "workshop.comments.post" or "workshop.vote" or "mods.configSchema" or "gog.installers"))
+            if (!isTransfer && method is not ("workshop.query" or "workshop.details" or "workshop.checkMods" or "workshop.changeHistory" or "workshop.comments.get" or "mods.configSchema" or "gog.installers"))
             {
                 await gate.WaitAsync(ct);
                 entered = true;
@@ -118,16 +117,9 @@ async Task HandleAsync(Socket socket)
                             avatarUrl = phase == "ready" ? snapshot["avatarUrl"]?.ToString() ?? "" : ""
                         };
                     }
-                    result = new { steam = Profile(steam.Snapshot(), "steamId", "displayName"), gog = Profile(await gog.SnapshotAsync(false, ct), "userId", "account") };
+                    result = new { gog = Profile(await gog.SnapshotAsync(false, ct), "userId", "account") };
                     break;
-                case "status": result = new { steam = steam.Snapshot(true), gog = await gog.SnapshotAsync(true, ct) }; break;
-                case "steam.login": steam.Begin(data); result = steam.Snapshot(); break;
-                case "steam.guard": steam.SubmitCode(data["code"]!.GetValue<string>()); result = steam.Snapshot(); break;
-                case "steam.reconnect": steam.Reconnect(); result = steam.Snapshot(); break;
-                case "steam.resume": steam.Resume(); result = steam.Snapshot(); break;
-                case "steam.probe": result = await steam.ProbeAsync(ct); break;
-                case "steam.verify": result = await steam.VerifyOwnershipAsync(ct); break;
-                case "steam.logout": steam.Logout(); result = true; break;
+                case "status": result = new { gog = await gog.SnapshotAsync(true, ct) }; break;
                 case "workshop.query":
                     result = await steam.WithWorkshopConnectionAsync((connection, token) => WorkshopService.QueryAsync(
                         connection.Client,
@@ -169,44 +161,11 @@ async Task HandleAsync(Socket socket)
                         data["count"]?.GetValue<uint>() ?? 15,
                         ct);
                     break;
-                case "workshop.comments.post":
-                    result = await steam.WithAuthenticatedConnectionAsync((connection, refreshTok, token) => WorkshopService.PostCommentAsync(
-                        connection.Client,
-                        refreshTok,
-                        ulong.Parse(data["creator"]!.GetValue<string>()),
-                        ulong.Parse(data["id"]!.GetValue<string>()),
-                        data["comment"]!.GetValue<string>(),
-                        token), ct);
-                    break;
-                case "workshop.vote":
-                    result = await steam.WithAuthenticatedConnectionAsync((connection, _, token) => WorkshopService.VoteAsync(
-                        connection.Client,
-                        ulong.Parse(data["id"]!.GetValue<string>()),
-                        data["voteUp"]!.GetValue<bool>(),
-                        token), ct);
-                    break;
-                case "steam.cloud.list":
-                    result = await steam.WithAuthenticatedConnectionAsync((connection, _, token) =>
-                        SteamCloudService.ListCloudAsync(connection.Client, token), ct);
-                    break;
-                case "steam.cloud.download":
-                    result = await steam.WithAuthenticatedConnectionAsync((connection, _, token) =>
-                        SteamCloudService.DownloadCloudFileAsync(
-                            connection.Client,
-                            data["appId"]!.GetValue<uint>(),
-                            data["filename"]!.GetValue<string>(),
-                            data["destination"]!.GetValue<string>(),
-                            data["url"]?.GetValue<string>(),
-                            data["sha"]?.GetValue<string>(),
-                            data["preferCloudProxy"]?.GetValue<bool>() == true,
-                            token), ct);
-                    break;
                 case "gog.auth": result = new { url = gog.AuthorizationUrl(data["state"]!.GetValue<string>()) }; break;
                 case "gog.login": result = await gog.LoginAsync(data["code"]!.GetValue<string>(), false, CheckRequest, ct); break;
                 case "gog.restore": result = await gog.LoginAsync(data["refreshToken"]!.GetValue<string>(), true, CheckRequest, ct); break;
                 case "gog.logout": await gog.LogoutAsync(CheckRequest, ct); result = true; break;
                 case "gog.installers": result = await gog.InstallersAsync(ct); break;
-                case "steam.download":
                 case "workshop.download":
                 case "gog.download":
                 case "gog.import":
@@ -236,8 +195,7 @@ async Task HandleAsync(Socket socket)
                             }
                             else
                             {
-                                var archive = method == "steam.download" ? await steam.DownloadAsync(root, Progress, task.Token, data["installedContent"]?.GetValue<string>())
-                                    : method == "gog.import" ? await GogSession.ImportAsync(root, data["file"]!.GetValue<string>(), Progress, task.Token)
+                                var archive = method == "gog.import" ? await GogSession.ImportAsync(root, data["file"]!.GetValue<string>(), Progress, task.Token)
                                     : await gog.DownloadAsync(data["id"]!.ToString(), root, Progress, task.Token);
                                 result = new { archive };
                             }

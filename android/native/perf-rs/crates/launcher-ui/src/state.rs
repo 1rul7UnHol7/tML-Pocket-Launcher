@@ -38,7 +38,7 @@ pub enum ScreenMode {
     Downloads = 20,
     ModProjects = 21,
     Notice = 22,
-    Steam = 23,
+    // 23 is reserved for the retired Steam form.
     Gog = 24,
 }
 
@@ -94,10 +94,7 @@ pub mod icon_id {
     pub const LAYOUT: u8 = 33;
     pub const COPY: u8 = 34;
     pub const POCKET_LAUNCHER: u8 = 35;
-    pub const STEAM_ICON: u8 = 36;
-    pub const STEAM_CLOUD: u8 = 37;
-    pub const STEAM_LOCK: u8 = 38;
-    pub const COUNT: usize = 39;
+    pub const COUNT: usize = 36;
 }
 
 #[derive(Clone, Debug, Default)]
@@ -962,33 +959,6 @@ pub struct GogState {
 }
 
 #[derive(Clone, Debug, Default)]
-pub struct SteamState {
-    pub phase: String,
-    pub width_dp: i32,
-    pub ime_bottom: i32,
-    pub pending: bool,
-    pub error: String,
-    pub account: String,
-    pub message: String,
-    pub can_reconnect: bool,
-    pub username: String,
-    pub password_len: u32,
-    pub guard: String,
-    pub diagnostics: bool,
-    pub report: String,
-    pub owned: bool,
-    pub queued: bool,
-    pub loading: bool,
-    pub header: u64,
-    pub game: String,
-    pub description: String,
-    pub facts: String,
-    pub details_error: String,
-    pub stale: String,
-    pub labels: Vec<String>,
-}
-
-#[derive(Clone, Debug, Default)]
 pub enum LibraryPayload {
     #[default]
     None,
@@ -1012,7 +982,6 @@ pub enum LibraryPayload {
     Downloads(DownloadsState),
     ModProjects(ModProjectsState),
     Notice(NoticeState),
-    Steam(SteamState),
     Gog(GogState),
 }
 

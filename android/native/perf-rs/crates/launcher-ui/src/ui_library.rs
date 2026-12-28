@@ -104,8 +104,7 @@ pub fn build_library_body(
         LibraryPayload::News(nw) => {
             ui_settings::build_news(ctrl, state, nw, palette, body_rect, dp, atlas, list)
         }
-        LibraryPayload::Gog(gog) => crate::ui_steam::build_gog(ctrl, state, gog, body_rect, dp, atlas, list),
-        LibraryPayload::Steam(steam) => crate::ui_steam::build(ctrl, state, steam, body_rect, dp, atlas, list),
+        LibraryPayload::Gog(gog) => crate::ui_gog::build_gog(ctrl, state, gog, body_rect, dp, atlas, list),
         LibraryPayload::Workshop(ws) => {
             ui_store::build_workshop(ctrl, state, ws, palette, body_rect, portrait, dp, atlas, list)
         }

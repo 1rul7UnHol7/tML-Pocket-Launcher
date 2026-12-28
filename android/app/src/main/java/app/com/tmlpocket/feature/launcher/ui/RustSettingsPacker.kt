@@ -70,6 +70,7 @@ internal object RustSettingsPacker {
         SearchHit("Controls", "Auto-hide touch controls (KBM)", "Auto-hide touch controls and use desktop hotbar with KBM", "kbm keyboard mouse auto hide hotbar"),
         SearchHit("Controls", "Mod Hotkey Wheel", "4-way touch wheel for Rage, Adrenaline, Dash, etc.", "hotkey wheel calamity rage adrenaline dash"),
         SearchHit("Controls", "Game patches", "Built-in patches are updated with the launcher.", "patch perfconfig optimization suite", flag = "patches"),
+        SearchHit("Storage", "Steam settings", "Steam downloads and storage", "deck steam update repair cache"),
         SearchHit("Storage", "Storage & Downloads", "Save backups, Wi-Fi-only downloads, and cache cleanup", "storage folder backup wifi cache downloads"),
         SearchHit("Storage", "Reset game settings", "If menu buttons light up but don't respond, try resetting input first.", "reset controls keybinds input mouse profiles.json config.json"),
         SearchHit("Storage", "Reset mod settings", "Mod settings are kept by default. Resetting them keeps your enabled mods.", "mods modconfigs json reset clear"),
@@ -274,6 +275,7 @@ internal object RustSettingsPacker {
 
     private fun buildSearchResults(ui: LauncherUi, keyword: String, out: MutableList<PanelOut>) {
         val matched = searchHits.filter { hit ->
+            if (hit.title == "Steam settings" && !BuildConfig.DECK_POCKET) return@filter false
             if (hit.title == "Load mods in the background" && Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return@filter false
             if (hit.title == "C# component runtime" && (ui.state.optJSONArray("dotnetRuntimes")?.length() ?: 0) <= 1) return@filter false
             listOf(hit.title, hit.desc, ui.t(hit.title), ui.t(hit.desc), hit.keywords, ui.t(hit.keywords)).any { it.contains(keyword, true) }
@@ -1314,6 +1316,11 @@ internal object RustSettingsPacker {
         panel.blocks.add(BlockOut.ActionRow(ui.t("Save backups"), ui.t("Back up or restore characters and worlds in this instance."), buttons = listOf(BtnOut(ui.t("Manage backups"), "nav:backups"))))
         val instance = ui.state.optString("activeInstance")
         val running = ui.state.optBoolean("gameRunning")
+        if (BuildConfig.DECK_POCKET) {
+            panel.blocks.add(BlockOut.ActionRow(ui.t("Steam settings"), buttons = listOf(
+                BtnOut(ui.t("Manage"), "steam.manage", enabled = !running && !ui.state.optBoolean("busy")),
+            )))
+        }
         val canReset = instance.isNotBlank() && !running && !ui.state.optBoolean("busy")
         fun resetButton(label: String, action: String, message: String, style: Int, button: String = label): BtnOut {
             val title = ui.t(label)
@@ -1476,7 +1483,9 @@ internal object RustSettingsPacker {
                 buttons = listOf(
                     BtnOut(ui.t("Open source and licenses"), "info:${ui.t("Open source and licenses")}\u001f$licenseText"),
                     BtnOut(ui.t("View Details"), "about.notice"),
-                ),
+                ) + if (app.com.tmlpocket.BuildConfig.DECK_POCKET) listOf(
+                    BtnOut(ui.t("MaliBridge by ASEbrahim"), "openUrl:https://github.com/ASEbrahim/MaliBridge"),
+                ) else emptyList(),
             ),
         )
         out.add(p2)

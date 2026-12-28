@@ -94,15 +94,6 @@ internal fun ModDetailSheet(
     var detailLoading by remember(workshopId) { mutableStateOf(hasWorkshop) }
     var detailError by remember(workshopId) { mutableStateOf("") }
 
-    // Steam session state (for voting & posting comments)
-    var steamSignedIn by remember { mutableStateOf(false) }
-    var steamAccount by remember { mutableStateOf("") }
-
-    // Social state
-    var myVote by remember(workshopId) { mutableStateOf<Boolean?>(null) }
-    var voteBusy by remember(workshopId) { mutableStateOf(false) }
-    var socialToast by remember(workshopId) { mutableStateOf("") }
-
     // Gallery index
     var shotIndex by remember(workshopId) { mutableIntStateOf(0) }
 
@@ -118,8 +109,6 @@ internal fun ModDetailSheet(
     var comments by remember(workshopId) { mutableStateOf<List<JSONObject>>(emptyList()) }
     var commentsLoaded by remember(workshopId) { mutableStateOf(false) }
     var commentsError by remember(workshopId) { mutableStateOf("") }
-    var commentDraft by remember(workshopId) { mutableStateOf("") }
-    var postingComment by remember(workshopId) { mutableStateOf(false) }
 
     // Safe 2-tap Delete state
     var deleteArmed by remember(localId) { mutableStateOf(false) }
@@ -138,12 +127,6 @@ internal fun ModDetailSheet(
     }
 
     LaunchedEffect(workshopId) {
-        runCatching {
-            val status = ui.request("store.status") as? JSONObject
-            val steam = status?.optJSONObject("steam")
-            steamSignedIn = steam?.optString("phase") == "ready"
-            steamAccount = steam?.optString("account").orEmpty()
-        }
         if (hasWorkshop) {
             detailLoading = true
             detailError = ""
@@ -434,7 +417,7 @@ internal fun ModDetailSheet(
                                         fontWeight = FontWeight.SemiBold,
                                     )
                                     Text(
-                                        ui.t(if (steamSignedIn) "Signed in: $steamAccount" else "Public read-only"),
+                                        ui.t("Public read-only"),
                                         Modifier
                                             .background(colors.primaryContainer, shape)
                                             .padding(horizontal = 7.dp, vertical = 2.dp),
@@ -509,79 +492,8 @@ internal fun ModDetailSheet(
                                         }
                                     }
                                 }
-                                HorizontalDivider(color = colors.outline)
-                                // Comment composer bar (Steam-only post, anonymous read)
-                                Box(Modifier.fillMaxWidth().padding(10.dp)) {
-                                    if (!steamSignedIn) {
-                                        Row(
-                                            Modifier
-                                                .fillMaxWidth()
-                                                .background(colors.surfaceVariant.copy(alpha = 0.4f), shape)
-                                                .border(1.dp, colors.outline, shape)
-                                                .padding(horizontal = 12.dp, vertical = 8.dp),
-                                            horizontalArrangement = Arrangement.SpaceBetween,
-                                            verticalAlignment = Alignment.CenterVertically,
-                                        ) {
-                                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-                                                Icon(Icons.Rounded.Lock, null, Modifier.size(15.dp), tint = colors.onSurfaceVariant)
-                                                Text(ui.t("Sign in with Steam to post a comment"), fontSize = 12.sp, color = colors.onSurfaceVariant)
-                                            }
-                                            LauncherButton(onClick = {
-                                                onClose()
-                                                ui.navigate("steam")
-                                            }) { Text(ui.t("Sign in to Steam"), fontSize = 11.sp) }
-                                        }
-                                    } else {
-                                        fun submitComment() {
-                                            val text = commentDraft.trim()
-                                            val creator = detail?.optString("creator").orEmpty()
-                                            if (text.isEmpty() || creator.isBlank() || postingComment) return
-                                            scope.launch {
-                                                postingComment = true
-                                                commentsError = ""
-                                                try {
-                                                    val res = ui.request(
-                                                        "workshop.comments.post",
-                                                        params("creator" to creator, "id" to workshopId, "comment" to text),
-                                                    ) as JSONObject
-                                                    commentDraft = ""
-                                                    commentsTotal = res.optInt("total", commentsTotal + 1)
-                                                    val refreshed = res.optJSONArray("comments").objects()
-                                                    if (refreshed.isNotEmpty()) comments = refreshed
-                                                    else loadComments(0, append = false)
-                                                    ui.notify(ui.t("Comment posted"))
-                                                } catch (e: CancellationException) {
-                                                    throw e
-                                                } catch (e: Exception) {
-                                                    commentsError = e.message ?: ui.t("Failed to post comment")
-                                                } finally {
-                                                    postingComment = false
-                                                }
-                                            }
-                                        }
-                                        Row(
-                                            Modifier.fillMaxWidth(),
-                                            horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                            verticalAlignment = Alignment.CenterVertically,
-                                        ) {
-                                            OutlinedTextField(
-                                                value = commentDraft,
-                                                onValueChange = { commentDraft = it.take(1000) },
-                                                modifier = Modifier.weight(1f),
-                                                singleLine = true,
-                                                placeholder = { Text(ui.t("Add a Steam Workshop comment…"), fontSize = 12.sp) },
-                                                textStyle = LocalTextStyle.current.copy(fontSize = 12.sp),
-                                                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
-                                                keyboardActions = KeyboardActions(onSend = { submitComment() }),
-                                            )
-                                            LauncherButton(
-                                                onClick = ::submitComment,
-                                                enabled = commentDraft.isNotBlank() && !postingComment,
-                                            ) {
-                                                Text(ui.t(if (postingComment) "Posting" else "Post"), fontSize = 12.sp)
-                                            }
-                                        }
-                                    }
+                                LauncherButton(onClick = { ui.open("https://steamcommunity.com/sharedfiles/filedetails/?id=$workshopId") }) {
+                                    Text("Steam ↗")
                                 }
                             }
                         }
@@ -702,37 +614,15 @@ internal fun ModDetailSheet(
 
                                     // Compact Social Bar (Upvote / Downvote / Share)
                                     if (hasWorkshop) {
-                                        val votesUp = (detail?.optLong("votesUp") ?: 0L) + if (myVote == true) 1L else 0L
-                                        val votesDown = (detail?.optLong("votesDown") ?: 0L) + if (myVote == false) 1L else 0L
+                                        val votesUp = (detail?.optLong("votesUp") ?: 0L)
+                                        val votesDown = (detail?.optLong("votesDown") ?: 0L)
                                         Row(
                                             Modifier.fillMaxWidth(),
                                             horizontalArrangement = Arrangement.spacedBy(6.dp),
                                             verticalAlignment = Alignment.CenterVertically,
                                         ) {
-                                            fun submitVote(up: Boolean) {
-                                                if (!steamSignedIn) {
-                                                    socialToast = ui.t("Sign in with Steam to vote")
-                                                    return
-                                                }
-                                                if (voteBusy) return
-                                                scope.launch {
-                                                    voteBusy = true
-                                                    socialToast = ""
-                                                    try {
-                                                        ui.request("workshop.vote", params("id" to workshopId, "voteUp" to up))
-                                                        myVote = up
-                                                        socialToast = ui.t(if (up) "Upvoted" else "Downvoted")
-                                                    } catch (e: CancellationException) {
-                                                        throw e
-                                                    } catch (e: Exception) {
-                                                        socialToast = e.message ?: ui.t("Vote failed")
-                                                    } finally {
-                                                        voteBusy = false
-                                                    }
-                                                }
-                                            }
-                                            DetailTabButton("👍 ${formatCompactCount(votesUp)}", myVote == true, btnShape) { submitVote(true) }
-                                            DetailTabButton("👎 ${formatCompactCount(votesDown)}", myVote == false, btnShape) { submitVote(false) }
+                                            DetailTabButton("👍 ${formatCompactCount(votesUp)}", false, btnShape) { ui.open("https://steamcommunity.com/sharedfiles/filedetails/?id=$workshopId") }
+                                            DetailTabButton("👎 ${formatCompactCount(votesDown)}", false, btnShape) { ui.open("https://steamcommunity.com/sharedfiles/filedetails/?id=$workshopId") }
                                             DetailTabButton(ui.t("Share"), false, btnShape) {
                                                 val shareUrl = "https://steamcommunity.com/sharedfiles/filedetails/?id=$workshopId"
                                                 val share = Intent(Intent.ACTION_SEND)
@@ -740,9 +630,6 @@ internal fun ModDetailSheet(
                                                     .putExtra(Intent.EXTRA_SUBJECT, title)
                                                     .putExtra(Intent.EXTRA_TEXT, "$title\n$shareUrl")
                                                 runCatching { context.startActivity(Intent.createChooser(share, ui.t("Share Workshop Link"))) }
-                                            }
-                                            if (socialToast.isNotEmpty()) {
-                                                Text(socialToast, fontSize = 11.sp, color = colors.primary, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                             }
                                         }
                                     }

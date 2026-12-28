@@ -51,13 +51,11 @@ internal fun LauncherApp(
     rustOwnsScreen: Boolean = false,
     lib: RustLibraryState? = null,
     cfg: RustSettingsState? = null,
-    store: RustStoreState? = null,
 ) {
     LauncherTheme(ui.preferences, ui.launcherFontVersion) {
         val hasTransientOverlay = ui.rustOverlayCustomize ||
             lib?.hasComposeOverlay == true ||
-            cfg?.hasComposeOverlay == true ||
-            store?.hasComposeOverlay == true
+            cfg?.hasComposeOverlay == true
         val launchingScreen = ui.launching && ui.launchError.isEmpty()
         Surface(
             Modifier.fillMaxSize(),
@@ -82,7 +80,7 @@ internal fun LauncherApp(
                         }
                         hasTransientOverlay -> {
                             // Render transient dialogs/pickers/sheets over the paused Rust OpenGL backdrop.
-                            RustTransientOverlays(ui, lib, cfg, store)
+                            RustTransientOverlays(ui, lib, cfg)
                         }
                         !RustUiBridge.isLoaded -> {
                             Box(Modifier.fillMaxSize().padding(24.dp), contentAlignment = Alignment.Center) {
@@ -101,7 +99,6 @@ private fun RustTransientOverlays(
     ui: LauncherUi,
     lib: RustLibraryState?,
     cfg: RustSettingsState?,
-    store: RustStoreState?,
 ) {
     if (ui.rustOverlayCustomize) {
         ShortcutPicker(ui) { ui.rustOverlayCustomize = false }
@@ -183,14 +180,8 @@ private fun RustTransientOverlays(
         LauncherAlertDialog(
             onDismissRequest = { lib.overlaySteamImported = false },
             title = { Text(ui.t("Steam assets imported")) },
-            text = { Text(ui.t("Sign in to a Steam account that owns Terraria before launching. The launcher checks ownership online each time you start the game.")) },
-            confirmButton = {
-                Button(onClick = {
-                    lib.overlaySteamImported = false
-                    ui.navigate("steam")
-                }) { Text(ui.t("Open Steam")) }
-            },
-            dismissButton = { TextButton(onClick = { lib.overlaySteamImported = false }) { Text(ui.t("Close")) } },
+            text = { Text(ui.steamVerificationMessage) },
+            confirmButton = { TextButton(onClick = { lib.overlaySteamImported = false }) { Text(ui.t("Close")) } },
         )
     }
 
@@ -380,12 +371,6 @@ private fun RustTransientOverlays(
         }
     }
 
-    // ---- Phase 4 Transient Overlays (Steam Cloud Import) ----
-    if (store != null) {
-        if (store.overlaySteamCloudImport) {
-            SteamCloudImportSheet(ui) { store.overlaySteamCloudImport = false }
-        }
-    }
 }
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -509,7 +494,7 @@ private fun RustEditionManageDialog(
                         onDismiss()
                         lib.overlayImportKind = "terraria-$source"
                     }
-                    LibraryButton(ui.t("Sign in and download"), ready) {
+                    LibraryButton(if (source == "steam") "Deck Pocket" else ui.t("Sign in and download"), ready) {
                         onDismiss()
                         ui.navigate(source)
                     }

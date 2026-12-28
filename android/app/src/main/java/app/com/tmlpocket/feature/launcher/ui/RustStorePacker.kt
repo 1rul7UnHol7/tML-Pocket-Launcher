@@ -8,7 +8,7 @@ import org.json.JSONObject
 
 /**
  * Binary packers for all Phase 4 screens:
- * Steam Workshop (`mods`/`workshop`/`workshop-resources`), Steam Account, GOG Account,
+ * Steam Workshop (`mods`/`workshop`/`workshop-resources`), GOG Account,
  * Downloads Manager, Mod Source Projects (`mod-projects`), and First-Run Notice.
  */
 internal object RustStorePacker {
@@ -153,75 +153,6 @@ internal object RustStorePacker {
     private data class Quad<A, B, C, D>(val a: A, val b: B, val c: C, val d: D)
 
     // -----------------------------------------------------------------------
-    // 2. Steam has its own Rust layout. Keep only display data and button state in this payload.
-    // -----------------------------------------------------------------------
-
-    fun packSteam(w: LauncherStateWriter, ui: LauncherUi, store: RustStoreState, widthDp: Int) {
-        val account = store.storeStatus?.optJSONObject("steam")
-        val phase = account?.optString("phase") ?: "loading"
-        val error = store.steamFailure.ifEmpty { store.storeConnectionError }
-        w.str(phase)
-        w.i32(widthDp)
-        w.i32(store.steamImeBottom)
-        w.bool(store.steamPending)
-        w.str(ui.t(error))
-        w.str(account?.libraryString("account").orEmpty())
-        if (phase == "ready") {
-            val details = store.steamDetails
-            val queued = ui.storeDownloads?.matching("store.steam.download", JSONObject()) != null
-            val owned = account?.optBoolean("owned") == true
-            w.bool(owned)
-            w.bool(queued)
-            w.bool(store.steamDetailsLoading)
-            w.u64(store.steamHeaderThumbId)
-            w.str(details?.libraryString("name").orEmpty().ifBlank { "Terraria" })
-            w.str(details?.libraryString("description").orEmpty().ifBlank { ui.t("Download the assets for your purchased copy of Terraria from Steam.") })
-            val facts = buildList {
-                details?.optJSONArray("genres").storeStrings().takeIf { it.isNotEmpty() }?.let { add(it.joinToString(" · ")) }
-                for ((key, label) in listOf("developers" to "Developers", "publishers" to "Publishers")) {
-                    val names = details?.optJSONArray(key).storeStrings()
-                    if (names.isNotEmpty()) add(ui.t(label) + " · " + names.joinToString(", "))
-                }
-                details?.libraryString("releaseDate")?.takeIf(String::isNotBlank)?.let { add(ui.t("Release date") + " · " + it) }
-            }
-            w.str(facts.joinToString("\n"))
-            w.str(ui.t(store.steamDetailsError))
-            w.str(if (details?.optBoolean("stale") == true) ui.t("Steam is temporarily unavailable. Showing cached details.") else "")
-            listOf("Connected", "Sign out", "Your library", if (owned) "Owns Terraria" else "Game not owned", "Steam game assets",
-                "Branch", "Content", "Install", "Game assets (Content)", "Automatically verified after download",
-                if (queued) "View download progress" else "Download Terraria assets",
-                if (!ui.state.isNull("terraria")) "Downloading again updates the installed assets and keeps your mods and saves."
-                else "The launcher installs the assets automatically after download and keeps your mods and saves.", "Refresh details", "View downloads").forEach { w.str(ui.t(it)) }
-            return
-        }
-        val message = account?.libraryString("message").orEmpty()
-        w.str(if (phase in setOf("idle", "signedOut", "loading")) "" else ui.t(message))
-        w.bool(account?.optBoolean("canReconnect") == true)
-        w.str(store.steamUsername)
-        w.i32(store.steamPassword.length)
-        w.str(if (phase == "email" || phase == "device") store.steamCode else "")
-        val probe = store.steamProbe
-        val diagnostics = account?.libraryString("diagnostics").orEmpty()
-        w.bool(probe != null || diagnostics.isNotBlank())
-        w.str(when {
-            !store.steamDiagOpen -> ""
-            probe == null -> diagnostics
-            else -> buildList {
-                probe.libraryString("message").takeIf(String::isNotBlank)?.let { add(ui.t(it)) }
-                probe.optJSONArray("attempts").objects().forEach { attempt ->
-                    val result = if (attempt.optBoolean("ok")) "Connected" else attempt.optString("reason", "Network connection failed.")
-                    add(ui.t(attempt.optString("route")) + " · " + ui.t(result))
-                }
-            }.joinToString("\n")
-        })
-        listOf("Your games, ready when you are", "Sign in to Steam", "Connect your library", "and bring Terraria here.", "Purchased game assets",
-            "Account sign-in", "Secure connection", "Steam account name", "Steam password", "Your password is never saved. Your session token is encrypted on this device.",
-            "Test Steam connection", "Cancel sign-in", "Use another account", "Reconnect to Steam", "Confirm in the Steam mobile app",
-            if (phase == "email") "Check your email" else "Type your Steam Guard code", "Steam Guard code", "Submit code",
-            "Steam connection diagnostics").forEach { w.str(ui.t(it)) }
-    }
-
-    // -----------------------------------------------------------------------
     // 3. GOG. Only layout and public display state cross into the renderer.
     fun packGog(w: LauncherStateWriter, ui: LauncherUi, store: RustStoreState, widthDp: Int) {
         val account = store.gogAccount
@@ -313,9 +244,6 @@ internal object RustStorePacker {
                     btns.add(BtnSpec(ui.t("View installed assets"), "nav:$dest", style = 1))
                 } else {
                     btns.add(BtnSpec(ui.t(if (task.resumable) "Resume download" else "Download again"), "downloads.retry:${task.id}", style = 1))
-                    if (task.method == "store.steam.download") {
-                        btns.add(BtnSpec(ui.t("Manage Steam connection"), "nav:steam", style = 2))
-                    }
                 }
                 btns.add(BtnSpec(ui.t("Delete record"), "downloads.remove:${task.id}"))
             }
@@ -405,7 +333,7 @@ internal object RustStorePacker {
                 ui.t("Usage notes"),
                 listOf(
                     "• ${ui.t("Check that your Terraria, tModLoader, and mod versions are compatible before importing them.")}",
-                    "• ${ui.t("Export backups outside the launcher folder before reinstalling or clearing app data. Shared storage keeps only characters, worlds and mod files.")}",
+                    "• ${ui.t("Export backups outside the launcher folder before reinstalling or clearing app data. Shared storage keeps saves, mods and mod settings.")}",
                 ).joinToString("\n"),
                 emptyList(),
             ),
@@ -431,50 +359,5 @@ internal object RustStorePacker {
         }
     }
 
-    // ---- Compact SettingPanel serializer helpers for Steam & GOG ----
-
     private data class BtnSpec(val label: String, val action: String, val style: Int = 0, val enabled: Boolean = true)
-
-    private class PanelSpec(val title: String, val subtitle: String = "") {
-        private val blocks = mutableListOf<(LauncherStateWriter) -> Unit>()
-
-        fun addBanner(text: String, tone: Int = 0, btnLabel: String = "", btnAction: String = "") {
-            blocks.add { w -> w.u8(0); w.str(text); w.u8(tone); w.str(btnLabel); w.str(btnAction) }
-        }
-
-        fun addAction(title: String, detail: String = "", icon: Int = 255, badge: String = "", buttons: List<BtnSpec> = emptyList()) {
-            blocks.add { w ->
-                w.u8(1); w.str(title); w.str(detail); w.u8(icon); w.str(badge)
-                w.i32(buttons.size)
-                for (b in buttons) { w.str(b.label); w.str(b.action); w.u8(b.style); w.bool(b.enabled) }
-            }
-        }
-
-        fun addChips(title: String, chips: List<Triple<String, String, Boolean>>) {
-            blocks.add { w ->
-                w.u8(3); w.str(title); w.str(""); w.str("")
-                w.i32(chips.size)
-                for ((lbl, act, sel) in chips) { w.str(lbl); w.str(act); w.bool(sel); w.bool(true); w.i32(-1) }
-            }
-        }
-
-        fun addKv(pairs: List<Pair<String, String>>) {
-            blocks.add { w ->
-                w.u8(6); w.i32(pairs.size)
-                for ((k, v) in pairs) { w.str(k); w.str(v) }
-            }
-        }
-
-        fun addHero(icon: Int, thumbId: Long, title: String, subtitle: String, badge: String) {
-            blocks.add { w -> w.u8(9); w.u8(icon); w.u64(thumbId); w.str(title); w.str(subtitle); w.str(badge) }
-        }
-
-        fun writeTo(w: LauncherStateWriter) {
-            w.str(title); w.str(subtitle)
-            w.bool(false); w.bool(true); w.str("")
-            w.bool(false); w.bool(false); w.str(""); w.str("")
-            w.i32(blocks.size)
-            for (b in blocks) b(w)
-        }
-    }
 }

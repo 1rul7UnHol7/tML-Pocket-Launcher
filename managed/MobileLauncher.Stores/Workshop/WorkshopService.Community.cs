@@ -1,5 +1,4 @@
 using System.Net;
-using System.Security.Cryptography;
 using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
 using SteamKit2;
@@ -49,20 +48,6 @@ internal static partial class WorkshopService
         };
     }
 
-    internal static async Task<JsonObject> VoteAsync(SteamClient client, ulong publishedFileId, bool voteUp, CancellationToken ct)
-    {
-        if (publishedFileId == 0) throw new ArgumentOutOfRangeException(nameof(publishedFileId));
-        var unified = client.GetHandler<SteamUnifiedMessages>() ?? throw new IOException("Steam Workshop is unavailable.");
-        var service = unified.CreateService<PublishedFile>();
-        var resp = await service.Vote(new CPublishedFile_Vote_Request
-        {
-            publishedfileid = publishedFileId,
-            vote_up = voteUp,
-        }).ToTask().WaitAsync(ct);
-        if (resp.Result != EResult.OK) throw new IOException($"Steam vote failed: {resp.Result}");
-        return new JsonObject { ["ok"] = true, ["voteUp"] = voteUp };
-    }
-
     internal static async Task<JsonObject> GetCommentsAsync(ulong creatorSteamId64, ulong publishedFileId, uint start, uint count, CancellationToken ct)
     {
         if (creatorSteamId64 == 0 || publishedFileId == 0)
@@ -87,69 +72,6 @@ internal static partial class WorkshopService
             ["start"] = start,
             ["count"] = safeCount,
             ["comments"] = comments,
-        };
-    }
-
-    internal static async Task<JsonObject> PostCommentAsync(
-        SteamClient client,
-        string refreshToken,
-        ulong creatorSteamId64,
-        ulong publishedFileId,
-        string text,
-        CancellationToken ct)
-    {
-        var trimmed = text?.Trim() ?? "";
-        if (trimmed.Length is 0 or > 1000) throw new ArgumentException("Comments must contain 1–1000 characters");
-        var steamId64 = client.SteamID?.ConvertToUInt64()
-            ?? throw new InvalidOperationException("Sign in with a Steam account first");
-        var unified = client.GetHandler<SteamUnifiedMessages>()
-            ?? throw new IOException("Steam authentication service unavailable");
-        var auth = unified.CreateService<Authentication>();
-        var tokenResp = await auth.GenerateAccessTokenForApp(new CAuthentication_AccessToken_GenerateForApp_Request
-        {
-            refresh_token = refreshToken,
-            steamid = steamId64,
-        }).ToTask().WaitAsync(ct);
-        if (tokenResp.Result != EResult.OK || string.IsNullOrWhiteSpace(tokenResp.Body.access_token))
-            throw new IOException($"Could not get the Steam Community token: {tokenResp.Result}");
-
-        var sessionId = Convert.ToHexString(RandomNumberGenerator.GetBytes(12)).ToLowerInvariant();
-        var loginCookie = $"{steamId64}%7C%7C{Uri.EscapeDataString(tokenResp.Body.access_token)}";
-        var url = $"https://steamcommunity.com/comment/PublishedFile_Public/post/{creatorSteamId64}/{publishedFileId}/";
-
-        using var handler = new HttpClientHandler { UseCookies = false };
-        using var http = new HttpClient(handler) { Timeout = TimeSpan.FromSeconds(20) };
-        using var req = new HttpRequestMessage(HttpMethod.Post, url);
-        req.Headers.TryAddWithoutValidation("Cookie", $"sessionid={sessionId}; steamLoginSecure={loginCookie}");
-        req.Headers.TryAddWithoutValidation("Referer", $"https://steamcommunity.com/sharedfiles/filedetails/?id={publishedFileId}");
-        req.Headers.TryAddWithoutValidation("Origin", "https://steamcommunity.com");
-        req.Headers.TryAddWithoutValidation("User-Agent", "tML-Pocket-Launcher");
-        req.Content = new FormUrlEncodedContent(new Dictionary<string, string>
-        {
-            ["comment"] = trimmed,
-            ["count"] = "15",
-            ["sessionid"] = sessionId,
-            ["feature2"] = "-1",
-        });
-
-        using var resp = await http.SendAsync(req, ct);
-        var raw = await resp.Content.ReadAsStringAsync(ct);
-        JsonObject? json = null;
-        try { json = JsonNode.Parse(raw)?.AsObject(); } catch { }
-        if (json == null)
-            throw new IOException($"Steam comment submission failed (HTTP {(int)resp.StatusCode})");
-        if (json["success"]?.GetValue<bool>() != true)
-        {
-            var err = json["error"]?.GetValue<string>();
-            throw new IOException(string.IsNullOrWhiteSpace(err) ? "Steam rejected the comment. Check account permissions or try again later." : err);
-        }
-        var total = json["total_count"]?.GetValue<int>() ?? 0;
-        var html = json["comments_html"]?.GetValue<string>() ?? "";
-        return new JsonObject
-        {
-            ["ok"] = true,
-            ["total"] = total,
-            ["comments"] = ParseCommentsHtml(html),
         };
     }
 
