@@ -127,8 +127,8 @@ export function radialDial(red) {
 
 // Crop to the top sector's bounding square instead of storing nine full
 // transparent dials. The pivot is (32,48), shared with RadialArtwork.
-export function radialFocus(red,count) {
-  const t=new Tile(64), g=fire;
+export function radialFocus(red,count,g=fire,rail=brass) {
+  const t=new Tile(64);
   for(let y=0;y<48;y++)for(let x=0;x<64;x++) {
     const u=Math.abs(x-31.5),v=47.5-y,d=Math.hypot(u,v);
     const edge=(Math.PI/count-Math.atan2(u,v))*d;
@@ -139,7 +139,7 @@ export function radialFocus(red,count) {
     if(d<18 || d>44.9 || edge<.85) continue;
     const shade=d>37?4:d>29?3:2;
     let ink=g[shade];
-    if(d>42)ink=brass[d>44?2:d>43?6:4];
+    if(d>42)ink=rail[d>44?2:d>43?6:4];
     else if(d>40.3)ink=g[6];
     else if(d<19.2 || edge<1.8)ink=g[4];
     else if(d<21 || edge<2.8)ink=g[1];
@@ -148,7 +148,7 @@ export function radialFocus(red,count) {
   if(red)t.stamp(25,0,[
     '.....0000.....','....067760....','...06566540...','..0542112340..',
     '.04310ff01330.','031.0fwfe0.120','00...0ec0...00','......00......'
-  ],{...brass,w:g[7],f:g[6],e:g[5],c:g[3]});
+  ],{...rail,w:g[7],f:g[6],e:g[5],c:g[3]});
   return t;
 }
 

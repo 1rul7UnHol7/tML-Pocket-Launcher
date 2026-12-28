@@ -1109,7 +1109,7 @@ def main():
         if path.startswith("MobileControls/"):
             size = [dimension * 2 for dimension in size]
         drawings[path] = [size, viewport, svg[path]]
-    # Compile both built-in themes from the same set of named layers.
+    # Compile the built-in themes from the same set of named layers.
     subprocess.run(["node", str(Path(__file__).with_name("touch-themes.mjs")), str(target)],
                    input=json.dumps(drawings, separators=(",", ":")).encode("utf-8"), check=True)
 

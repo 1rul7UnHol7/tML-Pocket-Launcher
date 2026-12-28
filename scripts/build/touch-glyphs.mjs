@@ -10,7 +10,7 @@ const pc = {
   hide:ramp('4c2b30 774131 9e5434 c77c43 e5ab5d'),
   ice:ramp('213457 285e81 408da6 64b9c1 a1ddd9')
 };
-const crimson = {
+export const crimson = {
   ink:'#260e20', silver:ramp('543041 86606a b7958d e0c7ad f7e7c4'),
   brass:ramp('753333 a95a2a d88835 ecb650 ffdf83'),
   hide:ramp('411329 69192f 932439 b53b43 d86052'),

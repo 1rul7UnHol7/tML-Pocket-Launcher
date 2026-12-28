@@ -1,4 +1,4 @@
-// Compile both built-in interfaces in lockstep. Layout snapshots, user
+// Compile the built-in interfaces in lockstep. Layout snapshots, user
 // overrides and PE imports continue to address the original texture names.
 import { readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
@@ -8,6 +8,7 @@ import { interfaceFrame } from './interface-frames.mjs';
 import { interfaceSymbol } from './interface-symbols.mjs';
 import { settingsSymbol } from './settings-art.mjs';
 import { radialDial, radialDivider, radialFocus, radialGlyph, radialHub } from './radial-art.mjs';
+import { fargo } from './fargo-art.mjs';
 import { gold } from './pixel-tile.mjs';
 
 const stock=JSON.parse(readFileSync(0,'utf8'));
@@ -117,3 +118,9 @@ for(const [name,id] of Object.entries({LootAllToBag:'LootAll',DepositAllToChest:
   mod['MobileInventory/'+name]=mod['MobileInventory/'+id];
 writeFileSync(target,JSON.stringify(pc));
 writeFileSync(join(dirname(target),'calamity-drawings.json'),JSON.stringify(mod));
+const souls={};
+for(const [path,recipe] of Object.entries(mod)) {
+  const [,key]=path.split('/');
+  souls[path]=fargo(path,recipe,actions[key]);
+}
+writeFileSync(join(dirname(target),'fargo-drawings.json'),JSON.stringify(souls));
