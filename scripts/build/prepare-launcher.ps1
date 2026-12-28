@@ -37,14 +37,6 @@ foreach ($unused in $unusedMonomod) {
     $candidate = Join-Path $assetRoot "MonoMod.Android/$unused"
     if (Test-Path -LiteralPath $candidate) { Remove-Item -LiteralPath $candidate -Force }
 }
-$steamkitDll = Join-Path $assetRoot 'Stores/SteamKit2.dll'
-$storesDll = Join-Path $assetRoot 'Stores/MobileLauncher.Stores.dll'
-if ((Test-Path -LiteralPath $steamkitDll) -and (Test-Path -LiteralPath $storesDll)) {
-    $trimmedTmp = Join-Path $assetRoot 'Stores/SteamKit2.trimmed.dll'
-    dotnet run --project (Join-Path $repoRoot 'scripts/build/steamkit-trimmer/SteamKitTrimmer.csproj') -c Release -- $storesDll $steamkitDll $trimmedTmp
-    if ($LASTEXITCODE -ne 0) { throw 'SteamKit2 trimming failed' }
-    Move-Item -LiteralPath $trimmedTmp -Destination $steamkitDll -Force
-}
 if (-not $Arm32) {
     & (Join-Path $PSScriptRoot 'prepare-monomod-jit.ps1') -Dotnet11 -Destination (Join-Path $compat11 'MonoMod.Core.dll')
     & (Join-Path $PSScriptRoot 'prepare-monomod-jit.ps1') -Destination (Join-Path $assetRoot 'MonoMod.Android/MonoMod.Core.dll')

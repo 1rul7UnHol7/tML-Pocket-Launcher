@@ -18,7 +18,7 @@ REPO_ROOT = Path(__file__).resolve().parents[2]
 
 REQUIRED_SUBMODULES = [
     ("external/SDL", "a11d64ff44fdeb22af604d7bc1c77e941bfd0d67"),
-    ("external/FNA3D", "39a1246b72ce566459e6c695750f68a59abdaf16"),
+    ("external/FNA3D", "94f81e8ab3b6845ebb181d276c210341714dd338"),
     ("external/FAudio", "c370ada0eedcab8d9c270b5c5fc2274f4e7f3ec6"),
 ]
 
@@ -132,7 +132,6 @@ def prepare_launcher_assets(arm32: bool = False) -> None:
     gameplay_project = REPO_ROOT / "managed/MobileLauncher.Gameplay/MobileLauncher.Gameplay.csproj"
     patches_project = REPO_ROOT / "external/tML-Pocket-Patches/MobileLauncher.Patches.csproj"
     patcher_project = REPO_ROOT / "scripts/build/monomod-jit-patcher/MonoModJitPatcher.csproj"
-    steamkit_trimmer_project = REPO_ROOT / "scripts/build/steamkit-trimmer/SteamKitTrimmer.csproj"
 
     publish_root = REPO_ROOT / "build/launcher-publish"
     asset_parent = (REPO_ROOT / "android/app/src/main/assets").resolve()
@@ -202,30 +201,6 @@ def prepare_launcher_assets(arm32: bool = False) -> None:
         candidate = asset_root / "MonoMod.Android" / unused_name
         if candidate.is_file():
             candidate.unlink()
-
-    # Trim unreachable GC/WebUI/Internal protobuf DTOs from SteamKit2.dll.
-    stores_dir = asset_root / "Stores"
-    steamkit_dll = stores_dir / "SteamKit2.dll"
-    stores_dll = stores_dir / "MobileLauncher.Stores.dll"
-    if steamkit_dll.is_file() and stores_dll.is_file():
-        trimmed_tmp = stores_dir / "SteamKit2.trimmed.dll"
-        run(
-            [
-                dotnet,
-                "run",
-                "--project",
-                str(steamkit_trimmer_project),
-                "-c",
-                "Release",
-                "--",
-                str(stores_dll),
-                str(steamkit_dll),
-                str(trimmed_tmp),
-            ],
-            cwd=REPO_ROOT,
-            env=env,
-        )
-        trimmed_tmp.replace(steamkit_dll)
 
     if not arm32:
         run(
