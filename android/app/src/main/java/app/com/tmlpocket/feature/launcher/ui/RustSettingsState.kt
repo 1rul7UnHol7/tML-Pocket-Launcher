@@ -71,7 +71,7 @@ internal class RustSettingsState(
     var controlLoading by mutableStateOf(false)
     var controlShowBg by mutableStateOf(controlsPrefs.getBoolean("background", false))
     var controlBgThumbId by mutableLongStateOf(0L)
-    private var loadedControlPackInstance = ""
+    private var loadedControlPackKey: Pair<String, String>? = null
     private var bgThumbUploaded = false
     private var listingJob: Job? = null
     private var previewJob: Job? = null
@@ -227,7 +227,7 @@ internal class RustSettingsState(
             }
             "controls" -> {
                 if (controlShowBg) ensureControlWorldBgThumb()
-                if (loadedControlPackInstance != instance || controlListing == null) {
+                if (loadedControlPackKey != controlPackKey(ui) || controlListing == null) {
                     loadControlPacks(ui)
                 } else {
                     refreshControlArtwork(ui)
@@ -340,7 +340,7 @@ internal class RustSettingsState(
             ui.libraryCall {
                 val changed = ui.request("gameConfig.reset", params("instance" to instance, "target" to target.name)) as Boolean
                 // Control previews read UIScale from config.json. Rebuild on the next visit.
-                if (changed && target == ResetTarget.GAME_AND_INPUT) loadedControlPackInstance = ""
+                if (changed && target == ResetTarget.GAME_AND_INPUT) loadedControlPackKey = null
                 ui.notify(if (changed) "Settings backed up and reset. Changes take effect the next time you start the game." else "There are no matching settings to reset in this instance.")
             }
         }
@@ -355,23 +355,26 @@ internal class RustSettingsState(
         }
     }
 
+    private fun controlPackKey(ui: LauncherUi) =
+        ui.state.optString("activeInstance") to ui.state.libraryString("terrariaSource")
+
     fun loadControlPacks(ui: LauncherUi) {
-        val instance = ui.state.optString("activeInstance")
+        val key = controlPackKey(ui)
         listingJob?.cancel()
-        if (loadedControlPackInstance != instance) {
+        if (loadedControlPackKey != key) {
             previewJob?.cancel()
             clearArtwork()
             controlListing = null
             controlPreview = null
             controlSelectedId = ""
         }
-        loadedControlPackInstance = instance
+        loadedControlPackKey = key
         controlLoading = true
         controlError = ""
         listingJob = scope.launch {
             try {
                 val res = ui.request("controls.packs.list") as JSONObject
-                if (!isActive || instance != ui.state.optString("activeInstance")) return@launch
+                if (!isActive || key != controlPackKey(ui)) return@launch
                 applyControlListing(res, ui)
             } catch (e: CancellationException) {
                 throw e

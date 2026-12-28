@@ -66,9 +66,7 @@ object GameRuntime {
             }
             true
         }
-        val controlTextureSource = GameStorage(context).instances().initializeControlTextureSource(
-            if (prepared.terrariaSource.name == "ANDROID") "pe" else "drawn",
-        )
+        val controlTextureSource = GameStorage(context).instances().initializeControlTextureSource(prepared.terrariaSource)
         preferences.put("controlTextureSource", controlTextureSource)
         setEnvironment("TML_NATIVE_WORLD_SAVE", "1")
         loadAndroidCryptoProvider(prepared.runtimeRoot, runtime)

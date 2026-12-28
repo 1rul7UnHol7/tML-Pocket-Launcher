@@ -64,6 +64,7 @@ internal class MobileControlsSettings(val userData: File) {
 
     fun clearActivePack(settings: JSONObject) {
         settings.remove(ACTIVE_PACK)
+        settings.remove(AUTOMATIC_LAYOUT)
         ModRepository.write(target, boundedJson(settings))
     }
 
@@ -72,13 +73,14 @@ internal class MobileControlsSettings(val userData: File) {
         if (!backup.exists()) ModRepository.write(backup, boundedJson(settings))
     }
 
-    fun applyPack(profile: JSONObject, id: String, textureSource: String? = null) {
+    fun applyPack(profile: JSONObject, id: String, textureSource: String? = null, automatic: Boolean = false) {
         val settings = snapshot()
         for (key in LAYOUT_FIELDS) {
             if (profile.has(key)) settings.put(key, profile.get(key)) else settings.remove(key)
         }
         // The managed config preserves extension data when the in-game editor saves.
         settings.put(ACTIVE_PACK, id)
+        settings.put(AUTOMATIC_LAYOUT, automatic)
         val json = boundedJson(settings)
         // Seeding and appearance migrations must keep the user's current in-game override.
         if (textureSource == null) return ModRepository.write(target, json)
@@ -183,6 +185,7 @@ internal class MobileControlsSettings(val userData: File) {
             "AutoHideControlsForKeyboardMouse", "ShowModHotkeyWheel",
         )
         private val INTERFACE_FIELDS = setOf("UIFontScale", "HotbarOrientation", "InterfaceLayout", "InterfaceLayouts", "EdgePadding")
+        const val AUTOMATIC_LAYOUT = "LauncherAutomaticLayout"
         const val ACTIVE_PACK = "LauncherActiveLayoutPack"
         private val LAYOUT_FIELDS = INTERFACE_FIELDS + setOf(
             "ControlLayout", "ActiveCustomPresetIndex", "CustomPresets", "EditedSimple", "EditedAdvanced", "ControlScale", "Opacity",

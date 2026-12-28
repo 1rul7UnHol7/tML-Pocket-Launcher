@@ -1,6 +1,7 @@
 package app.com.tmlpocket.feature.launcher
 
 import app.com.tmlpocket.core.localization.localeFixture
+import app.com.tmlpocket.feature.installation.domain.TerrariaSource
 import app.com.tmlpocket.feature.installation.platform.GameInstances
 import java.io.File
 import java.util.zip.ZipFile
@@ -121,7 +122,7 @@ class ControlPackStyleTest {
             File(settings.userData, "MobileControls.json").writeText(prior.toString())
             val source = GameInstances.controlTextureSourceFile(settings.userData)
             source.writeText("pe")
-            assertTrue(ClassicLayout.initializePc(settings, settings.snapshot()) {
+            assertTrue(ClassicLayout.initializeDefault(settings, settings.snapshot(), TerrariaSource.GOG, "pe") {
                 if (hasDraft) JSONObject("""{"ControlLayout":0,"ControlScale":1.73}""") else null
             })
             val current = settings.snapshot()
@@ -131,7 +132,7 @@ class ControlPackStyleTest {
             assertEquals("drawn", source.readText())
             assertFalse(current.has("CustomPresets") || current.has("InterfaceLayout") || current.has("HotbarOrientation"))
             assertEquals(.25, current.getDouble("JoystickDeadzone"), .001)
-            assertFalse(ClassicLayout.initializePc(settings, current))
+            assertFalse(initialize(settings, TerrariaSource.GOG))
             val backup = JSONObject(File(settings.userData, "MobileControls.retired.json").readText())
             assertEquals("Edited", backup.getJSONArray("CustomPresets").getJSONObject(0).getString("Name"))
         }
@@ -150,16 +151,86 @@ class ControlPackStyleTest {
         assertFalse(profile.horizontalHotbar)
     }
 
-    @Test fun newInstancesStartOnPcAndKeepLaterChoices() {
+    @Test fun layoutAndRuntimeDefaultsFollowTheSelectedEdition() {
+        for (edition in TerrariaSource.entries) {
+            val instances = GameInstances(folder.newFolder(edition.id))
+            val settings = MobileControlsSettings(instances.userData())
+            val expected = if (edition == TerrariaSource.ANDROID) ClassicLayout.PE else ClassicLayout.PC
+            assertFalse(initialize(settings, null))
+            assertNull(instances.savedControlTextureSource())
+            assertEquals(expected.source, GameInstances(folder.newFolder("runtime-" + edition.id)).initializeControlTextureSource(edition))
+            assertTrue(initialize(settings, edition))
+            assertEquals(expected.id, settings.snapshot().getString(MobileControlsSettings.ACTIVE_PACK))
+            assertEquals(expected.source, instances.initializeControlTextureSource(edition))
+            assertFalse(initialize(settings, edition))
+        }
+    }
+
+    @Test fun savedTextureWithoutAPackKeepsItsExplicitChoice() {
+        val instances = GameInstances(folder.root)
+        val settings = MobileControlsSettings(instances.userData())
+        instances.savePreferences(JSONObject().put("controlTextureSource", "calamity"))
+        assertEquals("calamity", instances.savedControlTextureSource())
+        assertTrue(ClassicLayout.initializeDefault(settings, settings.snapshot(), TerrariaSource.ANDROID,
+            instances.savedControlTextureSource()))
+        assertEquals(ClassicLayout.CALAMITY.id, settings.snapshot().getString(MobileControlsSettings.ACTIVE_PACK))
+        assertEquals("calamity", instances.initializeControlTextureSource(TerrariaSource.GOG))
+        assertFalse(initialize(settings, TerrariaSource.STEAM))
+    }
+
+    @Test fun switchingEditionPreservesBindingsAndStopsFollowingAfterExplicitSelection() {
         val settings = MobileControlsSettings(folder.root)
         val source = GameInstances.controlTextureSourceFile(folder.root)
-        assertTrue(ClassicLayout.initializePc(settings, settings.snapshot()))
-        assertEquals("041949c1-46a0-3068-9da9-b46c58d4894a", settings.snapshot().getString(MobileControlsSettings.ACTIVE_PACK))
-        assertEquals("drawn", source.readText())
-        settings.applyPack(ClassicLayout.PE.pack().profile, ClassicLayout.PE.id, "pe")
-        assertFalse(ClassicLayout.initializePc(settings, settings.snapshot()))
-        assertEquals(ClassicLayout.PE.id, settings.snapshot().getString(MobileControlsSettings.ACTIVE_PACK))
+        assertTrue(initialize(settings, TerrariaSource.ANDROID))
+        settings.save(JSONObject("""{"category":"controls","settings":{"ControlScale":1.73,"LeftStickOffsetX":44}}"""))
+        for (edition in listOf(TerrariaSource.STEAM, TerrariaSource.ANDROID, TerrariaSource.GOG)) {
+            assertTrue(initialize(settings, edition))
+            val current = settings.snapshot()
+            val expected = if (edition == TerrariaSource.ANDROID) ClassicLayout.PE else ClassicLayout.PC
+            assertEquals(expected.id, current.getString(MobileControlsSettings.ACTIVE_PACK))
+            assertEquals(expected.source, source.readText())
+            assertEquals(1.73, current.getDouble("ControlScale"), .001)
+            assertEquals(44, current.getInt("LeftStickOffsetX"))
+            assertFalse(MobileControlsSettings.layoutOf(current).has(MobileControlsSettings.AUTOMATIC_LAYOUT))
+        }
+        for (choice in ClassicLayout.entries) {
+            settings.applyPack(settings.snapshot(), choice.id, choice.source)
+            for (edition in TerrariaSource.entries) assertFalse(initialize(settings, edition))
+            assertEquals(choice.source, source.readText())
+            assertEquals(choice.id, settings.snapshot().getString(MobileControlsSettings.ACTIVE_PACK))
+        }
+        settings.applyPack(JSONObject(), "custom", "drawn")
+        assertFalse(initialize(settings, TerrariaSource.ANDROID))
+        assertEquals("custom", settings.snapshot().getString(MobileControlsSettings.ACTIVE_PACK))
+    }
+
+    @Test fun oldPcSeedMigratesWithoutChangingAnEditedLayoutOrAnInGameChoice() {
+        val settings = MobileControlsSettings(folder.root)
+        val source = GameInstances.controlTextureSourceFile(folder.root)
+        val profile = ClassicLayout.PC.pack().profile.put(MobileControlsSettings.ACTIVE_PACK, ClassicLayout.PC.id)
+            .put("IncludeRightClickInAimCycle", true)
+        val file = File(folder.root, "MobileControls.json")
+        file.writeText(profile.toString())
+        source.writeText("drawn")
+        assertFalse(ClassicLayout.initializeDefault(settings, settings.snapshot(), TerrariaSource.ANDROID, "drawn",
+            hasLayoutHistory = { true }))
+        file.writeText(profile.put("EditedAdvanced", JSONObject()).toString())
+        assertFalse(initialize(settings, TerrariaSource.ANDROID))
+        profile.remove("EditedAdvanced")
+        file.writeText(profile.toString())
+        assertTrue(initialize(settings, TerrariaSource.ANDROID))
         assertEquals("pe", source.readText())
+        assertTrue(settings.snapshot().getBoolean("IncludeRightClickInAimCycle"))
+        source.writeText("drawn")
+        assertTrue(initialize(settings, TerrariaSource.ANDROID))
+        assertEquals(ClassicLayout.PC.id, settings.snapshot().getString(MobileControlsSettings.ACTIVE_PACK))
+        assertFalse(initialize(settings, TerrariaSource.ANDROID))
+        assertEquals("drawn", source.readText())
+    }
+
+    private fun initialize(settings: MobileControlsSettings, edition: TerrariaSource?): Boolean {
+        val source = GameInstances.controlTextureSourceFile(settings.userData)
+        return ClassicLayout.initializeDefault(settings, settings.snapshot(), edition, source.takeIf { it.isFile }?.readText())
     }
 
     @Test fun legacyDefaultMigratesOnceWithoutReplacingBindingsOrUserNames() {
@@ -168,7 +239,7 @@ class ControlPackStyleTest {
             val live = JSONObject("""{"ControlLayout":2,"ControlScale":2.32,"CustomPresets":[
                 {"Name":"$name","Controls":[{"Id":"button-Jump","X":0.71}]}]}""")
             settings.applyPack(live, "8b8f1128-28f4-3589-bcc0-03eb263eb309", "calamity")
-            assertTrue(ClassicLayout.initializePc(settings, settings.snapshot()))
+            assertTrue(initialize(settings, TerrariaSource.STEAM))
             val migrated = settings.snapshot()
             assertEquals(ClassicLayout.PC.id, migrated.getString(MobileControlsSettings.ACTIVE_PACK))
             assertEquals("drawn", GameInstances.controlTextureSourceFile(settings.userData).readText())
@@ -176,7 +247,7 @@ class ControlPackStyleTest {
             val preset = migrated.getJSONArray("CustomPresets").getJSONObject(0)
             assertEquals(if (name == localeFixture("defaultName")) "PC layout" else name, preset.getString("Name"))
             assertEquals(.71, preset.getJSONArray("Controls").getJSONObject(0).getDouble("X"), 0.0001)
-            assertFalse(ClassicLayout.initializePc(settings, migrated))
+            assertFalse(initialize(settings, TerrariaSource.STEAM))
         }
     }
 

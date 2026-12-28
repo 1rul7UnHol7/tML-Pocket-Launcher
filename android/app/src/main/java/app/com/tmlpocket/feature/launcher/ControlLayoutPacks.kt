@@ -1,7 +1,9 @@
 package app.com.tmlpocket.feature.launcher
 
-import app.com.tmlpocket.core.localization.LocalizedInputs
 import android.content.res.AssetManager
+import app.com.tmlpocket.core.localization.LocalizedInputs
+import app.com.tmlpocket.feature.installation.domain.TerrariaSource
+import app.com.tmlpocket.feature.installation.platform.GameInstances
 import java.io.File
 import java.io.InputStream
 import java.security.MessageDigest
@@ -17,7 +19,7 @@ import org.json.JSONObject
 internal const val PE_TEXTURES_UNAVAILABLE = "The game needs to load Terraria Mobile assets on first launch."
 
 // These are the original native themes, independent of the custom layout named
-// Compact Calamity layout. These packs use the same archive, preview and apply path.
+// Compact Calamity layout. Applying a theme preserves the player's actual layout.
 internal enum class ClassicLayout(val source: String, val title: String, val description: String) {
     PC("drawn", "PC layout", "Original PC interface and controls"),
     PE("pe", "PE layout", "Imported mobile interface and controls"),
@@ -31,24 +33,62 @@ internal enum class ClassicLayout(val source: String, val title: String, val des
         JSONObject().put("ControlLayout", 1),
     )
 
+    // Compare artwork on a fixed factory layout, even when the active pack has been edited.
+    fun preview() = pack().profile.put("textureSource", source)
+
     companion object {
         val retiredDefaultId = UUID.nameUUIDFromBytes("control-layouts/svg-dual-stick.zip".toByteArray()).toString()
         // Previously seeded archives remain on upgraded devices. Never offer them as imported packs.
         val retiredIds = setOf(retiredDefaultId, "b24ce372-6985-3df3-b1b4-d99a8d7cbf68")
         private val retiredPresetNames = setOf("Default layout", "Tech layout", "SVG dual sticks") + LocalizedInputs.lines("retired-layouts.txt")
 
-        fun initializePc(settings: MobileControlsSettings, live: JSONObject, savedPc: () -> JSONObject? = { null }): Boolean {
+        private fun followsEdition(live: JSONObject, hasLayoutHistory: () -> Boolean): Boolean {
+            if (live.has(MobileControlsSettings.AUTOMATIC_LAYOUT)) return live.optBoolean(MobileControlsSettings.AUTOMATIC_LAYOUT)
+            // Previous releases seeded PC for all editions. Preserve manual switches and edited layouts.
+            return live.optString(MobileControlsSettings.ACTIVE_PACK) == PC.id &&
+                live.optString("ControlLayout") in setOf("1", "Advanced") && live.isNull("EditedAdvanced") && !hasLayoutHistory()
+        }
+
+        fun initializeDefault(
+            settings: MobileControlsSettings,
+            live: JSONObject,
+            edition: TerrariaSource?,
+            savedTexture: String?,
+            hasLayoutHistory: () -> Boolean = { false },
+            savedPc: () -> JSONObject? = { null },
+        ): Boolean {
+            // Listing packs before installation must not pin a desktop default.
+            if (edition == null) return false
             val active = live.optString(MobileControlsSettings.ACTIVE_PACK)
+            val target = entries.single { it.source == GameInstances.defaultControlTextureSource(edition) }
+            val saved = entries.firstOrNull { it.source == savedTexture }
             val profile = when {
                 active == retiredDefaultId -> migrateDefault(live)
                 active in retiredIds -> {
                     settings.backupRetiredLayout(live)
-                    savedPc() ?: PC.pack().profile
+                    savedPc() ?: target.pack().profile
                 }
-                active.isEmpty() && MobileControlsSettings.layoutOf(live).length() == 0 -> PC.pack().profile
+                active.isEmpty() && MobileControlsSettings.layoutOf(live).length() == 0 -> {
+                    if (saved != null) {
+                        settings.applyPack(saved.pack().profile, saved.id, saved.source)
+                        return true
+                    }
+                    target.pack().profile
+                }
+                active == PC.id || active == PE.id -> {
+                    if (!followsEdition(live, hasLayoutHistory)) return false
+                    // The in-game picker writes the texture file independently of the launcher.
+                    if (saved != null && saved.id != active) {
+                        settings.applyPack(live, saved.id, saved.source)
+                        return true
+                    }
+                    if (active == target.id && saved == target && live.optBoolean(MobileControlsSettings.AUTOMATIC_LAYOUT))
+                        return false
+                    live
+                }
                 else -> return false
             }
-            settings.applyPack(profile, PC.id, PC.source)
+            settings.applyPack(profile, target.id, target.source, automatic = true)
             return true
         }
 
@@ -65,9 +105,12 @@ internal enum class ClassicLayout(val source: String, val title: String, val des
 internal class ControlLayoutPacks(
     private val directory: File,
     private val assets: AssetManager,
-    private val currentTextureSource: () -> String,
+    private val selectedSource: () -> TerrariaSource?,
+    private val savedTextureSource: () -> String?,
     private val hasPeTextures: () -> Boolean,
 ) {
+    private fun currentTextureSource() = savedTextureSource() ?: "drawn"
+
     private var bundledReady = false
     private val retiredMobileId = bundledId("builtin-1").toString()
     private val classic = ClassicLayout.entries.associateBy { it.id }
@@ -121,9 +164,10 @@ internal class ControlLayoutPacks(
     }
 
     @Synchronized fun preview(id: String, settings: MobileControlsSettings): JSONObject {
+        classic[id]?.let { return it.preview() }
         val file = archive(id)
         val live = settings.read()
-        val archived = if (activeId(live) == id) null else resolvePack(settings, file, live)
+        val archived = if (activeId(live) == id) null else ControlLayoutArchive.read(instanceArchive(settings, file))
         val profile = archived?.profile ?: live
         // Send only the visible preset. Other presets may each contain embedded artwork.
         val slot = profile.optInt("ActiveCustomPresetIndex", 0)
@@ -132,16 +176,13 @@ internal class ControlLayoutPacks(
         val uiScale = runCatching {
             JSONObject(gameConfig.readText().removePrefix("\uFEFF")).optDouble("UIScale", 1.0)
         }.getOrDefault(1.0).takeIf { it.isFinite() } ?: 1.0
-        val defaultPack = id in classic
-        val controlScale = profile.optDouble("ControlScale", if (defaultPack) 2.0 else 1.8)
         return MobileControlsSettings.layoutOf(profile)
             .apply {
                 put("HotbarStyle", live.hotbarOverride)
                 put("InterfaceLayout", profile.activeInterfaceLayout())
                 remove("InterfaceLayouts")
             }
-            .put("ControlScale", controlScale.coerceIn(.6, if (defaultPack) 2.5 else 2.0))
-            .put("textureSource", classic[id]?.source ?: archived?.textureSource)
+            .put("textureSource", archived?.textureSource)
             .put("UIScale", uiScale.coerceIn(.5, 1.0))
             .put("ActiveCustomPresetIndex", 0)
             .put("CustomPresets", JSONArray().apply { if (preset != null) put(preset) })
@@ -155,6 +196,8 @@ internal class ControlLayoutPacks(
             check(next.textureSource != "pe" || hasPeTextures()) { PE_TEXTURES_UNAVAILABLE }
             preserveActive(settings, live)
             settings.applyPack(next.profile, id, next.textureSource)
+        } else if (live.optBoolean(MobileControlsSettings.AUTOMATIC_LAYOUT)) {
+            settings.applyPack(live, id)
         }
         return list(settings)
     }
@@ -228,15 +271,18 @@ internal class ControlLayoutPacks(
         write(draft(settings, id), ControlLayoutArchive.Pack(edited, live))
     }
 
-    @Synchronized fun prepareBundled(settings: MobileControlsSettings) {
+    @Synchronized fun prepareBundled(settings: MobileControlsSettings, edition: TerrariaSource? = selectedSource()) {
         seedBundled()
         val oldId = bundledId("pack_1781518072758.ralpack").toString()
         val live = settings.snapshot()
         val active = live.optString(MobileControlsSettings.ACTIVE_PACK)
         val pcDraft = draft(settings, ClassicLayout.PC.id)
-        if (ClassicLayout.initializePc(settings, live) {
-                pcDraft.takeIf(File::isFile)?.let { ControlLayoutArchive.read(it).profile }
-            }) return
+        val initialized = ClassicLayout.initializeDefault(
+            settings, live, edition, savedTextureSource(),
+            hasLayoutHistory = { File(directory, "edits").listFiles().orEmpty().any { File(it, pcDraft.name).isFile } },
+            savedPc = { pcDraft.takeIf(File::isFile)?.let { ControlLayoutArchive.read(it).profile } },
+        )
+        if (initialized) return
         // An instance using another pack may still have edits to the old default.
         val oldDraft = draft(settings, ClassicLayout.retiredDefaultId)
         if (oldDraft.isFile && !pcDraft.exists()) {

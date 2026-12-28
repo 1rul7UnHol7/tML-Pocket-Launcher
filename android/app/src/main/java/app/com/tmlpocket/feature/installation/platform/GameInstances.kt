@@ -1,5 +1,6 @@
 package app.com.tmlpocket.feature.installation.platform
 
+import app.com.tmlpocket.feature.installation.domain.TerrariaSource
 import app.com.tmlpocket.feature.installation.domain.TmlVersionCatalog
 import app.com.tmlpocket.feature.installation.domain.deleteTree
 import app.com.tmlpocket.feature.mods.ModRepository
@@ -240,16 +241,7 @@ internal class GameInstances(private val root: File) {
     fun preferences(withControlTextureSource: Boolean = false): JSONObject {
         val item = activeEntry()
         val preferences = item.optJSONObject("preferences") ?: JSONObject()
-        if (withControlTextureSource) {
-            val file = controlTextureSourceFile(directory(item.getString("id")))
-            val saved = runCatching {
-                if (Files.isRegularFile(file.toPath(), java.nio.file.LinkOption.NOFOLLOW_LINKS) && file.length() <= 64)
-                    file.readText().trim() else null
-            }.getOrNull()
-            val source = saved?.takeIf { it in CONTROL_TEXTURE_SOURCES }
-                ?: preferences.optString("controlTextureSource").takeIf { it in CONTROL_TEXTURE_SOURCES } ?: "drawn"
-            preferences.put("controlTextureSource", source)
-        }
+        if (withControlTextureSource) preferences.put("controlTextureSource", savedControlTextureSource(item) ?: "drawn")
         return preferences
     }
 
@@ -258,19 +250,24 @@ internal class GameInstances(private val root: File) {
         ModRepository.write(controlTextureSourceFile(userData()), source)
     }
 
-    fun initializeControlTextureSource(defaultSource: String): String {
-        require(defaultSource in CONTROL_TEXTURE_SOURCES)
+    fun savedControlTextureSource(): String? = savedControlTextureSource(activeEntry())
+
+    private fun savedControlTextureSource(item: JSONObject): String? =
+        readControlTextureSource(controlTextureSourceFile(directory(item.getString("id")))) ?: legacyTextureSource(item)
+
+    private fun legacyTextureSource(item: JSONObject): String? =
+        item.optJSONObject("preferences")?.optString("controlTextureSource")?.takeIf { it in CONTROL_TEXTURE_SOURCES }
+
+    private fun readControlTextureSource(file: File): String? = runCatching {
+        if (Files.isRegularFile(file.toPath(), NOFOLLOW_LINKS) && file.length() <= 64)
+            file.readText().trim().takeIf { it in CONTROL_TEXTURE_SOURCES } else null
+    }.getOrNull()
+
+    fun initializeControlTextureSource(edition: TerrariaSource): String {
         val item = activeEntry()
         val file = controlTextureSourceFile(directory(item.getString("id")))
-        val saved = runCatching {
-            if (Files.isRegularFile(file.toPath(), java.nio.file.LinkOption.NOFOLLOW_LINKS) && file.length() <= 64)
-                file.readText().trim() else null
-        }.getOrNull()?.takeIf { it in CONTROL_TEXTURE_SOURCES }
-        if (saved != null) return saved
-
-        val legacy = item.optJSONObject("preferences")?.optString("controlTextureSource")
-            ?.takeIf { it in CONTROL_TEXTURE_SOURCES }
-        val source = legacy ?: defaultSource
+        readControlTextureSource(file)?.let { return it }
+        val source = legacyTextureSource(item) ?: defaultControlTextureSource(edition)
         ModRepository.write(file, source)
         return source
     }
@@ -291,6 +288,11 @@ internal class GameInstances(private val root: File) {
 
     companion object {
         const val DEFAULT = "default"
+
+        fun defaultControlTextureSource(edition: TerrariaSource): String = when (edition) {
+            TerrariaSource.ANDROID -> "pe"
+            TerrariaSource.GOG, TerrariaSource.STEAM -> "drawn"
+        }
 
         val CONTROL_TEXTURE_SOURCES = setOf("drawn", "pe", "calamity")
         fun controlTextureSourceFile(userData: File) = File(userData, "mobile-control-texture-source.txt")

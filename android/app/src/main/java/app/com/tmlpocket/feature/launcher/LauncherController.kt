@@ -85,7 +85,12 @@ internal class LauncherController(private val context: Context) {
         }
     private val mobileControls get() = MobileControlsSettings(gameStorage.userData())
     private val controlPacks = ControlLayoutPacks(File(context.filesDir, "control-layout-packs"), context.assets,
-        currentTextureSource = { instances.preferences(withControlTextureSource = true).getString("controlTextureSource") },
+        selectedSource = {
+            // The installed Android app is selectable before its first asset conversion.
+            val id = packageStatus().optString("terrariaSource")
+            TerrariaSource.entries.firstOrNull { it.id == id }
+        },
+        savedTextureSource = { instances.savedControlTextureSource() },
         hasPeTextures = { installer.layoutControlArt("pe") != null },
     )
     private val instances get() = gameStorage.instances()
@@ -1400,7 +1405,7 @@ internal class LauncherController(private val context: Context) {
         }
         check(!cancelled()) { "Launch canceled." }
         launchProgress("controls", "Preparing touch controls and launch arguments…")
-        controlPacks.prepareBundled(mobileControls)
+        controlPacks.prepareBundled(mobileControls, installed.terrariaSource)
         val preferences = settings.read()
         val renderer = preferences.optString("rendererPlugin", "native")
         val args =
