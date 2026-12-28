@@ -94,6 +94,7 @@ pub mod icon_id {
     pub const LAYOUT: u8 = 33;
     pub const COPY: u8 = 34;
     pub const POCKET_LAUNCHER: u8 = 35;
+    pub const SERVER: u8 = 36;
     pub const LANGUAGE: u8 = 39;
     pub const COUNT: usize = 40;
 }

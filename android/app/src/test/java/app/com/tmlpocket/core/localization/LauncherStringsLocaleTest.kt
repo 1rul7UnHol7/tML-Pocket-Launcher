@@ -31,6 +31,7 @@ class LauncherStringsLocaleTest {
         assertEquals("Duplicate launcher keys", keys.size, keys.toSet().size)
         assertTrue("Missing touchpad toggle", "Toggle touchpad" in keys)
         assertTrue("MaliBridge by ASEbrahim" in keys)
+        assertTrue("Host server" in keys && "Companion apps" in keys && "tML Pocket Hoster" in keys)
         assertTrue("Compact layout" in keys && "Compact Calamity layout" !in keys && "Player-made layout" !in keys)
         assertTrue("Fargo layout" in keys && "Fargo interface and controls" in keys)
         val fields = Regex("""\{[A-Za-z0-9_]+\}""")

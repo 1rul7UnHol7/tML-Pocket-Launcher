@@ -39,6 +39,7 @@ import kotlinx.coroutines.withContext
 import org.json.JSONObject
 
 internal const val projectSite = "https://github.com/FireworkSky/tML-Pocket-Launcher"
+internal const val hosterSite = "https://github.com/ItzOliverGuys/tML-Pocket-Hoster"
 
 @Composable
 internal fun LauncherAppIconBadge(ui: LauncherUi, modifier: Modifier = Modifier) {

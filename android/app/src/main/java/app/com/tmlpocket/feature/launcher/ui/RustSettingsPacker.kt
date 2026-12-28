@@ -80,6 +80,7 @@ internal object RustSettingsPacker {
         SearchHit("Storage", "Reset mod settings", "Mod settings are kept by default. Resetting them keeps your enabled mods.", "mods modconfigs json reset clear"),
         SearchHit("Storage", "Game & User Data", "View the locations of game assets, saves, and mods.", "paths directory root userdata mods", flag = "paths"),
         SearchHit("About", "About the Launcher", "Updates, diagnostic logs, community links, and open-source licenses", "about version update logs license qq discord github"),
+        SearchHit("About", "tML Pocket Hoster", "Host Terraria and tModLoader dedicated servers on another phone or PC", "host hoster server multiplayer dedicated frp companion"),
         SearchHit("Performance and runtime", "Settings preset", "Export or import performance and rendering settings", "import export settings preset json performance rendering dotnet angle low mid high custom"),
     )
 
@@ -1569,6 +1570,14 @@ internal object RustSettingsPacker {
                     BtnOut("Discord", "openUrl:https://discord.gg/EzChN5tDW"),
                     BtnOut(ui.t("QQ group"), "openUrl:https://qm.qq.com/q/260HNI4rsU"),
                     BtnOut("YouTube", "openUrl:https://www.youtube.com/@tMLPocketLauncher"),
+                ),
+            ),
+        )
+        p2.blocks.add(
+            BlockOut.ActionRow(
+                ui.t("Companion apps"),
+                buttons = listOf(
+                    BtnOut(ui.t("tML Pocket Hoster"), "openUrl:$hosterSite"),
                 ),
             ),
         )

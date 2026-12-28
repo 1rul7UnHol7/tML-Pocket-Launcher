@@ -40,6 +40,7 @@ internal fun quickLabel(id: String) = when (id) {
     "mods" -> "Mod management"
     "browse" -> "Get mods"
     "accounts" -> "Store accounts"
+    "hoster" -> "Host server"
     else -> destinations[quickRoutes[id] ?: id].orEmpty()
 }
 

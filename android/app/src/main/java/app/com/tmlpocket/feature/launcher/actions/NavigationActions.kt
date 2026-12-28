@@ -3,6 +3,7 @@ package app.com.tmlpocket.feature.launcher.actions
 import app.com.tmlpocket.feature.launcher.ui.GuidedSetupStage
 import app.com.tmlpocket.feature.launcher.ui.LauncherUi
 import app.com.tmlpocket.feature.launcher.ui.RustLibraryState
+import app.com.tmlpocket.feature.launcher.ui.hosterSite
 import app.com.tmlpocket.feature.launcher.ui.quickRoutes
 
 internal fun handleNavigationAction(action: String, ui: LauncherUi, rustLib: RustLibraryState): Boolean {
@@ -55,7 +56,7 @@ internal fun handleNavigationAction(action: String, ui: LauncherUi, rustLib: Rus
         action.startsWith("openUrl:") -> ui.open(action.removePrefix("openUrl:"))
         action.startsWith("nav:quick:") -> {
             val id = action.removePrefix("nav:quick:")
-            ui.navigate(quickRoutes[id] ?: id)
+            if (id == "hoster") ui.open(hosterSite) else ui.navigate(quickRoutes[id] ?: id)
         }
         else -> return false
     }

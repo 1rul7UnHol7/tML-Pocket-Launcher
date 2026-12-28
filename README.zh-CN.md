@@ -16,6 +16,7 @@
 
 [![下载 Android APK](https://img.shields.io/badge/Download-APK-238636?logo=android&logoColor=white)](https://fireworksky.github.io/tML-Pocket-Launcher/index.html#install)
 [![iOS 项目](https://img.shields.io/badge/iOS-Project-0969da?logo=apple&logoColor=white)](https://github.com/IndiiSkies/tML-Pocket-iOS)
+[![服务端托管](https://img.shields.io/badge/Server-Hoster-409566?logo=github&logoColor=white)](https://github.com/ItzOliverGuys/tML-Pocket-Hoster)
 [![Discord 成员人数](https://img.shields.io/badge/dynamic/json?url=https%3A%2F%2Fdiscord.com%2Fapi%2Fv10%2Finvites%2FEzChN5tDW%3Fwith_counts%3Dtrue&query=%24.approximate_member_count&label=Discord&suffix=%20members&logo=discord&logoColor=white&color=5865F2)](https://discord.gg/EzChN5tDW)
 [![QQ 群](https://img.shields.io/badge/QQ-Group-12b7f5?logo=qq&logoColor=white)](https://qm.qq.com/q/260HNI4rsU)
 [![YouTube](https://img.shields.io/badge/YouTube-%40tMLPocketLauncher-202124?logo=youtube&logoColor=white)](https://www.youtube.com/@tMLPocketLauncher)
@@ -35,7 +36,7 @@ iPhone 和 iPad 版仍处于实验阶段。[查看 iOS 设备要求与安装指�
 - **多版本与存档**　同时安装多个 tModLoader 版本，分开管理角色、世界和模组，启动前可自动备份。
 - **触控与键鼠**　在游戏里调整摇杆和按键位置，绑定模组快捷键，或接入键鼠。
 - **性能调节**　切换 OpenGL ES 或 Vulkan，调整分辨率、内存和帧率上限。
-- **多人联机**　用手机创建多人世界，与好友联机（实验性）。
+- **多人联机**　用手机创建多人世界，与好友联机（实验性），或使用配套应用 [tML Pocket Hoster](https://github.com/ItzOliverGuys/tML-Pocket-Hoster) 开设专用服务器。
 
 ## 开始使用
 

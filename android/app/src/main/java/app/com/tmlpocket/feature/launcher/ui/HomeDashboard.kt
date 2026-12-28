@@ -57,6 +57,7 @@ internal val quickDetails = linkedMapOf(
     "packs" to "Save enabled mods",
     "patches" to "Compatibility and extensions",
     "controls" to "Controls and input",
+    "hoster" to "tML Pocket Hoster",
     "storage" to "Assets and saves",
     "tasks" to "Progress and queue",
     "accounts" to "Steam / GOG",
@@ -70,7 +71,7 @@ internal fun ShortcutPicker(ui: LauncherUi, close: () -> Unit) {
     val liquid = LocalLauncherSkin.current == "liquid"
     val colors = MaterialTheme.colorScheme
     val dark = colors.background.luminance() < .45f
-    val tools = ui.preferences.optJSONArray("quickTools")?.libraryStrings() ?: listOf("mods", "browse", "controls", "storage")
+    val tools = ui.preferences.optJSONArray("quickTools")?.libraryStrings() ?: listOf("mods", "browse", "controls", "hoster")
     val draft = remember { mutableStateListOf<String>().apply { addAll(tools) } }
     var full by remember { mutableStateOf(false) }
     val saveLayout = {
