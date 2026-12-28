@@ -24,6 +24,7 @@ import android.view.InputDevice
 import android.content.res.Configuration
 import android.view.MotionEvent
 import android.view.View
+import android.view.ViewConfiguration
 import android.view.ViewGroup
 import android.view.WindowInsets
 import android.view.WindowInsetsController
@@ -104,6 +105,7 @@ abstract class GameHostActivity : Activity(), InputManager.InputDeviceListener {
     }
 
     private fun resetInputDevices() {
+        gameBack.cancel()
         ignoringEdgeTouch = false
         inputDevices.reset()
     }
@@ -173,12 +175,24 @@ abstract class GameHostActivity : Activity(), InputManager.InputDeviceListener {
 
     internal val inlineName = InlineControlName(this)
     internal fun openControlName(id: Int, options: org.json.JSONObject) {
-        if (!isFinishing && !isDestroyed) inlineName.open(id, options, sdlSurface() ?: return)
+        if (isFinishing || isDestroyed) return
+        val surface = sdlSurface() ?: return
+        gameBack.cancel()
+        inlineName.open(id, options, surface)
     }
     private var overlay: GameOverlay? = null
     private var modReloadOverlay: ModReloadOverlay? = null
     private var bootMusicPlayer: LoadingMusicPlayer? = null
     private var toolsOverlay: GameToolsOverlay? = null
+    private val backHandler = Handler(Looper.getMainLooper())
+    private val gameBack = GameBackGesture(
+        schedule = { backHandler.postDelayed(it, ViewConfiguration.getDoubleTapTimeout().toLong()) },
+        remove = { backHandler.removeCallbacks(it) },
+        onSingle = {
+            if (canHandleGameBack() && toolsOverlay?.closeMenu() != true) AndroidBridge.postBack()
+        },
+        onDouble = { toolsOverlay?.toggleVisibility() },
+    )
     private var startupView: View? = null
     private var startupStatusText: TextView? = null
     private var startupProgressBar: ProgressBar? = null
@@ -510,6 +524,7 @@ abstract class GameHostActivity : Activity(), InputManager.InputDeviceListener {
             return
         }
         // A fresh field click may reopen the keyboard after Back.
+        gameBack.cancel()
         gameIme = if (manual) GameIme.MANUAL else GameIme.REQUESTED
         Log.i(IME_TAG, "Game IME show requested ($request)")
         if (!showSdlIme()) gameIme = GameIme.IDLE
@@ -775,7 +790,9 @@ abstract class GameHostActivity : Activity(), InputManager.InputDeviceListener {
         val overlayInteractive = overlay?.interactive == true
         val reloadBusy = modReloadOverlay?.isReloadActive == true
         val visible = !startupVisible || failed || overlayInteractive
-        toolsOverlay?.visibility = if (!startupVisible && !coldBootRevealing && !reloadBusy && !failed && !overlayInteractive) View.VISIBLE else View.GONE
+        val showTools = !startupVisible && !coldBootRevealing && !reloadBusy && !failed && !overlayInteractive
+        if (!showTools) gameBack.cancel()
+        toolsOverlay?.visibility = if (showTools) View.VISIBLE else View.GONE
         startupView?.visibility = if (startupVisible && !failed && !overlayInteractive) View.VISIBLE else View.GONE
         sdlSurface()?.let { surface ->
             val offscreenX = ((surface.parent as? View)?.width?.takeIf { it > 0 } ?: surface.width).toFloat()
@@ -1051,19 +1068,23 @@ abstract class GameHostActivity : Activity(), InputManager.InputDeviceListener {
     // SDL can ask Android to handle Back explicitly.
     fun superOnBackPressed() = handleGameBack()
 
+    private fun canHandleGameBack() =
+        bridgeAttached && activityResumed && hasWindowFocus() && !isFinishing && !isDestroyed &&
+            !startupVisible && !failed && !inlineName.active && !gameImeRequested &&
+            !bootModLoadActive && modReloadOverlay?.isReloadActive != true && overlay?.interactive != true
+
     private fun handleGameBack() {
-        if (inlineName.active) { inlineName.close(); return }
-        if (overlay?.handleBack() == true) return
-        if (bootModLoadActive || modReloadOverlay?.isReloadActive == true) {
-            cancelActiveModLoad()
-            return
+        when {
+            inlineName.active -> inlineName.close()
+            overlay?.handleBack() == true -> Unit
+            bootModLoadActive || modReloadOverlay?.isReloadActive == true -> cancelActiveModLoad()
+            gameImeRequested && bridgeAttached && !startupVisible && !failed -> observeGameIme(false, back = true)
+            canHandleGameBack() -> {
+                gameBack.press()
+                return
+            }
         }
-        if (!bridgeAttached || startupVisible || failed) return
-        if (gameImeRequested) {
-            observeGameIme(false, back = true)
-            return
-        }
-        toolsOverlay?.toggleVisibility()
+        gameBack.cancel()
     }
 
     override fun onTrimMemory(level: Int) {

@@ -787,6 +787,8 @@ object AndroidBridge {
 
     @JvmStatic fun postFocus(focused: Boolean) = post(kind = EVENT_FOCUS, focused = focused)
 
+    fun postBack() = post(EVENT_BACK)
+
     fun postKeyboardRequest() = post(EVENT_KEYBOARD_REQUEST)
 
     @JvmStatic
