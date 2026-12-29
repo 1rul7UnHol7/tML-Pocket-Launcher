@@ -1398,8 +1398,29 @@ internal class LauncherController(private val context: Context) {
                                     it.name.startsWith("tml-") ||
                                     it.name.startsWith("workshop-"))
                         }
-                        ?.forEach { check(it.delete()) { "无法清理 ${it.name}" } }
-                    releaseCacheFiles().forEach { check(it.delete()) { "无法清理 ${it.name}" } }
+                        ?.forEach {
+                            if (!it.delete()) Log.w("tMLPocketLauncher", "无法清理缓存文件 ${it.name}")
+                        }
+                    updateApkCacheFiles(context.cacheDir)
+                        .filterNot {
+                            it.name.endsWith(".part") ||
+                                app.com.tmlpocket.feature.releases.ChannelReleaseRepository.isActiveExportFile(it)
+                        }
+                        .forEach {
+                            if (!it.delete()) Log.w("tMLPocketLauncher", "无法清理更新包缓存 ${it.name}")
+                        }
+                    File(context.cacheDir, "apk-updates-export").listFiles().orEmpty()
+                        .filter {
+                            it.isDirectory &&
+                                !app.com.tmlpocket.feature.releases.ChannelReleaseRepository.isActiveExportFile(it) &&
+                                it.listFiles().orEmpty().isEmpty()
+                        }
+                        .forEach { it.delete() }
+                    releaseCacheFiles()
+                        .filterNot { it.name.endsWith(".part") }
+                        .forEach {
+                            if (!it.delete()) Log.w("tMLPocketLauncher", "无法清理发布缓存 ${it.name}")
+                        }
                     storage()
                 }
                 "logs" -> JSONObject().put("text", GameCrashReports.readLogs(context))
@@ -2085,7 +2106,9 @@ internal class LauncherController(private val context: Context) {
                                 it.name.startsWith("tml-") ||
                                 it.name.startsWith("workshop-"))
                     }
-                    ?.sumOf { it.length() } ?: 0L) + releaseCacheFiles().sumOf { it.length() },
+                    ?.sumOf { it.length() } ?: 0L) +
+                    updateApkCacheFiles(context.cacheDir).sumOf { it.length() } +
+                    releaseCacheFiles().sumOf { it.length() },
             )
     }
 
@@ -2267,6 +2290,32 @@ internal class LauncherController(private val context: Context) {
             "gl-program-cache",
             "dxbc-cache",
         )
+
+        private val UPDATE_APK_CACHE_DIRS = listOf(
+            "launcher-updates",
+            "apk-updates",
+            "apk-updates-export",
+        )
+
+        internal fun updateApkCacheFiles(cacheDir: File): List<File> =
+            UPDATE_APK_CACHE_DIRS.flatMap { dirName ->
+                val dir = File(cacheDir, dirName)
+                if (!dir.isDirectory || java.nio.file.Files.isSymbolicLink(dir.toPath())) {
+                    emptyList()
+                } else {
+                    dir.listFiles().orEmpty().flatMap { entry ->
+                        when {
+                            java.nio.file.Files.isSymbolicLink(entry.toPath()) -> emptyList()
+                            entry.isFile -> listOf(entry)
+                            entry.isDirectory && dirName == "apk-updates-export" ->
+                                entry.listFiles().orEmpty().filter {
+                                    it.isFile && !java.nio.file.Files.isSymbolicLink(it.toPath())
+                                }
+                            else -> emptyList()
+                        }
+                    }
+                }
+            }
 
         private fun fileTreeBytes(file: File): Long {
             if (!file.exists()) return 0L

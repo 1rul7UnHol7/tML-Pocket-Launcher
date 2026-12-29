@@ -11,7 +11,8 @@ namespace MobileJoystick;
 internal static class DefaultControlTextures
 {
 	private const string BuiltInManifest = "Assets/TexturePacks/AndroidMobileControls.json";
-	private static readonly Dictionary<string, Texture2D> builtInTextures = new(StringComparer.Ordinal);
+	private static readonly Dictionary<string, (Texture2D Texture, ControlTextureEntry Entry)> resolved = new(StringComparer.Ordinal);
+	private static readonly Dictionary<string, ControlTextureEntry> resolvedEntries = new(StringComparer.Ordinal);
 	private static readonly HashSet<string> warnedMissingDefaults = new(StringComparer.Ordinal);
 	private static ControlTexturePackManifest builtInManifest;
 
@@ -36,13 +37,26 @@ internal static class DefaultControlTextures
 
 	internal static void RefreshArtwork()
 	{
-		builtInTextures.Clear();
+		resolved.Clear();
+		resolvedEntries.Clear();
 		warnedMissingDefaults.Clear();
 		if (builtInManifest == null) return;
+		var loaded = new Dictionary<string, Texture2D>(builtInManifest.Textures.Count, StringComparer.Ordinal);
 		foreach (ControlTextureEntry entry in builtInManifest.Textures.Values) {
+			resolvedEntries[entry.Id] = entry;
 			string name = Path.ChangeExtension(entry.File, null);
-			if (UiTextureAssets.HasAsset(name))
-				builtInTextures[entry.Id] = UiTextureAssets.Request(name).Value;
+			if (UiTextureAssets.HasAsset(name)) {
+				Texture2D texture = UiTextureAssets.Request(name).Value;
+				loaded[entry.Id] = texture;
+				resolved[entry.Id] = (texture, entry);
+			}
+		}
+		foreach (var (alias, id) in builtInManifest.Mappings) {
+			if (!resolvedEntries.ContainsKey(alias) && builtInManifest.Textures.TryGetValue(id, out ControlTextureEntry entry))
+				resolvedEntries[alias] = entry;
+			if (!resolved.ContainsKey(alias) && loaded.TryGetValue(id, out Texture2D texture)
+				&& builtInManifest.Textures.TryGetValue(id, out ControlTextureEntry mappedEntry))
+				resolved[alias] = (texture, mappedEntry);
 		}
 	}
 
@@ -61,28 +75,21 @@ internal static class DefaultControlTextures
 		LauncherControlArtwork.Unload();
 		CustomControlTextures.Unload();
 		// UiTextureAssets owns the shared textures.
-		builtInTextures.Clear();
+		resolved.Clear();
+		resolvedEntries.Clear();
 		builtInManifest = null;
 		warnedMissingDefaults.Clear();
 	}
 
 	internal static ControlTextureEntry FindTexture(string name)
-	{
-		if (builtInManifest == null || string.IsNullOrWhiteSpace(name)) return null;
-		string id = builtInManifest.Textures.ContainsKey(name) ? name
-			: builtInManifest.Mappings.TryGetValue(name, out string mapped) ? mapped : null;
-		return id != null && builtInManifest.Textures.TryGetValue(id, out ControlTextureEntry entry) ? entry : null;
-	}
+		=> !string.IsNullOrWhiteSpace(name) && resolvedEntries.TryGetValue(name, out ControlTextureEntry entry) ? entry : null;
 
 	internal static bool TryDraw(SpriteBatch batch, string name, Vector2 center, float size, Color color)
 	{
-		if (builtInManifest == null || string.IsNullOrWhiteSpace(name)) return false;
-		string id = builtInManifest.Textures.ContainsKey(name) ? name
-			: builtInManifest.Mappings.TryGetValue(name, out string mapped) ? mapped : null;
-		if (id == null || !builtInManifest.Textures.TryGetValue(id, out ControlTextureEntry entry)) return false;
-		Texture2D texture;
+		if (string.IsNullOrWhiteSpace(name) || !resolved.TryGetValue(name, out var pair)) return false;
+		Texture2D texture = pair.Texture;
+		ControlTextureEntry entry = pair.Entry;
 		try {
-			if (!builtInTextures.TryGetValue(id, out texture)) return false;
 			Rectangle source = texture.Bounds;
 			if (entry.Source != null) {
 				int[] crop = entry.Source;
@@ -100,9 +107,9 @@ internal static class DefaultControlTextures
 	internal static bool TryDrawFrame(SpriteBatch batch, string name, Rectangle bounds, int corner,
 		float scale, Color color, bool frameOnly = false)
 	{
-		ControlTextureEntry entry = FindTexture(name);
-		Texture2D texture = GetTexture(name);
-		if (entry == null || texture == null) return false;
+		if (string.IsNullOrWhiteSpace(name) || !resolved.TryGetValue(name, out var pair)) return false;
+		ControlTextureEntry entry = pair.Entry;
+		Texture2D texture = pair.Texture;
 		Rectangle source = entry.Source is int[] crop ? new Rectangle(crop[0], crop[1], crop[2], crop[3]) : texture.Bounds;
 		if (!texture.Bounds.Contains(source)) return false;
 		Vector2 center = new(bounds.X + (.5f + entry.OffsetX) * bounds.Width,
@@ -126,11 +133,5 @@ internal static class DefaultControlTextures
 	}
 
 	internal static Texture2D GetTexture(string name)
-	{
-		if (builtInManifest == null) return null;
-		string id = builtInManifest.Textures.ContainsKey(name) ? name
-			: builtInManifest.Mappings.TryGetValue(name, out string mapped) ? mapped : null;
-		if (id == null) return null;
-		return builtInTextures.TryGetValue(id, out Texture2D texture) ? texture : null;
-	}
+		=> !string.IsNullOrWhiteSpace(name) && resolved.TryGetValue(name, out var pair) ? pair.Texture : null;
 }

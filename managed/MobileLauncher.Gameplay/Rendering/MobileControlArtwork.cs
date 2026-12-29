@@ -17,23 +17,67 @@ internal static class MobileControlArtwork
 	internal static bool ShowLockedTarget(MobileControlAction action)
 		=> action == MobileControlAction.TargetLockToggle && MobileJoystickInput.TargetLockEnabled;
 
+	private static uint cachedActionTick = uint.MaxValue;
+	private static int cachedActionPlayer = -1;
+	private static bool cachedGrappleValid, cachedHealValid, cachedManaValid;
+	private static Item cachedGrappleItem, cachedHealItem, cachedManaItem;
+
+	internal static void ClearCache()
+	{
+		cachedActionTick = uint.MaxValue;
+		cachedActionPlayer = -1;
+		cachedGrappleValid = cachedHealValid = cachedManaValid = false;
+		cachedGrappleItem = cachedHealItem = cachedManaItem = null;
+	}
+
 	internal static Item GetActionItem(MobileControlAction action)
 	{
-		if (Main.gameMenu || Main.myPlayer < 0 || Main.myPlayer >= Main.maxPlayers) return null;
+		if (Main.gameMenu || Main.myPlayer < 0 || Main.myPlayer >= Main.maxPlayers) {
+			if (cachedActionPlayer != -1) ClearCache();
+			return null;
+		}
 		Player player = Main.LocalPlayer;
-		return action switch {
-			MobileControlAction.UseItem => player.HeldItem,
-			MobileControlAction.Interact => MobileJoystickInput.GetPriorityRightClickOrHeldItem(),
-			MobileControlAction.Grapple => player.QuickGrapple_GetItemToUse(),
-			MobileControlAction.Mount or MobileControlAction.QuickMount => player.miscEquips[3],
-			MobileControlAction.Heal => player.QuickHeal_GetItemToUse(),
-			MobileControlAction.Mana => player.QuickMana_GetItemToUse(),
-			_ => null
-		};
+		if (action is MobileControlAction.UseItem) return player.HeldItem;
+		if (action is MobileControlAction.Interact) return MobileJoystickInput.GetPriorityRightClickOrHeldItem();
+		if (action is MobileControlAction.Mount or MobileControlAction.QuickMount) return player.miscEquips[3];
+		if (action is not (MobileControlAction.Grapple or MobileControlAction.Heal or MobileControlAction.Mana)) return null;
+
+		// Bypass the per-tick cache while paused so Autopause inventory swaps update icons immediately.
+		if (Main.gamePaused) {
+			return action switch {
+				MobileControlAction.Grapple => player.QuickGrapple_GetItemToUse(),
+				MobileControlAction.Heal => player.QuickHeal_GetItemToUse(),
+				MobileControlAction.Mana => player.QuickMana_GetItemToUse(),
+				_ => null
+			};
+		}
+
+		uint tick = Main.GameUpdateCount;
+		int playerIndex = Main.myPlayer;
+		if (tick != cachedActionTick || playerIndex != cachedActionPlayer) {
+			cachedActionTick = tick;
+			cachedActionPlayer = playerIndex;
+			cachedGrappleValid = cachedHealValid = cachedManaValid = false;
+			cachedGrappleItem = cachedHealItem = cachedManaItem = null;
+		}
+
+		switch (action) {
+			case MobileControlAction.Grapple:
+				if (!cachedGrappleValid) { cachedGrappleItem = player.QuickGrapple_GetItemToUse(); cachedGrappleValid = true; }
+				return cachedGrappleItem;
+			case MobileControlAction.Heal:
+				if (!cachedHealValid) { cachedHealItem = player.QuickHeal_GetItemToUse(); cachedHealValid = true; }
+				return cachedHealItem;
+			case MobileControlAction.Mana:
+				if (!cachedManaValid) { cachedManaItem = player.QuickMana_GetItemToUse(); cachedManaValid = true; }
+				return cachedManaItem;
+			default:
+				return null;
+		}
 	}
 
 	internal static bool DrawButton(SpriteBatch batch, MobileControlAction action, Vector2 center,
-		float radius, Color color, bool highlighted = false, Item itemOverride = null, string textureName = null)
+		float radius, Color color, bool highlighted = false, Item itemOverride = null, string textureName = null, bool resolveItem = true)
 	{
 		if (action == MobileControlAction.TogglePointerMode) {
 			NativeControlTheme.Legacy(batch, highlighted ? "PhonePressedCircle" : "PhoneTealCircle",
@@ -69,7 +113,7 @@ internal static class MobileControlArtwork
 			NativeControlTheme.Legacy(batch, defaultTexture, center, radius * 2f, highlighted ? Color.White : color);
 			return true;
 		}
-		Item item = itemOverride ?? GetActionItem(action);
+		Item item = itemOverride ?? (resolveItem ? GetActionItem(action) : null);
 		if (UiTextureAssets.UseMobileTextures && !highlighted && entry == null &&
 			action is (MobileControlAction.Grapple or MobileControlAction.Mount or MobileControlAction.QuickMount)
 			&& item is not { IsAir: false }) color *= .52f;

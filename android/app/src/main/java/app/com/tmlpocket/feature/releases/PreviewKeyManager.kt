@@ -1,8 +1,12 @@
 package app.com.tmlpocket.feature.releases
 
 import android.content.Context
+import android.provider.Settings
+import java.io.ByteArrayOutputStream
+import java.io.InputStream
 import java.nio.charset.StandardCharsets
 import java.security.KeyFactory
+import java.security.MessageDigest
 import java.security.PublicKey
 import java.security.Signature
 import java.security.spec.X509EncodedKeySpec
@@ -13,6 +17,11 @@ internal object PreviewKeyManager {
     private const val KEY_RAW_TOKEN = "signed_key_token"
     private const val KEY_REVOKED_IDS = "revoked_key_ids"
     private const val PREFIX = "TMLP1"
+    private const val MAX_RESPONSE_BYTES = 8 * 1024
+    private const val DEVICE_ID_PREFIX = "dv1-"
+    private const val DEVICE_ID_CONTEXT = "tmlp-preview-device-v1:"
+
+    @Volatile private var cachedDeviceId: String? = null
 
     // Public ECDSA P-256 SPKI DER key ONLY (private signing key stays strictly outside git).
     private const val PUBLIC_KEY_SPKI_B64 =
@@ -87,6 +96,46 @@ internal object PreviewKeyManager {
 
     private fun prefs(context: Context) =
         context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+
+    /**
+     * Compatibility helpers for upstream's cloud crash uploader and its pure utility tests.
+     * The fork UI does not offer cloud upload because offline TMLP1 keys cannot authenticate
+     * against the online TMLP-PV Worker gate.
+     */
+    fun storedToken(context: Context): String? =
+        prefs(context).getString(KEY_RAW_TOKEN, null)?.takeIf { it.isNotBlank() }
+
+    internal fun deriveDeviceId(rawAndroidId: String): String? {
+        val cleaned = rawAndroidId.trim()
+        if (cleaned.isEmpty()) return null
+        val digest = MessageDigest.getInstance("SHA-256")
+            .digest((DEVICE_ID_CONTEXT + cleaned).toByteArray(Charsets.UTF_8))
+        return DEVICE_ID_PREFIX + Base64.getUrlEncoder().withoutPadding().encodeToString(digest)
+    }
+
+    internal fun deviceId(context: Context): String? {
+        cachedDeviceId?.let { return it }
+        val androidId = runCatching {
+            Settings.Secure.getString(context.applicationContext.contentResolver, Settings.Secure.ANDROID_ID)
+        }.getOrNull() ?: return null
+        return deriveDeviceId(androidId)?.also { cachedDeviceId = it }
+    }
+
+    internal fun readBoundedUtf8(stream: InputStream?, maxBytes: Int = MAX_RESPONSE_BYTES): String {
+        if (stream == null) return ""
+        val out = ByteArrayOutputStream()
+        val buf = ByteArray(1024)
+        var total = 0
+        stream.use { input ->
+            while (total < maxBytes) {
+                val read = input.read(buf, 0, minOf(buf.size, maxBytes - total))
+                if (read <= 0) break
+                out.write(buf, 0, read)
+                total += read
+            }
+        }
+        return out.toString(Charsets.UTF_8.name())
+    }
 
     fun storedRevokedIds(context: Context): Set<String> =
         prefs(context).getStringSet(KEY_REVOKED_IDS, emptySet()).orEmpty()

@@ -344,8 +344,11 @@ internal static partial class MobileJoystickInput
 			string validated = MobileKeyboardBindings.Validate(rawKey);
 			if (validated.Length > 0) MobileKeyboardBindings.Hold(validated);
 		}
-		foreach (string trigger in LauncherControlBindings.Resolve(key)) HoldLauncherTrigger(trigger);
+		var matches = resolvedTriggers ??= new List<string>(4);
+		LauncherControlBindings.ResolveKeyInto(key, matches);
+		for (int i = 0; i < matches.Count; i++) HoldLauncherTrigger(matches[i]);
 	}
+	[ThreadStatic] private static List<string> resolvedTriggers;
 	private static void HoldLauncherTrigger(string trigger)
 	{
 		bool pressed = launcherTriggers.Add(trigger) && !previousLauncherTriggers.Contains(trigger);

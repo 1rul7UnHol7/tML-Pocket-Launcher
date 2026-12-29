@@ -125,6 +125,27 @@ internal readonly struct MobileItemDrawing : IDisposable
 		if (!scopedTransform.HasValue) UiMatrix(null) = transform;
 	}
 
+	private static Action invalidateSpriteBatchCache;
+	private static bool invalidateSpriteBatchCacheResolved;
+
+	internal static void InvalidateSpriteBatchCache()
+	{
+		if (!invalidateSpriteBatchCacheResolved) {
+			Action action = AppContext.GetData("MobileLauncher.InvalidateSpriteBatchCache") as Action;
+			if (action != null) {
+				invalidateSpriteBatchCache = action;
+				invalidateSpriteBatchCacheResolved = true;
+			}
+		}
+		invalidateSpriteBatchCache?.Invoke();
+	}
+
+	internal static void ResetSpriteBatchCacheLookup()
+	{
+		invalidateSpriteBatchCache = null;
+		invalidateSpriteBatchCacheResolved = false;
+	}
+
 	public void Dispose()
 	{
 		bool intercepted = passIntercepted;
@@ -162,7 +183,7 @@ internal readonly struct MobileItemDrawing : IDisposable
 		device.Textures[2] = tex2;
 		device.Textures[3] = tex3;
 		// Custom item shaders can leave SpriteBatchFastPathPatch's cached effect/transform stale.
-		(AppContext.GetData("MobileLauncher.InvalidateSpriteBatchCache") as Action)?.Invoke();
+		InvalidateSpriteBatchCache();
 		batch.Begin(sort, blend, sampler, depth, rasterizer, effect, transform);
 	}
 

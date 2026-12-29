@@ -500,7 +500,7 @@ internal object GameCrashReports {
         root(context).listFiles().orEmpty().filter { File(it, "report.log").isFile }
             .maxByOrNull { File(it, "report.log").lastModified() }?.name ?: error("没有已保存的崩溃报告")
 
-    fun archive(context: Context, session: String): android.net.Uri {
+    fun archiveFile(context: Context, session: String): File {
         val folder = directory(context, session)
         check(File(folder, "report.log").isFile)
         val file = File(folder, "tML-crash-$session.zip")
@@ -513,8 +513,15 @@ internal object GameCrashReports {
                 check(staging.renameTo(file))
             } finally { staging.delete() }
         }
-        return androidx.core.content.FileProvider.getUriForFile(context, "${context.packageName}.controlpacks", file)
+        return file
     }
+
+    fun archive(context: Context, session: String): android.net.Uri =
+        androidx.core.content.FileProvider.getUriForFile(
+            context,
+            "${context.packageName}.controlpacks",
+            archiveFile(context, session),
+        )
 
     fun readLogs(context: Context): String {
         val gameStorage = GameStorage(context)

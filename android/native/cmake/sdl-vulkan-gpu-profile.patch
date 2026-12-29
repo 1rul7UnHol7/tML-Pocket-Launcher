@@ -1,0 +1,156 @@
+diff --git a/src/gpu/vulkan/SDL_gpu_vulkan.c b/src/gpu/vulkan/SDL_gpu_vulkan.c
+index 059fb07..c97d149 100644
+--- a/src/gpu/vulkan/SDL_gpu_vulkan.c
++++ b/src/gpu/vulkan/SDL_gpu_vulkan.c
+@@ -36,8 +36,20 @@
+ 
+ #ifdef SDL_PLATFORM_ANDROID
+ #include "../../core/android/SDL_android.h"
++#include "FNA3D_GPUProfile.h"
+ #include <dlfcn.h>
+ 
++static const char *TmlVulkan_GetProfileEnv(const char *name, void *userdata)
++{
++    const char *val;
++    (void)userdata;
++    val = SDL_GetHint(name);
++    if (val != NULL && val[0] != '\0') {
++        return val;
++    }
++    return SDL_getenv(name);
++}
++
+ typedef int (*TmlSwappyIsEnabledConfigFn)(void);
+ typedef void (*TmlSwappyVkDetermineDeviceExtensionsFn)(void *, Uint32, void *, Uint32 *, char **);
+ typedef void (*TmlSwappyVkSetQueueFamilyIndexFn)(void *, void *, Uint32);
+@@ -1335,6 +1347,8 @@ struct VulkanRenderer
+     SDL_GPUGraphicsPipeline *presentPipelines[SDL_GPU_TEXTUREFORMAT_MAX_ENUM_VALUE];
+     SDL_GPUGraphicsPipeline *presentCasPipelines[SDL_GPU_TEXTUREFORMAT_MAX_ENUM_VALUE];
+     bool presentCasEnabled;
++    FNA3D_VulkanGPUInfo gpuIdentity;
++    FNA3D_VulkanProfile gpuProfile;
+ #endif
+ 
+     // Wave 3: single-submit batching & batched startup texture layout transitions.
+@@ -4963,7 +4977,8 @@ static void VULKAN_INTERNAL_CheckSurfaceRotation(VulkanRenderer *renderer, Windo
+     // Some Android drivers report SUBOPTIMAL even when the extent is unchanged.
+     // Recreate for a new orientation without looping on a permanent SUBOPTIMAL.
+     VkSurfaceCapabilitiesKHR caps;
+-    if (renderer->prerotateDevice && !windowData->needsSwapchainRecreate &&
++    if (renderer->prerotateDevice && renderer->gpuProfile.allowPrerotate &&
++        !windowData->needsSwapchainRecreate &&
+         renderer->vkGetPhysicalDeviceSurfaceCapabilitiesKHR(renderer->physicalDevice, windowData->surface, &caps) == VK_SUCCESS &&
+         caps.currentTransform != windowData->surfaceTransform) {
+         windowData->needsSwapchainRecreate = true;
+@@ -5156,22 +5171,32 @@ static Uint32 VULKAN_INTERNAL_CreateSwapchain(
+ #ifdef SDL_PLATFORM_ANDROID
+     swapchainCreateInfo.preTransform = VK_SURFACE_TRANSFORM_IDENTITY_BIT_KHR;
+     const VkSurfaceCapabilitiesKHR *caps = &swapchainSupportDetails.capabilities;
+-    windowData->surfaceTransform = caps->currentTransform;
+-    bool swapAxes = caps->currentTransform == VK_SURFACE_TRANSFORM_ROTATE_90_BIT_KHR ||
+-                    caps->currentTransform == VK_SURFACE_TRANSFORM_ROTATE_270_BIT_KHR;
++    VkSurfaceTransformFlagBitsKHR desiredTransform =
++        renderer->gpuProfile.allowPrerotate
++            ? caps->currentTransform
++            : VK_SURFACE_TRANSFORM_IDENTITY_BIT_KHR;
++    windowData->surfaceTransform = desiredTransform;
++    bool swapAxes = desiredTransform == VK_SURFACE_TRANSFORM_ROTATE_90_BIT_KHR ||
++                    desiredTransform == VK_SURFACE_TRANSFORM_ROTATE_270_BIT_KHR;
+     bool opaqueSwapchainUnsupported =
+         (caps->supportedCompositeAlpha & VK_COMPOSITE_ALPHA_OPAQUE_BIT_KHR) == 0;
++    {
++        SDL_PropertiesID globalProps = SDL_GetGlobalProperties();
++        if (globalProps != 0) {
++            SDL_SetBooleanProperty(globalProps, "tml.gpu.vulkan.opaque_swapchain_unsupported", opaqueSwapchainUnsupported);
++        }
++    }
+     bool needPresentPipeline =
+         renderer->prerotateDevice &&
+-        (caps->supportedTransforms & caps->currentTransform) &&
++        (caps->supportedTransforms & desiredTransform) &&
+         (swapAxes ||
+-         caps->currentTransform == VK_SURFACE_TRANSFORM_ROTATE_180_BIT_KHR ||
++         desiredTransform == VK_SURFACE_TRANSFORM_ROTATE_180_BIT_KHR ||
+          ((renderer->presentCasEnabled || opaqueSwapchainUnsupported) &&
+-          caps->currentTransform == VK_SURFACE_TRANSFORM_IDENTITY_BIT_KHR));
++          desiredTransform == VK_SURFACE_TRANSFORM_IDENTITY_BIT_KHR));
+     if (needPresentPipeline) {
+         SDL_GPUTextureFormat format = SwapchainCompositionToSDLFormat(windowData->swapchainComposition, windowData->usingFallbackFormat);
+         if (VULKAN_INTERNAL_PreparePresentPipeline(renderer, format)) {
+-            swapchainCreateInfo.preTransform = caps->currentTransform;
++            swapchainCreateInfo.preTransform = desiredTransform;
+             // Android reports the requested window size in its current orientation.
+             // Clamp the rotated buffer axes against Vulkan's image extent limits.
+             Uint32 imageWidth = swapAxes ? windowData->swapchainCreateHeight : windowData->swapchainCreateWidth;
+@@ -5224,6 +5249,7 @@ static Uint32 VULKAN_INTERNAL_CreateSwapchain(
+         SDL_LogWarn(SDL_LOG_CATEGORY_GPU, "Pre-rotated swapchain unavailable (%d), retrying identity", (int)vulkanResult);
+         swapchainCreateInfo.preTransform = VK_SURFACE_TRANSFORM_IDENTITY_BIT_KHR;
+         windowData->surfaceTransform = VK_SURFACE_TRANSFORM_IDENTITY_BIT_KHR;
++        renderer->gpuProfile.allowPrerotate = 0;
+         swapchainCreateInfo.imageExtent.width = windowData->width;
+         swapchainCreateInfo.imageExtent.height = windowData->height;
+         vulkanResult = renderer->vkCreateSwapchainKHR(renderer->logicalDevice, &swapchainCreateInfo, NULL, &windowData->swapchain);
+@@ -6064,6 +6090,14 @@ static void VULKAN_DestroyDevice(
+     SDL_free(renderer->claimedWindows);
+ 
+ #ifdef SDL_PLATFORM_ANDROID
++    {
++        SDL_PropertiesID globalProps = SDL_GetGlobalProperties();
++        if (globalProps != 0 &&
++            SDL_GetPointerProperty(globalProps, FNA3D_VK_IDENTITY_SDL_PROP, NULL) == (void *)&renderer->gpuIdentity) {
++            SDL_ClearProperty(globalProps, FNA3D_VK_IDENTITY_SDL_PROP);
++            SDL_ClearProperty(globalProps, "tml.gpu.vulkan.opaque_swapchain_unsupported");
++        }
++    }
+     if (renderer->prerotateDevice) {
+         for (unsigned i = 0; i < SDL_arraysize(renderer->presentPipelines); ++i) {
+             SDL_ReleaseGPUGraphicsPipeline(device, renderer->presentPipelines[i]);
+@@ -13814,8 +13848,48 @@ static SDL_GPUDevice *VULKAN_CreateDevice(bool debugMode, bool preferLowPower, S
+     }
+ #ifdef SDL_PLATFORM_ANDROID
+     {
++        char profileLog[512];
++        const VkPhysicalDeviceProperties *vkProps = &renderer->physicalDeviceProperties.properties;
++        const Uint32 driverId = renderer->supports.KHR_driver_properties
++            ? (Uint32)renderer->physicalDeviceDriverProperties.driverID
++            : 0u;
++        const char *driverName = renderer->supports.KHR_driver_properties
++            ? renderer->physicalDeviceDriverProperties.driverName
++            : NULL;
++        const char *driverInfo = renderer->supports.KHR_driver_properties
++            ? renderer->physicalDeviceDriverProperties.driverInfo
++            : NULL;
+         SDL_PropertiesID globalProps = SDL_GetGlobalProperties();
++
++        FNA3D_GPUIdentification_IdentifyVulkan(
++            vkProps->vendorID,
++            vkProps->deviceID,
++            driverId,
++            vkProps->driverVersion,
++            vkProps->apiVersion,
++            vkProps->deviceName,
++            driverName,
++            driverInfo,
++            renderer->hasUmaCoherentMemory ? 1u : 0u,
++            &renderer->gpuIdentity);
++        FNA3D_VulkanProfile_Resolve(
++            &renderer->gpuIdentity,
++            TmlVulkan_GetProfileEnv,
++            NULL,
++            &renderer->gpuProfile);
++
++        renderer->umaBuffersEnabled = renderer->gpuProfile.allowUmaDirectUpload != 0;
++        renderer->singleSubmitEnabled = renderer->gpuProfile.allowSingleSubmit != 0;
++        renderer->batchInitBarriersEnabled = renderer->gpuProfile.allowBatchInitBarriers != 0;
++
++        FNA3D_VulkanProfile_FormatLog(&renderer->gpuIdentity, &renderer->gpuProfile, profileLog, sizeof(profileLog));
++        SDL_LogInfo(SDL_LOG_CATEGORY_GPU, "%s", profileLog);
++
+         if (globalProps != 0) {
++            SDL_SetPointerProperty(
++                globalProps,
++                FNA3D_VK_IDENTITY_SDL_PROP,
++                (void *)&renderer->gpuIdentity);
+             SDL_SetPointerProperty(
+                 globalProps,
+                 "tml.gpu.vulkan.direct_buffer_upload_fn",

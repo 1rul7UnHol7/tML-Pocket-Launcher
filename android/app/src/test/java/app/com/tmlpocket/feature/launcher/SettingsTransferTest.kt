@@ -77,6 +77,9 @@ class SettingsTransferTest {
         val imported = SettingsTransfer.parseImport(modified.toString(), sampleDevice).preferencesPatch
         assertFalse(imported.has("perfCustomCpu"))
         assertEquals(100, imported.getInt("uiResolutionPercent"))
+        modified.getJSONObject("rendering").put("uiResolutionPercent", 25)
+        val floored = SettingsTransfer.parseImport(modified.toString(), sampleDevice).preferencesPatch
+        assertEquals(30, floored.getInt("uiResolutionPercent"))
     }
 
     @Test

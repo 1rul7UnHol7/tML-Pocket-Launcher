@@ -2003,6 +2003,7 @@ public partial class MobileMenuSystem : MobileSystem
 			control.Action = MobileControlAction.LauncherControl;
 			control.Launcher = new() { Data = MobileLauncherControl.Defaults("touchpad") };
 			control.Launcher.Data["name"] = T("Touchpad");
+			control.Launcher.InvalidateCache();
 		}
 		if (addControlKind == MobileCustomControlKind.Joystick) {
 			HashSet<MobileJoystickRole> roles = editorDraft.Controls
@@ -2156,6 +2157,7 @@ public partial class MobileMenuSystem : MobileSystem
 			launch.Data["mode"] = "KEYBOARD";
 			if (launch.Data["joystickKeys"] is not JArray { Count: 4 })
 				launch.Data["joystickKeys"] = MobileLauncherControl.Defaults("joystick")["joystickKeys"];
+			launch.InvalidateCache();
 		}
 		if (selectedRadialSlot < 0 && EditorBinding(selected, -1) != (action, key))
 			selected.ModIconItem = string.Empty;
@@ -2173,6 +2175,7 @@ public partial class MobileMenuSystem : MobileSystem
 				data["nativeButton"] = native;
 				data["keycode"] = code;
 			}
+			selected.Launcher.InvalidateCache();
 		}
 		else if (selectedRadialSlot >= 0) {
 			selected.RadialActions ??= new List<MobileControlAction>();

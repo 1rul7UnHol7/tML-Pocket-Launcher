@@ -304,6 +304,7 @@ internal sealed class MobileInterfaceLayoutEditor
 		PushExternalUndo(saved);
 		foreach (ExternalUiLayoutAdapter adapter in adapters) adapter.RestoreDefault();
 		foreach (var id in saved.Elements.Keys) Draft.ExternalElements?.Remove(id);
+		MobileExternalUiSystem.InvalidateSavedLayoutOwners();
 		if (IsSelectedMod(CalamityModName)) Draft.Reset(ModLayoutRegion);
 	}
 
@@ -358,6 +359,7 @@ internal sealed class MobileInterfaceLayoutEditor
 		}
 		foreach (var pair in edit.Elements)
 			(Draft.ExternalElements ??= new(StringComparer.Ordinal))[pair.Key] = pair.Value.Clone();
+		MobileExternalUiSystem.InvalidateSavedLayoutOwners();
 	}
 
 	private void RestoreBaseLayout(MobileInterfaceLayoutProfile profile)
@@ -365,6 +367,7 @@ internal sealed class MobileInterfaceLayoutEditor
 		if (Draft.Has(ModLayoutRegion)) profile.Set(ModLayoutRegion, Draft.Get(ModLayoutRegion));
 		else profile.Reset(ModLayoutRegion);
 		profile.ExternalElements = Draft.ExternalElements;
+		MobileExternalUiSystem.InvalidateSavedLayoutOwners();
 		Draft = profile;
 	}
 

@@ -53,6 +53,7 @@ import app.com.tmlpocket.feature.mods.TmodExtractSelection
 import app.com.tmlpocket.feature.mods.TmodExtractor
 import app.com.tmlpocket.feature.stores.GogLoginActivity
 import app.com.tmlpocket.feature.releases.LauncherRelease
+import app.com.tmlpocket.feature.releases.PreviewKeyManager
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -2050,7 +2051,8 @@ class MainActivity : ComponentActivity() {
             }
             action == "renderDiag.share" -> ui.action("renderDiagnostics.share")
             action.startsWith("slider:res:") || action.startsWith("res.percent:") -> {
-                val pct = action.substringAfterLast(':').toIntOrNull()?.coerceIn(25, 100)
+                val pct = action.substringAfterLast(':').toIntOrNull()
+                    ?.coerceIn(LauncherSettings.MIN_RENDER_RESOLUTION_PERCENT, LauncherSettings.MAX_RENDER_RESOLUTION_PERCENT)
                 if (pct != null) {
                     ui.action(
                         "settings.save",
@@ -2698,19 +2700,39 @@ class MainActivity : ComponentActivity() {
                 val session = if (method == "crashReport.share") requireNotNull(pendingCrash).session.also {
                     require(it == params.getString("session"))
                 } else null
+                // Fork preview uses offline TMLP1 keys, which cannot authenticate against the
+                // online TMLP-PV tML Bot uploader; keep the normal ZIP share flow instead.
+                val offerPreviewUpload = BuildConfig.IS_PREVIEW &&
+                    (method == "crashReport.share" || method == "crashReport.shareLatest") &&
+                    PreviewKeyManager.storedToken(applicationContext)?.startsWith("TMLP-PV-") == true
                 crashWorker.execute {
-                    val result = runCatching {
-                        if (method == "renderDiagnostics.share") GameCrashReports.shareRendering(controller.settings.localizedContext())
-                        else if (method == "gameDiagnostics.share") GameCrashReports.shareRun(applicationContext)
-                        else if (method == "crashReport.shareLauncher") LauncherDiagnostics.archive(applicationContext)
-                        else GameCrashReports.archive(applicationContext,
-                            session ?: GameCrashReports.mostRecentReport(applicationContext))
-                    }
-                    runOnUiThread {
-                        if (!isFinishing && !isDestroyed) respond(id, result.mapCatching { uri ->
-                            startActivity(GameCrashReports.shareIntent(uri, controller.settings.localizedContext().getString(R.string.share)))
-                            true
-                        })
+                    if (offerPreviewUpload) {
+                        val fileResult = runCatching {
+                            GameCrashReports.archiveFile(
+                                applicationContext,
+                                session ?: GameCrashReports.mostRecentReport(applicationContext),
+                            )
+                        }
+                        runOnUiThread {
+                            if (!isFinishing && !isDestroyed) respond(id, fileResult.map { file ->
+                                rustCfg.overlayCrashUploadFile = file
+                                true
+                            })
+                        }
+                    } else {
+                        val result = runCatching {
+                            if (method == "renderDiagnostics.share") GameCrashReports.shareRendering(controller.settings.localizedContext())
+                            else if (method == "gameDiagnostics.share") GameCrashReports.shareRun(applicationContext)
+                            else if (method == "crashReport.shareLauncher") LauncherDiagnostics.archive(applicationContext)
+                            else GameCrashReports.archive(applicationContext,
+                                session ?: GameCrashReports.mostRecentReport(applicationContext))
+                        }
+                        runOnUiThread {
+                            if (!isFinishing && !isDestroyed) respond(id, result.mapCatching { uri ->
+                                startActivity(GameCrashReports.shareIntent(uri, controller.settings.localizedContext().getString(R.string.share)))
+                                true
+                            })
+                        }
                     }
                 }
             }

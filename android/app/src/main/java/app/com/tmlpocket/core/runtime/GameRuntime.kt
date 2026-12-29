@@ -497,16 +497,16 @@ object GameRuntime {
                     else -> "400000"                          // 4 MiB Gen0 floor on <= 4 GB devices
                 }
             }
-            "7" -> when {
-                totalMemBytes >= sixGbClass -> "400000"  // 4 MiB Gen0 floor on >= 6 GB devices (prevents Gen0->Gen1 promotion storm in aggressive mode)
-                else -> "200000"                         // 2 MiB Gen0 floor on <= 4 GB devices
-            }
-            else -> when {
-                totalMemBytes >= sixGbClass -> "400000"  // 4 MiB Gen0 floor (balanced / power-saving)
-                else -> "200000"                         // 2 MiB Gen0 floor on <= 4 GB devices
-            }
+            "7" -> "400000"  // 4 MiB Gen0 floor (<=4 GB phones thrash 150-250 Gen0/10s + 1:1 Gen1 storms at 2 MiB)
+            else -> "400000" // 4 MiB Gen0 floor (balanced / power-saving)
         }
     }
+
+    internal fun resolveGcHighMemPercentHex(gcConserveMemory: String, gcProfile: String): String =
+        when (gcConserveMemory) {
+            "0" -> if (gcProfile == "ultra") "63" else "62"  // 0x63 = 99% (ultra), 0x62 = 98%
+            else -> "5f" // 0x5f = 95% (keep aggressive/balanced/power-saving out of Android zram panic-GC loop)
+        }
 
     internal fun safeMaxManagedHeapLimitMiB(totalMemBytes: Long): Int {
         if (totalMemBytes <= 0L) return LauncherSettings.MAX_MANAGED_HEAP_LIMIT_MIB
@@ -553,11 +553,7 @@ object GameRuntime {
         // even with gigabytes available, shrinking Gen0 to ~256-512 KiB and triggering 300-550 Gen0
         // GCs/sec. Always configure a mode-appropriate high-memory threshold and Gen0 floor so
         // balanced/aggressive/power-saving modes conserve memory without Gen0 thrashing.
-        val highMemHex = when (gcConserveMemory) {
-            "0" -> if (gcProfile == "ultra") "63" else "62"  // 0x63 = 99% (ultra), 0x62 = 98%
-            "7" -> "5a"  // 0x5a = 90%
-            else -> "5f" // 0x5f = 95% (power-saving / balanced)
-        }
+        val highMemHex = resolveGcHighMemPercentHex(gcConserveMemory, gcProfile)
         setEnvironment("DOTNET_GCHighMemPercent", highMemHex)
 
         val gen0 = resolveGcGen0SizeHex(totalMem, gcConserveMemory, gcProfile)

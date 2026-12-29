@@ -308,6 +308,27 @@ internal class LauncherStrings(private val resources: Resources) {
             "已自动下载并启用渲染器：{name}" to "Downloaded and enabled renderer: {name}",
             "渲染器 {name} 自动下载失败：{detail}" to "Failed to auto-download renderer {name}: {detail}",
             "正在自动下载 .NET {version} 运行时…" to "Auto-downloading .NET {version} runtime…",
+
+            // Preview Crash Uploader
+            "分享或上传诊断包" to "Share or Upload Diagnostic Bundle",
+            "补充说明（可选）" to "Additional notes (optional)",
+            "例如：加载灾厄世界时闪退" to "e.g. Crashed while loading a Calamity world",
+            "正在上传到 tML Bot 并自动分析…" to "Uploading to tML Bot for automatic analysis…",
+            "已上传到 tML Bot" to "Uploaded to tML Bot",
+            "分享 ZIP 文件" to "Share ZIP File",
+            "上传到 tML Bot" to "Upload to tML Bot",
+            "已上传崩溃诊断包" to "Crash diagnostic bundle uploaded",
+            "诊断包超过 12 MB 上传限制，请改用「分享 ZIP 文件」。" to "Diagnostic bundle exceeds the 12 MB upload limit. Please use Share ZIP File instead.",
+            "上传过于频繁，请稍后再试。" to "Too many uploads. Please try again later.",
+            "测试密钥或设备验证失败，请检查预览版密钥状态。" to "Tester key or device verification failed. Check your Preview key status.",
+            "仅预览版支持一键上传到 tML Bot。" to "One-tap upload to tML Bot is only available in Preview builds.",
+            "未找到已验证的预览版测试密钥。" to "No verified Preview tester key found.",
+            "无法读取设备标识。" to "Unable to read device identifier.",
+            "诊断压缩包不存在或为空。" to "Diagnostic archive is missing or empty.",
+            "上传地址无效。" to "Invalid upload URL.",
+            "仅允许 HTTPS 安全上传。" to "Only HTTPS uploads are allowed.",
+            "无法连接上传服务器。" to "Unable to connect to the upload server.",
+            "网络异常，无法上传到 tML Bot，请重试或改用「分享 ZIP 文件」。" to "Network error while uploading to tML Bot. Retry or use Share ZIP File.",
             ".NET {version} 自动下载失败：{detail}" to "Failed to auto-download .NET {version} runtime: {detail}",
 
             // Ultra & custom performance profiles / Ultra effects preset

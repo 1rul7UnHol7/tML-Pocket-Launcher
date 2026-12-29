@@ -18,7 +18,7 @@ internal sealed class MobileAssignedKeybinds : MobileSystem
     private string touchLabel;
     private string dash;
     private readonly record struct LayoutState(MobileCustomPreset Preset, List<MobileCustomControl> Controls,
-        int ControlCount, bool BuiltinWheel, int RegisteredCount, string Culture, PlayerInputProfile Profile);
+        int ControlCount, bool BuiltinWheel, int RegisteredCount, int WheelRevision, string Culture, PlayerInputProfile Profile);
     private LayoutState? layoutState;
 
     private delegate Dictionary<string, List<string>> WritePreferences(KeyConfiguration config);
@@ -72,7 +72,7 @@ internal sealed class MobileAssignedKeybinds : MobileSystem
         var controls = config.VirtualControlsEnabled && !builtin ? preset.Controls : null;
         var state = new LayoutState(preset, controls, controls?.Count ?? 0,
             config.EnableMobileControls && builtin && config.ShowModHotkeyWheel,
-            PlayerInput.Triggers.Current.KeyStatus.Count, culture, profile);
+            PlayerInput.Triggers.Current.KeyStatus.Count, MobileModKeybinds.WheelRevision, culture, profile);
         // The editor commits a cloned preset on Apply, including when rebinding in the same slot.
         // A generic dash button advertises its selected mod key only during the dispatch frame.
         string currentDash = MobileDashInput.ModKeyThisFrame;

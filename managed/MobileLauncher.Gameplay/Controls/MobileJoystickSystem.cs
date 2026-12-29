@@ -86,7 +86,7 @@ public partial class MobileJoystickSystem : MobileSystem
 		if (!Main.dedServ) DefaultControlTextures.Load();
 	}
 
-	public override void OnWorldUnload() { drawnRadials.Clear(); expandedMenus.Clear(); RadialMotion.Clear(); MobileJoystickInput.Reset(); MobileTouchInput.Reset(); MobileInteractionHighlight.Clear(); }
+	public override void OnWorldUnload() { drawnRadials.Clear(); expandedMenus.Clear(); RadialMotion.Clear(); MobileJoystickInput.Reset(); MobileTouchInput.Reset(); MobileInteractionHighlight.Clear(); MobileControlArtwork.ClearCache(); MobileItemDrawing.ResetSpriteBatchCacheLookup(); }
 
 	public override void PostUpdateInput()
 	{
@@ -197,7 +197,7 @@ public partial class MobileJoystickSystem : MobileSystem
 		var padPointer = Main.hasFocus && !Main.gameMenu && !Main.hideUI && !Main.mapFullscreen
 			&& !Main.ingameOptionsWindow && !Main.inFancyUI ? MobileJoystickInput.TouchpadPointer : null;
 		if (drawFinalControls || padPointer.HasValue || MobileInventorySystem.Active && !Main.hideUI && !Main.mapFullscreen) {
-			(AppContext.GetData("MobileLauncher.InvalidateSpriteBatchCache") as Action)?.Invoke();
+			MobileItemDrawing.InvalidateSpriteBatchCache();
 			Main.spriteBatch.Begin(SpriteSortMode.Deferred, BlendState.AlphaBlend, SamplerState.LinearClamp,
 				DepthStencilState.None, RasterizerState.CullCounterClockwise);
 			try {
@@ -434,7 +434,7 @@ public partial class MobileJoystickSystem : MobileSystem
 					MobileControlArtwork.DrawButton(spriteBatch, button.Action, button.Center, button.Radius, color, active, heal, GetButtonTexture(button));
 				}
 				else {
-					MobileControlArtwork.DrawButton(spriteBatch, button.Action, button.Center, button.Radius, color * .45f);
+					MobileControlArtwork.DrawButton(spriteBatch, button.Action, button.Center, button.Radius, color * .45f, resolveItem: false);
 				}
 				continue;
 			}

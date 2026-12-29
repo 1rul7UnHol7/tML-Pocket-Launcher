@@ -45,6 +45,8 @@
 
     <application
         android:name=".feature.launcher.LauncherApplication"
+        android:appCategory="game"
+        android:isGame="true"
         android:allowBackup="false"
         android:requestLegacyExternalStorage="true"
         android:hardwareAccelerated="true"
@@ -67,6 +69,9 @@
             <property android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
                 android:value="Finish loading the user's selected game mods while switching apps" />
         </service>
+        <meta-data
+            android:name="android.game_mode_config"
+            android:resource="@xml/game_mode_config" />
         <provider android:name="androidx.core.content.FileProvider"
             android:authorities="${applicationId}.controlpacks" android:exported="false"
             android:grantUriPermissions="true">

@@ -150,7 +150,7 @@ public sealed class ImportedGameCompatibility : IDisposable
             _ = int.TryParse(Environment.GetEnvironmentVariable("TML_CUSTOM_RESOLUTION_WIDTH"), out int customWidth);
             _ = int.TryParse(Environment.GetEnvironmentVariable("TML_CUSTOM_RESOLUTION_HEIGHT"), out int customHeight);
             _ = int.TryParse(Environment.GetEnvironmentVariable("TML_UI_RESOLUTION_PERCENT"), out int uiPercent);
-            if (uiPercent is < 25 or > 100)
+            if (uiPercent is < 30 or > 100)
             {
                 uiPercent = 100;
             }
@@ -160,7 +160,7 @@ public sealed class ImportedGameCompatibility : IDisposable
             // resolution only reach DecoupledWorldScalePatch (the world target), while the UI slider
             // sets the BackBuffer percentage. At 100% the UI stays 1:1 crisp; below that menus and
             // HUD render smaller and are stretched to the panel, which is the cheap trade for
-            // low-end GPUs (25% = 800x534 on a 3200x2136 panel).
+            // low-end GPUs (30% = 960x641 on a 3200x2136 panel).
             int backBufferPercent = decoupledWorldScale ? uiPercent : renderPercent;
             // True decoupling: a custom/fixed resolution describes the *world* target, so it must not
             // shrink the BackBuffer; the world target is rendered off-screen by
@@ -173,7 +173,7 @@ public sealed class ImportedGameCompatibility : IDisposable
                     ? $"{customWidth}x{customHeight}"
                     : fixed1080p
                         ? "2400x1080"
-                        : renderPercent is >= 25 and < 100 ? $"{renderPercent}%" : "native";
+                        : renderPercent is >= 30 and < 100 ? $"{renderPercent}%" : "native";
                 resolutionModeLabel = $"decoupled-ui({uiPercent}%)/world({worldLabel})";
             }
             else if (hasCustomResolution)
@@ -184,7 +184,7 @@ public sealed class ImportedGameCompatibility : IDisposable
             {
                 resolutionModeLabel = "fixed(2400x1080)";
             }
-            else if (renderPercent is >= 25 and < 100)
+            else if (renderPercent is >= 30 and < 100)
             {
                 resolutionModeLabel = $"scale({renderPercent}%)";
             }
