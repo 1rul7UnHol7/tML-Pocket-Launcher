@@ -76,8 +76,8 @@ internal fun WallpaperCards(ui: LauncherUi, background: String, busy: Boolean, c
     val liquid = LocalLauncherSkin.current == "liquid"
     val thumbnail = if (background == "custom") wallpaperBitmap(ui.wallpaperVersion, 320) else null
     val gap = if (compact) 9.dp else 12.dp
-    val options = if (liquid) listOf("none" to "纯色", "custom" to "图片背景", "video" to "视频背景")
-        else listOf("none" to "纯色", "diy" to "自定色", "custom" to "图片背景", "video" to "视频背景")
+    val options = if (liquid) listOf("none" to "Solid Color", "custom" to "Background Image", "video" to "Video background")
+        else listOf("none" to "Solid Color", "diy" to "Custom Color", "custom" to "Background Image", "video" to "Video background")
     val effectiveBackground = if (liquid && background == "diy") "none" else background
     BoxWithConstraints(Modifier.fillMaxWidth().padding(horizontal = if (compact) 18.dp else 22.dp).padding(bottom = 20.dp)) {
         val width = minOf((maxWidth - gap * (options.size - 1)) / options.size, 132.dp)
@@ -96,7 +96,7 @@ internal fun WallpaperCards(ui: LauncherUi, background: String, busy: Boolean, c
                     } else if (id == "video" || id == "custom") {
                         Icon(painterResource(R.drawable.launcher_plus), null, Modifier.align(Alignment.Center).size(20.dp))
                     }
-                    Text(ui.t(if (id == "video" && busy) "正在处理视频…" else label),
+                    Text(ui.t(if (id == "video" && busy) "Processing video…" else label),
                         Modifier.align(Alignment.BottomStart).padding(if (compact) 8.dp else 11.dp),
                         fontSize = if (compact) 10.sp else 11.sp, lineHeight = 14.sp,
                         color = when {
@@ -120,9 +120,9 @@ internal fun TintDialog(ui: LauncherUi, glass: Boolean, close: () -> Unit) {
     val initial = tintColor(ui.preferences.optString(if (glass) "liquidTint" else "backgroundTint"), if (glass) 0x0a84ff else 0xa8bea6)
     var rgb by rememberSaveable { mutableIntStateOf(initial) }
     val hex = "#%06X".format(rgb)
-    LauncherAlertDialog(close, title = { Text(ui.t(if (glass) "玻璃色调" else "自定义色调")) }, text = {
+    LauncherAlertDialog(close, title = { Text(ui.t(if (glass) "Glass tint" else "Custom Tint")) }, text = {
         Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            Text(ui.t(if (glass) "调整红、绿、蓝通道，确认后应用到液态玻璃主题。" else "调整红、绿、蓝通道，确认后应用到启动器背景。"))
+            Text(ui.t(if (glass) "Adjust the RGB channels and confirm to apply the liquid glass tint." else "Adjust the red, green, and blue channels, then confirm to apply the tint to the launcher background."))
             Spacer(Modifier.fillMaxWidth().height(70.dp).background(tintGradient(Color(0xff000000.toInt() or rgb)), RoundedCornerShape(12.dp)))
             Text(hex, fontSize = 13.sp)
             listOf("R", "G", "B").forEachIndexed { index, label ->
@@ -131,11 +131,11 @@ internal fun TintDialog(ui: LauncherUi, glass: Boolean, close: () -> Unit) {
                 RangeRow(label, channel, 255, "") { value -> rgb = (rgb and (255 shl shift).inv()) or (value shl shift) }
             }
         }
-    }, dismissButton = { LauncherButton(onClick = close) { Text(ui.t("取消")) } }, confirmButton = {
+    }, dismissButton = { LauncherButton(onClick = close) { Text(ui.t("Cancel")) } }, confirmButton = {
         LauncherButton(onClick = {
             val patch = if (glass) params("liquidTint" to hex.lowercase()) else params("background" to "diy", "backgroundTint" to hex.lowercase())
             ui.run { ui.request("settings.save", params("preferences" to patch)); close() }
-        }) { Text(ui.t("确定")) }
+        }) { Text(ui.t("OK")) }
     })
 }
 
@@ -169,7 +169,7 @@ internal fun LiquidControls(ui: LauncherUi) {
         anchor = IntRect(IntOffset(offset.x.roundToInt(), offset.y.roundToInt()), it.size)
     }) {
         IconButton(onClick = { retained = true; open = true }, modifier = Modifier.size(44.dp)) {
-            Icon(painterResource(R.drawable.launcher_sliders), ui.t("调整液态玻璃"), Modifier.size(18.dp))
+            Icon(painterResource(R.drawable.launcher_sliders), ui.t("Adjust Liquid Glass"), Modifier.size(18.dp))
         }
         if (retained) {
             val below = windowHeight - anchor.bottom - gap - inset
@@ -214,10 +214,10 @@ internal fun LiquidControls(ui: LauncherUi) {
                     transformOrigin = pivot
                 }.clip(shape).launcherGlass(GlassRole.Popup, 24.dp).verticalScroll(rememberScrollState())) {
                     Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        Text(ui.t("调整液态玻璃"), style = MaterialTheme.typography.titleSmall)
+                        Text(ui.t("Adjust Liquid Glass"), style = MaterialTheme.typography.titleSmall)
                         Row(Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = .4f), CircleShape).padding(4.dp),
                             horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            listOf("clear" to "晶透玻璃", "regular" to "标准玻璃").forEach { (id, label) ->
+                            listOf("clear" to "Clear Glass", "regular" to "Regular Glass").forEach { (id, label) ->
                                 val active = ui.preferences.optString("liquidVariant", "clear") == id
                                 Box(Modifier.weight(1f).height(36.dp).clip(CircleShape)
                                     .background(if (active) MaterialTheme.colorScheme.primaryContainer else Color.Transparent)
@@ -226,7 +226,7 @@ internal fun LiquidControls(ui: LauncherUi) {
                                 }
                             }
                         }
-                        listOf(Triple("liquidBlur", "背景模糊", 18), Triple("liquidTransparency", "透明度", 48)).forEach { (key, label, fallback) ->
+                        listOf(Triple("liquidBlur", "Background blur", 18), Triple("liquidTransparency", "Transparency", 48)).forEach { (key, label, fallback) ->
                             val saved = ui.preferences.optInt(key, fallback)
                             var value by remember(saved) { mutableIntStateOf(saved) }
                             val title = ui.t(label)
@@ -237,7 +237,7 @@ internal fun LiquidControls(ui: LauncherUi) {
                                 Text(if (key == "liquidBlur") "$value px" else "$value%", fontSize = 11.sp)
                             }
                         }
-                        TextButton(onClick = { open = false }, modifier = Modifier.align(Alignment.End)) { Text(ui.t("关闭")) }
+                        TextButton(onClick = { open = false }, modifier = Modifier.align(Alignment.End)) { Text(ui.t("Close")) }
                     }
                 }
             }
@@ -247,11 +247,11 @@ internal fun LiquidControls(ui: LauncherUi) {
 
 @Composable
 internal fun ActivityList(ui: LauncherUi) {
-    var filter by rememberSaveable { mutableStateOf("全部") }
+    var filter by rememberSaveable { mutableStateOf("All") }
     var confirm by remember { mutableStateOf(false) }
-    val entries = ui.history.asReversed().filter { filter == "全部" || it.kind == filter }
+    val entries = ui.history.asReversed().filter { filter == "All" || it.kind == filter }
     Row(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-        listOf("全部", "配置", "任务", "提示").forEach { item ->
+        listOf("All", "Setup", "Tasks", "Notices").forEach { item ->
             LauncherButton(onClick = { filter = item }, selected = item == filter) { Text(ui.t(item), fontSize = 12.sp) }
         }
     }
@@ -259,25 +259,25 @@ internal fun ActivityList(ui: LauncherUi) {
         Column(Modifier.fillMaxWidth().heightIn(min = 210.dp).padding(vertical = 16.dp), horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(10.dp, Alignment.CenterVertically)) {
             Icon(painterResource(R.drawable.launcher_reset), null, Modifier.size(24.dp))
-            Text(if (filter == "全部") ui.t("暂无记录") else ui.t("暂无{filter}记录").replace("{filter}", ui.t(filter)))
-            Text(ui.t("操作后会显示在这里，不会在刷新后保留。"), fontSize = 12.sp)
+            Text(if (filter == "All") ui.t("No activity yet") else ui.t("No entries for {filter}").replace("{filter}", ui.t(filter)))
+            Text(ui.t("Activity from this session appears here."), fontSize = 12.sp)
         }
     }
     val formatter = remember(ui.language) { DateFormat.getTimeInstance(DateFormat.SHORT, java.util.Locale.forLanguageTag(ui.language)) }
     entries.forEach { entry ->
         Row(Modifier.fillMaxWidth().padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            val icon = when (entry.kind) { "配置" -> R.drawable.launcher_sliders; "任务" -> R.drawable.launcher_download; else -> R.drawable.launcher_info }
+            val icon = when (entry.kind) { "Setup" -> R.drawable.launcher_sliders; "Tasks" -> R.drawable.launcher_download; else -> R.drawable.launcher_info }
             Icon(painterResource(icon), null, Modifier.size(18.dp))
             Column { Text(ui.t(entry.text), fontSize = 13.sp); Text(ui.t(entry.kind) + " · " + formatter.format(Date(entry.time)), fontSize = 11.sp) }
         }
     }
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        TextButton(onClick = { confirm = true }) { Text(ui.t("清空记录")) }
-        SettingsBadge(ui.t("仅本次会话"))
+        TextButton(onClick = { confirm = true }) { Text(ui.t("Clear history")) }
+        SettingsBadge(ui.t("This session"))
     }
-    if (confirm) LauncherAlertDialog({ confirm = false }, title = { Text(ui.t("清空本次操作记录？")) },
-        text = { Text(ui.t("只清除当前会话的记录，游戏数据与设置不受影响。")) },
-        dismissButton = { LauncherButton(onClick = { confirm = false }) { Text(ui.t("取消")) } },
-        confirmButton = { LauncherButton(onClick = { ui.history.clear(); filter = "全部"; confirm = false }, highlighted = true) { Text(ui.t("确认清空")) } })
+    if (confirm) LauncherAlertDialog({ confirm = false }, title = { Text(ui.t("Clear this session’s activity?")) },
+        text = { Text(ui.t("This clears the activity history for this session.")) },
+        dismissButton = { LauncherButton(onClick = { confirm = false }) { Text(ui.t("Cancel")) } },
+        confirmButton = { LauncherButton(onClick = { ui.history.clear(); filter = "All"; confirm = false }, highlighted = true) { Text(ui.t("Clear activity")) } })
 }

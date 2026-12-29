@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import fcntl
 import hashlib
 import io
 import json
@@ -18,7 +19,7 @@ REPO_ROOT = Path(__file__).resolve().parents[2]
 
 REQUIRED_SUBMODULES = [
     ("external/SDL", "a11d64ff44fdeb22af604d7bc1c77e941bfd0d67"),
-    ("external/FNA3D", "39a1246b72ce566459e6c695750f68a59abdaf16"),
+    ("external/FNA3D", "94f81e8ab3b6845ebb181d276c210341714dd338"),
     ("external/FAudio", "c370ada0eedcab8d9c270b5c5fc2274f4e7f3ec6"),
 ]
 
@@ -29,6 +30,7 @@ REQUIRED_REFERENCES = [
     "Newtonsoft.Json",
     "log4net",
     "Hjson",
+    "Steamworks.NET",
 ]
 
 
@@ -79,36 +81,6 @@ def verify_external_sources() -> None:
         print(f"Verified {rel_path} at {head}")
 
 
-def prepare_launcher_ui() -> None:
-    ui_root = REPO_ROOT / "ui/launcher"
-    asset_root = (REPO_ROOT / "android/app/src/main/assets/ui").resolve()
-    if not str(asset_root).startswith(str(REPO_ROOT.resolve()) + os.sep):
-        raise RuntimeError("UI asset output must remain inside the checkout")
-
-    home = Path.home()
-    node = find_executable("node", [home / ".local/share/node/bin", home / ".local/bin"])
-    npm = find_executable("npm", [home / ".local/share/node/bin", home / ".local/bin"])
-    env = os.environ.copy()
-    node_dir = str(Path(node).parent)
-    env["PATH"] = f"{node_dir}{os.pathsep}{env.get('PATH', '')}"
-
-    if not (ui_root / "node_modules/vite/bin/vite.js").is_file():
-        run([npm, "ci"], cwd=ui_root, env=env)
-    run([node, "node_modules/typescript/lib/tsc.js", "--noEmit"], cwd=ui_root, env=env)
-    run([node, "node_modules/vite/bin/vite.js", "build"], cwd=ui_root, env=env)
-
-    if asset_root.exists():
-        shutil.rmtree(asset_root)
-    shutil.copytree(ui_root / "dist", asset_root)
-
-    for map_file in asset_root.rglob("*.map"):
-        map_file.unlink()
-    preview = asset_root / "preview.html"
-    if preview.exists():
-        preview.unlink()
-    print("Prepared offline production launcher UI.")
-
-
 def prepare_game_references() -> None:
     references = REPO_ROOT / "build/game-references"
     config_file = references / "source.txt"
@@ -150,6 +122,14 @@ def prepare_game_references() -> None:
 
 
 def prepare_launcher_assets(arm32: bool = False) -> None:
+    lock_path = REPO_ROOT / "build/launcher-assets.lock"
+    lock_path.parent.mkdir(parents=True, exist_ok=True)
+    with lock_path.open("w", encoding="utf-8") as lock_file:
+        fcntl.flock(lock_file.fileno(), fcntl.LOCK_EX)
+        _prepare_launcher_assets_locked(arm32)
+
+
+def _prepare_launcher_assets_locked(arm32: bool = False) -> None:
     home = Path.home()
     dotnet = find_executable("dotnet", [home / ".dotnet", Path("/usr/share/dotnet")])
     env = os.environ.copy()
@@ -161,7 +141,6 @@ def prepare_launcher_assets(arm32: bool = False) -> None:
     gameplay_project = REPO_ROOT / "managed/MobileLauncher.Gameplay/MobileLauncher.Gameplay.csproj"
     patches_project = REPO_ROOT / "external/tML-Pocket-Patches/MobileLauncher.Patches.csproj"
     patcher_project = REPO_ROOT / "scripts/build/monomod-jit-patcher/MonoModJitPatcher.csproj"
-    steamkit_trimmer_project = REPO_ROOT / "scripts/build/steamkit-trimmer/SteamKitTrimmer.csproj"
 
     publish_root = REPO_ROOT / "build/launcher-publish"
     asset_parent = (REPO_ROOT / "android/app/src/main/assets").resolve()
@@ -231,30 +210,6 @@ def prepare_launcher_assets(arm32: bool = False) -> None:
         candidate = asset_root / "MonoMod.Android" / unused_name
         if candidate.is_file():
             candidate.unlink()
-
-    # Trim unreachable GC/WebUI/Internal protobuf DTOs from SteamKit2.dll.
-    stores_dir = asset_root / "Stores"
-    steamkit_dll = stores_dir / "SteamKit2.dll"
-    stores_dll = stores_dir / "MobileLauncher.Stores.dll"
-    if steamkit_dll.is_file() and stores_dll.is_file():
-        trimmed_tmp = stores_dir / "SteamKit2.trimmed.dll"
-        run(
-            [
-                dotnet,
-                "run",
-                "--project",
-                str(steamkit_trimmer_project),
-                "-c",
-                "Release",
-                "--",
-                str(stores_dll),
-                str(steamkit_dll),
-                str(trimmed_tmp),
-            ],
-            cwd=REPO_ROOT,
-            env=env,
-        )
-        trimmed_tmp.replace(steamkit_dll)
 
     if not arm32:
         run(
@@ -356,7 +311,7 @@ def prepare_launcher_assets(arm32: bool = False) -> None:
             extra.unlink()
 
     # Keep drawing recipes loose for TouchDrawings.kt (never read from extracted filesDir/launcher).
-    loose_assets = {"touch-drawings.json", "calamity-drawings.json"}
+    loose_assets = {"touch-drawings.json", "calamity-drawings.json", "fargo-drawings.json"}
     payload_files: list[tuple[str, Path]] = []
     hashes: dict[str, str] = {}
     for file_path in sorted(p for p in asset_root.rglob("*") if p.is_file()):
@@ -421,7 +376,7 @@ def prepare_launcher_assets(arm32: bool = False) -> None:
 
 def main() -> int:
     if len(sys.argv) < 2 or len(sys.argv) > 3:
-        print("Usage: prepare-launcher-linux.py <verify-sources|prepare-ui|prepare-launcher> [--arm32]", file=sys.stderr)
+        print("Usage: prepare-launcher-linux.py <verify-sources|prepare-launcher> [--arm32]", file=sys.stderr)
         return 2
     action = sys.argv[1]
     arm32 = len(sys.argv) == 3 and sys.argv[2] == "--arm32"
@@ -430,8 +385,6 @@ def main() -> int:
         return 2
     if action == "verify-sources":
         verify_external_sources()
-    elif action == "prepare-ui":
-        prepare_launcher_ui()
     elif action == "prepare-launcher":
         prepare_launcher_assets(arm32=arm32)
     else:

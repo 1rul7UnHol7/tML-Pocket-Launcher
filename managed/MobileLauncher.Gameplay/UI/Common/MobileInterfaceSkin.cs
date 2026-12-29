@@ -8,12 +8,16 @@ namespace MobileJoystick;
 
 internal static class MobileInterfaceSkin
 {
-	private static string Style => Main.gameMenu || UiTextureAssets.Source != UiTextureSource.Pc ? null : MobileJoystickConfig.Instance?.InterfaceLayout?.Style;
-	internal static bool Active => Style is "calamity" or "player";
+	private static string Style => UiTextureAssets.Source switch {
+		UiTextureSource.Compact => "compact",
+		UiTextureSource.Pc when !Main.gameMenu => MobileJoystickConfig.Instance?.InterfaceLayout?.Style,
+		_ => null
+	};
+	internal static bool Active => Style is "compact" or "calamity" or "player";
 	internal static bool DrawPanel(SpriteBatch batch, Rectangle bounds, Color tint, bool accent = false)
 	{
 		string style = Style;
-		if (style is not ("calamity" or "player") || bounds.Width < 1 || bounds.Height < 1) return false;
+		if (style is not ("compact" or "calamity" or "player") || bounds.Width < 1 || bounds.Height < 1) return false;
 		bool player = style == "player";
 		Color fill = player ? (accent ? new Color(104, 84, 154) : new Color(67, 67, 73)) : new Color(41, 44, 49);
 		Color rim = player ? (accent ? new Color(224, 200, 138) : new Color(37, 37, 43))

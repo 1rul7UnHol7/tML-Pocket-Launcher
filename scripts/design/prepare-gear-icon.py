@@ -1,4 +1,4 @@
-"""Export the user-selected gear/tree artwork for Android, the UI and GitHub."""
+"""Export the user-selected gear/tree artwork for Android and GitHub."""
 
 from collections import deque
 from pathlib import Path
@@ -58,7 +58,6 @@ def main():
     icon.save(BRAND / "pocket-launcher-1024.png")
     for size in (512, 192, 96, 48):
         icon.resize((size, size), Image.Resampling.NEAREST).save(BRAND / f"pocket-launcher-{size}.png")
-    icon.resize((256, 256), Image.Resampling.NEAREST).save(ROOT / "ui/launcher/public/pocket-launcher.png")
 
     sheet = Image.new("RGB", (840, 320), "#e9ecef")
     adaptive = Image.new("RGBA", (864, 864), "white")
@@ -74,7 +73,7 @@ def main():
             draw.rounded_rectangle((0, 0, size - 1, size - 1), size // 5, fill=255)
         sheet.paste(preview.convert("RGB"), (x, (320 - size) // 2), mask)
     sheet.save(BRAND / "android-icon-preview.png")
-    print("Exported gear/tree artwork, adaptive foreground, UI icon, README icons and mask preview.")
+    print("Exported gear/tree artwork, adaptive foreground, README icons and mask preview.")
 
 
 if __name__ == "__main__":

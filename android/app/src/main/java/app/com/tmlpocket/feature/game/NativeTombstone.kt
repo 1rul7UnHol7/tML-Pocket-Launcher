@@ -19,8 +19,8 @@ internal object NativeTombstone {
         }?.bytes?.let(::fields)?.firstOrNull { it.number == 2 }?.bytes?.let(::fields).orEmpty()
         buildString {
             appendLine("--- Native tombstone ---")
-            appendLine("线程: $tid ${entry.firstOrNull { it.number == 2 }?.text().orEmpty()}")
-            appendLine("信号: ${signal.firstOrNull { it.number == 2 }?.text().orEmpty()} " +
+            appendLine("Thread: $tid ${entry.firstOrNull { it.number == 2 }?.text().orEmpty()}")
+            appendLine("Signal: ${signal.firstOrNull { it.number == 2 }?.text().orEmpty()} " +
                 "${signal.firstOrNull { it.number == 4 }?.text().orEmpty()}")
             signal.firstOrNull { it.number == 9 }?.let {
                 appendLine("Fault address: 0x${java.lang.Long.toHexString(it.integer)}")
@@ -37,9 +37,9 @@ internal object NativeTombstone {
                 appendLine("#${index.toString().padStart(2, '0')} pc ${java.lang.Long.toHexString(integer(1))} " +
                     "${text(6)} (${text(4)}+${integer(5)}) BuildId: ${text(8)}")
             }
-            if (frames.isEmpty()) appendLine("系统 trace 中没有可用的崩溃线程堆栈。")
+            if (frames.isEmpty()) appendLine("No crashing thread stack available in the system trace.")
         }
-    }.getOrElse { "Native trace 无法解析，已保留原始文件（${it.javaClass.simpleName}）。" }
+    }.getOrElse { "Could not parse native trace. Original file retained (${it.javaClass.simpleName})." }
 
     private fun fields(data: ByteArray): List<Field> {
         var offset = 0

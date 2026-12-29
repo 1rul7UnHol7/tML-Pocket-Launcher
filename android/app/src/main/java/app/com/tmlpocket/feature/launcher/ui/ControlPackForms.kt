@@ -78,22 +78,21 @@ internal fun NewControlPack(ui: LauncherUi, enabled: Boolean, close: () -> Unit,
     var author by rememberSaveable { mutableStateOf("") }
     var version by rememberSaveable { mutableStateOf("1.0") }
     var description by rememberSaveable { mutableStateOf("") }
-    val wide = LocalConfiguration.current.screenWidthDp > 820
-    Column(if(wide) Modifier.fillMaxSize() else Modifier.fillMaxWidth(),verticalArrangement=Arrangement.spacedBy(6.dp)) {
-        PackHeading(ui.t("保存当前布局为包"))
-        Column(if(wide) Modifier.weight(1f).verticalScroll(rememberScrollState()) else Modifier.fillMaxWidth(),verticalArrangement=Arrangement.spacedBy(4.dp)) {
-            PackTextField(ui.t("布局包名称"), name, enabled) { name=it.take(80) }
+    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        PackHeading(ui.t("Save current layout as a pack"))
+        Column(Modifier.fillMaxWidth().weight(1f, fill = false).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            PackTextField(ui.t("Pack name"), name, enabled) { name=it.take(80) }
             Row(horizontalArrangement=Arrangement.spacedBy(8.dp)) {
-                PackTextField(ui.t("作者"),author,enabled,Modifier.weight(1f)) { author=it.take(128) }
-                PackTextField(ui.t("版本"),version,enabled,Modifier.weight(1f)) { version=it.take(64) }
+                PackTextField(ui.t("Creator"),author,enabled,Modifier.weight(1f)) { author=it.take(128) }
+                PackTextField(ui.t("Version"),version,enabled,Modifier.weight(1f)) { version=it.take(64) }
             }
-            PackTextField(ui.t("布局说明"),description,enabled,multiline=true) { description=it.take(4096) }
+            PackTextField(ui.t("Layout description"),description,enabled,multiline=true) { description=it.take(4096) }
         }
         Row(horizontalArrangement=Arrangement.spacedBy(4.dp)) {
-            PackButton(ui.t("保存"),enabled=enabled && name.isNotBlank(),primary=true,modifier=Modifier.weight(1f)) {
+            PackButton(ui.t("Save"),enabled=enabled && name.isNotBlank(),primary=true,modifier=Modifier.weight(1f)) {
                 save(params("name" to name.trim(),"author" to author.trim(),"layoutVersion" to version.trim(),"description" to description.trim()))
             }
-            PackButton(ui.t("取消"),enabled=enabled,primary=true,modifier=Modifier.weight(1f), click=close)
+            PackButton(ui.t("Cancel"),enabled=enabled,primary=true,modifier=Modifier.weight(1f), click=close)
         }
     }
 }
@@ -115,43 +114,46 @@ internal fun PackFilePane(ui: LauncherUi, exporting: Boolean, packName: String, 
         } catch(e:CancellationException) { throw e }
         catch(e:Exception) { error=e.localizedMessage.orEmpty() }
     }
-    val bounded = !exporting || LocalConfiguration.current.screenWidthDp > 820
-    Column(if(bounded) Modifier.fillMaxSize() else Modifier.fillMaxWidth(),verticalArrangement=Arrangement.spacedBy(4.dp)) {
+    Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
         Row(verticalAlignment=Alignment.CenterVertically) {
-            PackHeading(ui.t(if(exporting) "导出布局包" else "导入布局包"),Modifier.weight(1f))
-            PackButton(ui.t("取消"),enabled=!busy,primary=true,click=close)
+            PackHeading(ui.t(if(exporting) "Export layout pack" else "Import layout pack"),Modifier.weight(1f))
+            PackButton(ui.t("Cancel"),enabled=!busy,primary=true,click=close)
         }
-        if(root.isNotEmpty()) PackButton("‹　" + path.ifEmpty { ui.t("存储位置") },enabled=!busy) {
+        if(root.isNotEmpty()) PackButton("‹　" + path.ifEmpty { ui.t("Storage location") },enabled=!busy) {
             if(path.isEmpty()) root="" else path=path.substringBeforeLast('/', "")
             page=0
         }
-        if(exporting) PackTextField(ui.t("文件名"),filename,!busy) { filename=it.take(80) }
-        Column(if(bounded) Modifier.weight(1f).verticalScroll(rememberScrollState()) else Modifier.fillMaxWidth()) {
-            if(error.isNotEmpty()) PackButton(ui.t(error) + " · " + ui.t("刷新")) { retry++ }
-            val items = listing?.optJSONArray(if(root.isEmpty()) "roots" else "entries").objects()
-            if(listing!=null && items.isEmpty()) Text(ui.t("当前目录中没有匹配项"),fontSize=12.sp)
-            items.forEach { item ->
-                val folder=root.isEmpty() || item.optBoolean("directory")
-                val label=if(root.isEmpty()) ui.t(item.optString("label")) else item.optString("name")
-                Row(Modifier.fillMaxWidth().height(38.dp).clickable(enabled=!busy) {
-                    if(root.isEmpty()) { root=item.getString("id"); path=""; page=0 }
-                    else if(folder) { path=item.getString("path"); page=0 }
-                    else choose(params("root" to root,"path" to item.getString("path")))
-                }.padding(horizontal=8.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(5.dp)) {
-                    Icon(painterResource(if(folder) R.drawable.launcher_folder else R.drawable.launcher_file),null,Modifier.size(16.dp))
-                    Text(label,fontSize=13.sp)
+        if(exporting) PackTextField(ui.t("File name"),filename,!busy) { filename=it.take(80) }
+        key(root, path, page) {
+            Column(Modifier.fillMaxWidth().weight(1f).verticalScroll(rememberScrollState())) {
+                if(error.isNotEmpty()) PackButton(ui.t(error) + " · " + ui.t("Refresh")) { retry++ }
+                val items = listing?.optJSONArray(if(root.isEmpty()) "roots" else "entries").objects()
+                if(listing!=null && items.isEmpty()) Text(ui.t("No matches in this folder"),fontSize=12.sp)
+                items.forEach { item ->
+                    val folder=root.isEmpty() || item.optBoolean("directory")
+                    val label=if(root.isEmpty()) ui.t(item.optString("label")) else item.optString("name")
+                    Row(Modifier.fillMaxWidth().height(38.dp).clickable(enabled=!busy) {
+                        if(root.isEmpty()) { root=item.getString("id"); path=""; page=0 }
+                        else if(folder) { path=item.getString("path"); page=0 }
+                        else choose(params("root" to root,"path" to item.getString("path")))
+                    }.padding(horizontal=8.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(5.dp)) {
+                        Icon(painterResource(if(folder) R.drawable.launcher_folder else R.drawable.launcher_file),null,Modifier.size(16.dp))
+                        Text(label,fontSize=13.sp)
+                    }
                 }
             }
         }
         val total=listing?.optInt("total") ?: 0
-        Row(horizontalArrangement=Arrangement.spacedBy(8.dp)) {
-            if(total>100) {
-                PackButton("‹",enabled=page>0 && !busy) { page-- }
-                Text("${page+1}/${(total+99)/100}")
-                PackButton("›",enabled=(page+1)*100<total && !busy) { page++ }
-            }
-            if(exporting) PackButton(ui.t("导出"),enabled=root.isNotEmpty() && filename.isNotBlank() && listing!=null && !busy,primary=true) {
-                choose(params("root" to root,"path" to path,"name" to filename.trim()))
+        if (total > 100 || exporting) {
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                if(total>100) {
+                    PackButton("‹",enabled=page>0 && !busy) { page-- }
+                    Text("${page+1}/${(total+99)/100}")
+                    PackButton("›",enabled=(page+1)*100<total && !busy) { page++ }
+                }
+                if(exporting) PackButton(ui.t("Export"),enabled=root.isNotEmpty() && filename.isNotBlank() && listing!=null && !busy,primary=true) {
+                    choose(params("root" to root,"path" to path,"name" to filename.trim()))
+                }
             }
         }
     }

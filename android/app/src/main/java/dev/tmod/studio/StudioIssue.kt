@@ -1,5 +1,6 @@
 package dev.tmod.studio
 
+import app.com.tmlpocket.core.localization.LocalizedInputs
 import java.io.File
 
 internal data class StudioIssue(val path: String?, val line: Int, val column: Int, val code: String,
@@ -18,7 +19,7 @@ internal data class StudioIssue(val path: String?, val line: Int, val column: In
 
 internal data class BuildReport(val success: Boolean, val output: String, val issues: List<StudioIssue>)
 
-private val diagnostic = Regex("""(?:(.+?\.cs)\s*\((\d+),\s*(\d+)(?:,\s*\d+,\s*\d+)?\)\s*:\s*)?(error|warning|错误|警告)\s+(CS\d+)\s*[:：]\s*(.*)""", RegexOption.IGNORE_CASE)
+private val diagnostic = Regex("""(?:(.+?\.cs)\s*\((\d+),\s*(\d+)(?:,\s*\d+,\s*\d+)?\)\s*:\s*)?(error|warning|${LocalizedInputs.compilerError}|${LocalizedInputs.compilerWarning})\s+(CS\d+)\s*[:：]\s*(.*)""", RegexOption.IGNORE_CASE)
 
 internal fun readBuildReport(source: File): BuildReport {
     val job = requireNotNull(source.parentFile)
@@ -38,7 +39,7 @@ internal fun readBuildReport(source: File): BuildReport {
                 val name = file.trim().replace('\\', '/')
                 val path = name.takeIf { it in sourcePaths } ?: sourcePaths.singleOrNull { name.endsWith("/$it") }
                 issues.add(StudioIssue(path, row.toIntOrNull() ?: 0, col.toIntOrNull() ?: 0, code, message,
-                    severity.equals("warning", true) || severity == "警告", fingerprint = path?.let {
+                    severity.equals("warning", true) || severity == LocalizedInputs.compilerWarning, fingerprint = path?.let {
                         fingerprints.getOrPut(it) { val file = File(source, it)
                             if (file.length() <= 2 * 1024 * 1024) file.readText().removePrefix("\uFEFF").replace("\r\n", "\n").hashCode() else 0 }
                     }))
@@ -46,8 +47,8 @@ internal fun readBuildReport(source: File): BuildReport {
             if (output.length < 256_000) output.appendLine(line)
         }
     }
-    if (output.length >= 256_000) output.appendLine("… 输出已截断")
+    if (output.length >= 256_000) output.appendLine("… Output truncated")
     if (success) output.append("Mods/${source.name}.tmod")
-    else output.append(File(job, ".failure").takeIf { it.isFile }?.readText() ?: "编译进程已中断")
+    else output.append(File(job, ".failure").takeIf { it.isFile }?.readText() ?: "Build interrupted")
     return BuildReport(success, output.toString(), issues.toList())
 }

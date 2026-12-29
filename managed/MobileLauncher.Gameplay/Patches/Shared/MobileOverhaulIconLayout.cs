@@ -105,7 +105,8 @@ internal sealed class MobileOverhaulIconLayout : MobileSystem
 
 	private static Rectangle Place(int index, Rectangle native)
 	{
-		if (MobileJoystickConfig.Instance?.EnableMobileControls != true || ExternalUiLayoutRegistry.Layout(Ids[index]) is not { } entry) return native;
+		if (MobileJoystickConfig.Instance?.EnableMobileControls != true || MobileJoystickInput.UseNativeInterface
+			|| ExternalUiLayoutRegistry.Layout(Ids[index]) is not { } entry) return native;
 		float pixels = MobileUiScale.CurrentScale;
 		if (!(pixels > 0) || PlayerInput.RealScreenWidth <= 0 || PlayerInput.RealScreenHeight <= 0) return native;
 		return MobileCalamityLayout.PanelBounds(native, Math.Max(1, (int)(PlayerInput.RealScreenWidth / pixels)),

@@ -18,7 +18,7 @@ internal static class PlayerChecks
     {
         string dir = Directory.CreateDirectory(Path.Combine(temp, "player-cases")).FullName;
         string main = Path.Combine(dir, "Hero.plr"), side = Path.Combine(dir, "Hero.tplr");
-        var name = new string('翼', 44); // two-byte .NET string length
+        var name = new string(LocaleFixtures.Get("Wing")[0], 44); // two-byte .NET string length
         var encrypted = Primary(name);
         File.WriteAllBytes(main, encrypted);
         var original = PlayerReader.Read(main, null, CancellationToken.None);
@@ -58,7 +58,7 @@ internal static class PlayerChecks
             t.Field(3, "stack"); t.Int(2); t.Field(10, "data"); t.Item("Wing"); t.End();
             t.List("miscEquips", 1); t.Slot(2); t.Str("mod", "Terraria"); t.Field(3, "id"); t.Int(912); t.End();
             t.Str("hair", "Demo/Style"); t.Str("hairDye", "Demo/Color");
-            t.Str("usedModPack", "测试包"); t.List("usedMods", 2, 8); t.Text("Demo"); t.Text("Other");
+            t.Str("usedModPack", LocaleFixtures.Get("ModPack")); t.List("usedMods", 2, 8); t.Text("Demo"); t.Text("Other");
             t.Field(10, "loadouts"); t.List("armor", 1); t.Item("Inactive", 5); t.End();
             t.List("modData", 1); t.Str("mod", "ModLoader"); t.Str("name", "ModAccessorySlotPlayer"); t.Field(10, "data");
             t.List("items", 2); t.Item("Accessory"); t.Item("Vanity");
@@ -68,7 +68,7 @@ internal static class PlayerChecks
         var merged = Read(zipped);
         Check(JsonNode.DeepEquals(merged, Read(raw)), "plain and compressed tags");
         Check(!merged["modDataError"]!.GetValue<bool>() && merged["hasModRecord"]!.GetValue<bool>() &&
-            merged["usedMods"]![1]!.GetValue<string>() == "Other" && merged["usedModPack"]!.GetValue<string>() == "测试包", "history");
+            merged["usedMods"]![1]!.GetValue<string>() == "Other" && merged["usedModPack"]!.GetValue<string>() == LocaleFixtures.Get("ModPack"), "history");
         Check(merged["modHair"]!.GetValue<string>() == "Demo/Style" && merged["modHairDye"]!.GetValue<string>() == "Demo/Color", "mod hair");
         var apple = At(merged, 0, 0);
         Check(apple["name"]!.GetValue<string>() == "Apple" && apple["mod"]!.GetValue<string>() == "Demo"

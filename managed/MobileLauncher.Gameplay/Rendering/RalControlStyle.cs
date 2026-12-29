@@ -47,6 +47,8 @@ internal static class RalControlStyle
 		private readonly Vector2[] polygon;
 		private readonly float radius, corner, width;
 		private readonly Color fill, border, tint;
+		private readonly Color dot;
+		private readonly float pitch, dotRadius;
 
 		internal SurfacePaint(JObject data, Vector2 dimensions, bool pressed)
 		{
@@ -55,7 +57,7 @@ internal static class RalControlStyle
 			bool joystick = type == "joystick";
 			bool native = type == "button" && data.Value<bool?>("gameArtwork") == true;
 			bool defaultFace = native && data.Value<bool?>("customShape") != true;
-			if (defaultFace) shape = UiTextureAssets.UseCalamityTextures ? "RECTANGLE" : "CIRCLE";
+			if (defaultFace) shape = UiTextureAssets.UseOrnateTextures ? "RECTANGLE" : "CIRCLE";
 			circle = joystick || type == "radialmenu" || shape == "CIRCLE";
 			ellipse = circle && native;
 			radius = Math.Min(dimensions.X, dimensions.Y) / 2;
@@ -81,6 +83,12 @@ internal static class RalControlStyle
 			float multiplier = pressed && !joystick ? 1.2f : 1;
 			fill = Paint(background, opacity * (joystick ? .8f : multiplier));
 			border = Paint(stroke, borderOpacity * multiplier);
+			if (type == "touchpad" && !circle && !IsPolygon && string.IsNullOrEmpty(data.Value<string>("nativeTexture"))) {
+				var rules = ControlLayoutRules.Shared.Touchpad;
+				pitch = radius * 2 * rules.DotPitch;
+				dotRadius = pitch * rules.DotSize * .5f;
+				dot = Paint(stroke, rules.DotOpacity * rules.Ink(opacity));
+			}
 		}
 
 		internal float Distance(Vector2 uv)
@@ -112,7 +120,15 @@ internal static class RalControlStyle
 			float coverage = Coverage(distance, footprint);
 			if (coverage == 0) return Color.Transparent;
 			float edge = width <= 0 ? 0 : Math.Min(coverage, Coverage(-distance - width, footprint));
-			return Over(border * edge, fill * coverage);
+			Color interior = fill;
+			if (pitch > 0 && distance < -pitch * .5f) {
+				// Keep the grip pattern centered as the pad changes aspect ratio.
+				Vector2 p = (uv - new Vector2(.5f)) * dimensions;
+				float x = MathF.Round(p.X / pitch) * pitch, y = MathF.Round(p.Y / pitch) * pitch;
+				float d = Math.Max(Math.Abs(p.X - x), Math.Abs(p.Y - y)) - dotRadius;
+				interior = Over(dot * Coverage(d, footprint), interior);
+			}
+			return Over(border * edge, interior * coverage);
 		}
 
 		internal Color SampleArtwork(Color surface, float distance, float footprint)

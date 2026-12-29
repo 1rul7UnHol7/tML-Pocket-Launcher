@@ -53,7 +53,7 @@ internal static class MobileTitleEditor
 	internal static void Update()
 	{
 		bool available = Main.gameMenu && Main.hasFocus && visible.HasValue && Main.menuMode == menuMode &&
-			!PlayerInput.WritingText && !PlayerInput.UsingGamepad;
+			!PlayerInput.WritingText && !MobileJoystickInput.UseNativeInterface;
 		if (TakeRequest(available && !Active ? 1 : 0) != 0) Open();
 		if (!Active) return;
 		if (!Main.gameMenu || Main.menuMode != menuMode) { Close(); return; }
@@ -175,7 +175,7 @@ internal static class MobileTitleEditor
 			if (selected is {} id) {
 				var rect = Bounds(id,w,h);
 				int edge = Math.Max(1, h / 300);
-				var tint = new Color(120,211,239);
+				var tint = PcUiPalette.Active ? PcUiPalette.Focus : new Color(120,211,239);
 				batch.Draw(pixel,new Rectangle(rect.X,rect.Y,rect.Width,edge),tint);
 				batch.Draw(pixel,new Rectangle(rect.X,rect.Bottom-edge,rect.Width,edge),tint);
 				batch.Draw(pixel,new Rectangle(rect.X,rect.Y,edge,rect.Height),tint);
@@ -184,7 +184,7 @@ internal static class MobileTitleEditor
 			}
 			for (int i=0; i<(selected.HasValue ? 5 : 3); i++) {
 				var rect = Tool(i,w,h);
-				batch.Draw(pixel,rect,new Color(28,38,50,235));
+				batch.Draw(pixel,rect,PcUiPalette.Active ? PcUiPalette.Button * .92f : new Color(28,38,50,235));
 				string label = i == 3 ? "−" : i == 4 ? "+" : T(i == 0 ? "ResetRegion" : i == 1 ? "Discard" : "Apply");
 				var font = FontAssets.MouseText.Value;
 				var size = font.MeasureString(label);

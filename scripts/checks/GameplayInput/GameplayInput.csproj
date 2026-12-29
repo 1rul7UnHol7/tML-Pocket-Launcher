@@ -5,11 +5,9 @@
     <ImplicitUsings>enable</ImplicitUsings>
   </PropertyGroup>
   <ItemGroup>
+    <None Update="Fixtures/draft.txt" CopyToOutputDirectory="PreserveNewest" />
     <Reference Include="../../../build/game-references/FNA.dll" />
     <Reference Include="../../../build/game-references/ReLogic.dll" />
-    <ProjectReference Include="../../../managed/MobileLauncher.Bootstrap/MobileLauncher.Bootstrap.csproj" />
-    <Compile Include="../../../managed/MobileLauncher.Gameplay/Input/TouchEdgeBuffer.cs" Link="TouchEdgeBuffer.cs" />
-    <Compile Include="../../../managed/MobileLauncher.Gameplay/Input/SingleTouchMouse.cs" Link="SingleTouchMouse.cs" />
     <Compile Include="../../../managed/MobileLauncher.Gameplay/Patches/Vanilla/Chat/ChatInputText.cs" Link="ChatInputText.cs" />
   </ItemGroup>
 </Project>

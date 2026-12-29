@@ -9,18 +9,28 @@ internal static class MobileControlViewport
 	internal static float Resolution(int width, int height) => Math.Min(width / 1920f, height / 1080f);
 
 	// The widest simple cluster reaches 192 units toward the centre. Allow a four-unit gap.
-	internal const float ClusterHalfWidth = 196f;
+	private static float ClusterHalfWidth => ControlLayoutRules.Shared.ClusterHalfWidth;
 	internal static float ClusterScale(float requested, int width) => Math.Min(requested, width / (4f * ClusterHalfWidth));
 
-	internal static Vector2 StickCenter(bool left, int width, int height, float scale, float edge, Vector2 offset)
+	internal static Vector2 StickCenter(bool left, int width, int height, float scale, float edge, Vector2 offset, bool mirrored = false)
 	{
-		float inset = Math.Max(width * (left ? .19f : .145f), 166f * scale + edge);
-		Vector2 center = new(left ? inset : width - inset, height - 104f * scale - edge);
+		bool wide = left && !mirrored;
+		var rules = ControlLayoutRules.Shared;
+		var template = rules.Template(mirrored);
+		var anchor = left ? template.Move : template.Aim;
+		float unit = mirrored ? rules.Unit(scale) : scale;
+		float padding = mirrored ? edge - 9f * scale : edge;
+		float inset = Math.Max(width * anchor.MinWidth, anchor.X * unit + padding);
+		float bottomInset = anchor.Y * unit + padding;
+		Vector2 center = new(left ? inset : width - inset, height - bottomInset);
 		float marginX = Math.Min(width * .25f, ClusterHalfWidth * scale);
-		float marginY = Math.Min(height * .5f, 120f * scale);
+		// The right cluster needs more room on its inner edge for the simple layout's zoom button.
+		float outerX = Math.Min(marginX, rules.OuterMargin * scale);
+		float top = Math.Min(height * .5f, anchor.Top * scale);
+		float bottom = Math.Min(height * .5f, anchor.Bottom * scale);
 		return Vector2.Clamp(center + offset * Resolution(width, height),
-			new Vector2(left ? marginX : width * .5f + marginX, marginY),
-			new Vector2(left ? width * .5f - marginX : width - marginX, height - marginY));
+			new Vector2(left ? (wide ? marginX : outerX) : width * .5f + marginX, top),
+			new Vector2(left ? width * .5f - marginX : width - outerX, height - bottom));
 	}
 
 	internal static Vector2 RotatedSize(Vector2 size, float degrees)

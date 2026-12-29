@@ -57,7 +57,7 @@ class WorkshopModInstallTest {
         version: String? = null, minimum: String? = null, repository: () -> ModRepository = { repo },
     ): String? {
         val payload = temp.newFile().apply { writeBytes(bytes) }
-        return WorkshopContentInstaller(data, repository, { error("Unexpected world import") })
+        return WorkshopContentInstaller(data, repository) { _, _, _, _ -> error("Unexpected world import") }
             .install(WorkshopContentInstaller.TML_APP_ID, id, "", payload, "2026.10", expected, version, minimum)
     }
 

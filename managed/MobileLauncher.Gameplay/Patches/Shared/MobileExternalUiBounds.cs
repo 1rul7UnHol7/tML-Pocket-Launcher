@@ -16,7 +16,7 @@ public sealed partial class MobileExternalUiSystem
 	internal static void CollectBounds(List<ExternalUiBounds> result)
 	{
 		result.Clear();
-		if (Main.gameMenu || Main.mapFullscreen || Main.hideUI || MobileJoystickConfig.Instance?.EnableMobileControls != true) return;
+		if (MobileJoystickInput.UseNativeInterface || Main.gameMenu || Main.mapFullscreen || Main.hideUI || MobileJoystickConfig.Instance?.EnableMobileControls != true) return;
 		var screen = new Rectangle(0, 0, PlayerInput.RealScreenWidth, PlayerInput.RealScreenHeight);
 		if (screen.Width <= 0 || screen.Height <= 0) return;
 
@@ -63,6 +63,42 @@ public sealed partial class MobileExternalUiSystem
 			nameof(UIElement.OnLeftDoubleClick), nameof(UIElement.OnScrollWheel) },
 		name => CompileFieldGetter<Delegate>(typeof(UIElement).GetField(name, Flags)));
 
+	private static readonly Func<object, Delegate> doubleClickHandler =
+		CompileFieldGetter<Delegate>(typeof(UIElement).GetField(nameof(UIElement.OnLeftDoubleClick), Flags));
+	private static readonly Func<object, Delegate>[] rightHandlers = Array.ConvertAll(
+		new[] { nameof(UIElement.OnRightClick), nameof(UIElement.OnRightMouseDown), nameof(UIElement.OnRightMouseUp) },
+		name => CompileFieldGetter<Delegate>(typeof(UIElement).GetField(name, Flags)));
+	private static readonly Func<object, Delegate> leftClickHandler =
+		CompileFieldGetter<Delegate>(typeof(UIElement).GetField(nameof(UIElement.OnLeftClick), Flags));
+	private sealed class ClickOverrides(Type type)
+	{
+		private static bool Overrides(Type type, string name) =>
+			type.GetMethod(name, [typeof(UIMouseEvent)]) is { IsVirtual: true } method
+			&& method.DeclaringType != typeof(UIElement) && method.GetBaseDefinition().DeclaringType == typeof(UIElement);
+		internal readonly bool Double = Overrides(type, nameof(UIElement.LeftDoubleClick));
+		internal readonly bool Left = Overrides(type, nameof(UIElement.LeftClick));
+		internal readonly bool Right = Overrides(type, nameof(UIElement.RightClick)) || Overrides(type, nameof(UIElement.RightMouseDown))
+			|| Overrides(type, nameof(UIElement.RightMouseUp));
+	}
+	private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<Type, ClickOverrides> clickOverrides = new();
+
+	internal static ItemReceiver? RightClickTarget(Vector2 point)
+	{
+		if (ReceiverAt(point) is not { } receiver) return null;
+		// A drawn cell or a custom panel may poll the mouse without subscribing to events.
+		var hit = receiver.Element;
+		if (receiver.Owner is DrawnCell) FrontmostPanel(point, out hit, out _);
+		bool handlesLeft = false, handlesRight = false;
+		for (var element = hit; element != null; element = element.Parent) {
+			var methods = clickOverrides.GetValue(element.GetType(), static type => new ClickOverrides(type));
+			if (doubleClickHandler?.Invoke(element) != null || methods.Double) return null;
+			handlesLeft |= leftClickHandler?.Invoke(element) != null || methods.Left;
+			foreach (var handler in rightHandlers) handlesRight |= handler?.Invoke(element) != null;
+			handlesRight |= methods.Right;
+		}
+		return handlesLeft && !handlesRight && receiver.Owner is not DrawnCell ? null : receiver;
+	}
+
 	private static bool IsPaddedCanvas(UIElement element, Rectangle bounds, Rectangle screen, float scale)
 	{
 		if (element.GetType() != typeof(UIElement) || Main.playerInventory || Main.inFancyUI || Main.ingameOptionsWindow)
@@ -84,9 +120,7 @@ public sealed partial class MobileExternalUiSystem
 	}
 
 	private static Rectangle ScreenBounds(float x, float y, float width, float height, float scale)
-		=> new((int)MathF.Floor(x * scale), (int)MathF.Floor(y * scale),
-			(int)MathF.Ceiling((x + width) * scale) - (int)MathF.Floor(x * scale),
-			(int)MathF.Ceiling((y + height) * scale) - (int)MathF.Floor(y * scale));
+		=> ExternalUiTransform.Identity.Bounds(new Vector2(x, y), new Vector2(width, height), scale);
 
 	private static void AddBounds(List<ExternalUiBounds> result, string name, Rectangle bounds, Rectangle screen, string adapterId = null, string modName = null)
 	{

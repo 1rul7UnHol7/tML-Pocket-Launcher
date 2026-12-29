@@ -26,8 +26,8 @@
 -keep class app.com.tmlpocket.feature.game.InlineControlName { *; }
 -keep class app.com.tmlpocket.feature.installation.MobileTerrariaConverter { *; }
 -keep class app.com.tmlpocket.feature.launcher.ui.RustUiBridge { *; }
--keep interface app.com.tmlpocket.feature.installation.MobileTerrariaPackage$Progress { *; }
--keep class * implements app.com.tmlpocket.feature.installation.MobileTerrariaPackage$Progress {
+-keep interface app.com.tmlpocket.feature.installation.platform.MobileTerrariaPackage$Progress { *; }
+-keep class * implements app.com.tmlpocket.feature.installation.platform.MobileTerrariaPackage$Progress {
     boolean update(java.lang.String, int, int);
 }
 
@@ -43,3 +43,6 @@
 -dontwarn org.brotli.dec.**
 -dontwarn org.objectweb.asm.**
 -dontwarn javax.naming.**
+
+# Native Wayland callbacks use their original binary names.
+-keep class com.droiddeck.launcher.wayland.WaylandCompositor { *; }

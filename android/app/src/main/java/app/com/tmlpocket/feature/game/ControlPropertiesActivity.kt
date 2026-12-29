@@ -13,8 +13,8 @@ import androidx.compose.material3.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.lifecycleScope
-import app.com.tmlpocket.feature.launcher.LauncherStrings
-import app.com.tmlpocket.feature.launcher.LauncherSettings
+import app.com.tmlpocket.core.localization.LauncherStrings
+import app.com.tmlpocket.feature.settings.LauncherSettings
 import app.com.tmlpocket.feature.launcher.ui.*
 import java.io.File
 import kotlinx.coroutines.CancellationException
@@ -60,26 +60,26 @@ class ControlPropertiesActivity : ComponentActivity() {
             LauncherTheme(preferences) {
                 Surface {
                     Column(Modifier.fillMaxSize().padding(14.dp)) {
-                        Text(ui.t("更多属性"), style = MaterialTheme.typography.titleMedium)
+                        Text(ui.t("More properties"), style = MaterialTheme.typography.titleMedium)
                         Column(Modifier.weight(1f).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                             ControlProperties(ui, control, bounds, aspect, customSizeRatio(control, controlScale, uiScale) * minOf(1f, aspect * 9f / 16f), grouped = hotbar != null, modKeys = snapshot.optJSONArray("modKeys").storeStrings()) { control = it }
                             hotbar?.let { placement ->
                                 HorizontalDivider()
-                                Text(ui.t("快捷栏"))
+                                Text(ui.t("Hotbar"))
                                 val maximum = snapshot.num("maximumScale", 2f)
-                                if (maximum > .5f) ControlRange(ui.t("缩放"), placement.num("Scale", 1f), .5f..maximum) {
+                                if (maximum > .5f) ControlRange(ui.t("Zoom"), placement.num("Scale", 1f), .5f..maximum) {
                                     hotbar = placement.merged("Scale" to it)
                                 }
-                                ControlRange(ui.t("横向位置"), placement.num("CenterX", .5f), 0f..1f) {
+                                ControlRange(ui.t("Horizontal position"), placement.num("CenterX", .5f), 0f..1f) {
                                     hotbar = placement.merged("CenterX" to it)
                                 }
-                                ControlRange(ui.t("纵向位置"), placement.num("CenterY", .5f), 0f..1f) {
+                                ControlRange(ui.t("Vertical position"), placement.num("CenterY", .5f), 0f..1f) {
                                     hotbar = placement.merged("CenterY" to it)
                                 }
                             }
                         }
                         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
-                            TextButton(onClick = { finish() }) { Text(ui.t("取消")) }
+                            TextButton(onClick = { finish() }) { Text(ui.t("Cancel")) }
                             TextButton(onClick = {
                                 ui.run {
                                     if (control !== snapshot.getJSONObject("control") || hotbar !== initialHotbar) {
@@ -91,7 +91,7 @@ class ControlPropertiesActivity : ComponentActivity() {
                                     }
                                     finish()
                                 }
-                            }) { Text(ui.t("确定")) }
+                            }) { Text(ui.t("OK")) }
                         }
                     }
                 }

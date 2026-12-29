@@ -28,7 +28,7 @@ import kotlin.math.roundToInt
 internal fun FlowSettingsButton(ui: LauncherUi) {
     var open by rememberSaveable { mutableStateOf(false) }
     IconButton(onClick = { open = true }, modifier = Modifier.size(44.dp)) {
-        Icon(painterResource(R.drawable.launcher_sliders), ui.t("调整渐变背景"), Modifier.size(18.dp))
+        Icon(painterResource(R.drawable.launcher_sliders), ui.t("Customize Gradient"), Modifier.size(18.dp))
     }
     if (open) FlowSettingsDialog(ui) { open = false }
 }
@@ -44,15 +44,15 @@ internal fun FlowSettingsDialog(ui: LauncherUi, onDismiss: () -> Unit) {
     val defaults = remember(dark) { flowDefaults(dark) }
     fun rgb(i: Int) = palette[i].removePrefix("#").toIntOrNull(16) ?: (defaults[i].toArgb() and 0xffffff)
     val draft = FlowSettings(speed, fade, palette.toList())
-    LauncherAlertDialog(onDismissRequest = onDismiss, title = { Text(ui.t("调整渐变背景")) }, text = {
+    LauncherAlertDialog(onDismissRequest = onDismiss, title = { Text(ui.t("Customize Gradient")) }, text = {
         Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
             LiquidBackdrop(dark, draft, Modifier.fillMaxWidth().height(64.dp).clip(MaterialTheme.shapes.small), shareWithGlass = false)
-            FlowSlider(ui.t("渐变频率"), speed, 200) { speed = it }
-            FlowSlider(ui.t("淡化程度"), fade, 100) { fade = it }
-            Text(ui.t("渐变颜色"))
+            FlowSlider(ui.t("Flow Speed"), speed, 200) { speed = it }
+            FlowSlider(ui.t("Fade Amount"), fade, 100) { fade = it }
+            Text(ui.t("Gradient Colors"))
             Row(Modifier.selectableGroup(), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
                 palette.indices.forEach { i ->
-                    val name = "${ui.t("渐变颜色")} ${i + 1}"
+                    val name = "${ui.t("Gradient Colors")} ${i + 1}"
                     Box(Modifier.size(44.dp).clip(CircleShape).selectable(selected = i == slot, role = Role.RadioButton) { slot = i }
                         .semantics { contentDescription = name }.padding(5.dp)
                         .background(Color(0xff000000.toInt() or rgb(i)), CircleShape)
@@ -67,14 +67,14 @@ internal fun FlowSettingsDialog(ui: LauncherUi, onDismiss: () -> Unit) {
                     palette = palette.copyOf().also { it[slot] = "#%06X".format(next) }
                 }
             }
-            TextButton(onClick = { speed = 100; fade = 0; palette = Array(4) { "" } }) { Text(ui.t("恢复默认")) }
+            TextButton(onClick = { speed = 100; fade = 0; palette = Array(4) { "" } }) { Text(ui.t("Restore defaults")) }
         }
-    }, dismissButton = { LauncherButton(onClick = onDismiss) { Text(ui.t("取消")) } }, confirmButton = {
+    }, dismissButton = { LauncherButton(onClick = onDismiss) { Text(ui.t("Cancel")) } }, confirmButton = {
         LauncherButton(onClick = {
             val patch = JSONObject().put("glassFlowSpeed", speed).put("glassFlowFade", fade)
             palette.forEachIndexed { i, hex -> patch.put("glassFlowColor$i", hex) }
             ui.run { ui.request("settings.save", params("preferences" to patch)); onDismiss() }
-        }) { Text(ui.t("确定")) }
+        }) { Text(ui.t("OK")) }
     })
 }
 

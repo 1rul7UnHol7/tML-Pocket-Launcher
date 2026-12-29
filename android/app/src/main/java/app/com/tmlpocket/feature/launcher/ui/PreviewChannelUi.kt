@@ -31,11 +31,11 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.FileProvider
 import app.com.tmlpocket.BuildConfig
-import app.com.tmlpocket.feature.releases.ChannelRelease
-import app.com.tmlpocket.feature.releases.ChannelReleaseRepository
-import app.com.tmlpocket.feature.releases.ChannelReleasesCatalog
-import app.com.tmlpocket.feature.releases.PreviewCrashUploader
-import app.com.tmlpocket.feature.releases.PreviewKeyManager
+import app.com.tmlpocket.feature.launcher.preview.ChannelRelease
+import app.com.tmlpocket.feature.launcher.preview.ChannelReleaseRepository
+import app.com.tmlpocket.feature.launcher.preview.ChannelReleasesCatalog
+import app.com.tmlpocket.feature.launcher.preview.PreviewCrashUploader
+import app.com.tmlpocket.feature.launcher.preview.PreviewKeyManager
 import app.com.tmlpocket.feature.releases.ReleaseRelation
 import java.io.File
 import kotlinx.coroutines.Dispatchers
@@ -66,14 +66,14 @@ private fun launchApkInstaller(context: Context, apkUri: Uri, onFail: (String) -
         val permIntent = Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:${context.packageName}"))
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         runCatching { context.startActivity(permIntent) }
-        onFail("请先允许此应用安装未知来源 APK，然后再次点击安装。")
+        onFail("Allow installing unknown apps for this launcher, then tap Install again.")
         return
     }
     val install = Intent(Intent.ACTION_VIEW)
         .setDataAndType(apkUri, "application/vnd.android.package-archive")
         .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
     runCatching { context.startActivity(install) }
-        .onFailure { onFail("无法调起系统安装器，请使用「另存 APK」手动安装。") }
+        .onFailure { onFail("Could not open installer. Use Save APK to install manually.") }
 }
 
 private fun cacheApkFileUri(context: Context, file: File): Uri =
@@ -95,7 +95,7 @@ internal fun PreviewKeyCheckingScreen(ui: LauncherUi) {
         ) {
             CircularProgressIndicator(Modifier.size(30.dp), strokeWidth = 2.5.dp)
             Text(
-                ui.t("正在验证测试密钥…"),
+                ui.t("Verifying tester key…"),
                 fontSize = 13.sp,
                 color = colors.onSurfaceVariant,
             )
@@ -123,19 +123,19 @@ internal fun PreviewKeyGateScreen(
         if (verifying) return
         if (keyDraft.isBlank()) {
             isError = true
-            feedback = ui.t("请输入测试密钥")
+            feedback = ui.t("Enter a tester key first")
             return
         }
         verifying = true
         isError = false
-        feedback = ui.t("正在验证测试密钥…")
+        feedback = ui.t("Verifying tester key…")
         scope.launch {
             val res = PreviewKeyManager.unlock(context, keyDraft)
             verifying = false
             when (res) {
                 is PreviewKeyManager.VerifyResult.Valid -> {
                     isError = false
-                    feedback = ui.t("已解锁测试版") + " · ${res.key.displayLabel}"
+                    feedback = ui.t("Preview unlocked") + " · ${res.key.displayLabel}"
                     onUnlocked()
                 }
                 is PreviewKeyManager.VerifyResult.Invalid -> {
@@ -177,7 +177,7 @@ internal fun PreviewKeyGateScreen(
                 Column(Modifier.weight(1f)) {
                     Text("tML Pocket Preview", style = MaterialTheme.typography.titleLarge)
                     Text(
-                        "Android · v${BuildConfig.VERSION_NAME}-preview (${BuildConfig.VERSION_CODE})",
+                        "Android · v${PreviewCrashUploader.defaultReleaseTag()} (${BuildConfig.VERSION_CODE})",
                         fontSize = 12.sp,
                         color = colors.primary,
                     )
@@ -185,7 +185,7 @@ internal fun PreviewKeyGateScreen(
             }
 
             Text(
-                ui.t("预览测试版仅限受邀测试者使用。请输入你的测试密钥；首次验证会绑定当前设备，之后仅该设备可用。"),
+                ui.t("Preview builds are for invited testers only. Enter your tester key; first verification binds it to this device."),
                 fontSize = 13.sp,
                 color = colors.onSurfaceVariant,
                 lineHeight = 19.sp,
@@ -199,7 +199,7 @@ internal fun PreviewKeyGateScreen(
                 },
                 modifier = Modifier.fillMaxWidth(),
                 singleLine = true,
-                label = { Text(ui.t("测试密钥")) },
+                label = { Text(ui.t("Tester Key")) },
                 placeholder = { Text("TMLP-PV-...", fontFamily = FontFamily.Monospace, fontSize = 12.sp) },
                 textStyle = LocalTextStyle.current.copy(fontFamily = FontFamily.Monospace, fontSize = 12.sp),
                 keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
@@ -225,16 +225,16 @@ internal fun PreviewKeyGateScreen(
                             isError = false
                         }
                     }) {
-                        Text(ui.t("粘贴密钥"))
+                        Text(ui.t("Paste key"))
                     }
                     if (stableInstalled) {
                         TextButton(onClick = { openInstalledPackage(context, PreviewKeyManager.STABLE_PACKAGE) }) {
-                            Text(ui.t("打开稳定版"))
+                            Text(ui.t("Open Stable"))
                         }
                     }
                 }
                 LauncherButton(onClick = ::submit) {
-                    Text(if (verifying) ui.t("验证中…") else ui.t("解锁"))
+                    Text(if (verifying) ui.t("Verifying…") else ui.t("Unlock"))
                 }
             }
         }
@@ -259,12 +259,12 @@ internal fun UnlockPreviewDialog(
         if (verifying) return
         if (keyDraft.isBlank()) {
             isError = true
-            feedback = ui.t("请输入测试密钥")
+            feedback = ui.t("Enter a tester key first")
             return
         }
         verifying = true
         isError = false
-        feedback = ui.t("正在验证测试密钥…")
+        feedback = ui.t("Verifying tester key…")
         scope.launch {
             val res = PreviewKeyManager.unlock(context, keyDraft)
             verifying = false
@@ -283,11 +283,11 @@ internal fun UnlockPreviewDialog(
 
     LauncherAlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text(ui.t("解锁预览频道")) },
+        title = { Text(ui.t("Unlock Preview Channel")) },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Text(
-                    ui.t("预览测试构建与更新日志仅限测试者访问。请输入测试密钥；首次验证会绑定当前设备，之后仅该设备可用。"),
+                    ui.t("Preview builds and changelogs are for testers only. Enter your tester key; first verification binds it to this device."),
                     fontSize = 12.sp,
                     color = colors.onSurfaceVariant,
                 )
@@ -322,16 +322,16 @@ internal fun UnlockPreviewDialog(
                             isError = false
                         }
                     }) {
-                        Text(ui.t("粘贴"), fontSize = 12.sp)
+                        Text(ui.t("Paste"), fontSize = 12.sp)
                     }
                 }
             }
         },
         dismissButton = {
-            TextButton(onClick = onDismiss) { Text(ui.t("取消")) }
+            TextButton(onClick = onDismiss) { Text(ui.t("Cancel")) }
         },
         confirmButton = {
-            LauncherButton(onClick = ::submit) { Text(if (verifying) ui.t("验证中…") else ui.t("解锁")) }
+            LauncherButton(onClick = ::submit) { Text(if (verifying) ui.t("Verifying…") else ui.t("Unlock")) }
         },
     )
 }
@@ -372,7 +372,7 @@ internal fun ReleaseChannelSection(
             verifiedKey = PreviewKeyManager.currentVerifiedKey(context)
             if (result is PreviewKeyManager.VerifyResult.Invalid && !result.keepStoredKey) {
                 PreviewGateState.notifyChanged()
-                ui.notify(ui.t(if (result.revoked) "此测试密钥已被吊销" else result.reason))
+                ui.notify(ui.t(if (result.revoked) "This tester key has been revoked" else result.reason))
                 onRevoked()
             }
         } else {
@@ -423,7 +423,7 @@ internal fun ReleaseChannelSection(
             Column(Modifier.weight(1f).padding(end = 8.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
                     Text(
-                        ui.t(if (inPreview) "当前运行：预览版" else "当前运行：稳定版"),
+                        ui.t(if (inPreview) "Running: Preview" else "Running: Stable"),
                         fontSize = 13.sp,
                         fontWeight = FontWeight.Bold,
                         color = colors.onSurface,
@@ -440,12 +440,13 @@ internal fun ReleaseChannelSection(
                         )
                     }
                 }
+                val latestTag = currentChannelLatest?.tag
                 Text(
                     "v${BuildConfig.VERSION_NAME} (build ${BuildConfig.VERSION_CODE})" +
                         when {
-                            checkingLatest -> " · ${ui.t("正在检查更新…")}"
-                            hasNewerOnCurrent -> " · ${ui.t("有新版本")} ${currentChannelLatest!!.tag}"
-                            currentChannelLatest != null -> " · ${ui.t("最新构建")} ${currentChannelLatest.tag}"
+                            checkingLatest -> " · ${ui.t("Checking updates…")}"
+                            hasNewerOnCurrent && latestTag != null -> " · ${ui.t("Update available")} $latestTag"
+                            latestTag != null -> " · ${ui.t("Latest")} $latestTag"
                             else -> ""
                         },
                     fontSize = 11.sp,
@@ -458,7 +459,7 @@ internal fun ReleaseChannelSection(
                 onClick = { openReleasesSheet(if (inPreview && unlocked) "preview" else "stable") },
             ) {
                 Text(
-                    ui.t(if (hasNewerOnCurrent) "立即更新" else "检查更新"),
+                    ui.t(if (hasNewerOnCurrent) "Update Now" else "Check Updates"),
                     fontSize = 11.sp,
                 )
             }
@@ -473,17 +474,17 @@ internal fun ReleaseChannelSection(
             val stableCard: @Composable (Modifier) -> Unit = { mod ->
                 SimpleChannelCard(
                     modifier = mod,
-                    title = ui.t("稳定版"),
-                    subtitle = stableLatestTag.ifBlank { ui.t("正式渠道") },
-                    badge = ui.t(if (!inPreview) "正在使用" else if (stableInstalled) "已安装" else "未安装"),
+                    title = ui.t("Stable"),
+                    subtitle = stableLatestTag.ifBlank { ui.t("Official Channel") },
+                    badge = ui.t(if (!inPreview) "Active" else if (stableInstalled) "Installed" else "Not installed"),
                     active = !inPreview,
                     locked = false,
-                    description = ui.t("适合日常稳定游玩，不频繁变动。"),
+                    description = ui.t("Official releases for everyday play."),
                     actionLabel = ui.t(
                         when {
-                            !inPreview -> "查看版本与更新"
-                            stableInstalled -> "切换到稳定版"
-                            else -> "安装稳定版"
+                            !inPreview -> "Releases & Notes"
+                            stableInstalled -> "Open Stable"
+                            else -> "Get Stable"
                         },
                     ),
                     actionPrimary = inPreview,
@@ -492,7 +493,7 @@ internal fun ReleaseChannelSection(
                             !inPreview -> openReleasesSheet("stable")
                             stableInstalled -> {
                                 if (!openInstalledPackage(context, PreviewKeyManager.STABLE_PACKAGE)) {
-                                    ui.notify(ui.t("无法启动稳定版"))
+                                    ui.notify(ui.t("Could not launch Stable app"))
                                 }
                             }
                             else -> openReleasesSheet("stable")
@@ -505,28 +506,28 @@ internal fun ReleaseChannelSection(
             val previewCard: @Composable (Modifier) -> Unit = { mod ->
                 SimpleChannelCard(
                     modifier = mod,
-                    title = ui.t("预览版"),
-                    subtitle = if (unlocked) previewLatestTag.ifBlank { ui.t("测试渠道") } else ui.t("需要测试密钥"),
+                    title = ui.t("Preview"),
+                    subtitle = if (unlocked) previewLatestTag.ifBlank { ui.t("Preview Channel") } else ui.t("Key Required"),
                     badge = ui.t(
                         when {
-                            !unlocked -> "已锁定"
-                            inPreview -> "正在使用"
-                            previewInstalled -> "已安装"
-                            else -> "未安装"
+                            !unlocked -> "Locked"
+                            inPreview -> "Active"
+                            previewInstalled -> "Installed"
+                            else -> "Not installed"
                         },
                     ),
                     active = inPreview && unlocked,
                     locked = !unlocked,
                     description = ui.t(
-                        if (unlocked) "抢先体验新功能与性能优化，与稳定版独立安装、互不覆盖。"
-                        else "受邀测试专用频道，输入测试密钥即可解锁体验。",
+                        if (unlocked) "Early builds installed alongside Stable. Never overwrites Stable."
+                        else "Invite-only early test builds. Enter your tester key to unlock.",
                     ),
                     actionLabel = ui.t(
                         when {
-                            !unlocked -> "输入密钥解锁"
-                            inPreview -> "下载最新 / 更新日志"
-                            previewInstalled -> "切换到预览版"
-                            else -> "下载预览版"
+                            !unlocked -> "Unlock with Key"
+                            inPreview -> "Update & Changelog"
+                            previewInstalled -> "Open Preview"
+                            else -> "Get Preview"
                         },
                     ),
                     actionPrimary = !unlocked || !inPreview,
@@ -536,7 +537,7 @@ internal fun ReleaseChannelSection(
                             inPreview -> openReleasesSheet("preview")
                             previewInstalled -> {
                                 if (!openInstalledPackage(context, PreviewKeyManager.PREVIEW_PACKAGE)) {
-                                    ui.notify(ui.t("无法启动预览版"))
+                                    ui.notify(ui.t("Could not launch Preview app"))
                                 }
                             }
                             else -> openReleasesSheet("preview")
@@ -573,7 +574,7 @@ internal fun ReleaseChannelSection(
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Text(
-                ui.t("稳定版与预览版共用世界、角色与模组，切换无需重装。"),
+                ui.t("Worlds, players & mods are shared between Stable and Preview."),
                 Modifier.weight(1f).padding(end = 8.dp),
                 fontSize = 11.sp,
                 color = colors.onSurfaceVariant,
@@ -584,7 +585,7 @@ internal fun ReleaseChannelSection(
                     onClick = { openReleasesSheet("logs") },
                     contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
                 ) {
-                    Text(ui.t("日志"), fontSize = 11.sp)
+                    Text(ui.t("Logs"), fontSize = 11.sp)
                 }
                 if (unlocked) {
                     TextButton(
@@ -592,12 +593,12 @@ internal fun ReleaseChannelSection(
                             PreviewKeyManager.lock(context)
                             verifiedKey = null
                             PreviewGateState.notifyChanged()
-                            ui.notify(ui.t("已锁定预览频道"))
+                            ui.notify(ui.t("Preview channel locked"))
                             if (BuildConfig.IS_PREVIEW) onRevoked()
                         },
                         contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
                     ) {
-                        Text(ui.t("锁定密钥"), fontSize = 11.sp, color = colors.error)
+                        Text(ui.t("Lock Key"), fontSize = 11.sp, color = colors.error)
                     }
                 }
             }
@@ -611,7 +612,7 @@ internal fun ReleaseChannelSection(
             onUnlocked = { key ->
                 verifiedKey = key
                 showUnlockModal = false
-                ui.notify("${ui.t("已解锁预览频道")} · ${key.displayLabel}")
+                ui.notify("${ui.t("Unlocked Preview Channel")} · ${key.displayLabel}")
             },
         )
     }
@@ -746,9 +747,9 @@ internal fun ReleasesAndLogsSheet(
             result.onSuccess {
                 readyApkUri = uri
                 readyApkTag = rel.tag
-                ui.notify("${ui.t("APK 已保存")} (${rel.tag})")
+                ui.notify("${ui.t("APK saved")} (${rel.tag})")
             }.onFailure { err ->
-                ui.notify("${ui.t("下载失败")}：${err.message ?: "Error"}")
+                ui.notify("${ui.t("Download failed")}: ${err.message ?: "Error"}")
             }
         }
     }
@@ -782,10 +783,10 @@ internal fun ReleasesAndLogsSheet(
                     readyApkTag = release.tag
                     launchApkInstaller(context, uri) { msg -> ui.notify(ui.t(msg)) }
                 } else {
-                    ui.notify(ui.t("下载完成，请使用「另存 APK」手动安装"))
+                    ui.notify(ui.t("Downloaded; use Save APK to install manually."))
                 }
             }.onFailure { err ->
-                ui.notify("${ui.t("下载失败")}：${err.message ?: "Error"}")
+                ui.notify("${ui.t("Download failed")}: ${err.message ?: "Error"}")
             }
         }
     }
@@ -808,7 +809,7 @@ internal fun ReleasesAndLogsSheet(
             res.onSuccess { cat ->
                 catalog = cat
             }.onFailure { err ->
-                errorMsg = err.message ?: ui.t("无法获取发布列表")
+                errorMsg = err.message ?: ui.t("Could not fetch releases")
             }
         }
     }
@@ -828,18 +829,18 @@ internal fun ReleasesAndLogsSheet(
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Text(ui.t("版本与日志"), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                    Text(ui.t("Versions & Notes"), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
                     Spacer(Modifier.width(4.dp))
-                    SheetTabPill(ui.t("稳定版"), activeTab == "stable", btnShape) { activeTab = "stable"; selectedIdx = 0 }
+                    SheetTabPill(ui.t("Stable"), activeTab == "stable", btnShape) { activeTab = "stable"; selectedIdx = 0 }
                     SheetTabPill(
-                        if (previewUnlocked) ui.t("预览版") else ui.t("预览版（锁定）"),
+                        if (previewUnlocked) ui.t("Preview") else ui.t("Preview (Locked)"),
                         activeTab == "preview",
                         btnShape,
                     ) {
                         if (!previewUnlocked) onRequestUnlock()
                         else { activeTab = "preview"; selectedIdx = 0 }
                     }
-                    SheetTabPill(ui.t("会话日志"), false, btnShape) {
+                    SheetTabPill(ui.t("Session Logs"), false, btnShape) {
                         onClose()
                         ui.navigate("logs")
                     }
@@ -847,10 +848,10 @@ internal fun ReleasesAndLogsSheet(
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
                     if (activeTab != "logs") {
                         TextButton(onClick = { loadCatalog(true) }, enabled = !loading) {
-                            Text(ui.t("刷新"), fontSize = 12.sp)
+                            Text(ui.t("Refresh"), fontSize = 12.sp)
                         }
                     }
-                    PackButton("×", accessibility = ui.t("关闭"), click = onClose)
+                    PackButton("×", accessibility = ui.t("Close"), click = onClose)
                 }
             }
 
@@ -866,7 +867,7 @@ internal fun ReleasesAndLogsSheet(
                         Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
                             Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
                                 CircularProgressIndicator(Modifier.size(28.dp), strokeWidth = 2.5.dp)
-                                Text(ui.t("正在读取发布版本…"), fontSize = 12.sp, color = colors.onSurfaceVariant)
+                                Text(ui.t("Loading releases…"), fontSize = 12.sp, color = colors.onSurfaceVariant)
                             }
                         }
                     }
@@ -874,13 +875,13 @@ internal fun ReleasesAndLogsSheet(
                         Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
                             Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
                                 Text(errorMsg, fontSize = 13.sp, color = colors.error)
-                                LauncherButton(onClick = { loadCatalog(true) }) { Text(ui.t("重试")) }
+                                LauncherButton(onClick = { loadCatalog(true) }) { Text(ui.t("Retry")) }
                             }
                         }
                     }
                     items.isEmpty() -> {
                         Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
-                            Text(ui.t("该频道暂无已发布版本。"), fontSize = 13.sp, color = colors.onSurfaceVariant)
+                            Text(ui.t("No releases published in this channel yet."), fontSize = 13.sp, color = colors.onSurfaceVariant)
                         }
                     }
                     else -> {
@@ -915,10 +916,10 @@ internal fun ReleasesAndLogsSheet(
                                                 Text("${rel.shortDate}$sizeTxt", fontSize = 11.sp, color = colors.onSurfaceVariant)
                                             }
                                             val badgeTxt = when {
-                                                idx == 0 && relState == ReleaseRelation.CURRENT -> ui.t("最新")
-                                                relState == ReleaseRelation.CURRENT -> ui.t("当前版本")
-                                                relState == ReleaseRelation.NEWER -> ui.t("新版本")
-                                                else -> ui.t("历史")
+                                                idx == 0 && relState == ReleaseRelation.CURRENT -> ui.t("Latest")
+                                                relState == ReleaseRelation.CURRENT -> ui.t("Current version")
+                                                relState == ReleaseRelation.NEWER -> ui.t("Update")
+                                                else -> ui.t("Past")
                                             }
                                             Text(
                                                 badgeTxt,
@@ -946,13 +947,13 @@ internal fun ReleasesAndLogsSheet(
                                         ) {
                                             Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
                                                 Text(selected.tag, fontSize = 15.sp, fontWeight = FontWeight.Bold)
-                                                SettingsBadge(if (selected.isPrerelease) ui.t("预览版") else ui.t("稳定版"))
+                                                SettingsBadge(if (selected.isPrerelease) ui.t("Preview") else ui.t("Stable"))
                                             }
                                             val sizeTxt = if (selected.apkSizeBytes > 0) " · ${librarySize(selected.apkSizeBytes)}" else ""
                                             Text("${selected.shortDate}$sizeTxt", fontSize = 11.sp, color = colors.onSurfaceVariant)
                                         }
                                         if (selected.notes.isEmpty()) {
-                                            Text(ui.t("暂无更新说明。"), fontSize = 12.sp, color = colors.onSurfaceVariant)
+                                            Text(ui.t("No release notes available."), fontSize = 12.sp, color = colors.onSurfaceVariant)
                                         } else {
                                             selected.notes.forEach { line ->
                                                 Text("• $line", fontSize = 12.sp, color = colors.onSurfaceVariant, lineHeight = 18.sp)
@@ -968,7 +969,7 @@ internal fun ReleasesAndLogsSheet(
                                             if (progress != null) LinearProgressIndicator(progress = { progress }, modifier = Modifier.fillMaxWidth())
                                             else LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
                                             Text(
-                                                "${ui.t("正在下载 APK…")} ${librarySize(done)}${if (total > 0) " / ${librarySize(total)}" else ""}",
+                                                "${ui.t("Downloading APK…")} ${librarySize(done)}${if (total > 0) " / ${librarySize(total)}" else ""}",
                                                 fontSize = 11.sp,
                                                 color = colors.primary,
                                             )
@@ -979,9 +980,9 @@ internal fun ReleasesAndLogsSheet(
                                             verticalAlignment = Alignment.CenterVertically,
                                         ) {
                                             val hintText = when {
-                                                readyApkTag == selected.tag && readyApkUri != null -> ui.t("下载完成，点击「安装 APK」即可更新。")
-                                                relation == ReleaseRelation.OLDER -> ui.t("旧版本需先卸载当前应用再安装（存档不受影响）。")
-                                                else -> ui.t("直接下载并调起系统安装器更新。")
+                                                readyApkTag == selected.tag && readyApkUri != null -> ui.t("Downloaded. Tap Install APK to update.")
+                                                relation == ReleaseRelation.OLDER -> ui.t("Older build: uninstall current app first (saves stay safe).")
+                                                else -> ui.t("Downloads and launches Android's installer directly.")
                                             }
                                             Text(hintText, Modifier.weight(1f).padding(end = 8.dp), fontSize = 11.sp, color = colors.onSurfaceVariant)
                                             Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -992,12 +993,12 @@ internal fun ReleasesAndLogsSheet(
                                                     },
                                                     enabled = downloadingTag == null,
                                                 ) {
-                                                    Text(ui.t("另存 APK"), fontSize = 12.sp)
+                                                    Text(ui.t("Save APK"), fontSize = 12.sp)
                                                 }
                                                 if (readyApkTag == selected.tag && readyApkUri != null) {
                                                     LauncherButton(onClick = {
                                                         launchApkInstaller(context, readyApkUri!!) { msg -> ui.notify(ui.t(msg)) }
-                                                    }) { Text(ui.t("安装 APK"), fontSize = 12.sp) }
+                                                    }) { Text(ui.t("Install APK"), fontSize = 12.sp) }
                                                 } else {
                                                     LauncherButton(
                                                         onClick = {
@@ -1007,7 +1008,7 @@ internal fun ReleasesAndLogsSheet(
                                                         enabled = downloadingTag == null,
                                                     ) {
                                                         Text(
-                                                            ui.t(if (relation == ReleaseRelation.OLDER) "降级下载…" else "下载并安装"),
+                                                            ui.t(if (relation == ReleaseRelation.OLDER) "Downgrade…" else "Download and install"),
                                                             fontSize = 12.sp,
                                                         )
                                                     }
@@ -1041,18 +1042,18 @@ internal fun ReleasesAndLogsSheet(
         val sharedActive = ui.state.optBoolean("storageGranted")
         LauncherAlertDialog(
             onDismissRequest = { downgradeConfirmRelease = null },
-            title = { Text(ui.t("降级安装提醒")) },
+            title = { Text(ui.t("Downgrade Warning")) },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text(
-                        ui.t("Android 不支持直接覆盖安装旧版本。请先另存目标 APK，再卸载当前应用并安装保存的 APK。"),
+                        ui.t("Android blocks in-place downgrades. Save the target APK first, then uninstall the current app and install the saved APK."),
                         fontSize = 12.sp,
                         color = colors.onSurfaceVariant,
                     )
                     Text(
                         ui.t(
-                            if (sharedActive) "已开启共享存储目录（/sdcard/tML Pocket Launcher）：卸载不会删除你的世界、角色和模组。"
-                            else "警告：尚未启用共享存储目录！直接卸载可能丢失私有目录内的存档，建议先前往「设置 → 存储」开启共享存储或备份存档。",
+                            if (sharedActive) "Shared Storage (/sdcard/tML Pocket Launcher) is active: uninstalling will keep your worlds, players, and mods safe."
+                            else "Warning: Shared Storage is not active! Uninstalling may remove app-private saves. Enable Shared Storage or back up saves first.",
                         ),
                         fontSize = 12.sp,
                         fontWeight = FontWeight.SemiBold,
@@ -1062,20 +1063,20 @@ internal fun ReleasesAndLogsSheet(
             },
             dismissButton = {
                 Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                    TextButton(onClick = { downgradeConfirmRelease = null }) { Text(ui.t("取消")) }
+                    TextButton(onClick = { downgradeConfirmRelease = null }) { Text(ui.t("Cancel")) }
                     TextButton(onClick = {
                         downgradeConfirmRelease = null
                         val uninstall = Intent(Intent.ACTION_DELETE, Uri.parse("package:${context.packageName}"))
                             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                         runCatching { context.startActivity(uninstall) }
-                    }) { Text(ui.t("卸载当前应用")) }
+                    }) { Text(ui.t("Uninstall App")) }
                 }
             },
             confirmButton = {
                 LauncherButton(onClick = {
                     downgradeConfirmRelease = null
                     startSaveAsDownload(rel)
-                }) { Text(ui.t("先另存 APK")) }
+                }) { Text(ui.t("Save APK First")) }
             },
         )
     }
@@ -1104,7 +1105,7 @@ internal fun PreviewCrashUploadSheet(
 
     LauncherAlertDialog(
         onDismissRequest = { if (!uploading) onDismiss() },
-        title = { Text(ui.t("分享或上传诊断包")) },
+        title = { Text(ui.t("Share or Upload Diagnostic Bundle")) },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Text(
@@ -1122,8 +1123,8 @@ internal fun PreviewCrashUploadSheet(
                         modifier = Modifier.fillMaxWidth(),
                         enabled = !uploading,
                         singleLine = true,
-                        label = { Text(ui.t("补充说明（可选）")) },
-                        placeholder = { Text(ui.t("例如：加载灾厄世界时闪退")) },
+                        label = { Text(ui.t("Additional notes (optional)")) },
+                        placeholder = { Text(ui.t("e.g. Crashed while loading a Calamity world")) },
                     )
                 }
                 if (uploading) {
@@ -1132,7 +1133,7 @@ internal fun PreviewCrashUploadSheet(
                         horizontalArrangement = Arrangement.spacedBy(10.dp),
                     ) {
                         CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
-                        Text(ui.t("正在上传到 tML Bot 并自动分析…"), fontSize = 12.sp, color = colors.onSurfaceVariant)
+                        Text(ui.t("Uploading to tML Bot for automatic analysis…"), fontSize = 12.sp, color = colors.onSurfaceVariant)
                     }
                 }
                 when (val r = result) {
@@ -1150,7 +1151,7 @@ internal fun PreviewCrashUploadSheet(
                             verticalArrangement = Arrangement.spacedBy(4.dp),
                         ) {
                             Text(
-                                ui.t("已上传到 tML Bot") + if (idLine.isNotEmpty()) " ($idLine)" else "",
+                                ui.t("Uploaded to tML Bot") + if (idLine.isNotEmpty()) " ($idLine)" else "",
                                 fontSize = 13.sp,
                                 fontWeight = FontWeight.SemiBold,
                                 color = colors.primary,
@@ -1174,14 +1175,14 @@ internal fun PreviewCrashUploadSheet(
         },
         dismissButton = {
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                TextButton(enabled = !uploading, onClick = onDismiss) { Text(ui.t("关闭")) }
+                TextButton(enabled = !uploading, onClick = onDismiss) { Text(ui.t("Close")) }
                 TextButton(
                     enabled = !uploading,
                     onClick = {
                         onDismiss()
                         onShareFile(zipFile)
                     },
-                ) { Text(ui.t("分享 ZIP 文件")) }
+                ) { Text(ui.t("Share ZIP File")) }
             }
         },
         confirmButton = {
@@ -1202,7 +1203,7 @@ internal fun PreviewCrashUploadSheet(
                             result = res
                         }
                     },
-                ) { Text(ui.t("上传到 tML Bot")) }
+                ) { Text(ui.t("Upload to tML Bot")) }
             }
         },
     )

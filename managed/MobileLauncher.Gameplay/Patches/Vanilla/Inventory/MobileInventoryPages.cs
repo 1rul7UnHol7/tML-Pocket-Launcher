@@ -128,12 +128,28 @@ public partial class MobileInventorySystem
 		if (equipmentPage > 0) { DrawModEquipment(slots, loader, modPlayer); return; }
 		for (int i = 0; i < 8; i++) DrawArmorRow(i);
 		if (p.CanDemonHeartAccessoryBeShown()) DrawArmorRow(8);
+		else DrawLockedRow(8);
 		if (p.CanMasterModeAccessoryBeShown()) DrawArmorRow(9);
+		else DrawLockedRow(9);
 		for (int i = 0; i < 5; i++) {
 			int context = i switch { 0 => 19, 1 => 20, 2 => 18, 3 => 17, _ => 16 }; var r = layout.MiscEquipment(i);
 			if (i < 2) DrawSlotVisibility(r, context, i);
 			if (i == 2 && p.unlockedSuperCart) Visibility(r, !p.enabledSuperCart, () => { p.enabledSuperCart = !p.enabledSuperCart; SyncAppearance(); });
 			Slot(p.miscEquips, context, i, r); Slot(p.miscDyes, 33, i, layout.MiscEquipment(i, dye: true));
+		}
+	}
+
+	// The phone leaves a dim silhouette where the extra accessory rows unlock.
+	// These are decorations only, never register an unavailable slot for input.
+	private void DrawLockedRow(int slot)
+	{
+		for (int kind = 0; kind < 3; kind++) {
+			var cell = layout.Armor(slot, kind);
+			int context = kind switch { 0 => ItemSlot.Context.EquipAccessory, 1 => ItemSlot.Context.EquipAccessoryVanity, _ => ItemSlot.Context.EquipDye };
+			string material = kind == 0 ? LoadoutMaterial(Main.LocalPlayer.CurrentLoadoutIndex) : "SlotTeal";
+			if (!DrawElement(cell, Color.White * .22f, material))
+				DrawSurface(Main.spriteBatch, cell, material, Color.White * .22f, PackSlotBackground(context, slot, material) ?? PeSlotPalette.ForSlot(context, material));
+			InventoryGlyph(SlotPlaceholder(context, slot), cell, Color.White * .13f, kind == 0 ? .6f : .68f);
 		}
 	}
 
@@ -175,6 +191,12 @@ public partial class MobileInventorySystem
 					if (!gestureSlot.Item.IsAir) OpenItemDetails(gestureSlot);
 				}
 				bool tracking = selecting || dragSource is InventoryGestureSlot source && source.SameSlot(gestureSlot);
+				if (tracking && dragging && dragFromTouch) {
+					// Render an empty origin without modifying the live mod slot.
+					DrawPhoneSlot(dragRemainder, Math.Abs(context), itemIndex, element, !enabled);
+					Main.inventoryBack = back;
+					continue;
+				}
 				bool left = Main.mouseLeft;
 				if (tracking) Main.mouseLeft = false;
 				try {
@@ -235,7 +257,7 @@ public partial class MobileInventorySystem
 		Main.spriteBatch.Draw(pixel, new Rectangle(r.X, r.Y, 2, r.Height), color); Main.spriteBatch.Draw(pixel, new Rectangle(r.Right - 2, r.Y, 2, r.Height), color);
 	}
 
-	private static Item OpenContainerIcon()
+	internal static Item OpenContainerIcon()
 	{
 		int chest = Main.LocalPlayer.chest;
 		int type = chest switch {
@@ -248,14 +270,9 @@ public partial class MobileInventorySystem
 		if ((uint)chest < Main.chest.Length && Main.chest[chest] is { } worldChest && WorldGen.InWorld(worldChest.x, worldChest.y)) {
 			Tile tile = Main.tile[worldChest.x, worldChest.y];
 			if (tile.HasTile && tile.TileFrameX >= 0) {
-				int style = tile.TileFrameX / (tile.TileType == TileID.Dressers ? 54 : 36);
-				type = tile.TileType switch {
-					TileID.Containers when style < Chest.chestItemSpawn.Length => Chest.chestItemSpawn[style],
-					TileID.Containers2 when style < Chest.chestItemSpawn2.Length => Chest.chestItemSpawn2[style],
-					TileID.Dressers when style < Chest.dresserItemSpawn.Length => Chest.dresserItemSpawn[style],
-					_ when tile.TileType >= TileID.Count => TileLoader.GetItemDropFromTypeAndStyle(tile.TileType, Terraria.ObjectData.TileObjectData.GetTileStyle(tile)),
-					_ => ItemID.Chest
-				};
+				type = tile.TileType >= TileID.Count
+					? TileLoader.GetItemDropFromTypeAndStyle(tile.TileType, Terraria.ObjectData.TileObjectData.GetTileStyle(tile))
+					: MobileInteractionTarget.ChestIcon(tile);
 			}
 		}
 		return type > 0 && ContentSamples.ItemsByType.TryGetValue(type, out Item item) ? item : ContentSamples.ItemsByType[ItemID.Chest];
@@ -286,7 +303,9 @@ public partial class MobileInventorySystem
 	{
 		Color tint = enabled ? Color.White : Color.White * .4f;
 		string label = T(deposit ? "DepositSelected" : "TakeSelected");
-		InventoryButtonSurface(element, "SlotPurple", tint * .86f, enabled);
+		if (UiTextureAssets.UseMobileTextures && TextureProfile?.InventoryTextures?.ContainsKey("SlotPurple") != true)
+			InventorySurface(element, "SlotPurple", tint * .86f, PeSlotPalette.Get(PeSlotFace.Chest));
+		else InventoryButtonSurface(element, "SlotPurple", tint * .86f, enabled);
 		if (!DrawElement(element, tint, deposit ? "Chest" : "UnequipBag")) {
 			Rectangle icon = ActionInset(element, 10, 4, 42, 42);
 			if (deposit) MobileJoystickSystem.DrawButtonItemIcon(Main.spriteBatch, OpenContainerIcon(),
@@ -307,7 +326,7 @@ public partial class MobileInventorySystem
 			Slot(items, context, i, layout.Container(i), hitBounds: layout.ContainerHit(i));
 		}
 		string name = p.chest >= 0 ? GetWorldChestName(Main.chest[p.chest]) : p.chest switch { -2 => Lang.inter[32].Value, -3 => Lang.inter[33].Value, -4 => Lang.GetItemNameValue(3813), _ => Lang.GetItemNameValue(4076) };
-		Text(string.IsNullOrWhiteSpace(name) ? T("Chest") : name, layout.ContainerName, .8f, alignRight: true);
+		Text(string.IsNullOrWhiteSpace(name) ? T("Chest") : name, layout.ContainerName, .8f);
 		foreach (var action in MobileInventoryLayout.ContainerActions) {
 			var button = layout.ContainerAction(action);
 			switch (action) {
@@ -315,15 +334,30 @@ public partial class MobileInventorySystem
 					ChestUI.LootAll(); break;
 				case MobileInventoryLayout.ChestAction.Restock when IconButton(button, "RestockBackpack", T("Restock"), enabled: CanUseContainerAction && !splitSource.HasValue):
 					TryRestockInventoryFromContainer(); continue;
-				case MobileInventoryLayout.ChestAction.Sort when IconButton(button, "Sort", T("SortContainer")):
+				case MobileInventoryLayout.ChestAction.Sort when IconButton(button, "Sort", T("SortContainer"), chestSort: true):
 					ItemSorting.SortChest(); break;
 				default: continue;
 			}
 			Recipe.FindRecipes();
 		}
-		if (p.chest >= 0 && TextButton(layout.ContainerOption, T("Rename"))) BeginChestRename(p);
+		if (p.chest >= 0 && RenameButton()) BeginChestRename(p);
 		if (p.chest == -5 && TextButton(layout.ContainerOption, T("Vacuum"), p.IsVoidVaultEnabled)) p.IsVoidVaultEnabled = !p.IsVoidVaultEnabled;
 		DrawSplitButton(container: true);
 		if (ContainerTransferButton(layout.CraftAction, deposit: false, enabled: CanLootSelected)) LootSelected();
+	}
+
+	private bool RenameButton()
+	{
+		const string path = "MobileMenu/MobileRename";
+		var button = layout.ContainerOption;
+		if (!UiTextureAssets.UseMobileTextures || !UiTextureAssets.HasAsset(path)) return TextButton(button, T("Rename"));
+		InventorySurface(button, "Tool", Color.White * .86f, PeSlotPalette.Get(PeSlotFace.Chest));
+		if (!DrawElement(button, Color.White, "Tool")) {
+			Texture2D glyph = UiTextureAssets.Request(path).Value;
+			float fit = button.Bounds.Width * 1.12f / Math.Max(glyph.Width, glyph.Height);
+			Main.spriteBatch.Draw(glyph, button.Bounds.Center.ToVector2(), null, Color.White, 0, glyph.Size() * .5f, fit, SpriteEffects.None, 0);
+		}
+		Tooltip(button, T("Rename"));
+		return Click(button);
 	}
 }

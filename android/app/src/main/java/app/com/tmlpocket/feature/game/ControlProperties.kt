@@ -122,7 +122,7 @@ internal fun ControlProperties(
     var nameField by remember(c.optString("Id")) {
         mutableStateOf(androidx.compose.ui.text.input.TextFieldValue(displayName))
     }
-    OutlinedTextField(value = nameField, label = { Text(ui.t("控件名称")) },
+    OutlinedTextField(value = nameField, label = { Text(ui.t("Control name")) },
         placeholder = { Text(c.controlName(ui)) }, singleLine = true, modifier = Modifier.fillMaxWidth(), onValueChange = {
         if (it.text.length <= 64) {
             nameField = it
@@ -133,7 +133,7 @@ internal fun ControlProperties(
         }
     })
     if (kind == 1) {
-        ControlKeyMapping(ui, ui.t("按键映射"), binding, ::bind)
+        ControlKeyMapping(ui, ui.t("Key mapping"), binding, ::bind)
         ModBindingPicker(ui, modKeys, binding, c.optJSONArray("AdditionalModKeybinds").storeStrings()) { selected ->
             val primary = selected.firstOrNull()
             val next = if (saved == null) c.merged("Action" to if (primary == null) 22 else 31, "ModKeybind" to primary.orEmpty())
@@ -141,16 +141,16 @@ internal fun ControlProperties(
             update(next.merged("AdditionalModKeybinds" to JSONArray(selected.drop(1))))
         }
         if (modButton) {
-            ControlToggle(ui.t("隐藏模组按键文字"), c.optBoolean("HideModKeybindLabel")) {
+            ControlToggle(ui.t("Hide shortcut text"), c.optBoolean("HideModKeybindLabel")) {
                 change("HideModKeybindLabel" to it)
             }
         }
         LibraryChoice(
-            ui.t("形状"),
+            ui.t("Shape"),
             if (data.optBoolean("gameArtwork") && !data.optBoolean("customShape")) "DEFAULT" else data.optString("shape", "RECTANGLE"),
             buildList {
-                if (data.optBoolean("gameArtwork")) add("DEFAULT" to ui.t("默认"))
-                addAll(listOf("RECTANGLE" to ui.t("矩形"), "CIRCLE" to ui.t("圆形"), "POLYGON" to ui.t("多边形")))
+                if (data.optBoolean("gameArtwork")) add("DEFAULT" to ui.t("Default"))
+                addAll(listOf("RECTANGLE" to ui.t("Rectangle"), "CIRCLE" to ui.t("Round"), "POLYGON" to ui.t("Polygon")))
             },
         ) { shape ->
             if (shape == "DEFAULT") paint("shape" to "CIRCLE", "customShape" to false)
@@ -175,7 +175,7 @@ internal fun ControlProperties(
             points.forEachIndexed { index, point ->
                 listOf("x", "y").forEach { axis ->
                     ControlRange(
-                        ui.t("顶点 {number} {axis}")
+                        ui.t("Vertex {number} {axis}")
                             .replace("{number}", "${index+1}")
                             .replace("{axis}", axis),
                         point.num(axis, .5f),
@@ -191,17 +191,17 @@ internal fun ControlProperties(
                         )
                     }
                 }
-                LibraryButton(ui.t("删除"), points.size > 3) {
+                LibraryButton(ui.t("Delete"), points.size > 3) {
                     paint("polygonPoints" to JSONArray(points.filterIndexed { i, _ -> i != index }))
                 }
             }
-            LibraryButton(ui.t("添加顶点"), points.size < 64) {
+            LibraryButton(ui.t("Add vertex"), points.size < 64) {
                 paint("polygonPoints" to JSONArray(points + params("x" to .5, "y" to .5)))
             }
         }
     }
     if (!grouped && (kind == 1 || kind == 4)) {
-        for ((field, label) in listOf("width" to "宽度", "height" to "高度")) {
+        for ((field, label) in listOf("width" to "Width", "height" to "Height")) {
             ControlRange(ui.t(label), data.num(field, .16f), .02f..1f) { value ->
                 if (data.optBoolean("isSizeRatioLocked", true)) {
                     val other = if (field == "width") "height" else "width"
@@ -215,39 +215,39 @@ internal fun ControlProperties(
                 } else launcher(field to value)
             }
         }
-        ControlToggle(ui.t("锁定宽高比"), data.optBoolean("isSizeRatioLocked", true)) {
+        ControlToggle(ui.t("Lock aspect ratio"), data.optBoolean("isSizeRatioLocked", true)) {
             launcher("isSizeRatioLocked" to it)
         }
     }
     if (kind == 1 || kind == 4) {
-        ControlRange(ui.t("旋转"), data.num("rotation", 0f), -180f..180f) {
+        ControlRange(ui.t("Rotation"), data.num("rotation", 0f), -180f..180f) {
             launcher("rotation" to it)
         }
         if (data.optString("shape", "RECTANGLE") == "RECTANGLE") {
-            LibraryChoice(ui.t("圆角位置"), data.optString("cornerSide", "ALL"),
-                listOf("ALL" to ui.t("四角"), "LEFT" to ui.t("仅左侧"), "RIGHT" to ui.t("仅右侧"),
-                    "TOP" to ui.t("仅上侧"), "BOTTOM" to ui.t("仅下侧"))) {
+            LibraryChoice(ui.t("Rounded corners"), data.optString("cornerSide", "ALL"),
+                listOf("ALL" to ui.t("All corners"), "LEFT" to ui.t("Left only"), "RIGHT" to ui.t("Right only"),
+                    "TOP" to ui.t("Top only"), "BOTTOM" to ui.t("Bottom only"))) {
                 paint("cornerSide" to it, "customShape" to true)
             }
-            ControlRange(ui.t("圆角"), data.num("cornerRadius", 8f), 0f..80f) {
+            ControlRange(ui.t("Corner radius"), data.num("cornerRadius", 8f), 0f..80f) {
                 paint("cornerRadius" to it, "customShape" to true)
             }
         }
-        ControlToggle(ui.t("游戏中可见"), data.optBoolean("isVisible", true)) {
+        ControlToggle(ui.t("Visible in game"), data.optBoolean("isVisible", true)) {
             launcher("isVisible" to it)
         }
         if (kind == 1) {
             LibraryChoice(
-                ui.t("背包中可见性"),
+                ui.t("Visibility with inventory open"),
                 when (c.opt("ShowInInventory")) {
                     true -> "show"
                     false -> "hide"
                     else -> "default"
                 },
                 listOf(
-                    "default" to ui.t("使用预设默认值"),
-                    "show" to ui.t("显示"),
-                    "hide" to ui.t("隐藏"),
+                    "default" to ui.t("Use preset default"),
+                    "show" to ui.t("Display"),
+                    "hide" to ui.t("Hide"),
                 ),
             ) { choice ->
                 when (choice) {
@@ -258,7 +258,7 @@ internal fun ControlProperties(
                     })
                 }
             }
-            ControlToggle(ui.t("点按切换按下状态"), data.optBoolean("isToggle", false)) {
+            ControlToggle(ui.t("Tap to toggle pressed state"), data.optBoolean("isToggle", false)) {
                 launcher("isToggle" to it)
             }
         }
@@ -266,9 +266,9 @@ internal fun ControlProperties(
     if (kind == 0) {
         if (saved == null) {
             LibraryChoice(
-                ui.t("摇杆用途"),
+                ui.t("Joystick action"),
                 stickRoles[c.index("JoystickRole", stickRoles)],
-                stickRoles.zip(listOf("移动", "瞄准", "钩爪", "无绑定").map(ui::t)),
+                stickRoles.zip(listOf("Move", "Aim", "Grapple", "Unbound").map(ui::t)),
             ) {
                 change("JoystickRole" to stickRoles.indexOf(it), "TextureName" to "")
             }
@@ -279,7 +279,7 @@ internal fun ControlProperties(
                     data.optJSONArray("joystickKeys")?.optString(i, k) ?: k
                 }
             directions.forEachIndexed { i, key ->
-                ControlKeyMapping(ui, ui.t(listOf("上", "右", "下", "左")[i]), key) { value ->
+                ControlKeyMapping(ui, ui.t(listOf("Up", "Right", "Down", "Left")[i]), key) { value ->
                     launcher(
                         "joystickKeys" to
                             JSONArray(directions.mapIndexed { j, k -> if (i == j) value else k })
@@ -287,10 +287,10 @@ internal fun ControlProperties(
                 }
             }
         }
-        ControlRange(ui.t("摇杆帽大小"), data.num("stickKnobSize", .36f), .05f..1f) {
+        ControlRange(ui.t("Stick cap size"), data.num("stickKnobSize", .36f), .05f..1f) {
             paint("stickKnobSize" to it)
         }
-        ControlRange(ui.t("摇杆帽不透明度"), data.num("stickOpacity", .75f), 0f..1f) {
+        ControlRange(ui.t("Stick cap opacity"), data.num("stickOpacity", .75f), 0f..1f) {
             paint("stickOpacity" to it)
         }
     }
@@ -317,7 +317,7 @@ internal fun ControlProperties(
                             },
                     )
             }
-        ControlRange(ui.t("轮盘扇区"), count.toFloat(), 4f..12f) {
+        ControlRange(ui.t("Radial menu sectors"), count.toFloat(), 4f..12f) {
             launcher("sectorCount" to it.roundToInt(), "sectors" to JSONArray(sectors))
         }
         sectors.forEachIndexed { index, sector ->
@@ -331,7 +331,7 @@ internal fun ControlProperties(
             }
             ControlKeyMapping(
                 ui,
-                ui.t("扇区 {number} 绑定").replace("{number}", "${index+1}"),
+                ui.t("Sector {number} binding").replace("{number}", "${index+1}"),
                 sector.optString("keycode"),
             ) { value ->
                 bindSector(value, emptyList())
@@ -340,24 +340,24 @@ internal fun ControlProperties(
                 bindSector(selected.firstOrNull()?.let { "TRIGGER_" + it } ?: "UNKNOWN", selected.drop(1))
             }
         }
-        ControlToggle(ui.t("隐藏模组按键文字"), c.optBoolean("HideModKeybindLabel")) { change("HideModKeybindLabel" to it) }
+        ControlToggle(ui.t("Hide shortcut text"), c.optBoolean("HideModKeybindLabel")) { change("HideModKeybindLabel" to it) }
     }
     if (kind != 2) {
-        ControlRange(ui.t("边框宽度"), data.num("strokeWidth", 1.5f), 0f..12f) {
+        ControlRange(ui.t("Border width"), data.num("strokeWidth", 1.5f), 0f..12f) {
             paint("strokeWidth" to it)
         }
         listOf(
-                Triple("opacity", "背景不透明度", .35f),
-                Triple("borderOpacity", "边框不透明度", .5f),
-                Triple("textOpacity", "文字不透明度", .9f),
+                Triple("opacity", "Background opacity", .35f),
+                Triple("borderOpacity", "Border opacity", .5f),
+                Triple("textOpacity", "Text opacity", .9f),
             )
             .forEach { (key, label, initial) ->
                 ControlRange(ui.t(label), data.num(key, initial), 0f..1f) { paint(key to it) }
             }
         listOf(
-                Triple("bgColor", "背景颜色", 0xff2a2a2a),
-                Triple("strokeColor", "边框颜色", 0xffaaaaaa),
-                Triple("textColor", "文字颜色", 0xffffffff),
+                Triple("bgColor", "Background color", 0xff2a2a2a),
+                Triple("strokeColor", "Border color", 0xffaaaaaa),
+                Triple("textColor", "Text color", 0xffffffff),
             )
             .forEach { (key, label, initial) ->
                 val current = data.optLong(key, initial) and 0xffffff
@@ -375,9 +375,9 @@ internal fun ControlProperties(
         LibraryActions {
             for (factor in listOf(1, 2)) LibraryButton("${factor}×") { change("Size" to factor) }
         }
-        ControlRange(ui.t("单个控件大小"), size, .35f..3.5f) { change("Size" to it) }
-        ControlRange(ui.t("控件横向位置"), c.num("X", .5f), 0f..1f) { change("X" to it) }
-        ControlRange(ui.t("控件纵向位置"), c.num("Y", .5f), 0f..1f) { change("Y" to it) }
+        ControlRange(ui.t("Selected control size"), size, .35f..3.5f) { change("Size" to it) }
+        ControlRange(ui.t("Control horizontal position"), c.num("X", .5f), 0f..1f) { change("X" to it) }
+        ControlRange(ui.t("Control vertical position"), c.num("Y", .5f), 0f..1f) { change("Y" to it) }
     }
     ControlTexturePicker(ui) { image ->
         if (saved == null) change("CustomTexture" to image)
@@ -398,15 +398,15 @@ private fun isModTrigger(code: String) = code.startsWith("TRIGGER_") && '/' in c
 private fun ModBindingPicker(ui: ControlUi, registered: List<String>, binding: String, extra: List<String>, save: (List<String>) -> Unit) {
     val initial = if (isModTrigger(binding)) (listOf(binding.removePrefix("TRIGGER_")) + extra).distinct() else emptyList()
     var open by remember { mutableStateOf(false) }
-    val title = ui.t("同时触发的模组按键")
+    val title = ui.t("Mod keybinds to trigger together")
     LibraryButton(if (initial.isEmpty()) title else title + " · " + initial.joinToString(" + ") { it.substringAfter('/') }) { open = true }
     if (open) ControlPanel(ui, title, { open = false }) {
         var selected by remember { mutableStateOf(initial) }
         if (registered.isEmpty()) {
             var entry by remember { mutableStateOf("") }
-            LibraryField(ui.t("模组按键标识"), entry) { entry = it }
+            LibraryField(ui.t("Mod keybind ID"), entry) { entry = it }
             val key = entry.trim()
-            LibraryButton(ui.t("添加"), key.substringBefore('/').isNotBlank() && key.substringAfter('/', "").isNotBlank() && key !in selected) {
+            LibraryButton(ui.t("Add"), key.substringBefore('/').isNotBlank() && key.substringAfter('/', "").isNotBlank() && key !in selected) {
                 selected = selected + key
                 entry = ""
             }
@@ -414,7 +414,7 @@ private fun ModBindingPicker(ui: ControlUi, registered: List<String>, binding: S
         (registered + initial + selected).distinct().forEach { key ->
             ControlToggle(key, key in selected) { enabled -> selected = if (enabled) selected + key else selected - key }
         }
-        LibraryButton(ui.t("确定"), initial.isNotEmpty() || selected.isNotEmpty()) { save(selected); open = false }
+        LibraryButton(ui.t("OK"), initial.isNotEmpty() || selected.isNotEmpty()) { save(selected); open = false }
     }
 }
 
@@ -428,7 +428,7 @@ private fun ControlTexturePicker(ui: ControlUi, onChoose: (String) -> Unit) {
                 ui.run {
                     val data =
                         withContext(Dispatchers.IO) {
-                            val error = ui.t("无法读取贴图，请选择符合尺寸和大小要求的 PNG。")
+                            val error = ui.t("Could not read this texture. Choose a PNG within the size limits.")
                             val bytes =
                                 context.contentResolver.openInputStream(uri)?.use { input ->
                                     val out = ByteArrayOutputStream()
@@ -455,8 +455,8 @@ private fun ControlTexturePicker(ui: ControlUi, onChoose: (String) -> Unit) {
                     choose(data)
                 }
         }
-    Text(ui.t("PNG，最大 256 × 256 像素、128 KiB"), style = MaterialTheme.typography.bodySmall)
-    LibraryButton(ui.t("选择 PNG")) { picker.launch("image/png") }
+    Text(ui.t("PNG up to 256 × 256 pixels and 128 KiB"), style = MaterialTheme.typography.bodySmall)
+    LibraryButton(ui.t("Choose PNG")) { picker.launch("image/png") }
 }
 
 private val typingKeys =
@@ -502,7 +502,7 @@ private fun ControlKeyMapping(
     if (open)
         ControlPanel(ui, label, { open = false }) {
             LibraryActions {
-                listOf("键盘", "导航与数字键", "游戏与鼠标").forEachIndexed { i, name ->
+                listOf("Keyboard", "Navigation & numpad", "Game & mouse").forEachIndexed { i, name ->
                     FilterChip(
                         selected = page == i,
                         onClick = { page = i },
@@ -530,10 +530,10 @@ private fun ControlKeyMapping(
                 LibraryActions {
                     val options =
                         listOf(
-                            "UNKNOWN" to "无绑定",
-                            "MOUSE_LEFT" to "鼠标左键",
-                            "MOUSE_RIGHT" to "鼠标右键",
-                            "MOUSE_MIDDLE" to "鼠标中键",
+                            "UNKNOWN" to "Unbound",
+                            "MOUSE_LEFT" to "Left mouse button",
+                            "MOUSE_RIGHT" to "Right mouse button",
+                            "MOUSE_MIDDLE" to "Middle mouse button",
                         ) +
                             gameActions.mapIndexedNotNull { i, name ->
                                 if (name in setOf("RadialMenu", "Unbound", "LauncherControl", "KeyboardKey", "MapAlphaDown", "MapAlphaUp", "Dash")) null
@@ -561,7 +561,7 @@ internal fun ControlPanel(
             Column(Modifier.fillMaxWidth().padding(16.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text(title, Modifier.weight(1f), style = MaterialTheme.typography.titleLarge)
-                    TextButton(onClick = close) { Text(ui.t("关闭")) }
+                    TextButton(onClick = close) { Text(ui.t("Close")) }
                 }
                 Column(
                     Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState()),
@@ -589,4 +589,3 @@ internal fun ControlRange(
         onValueChangeFinished = { change(displayed) },
     )
 }
-

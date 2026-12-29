@@ -53,6 +53,22 @@ void main() {
 }
 "#;
 
+/// External decoder frames use SurfaceTexture's producer transform (crop, rotation and Y flip).
+pub const WALLPAPER_FS: &str = r#"#version 300 es
+#extension GL_OES_EGL_image_external_essl3 : require
+precision highp float;
+in vec2 vUv;
+out vec4 fragColor;
+uniform mediump samplerExternalOES uVideo;
+uniform mat4 uTransform;
+uniform vec2 uCrop;
+void main() {
+    vec2 uv = (vec2(vUv.x, 1.0 - vUv.y) - 0.5) * uCrop + 0.5;
+    vec2 source = (uTransform * vec4(uv, 0.0, 1.0)).xy;
+    fragColor = vec4(texture(uVideo, source).rgb, 1.0);
+}
+"#;
+
 /// Simple textured fullscreen blit shader (backdrop FBO -> default framebuffer).
 pub const BLIT_FS: &str = r#"#version 300 es
 precision mediump float;

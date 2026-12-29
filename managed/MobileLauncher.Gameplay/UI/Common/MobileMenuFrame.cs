@@ -57,7 +57,7 @@ internal static partial class MobileMenuFrame
 		int size = (int)(Math.Min(bounds.Width, bounds.Height) * .7f);
 		batch.Draw(MenuTexture("Tab" + category), new Rectangle(bounds.Center.X - size / 2, bounds.Center.Y - size / 2, size, size),
 			selected ? Color.White : Color.White * .84f);
-		if (selected) {
+		if (selected && !PcUiPalette.Active) {
 			int step = Math.Max(1, (int)(2 * scale));
 			for (int i = 0; i < 3; i++) batch.Draw(TextureAssets.MagicPixel.Value,
 				new Rectangle(bounds.Center.X - (3 - i) * step, bounds.Bottom - step + i * step, (6 - 2 * i) * step, step),
@@ -125,7 +125,8 @@ internal static partial class MobileMenuFrame
 	internal static void Slider(SpriteBatch batch, Texture2D knob, Rectangle track, float fraction, float scale, MobileSetting item)
 	{
 		Texture2D pixel = Terraria.GameContent.TextureAssets.MagicPixel.Value;
-		batch.Draw(pixel, track, new Color(8, 11, 20));
+		bool flatTrack = PcUiPalette.Active && item.TrackColor == null;
+		if (!flatTrack) batch.Draw(pixel, track, new Color(8, 11, 20));
 		int inset = Math.Max(1, (int)(2 * scale));
 		Rectangle inner = new(track.X + inset, track.Y + inset, Math.Max(1, track.Width - inset * 2), Math.Max(1, track.Height - inset * 2));
 		if (item.TrackColor == null) {
@@ -136,8 +137,9 @@ internal static partial class MobileMenuFrame
 				int fill = (int)(MathHelper.Clamp(fraction, 0, 1) * track.Width) - edge;
 				fill = Math.Min(fill, track.Width - 2 * edge);
 				if (fill > 0) {
-					batch.Draw(pixel, new Rectangle(track.X + edge, track.Center.Y - inset, fill, inset * 2), SettingsTrim);
-					batch.Draw(pixel, new Rectangle(track.X + edge, track.Center.Y - inset, fill, inset), SettingsValue);
+					batch.Draw(pixel, new Rectangle(track.X + edge, track.Center.Y - inset, fill, inset * 2),
+						flatTrack ? PcUiPalette.Accent : SettingsTrim);
+					if (!flatTrack) batch.Draw(pixel, new Rectangle(track.X + edge, track.Center.Y - inset, fill, inset), SettingsValue);
 				}
 			}
 		} else {
@@ -226,7 +228,11 @@ internal static partial class MobileMenuFrame
 		int inset = Math.Max(1, (int)(3 * scale));
 		batch.Draw(Terraria.GameContent.TextureAssets.MagicPixel.Value,
 			new Rectangle(x, row.Top + inset, width, row.Height - inset * 2),
-			UiTextureAssets.UseCalamityTextures ? new Color(171, 81, 44) : new Color(66, 86, 151));
+			UiTextureAssets.Source switch {
+				UiTextureSource.Fargo => FargoPalette.Trim,
+				UiTextureSource.Calamity => new Color(171, 81, 44),
+				_ => new Color(66, 86, 151)
+			});
 	}
 
 	internal static void Draw(SpriteBatch batch, Texture2D texture, Rectangle destination, Color tint, float scale, int corner = 20, Color? bottomTint = null)

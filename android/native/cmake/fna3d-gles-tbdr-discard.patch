@@ -104,17 +104,6 @@ index 33e041f..3491922 100644
  	/* The managed API supplies only the first target's usage. */
  	if (numRenderTargets == 1 && !preserveTargetContents)
  	{
-@@ -7078,6 +7118,10 @@ FNA3D_Device* OPENGL_CreateDevice(
- 		renderer->supports_ARB_invalidate_subdata &&
- 		SDL_GetHintBoolean("TML_GLES_DISCARD_TARGETS", 0);
- 	renderer->loggedTargetDiscard = 0;
-+	renderer->discardTransientDepth = renderer->useES3 &&
-+		renderer->supports_ARB_invalidate_subdata &&
-+		SDL_GetHintBoolean("TML_GLES_DISCARD_DEPTH", 1);
-+	renderer->boundTargetPreservesContents = 0;
- 
- 	/* Runtime diagnostics for FPS overlay */
- 	{
 diff --git a/src/FNA3D_Driver_OpenGL.h b/src/FNA3D_Driver_OpenGL.h
 index dce2619..8979e2f 100644
 --- a/src/FNA3D_Driver_OpenGL.h

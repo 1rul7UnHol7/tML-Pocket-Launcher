@@ -1,6 +1,6 @@
 package app.com.tmlpocket.core.runtime
 
-import app.com.tmlpocket.feature.installation.TerrariaSource
+import app.com.tmlpocket.feature.installation.domain.TerrariaSource
 
 data class PreparedGame(
     val assemblyPath: String,

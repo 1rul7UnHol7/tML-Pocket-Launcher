@@ -10,7 +10,7 @@ const pc = {
   hide:ramp('4c2b30 774131 9e5434 c77c43 e5ab5d'),
   ice:ramp('213457 285e81 408da6 64b9c1 a1ddd9')
 };
-const crimson = {
+export const crimson = {
   ink:'#260e20', silver:ramp('543041 86606a b7958d e0c7ad f7e7c4'),
   brass:ramp('753333 a95a2a d88835 ecb650 ffdf83'),
   hide:ramp('411329 69192f 932439 b53b43 d86052'),
@@ -242,8 +242,24 @@ function helm(t,p) {
   ],{...p.silver,x:p.ink,r:liquids.heal[3],f:liquids.heal[4],g:p.brass[2],a:p.brass[0],h:p.brass[4]});
 }
 
+// Shared shapes use the interface palette only in the inventory and editor.
+const menu = {
+  ink:'#1d1d40', silver:ramp('303069 515193 7c8ccd bbd7eb e3e8f2'),
+  brass:ramp('3a341a 856600 e9b000 f4d957 fbf28e'),
+  hide:ramp('2e0d1d 42281d 573b26 875737 bc8956'),
+  ice:ramp('303069 47539c 7285cf 9dc4e3 def5fd')
+};
+
+export function menuGlyph(kind,themed) {
+  return drawGlyph(kind,themed,themed?crimson:menu);
+}
+
 export function icon(kind,themed=false) {
-  const t=new Tile(GLYPH), p=themed?crimson:pc;
+  return drawGlyph(kind,themed,themed?crimson:pc);
+}
+
+function drawGlyph(kind,themed,p) {
+  const t=new Tile(GLYPH);
   switch(kind) {
     case 'heal':case 'mana':case 'buff':flask(t,kind,p);break;
     case 'bag':satchel(t,p,themed);break;

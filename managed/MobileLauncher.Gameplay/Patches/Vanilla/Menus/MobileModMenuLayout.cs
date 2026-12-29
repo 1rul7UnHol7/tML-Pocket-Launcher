@@ -19,7 +19,7 @@ internal readonly struct MobileModMenuLayout : IDisposable
 	internal MobileModMenuLayout(UserInterface ui)
 	{
 		if (!Main.gameMenu || Main.menuMode != 888 || ui != Main.MenuUI || ui.CurrentState is not { } state
-			|| MobileJoystickConfig.Instance?.EnableMobileControls != true || PlayerInput.UsingGamepad) return;
+			|| MobileJoystickConfig.Instance?.EnableMobileControls != true || MobileJoystickInput.UseNativeInterface) return;
 		string name = state.GetType().FullName;
 		bool hub = name == "Terraria.GameContent.UI.States.UIWorkshopHub";
 		if (!hub && name is not ("Terraria.ModLoader.UI.UIMods" or "Terraria.ModLoader.UI.UIModInfo"

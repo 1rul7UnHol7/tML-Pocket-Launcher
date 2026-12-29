@@ -38,8 +38,9 @@ public partial class MobileInventorySystem
 			pendingOffer = null;
 		}
 		for (int i = 0; i < Math.Min(40, shop.item.Length); i++) {
-			Rectangle r = layout.ShopSlot(i);
-			DrawPhoneSlot(shop.item[i], ItemSlot.Context.ShopItem, i, layout.ShopSlot(i));
+			var cell = layout.ShopSlot(i);
+			Rectangle r = layout.Pick(cell, MobileInterfaceRegion.Shop);
+			DrawPhoneSlot(shop.item[i], ItemSlot.Context.ShopItem, i, cell);
 			if (!used && pointerPressed && Hover(r)) {
 				SelectShopItem(shop.item, i, r);
 				pendingOffer = Main.mouseItem.IsAir && !shop.item[i].IsAir ? shop.item[i] : null;
@@ -87,7 +88,7 @@ public partial class MobileInventorySystem
 		if ((uint)selectedShopSlot >= stock.Length || !ReferenceEquals(stock[selectedShopSlot], pendingOffer)
 			|| pendingOffer.type != pendingType || pendingOffer.IsAir || !Main.mouseItem.IsAir || pointerCancelled
 			|| Main.LocalPlayer.HasLockedInventory()) { pendingOffer = null; return; }
-		bool overOffer = layout.ShopSlot(selectedShopSlot).Contains(pointer.ToPoint());
+		bool overOffer = layout.Pick(layout.ShopSlot(selectedShopSlot), MobileInterfaceRegion.Shop).Contains(pointer.ToPoint());
 		bool held = inputVersion - shopPressTick >= 20;
 		if (!held && !overOffer) { pendingOffer = null; return; }
 		if (pointerDown && inputVersion >= nextShopQuantityTick && overOffer) {
@@ -129,7 +130,7 @@ public partial class MobileInventorySystem
 		if (layout.ShopArea.Contains(point) || layout.ShopSell.Contains(point)) return true;
 		var stock = Main.npcShop < Main.instance.shop.Length ? Main.instance.shop[Main.npcShop]?.item : null;
 		for (int i = 0; stock != null && i < Math.Min(40, stock.Length); i++)
-			if (layout.ShopSlot(i).Contains(point)) return true;
+			if (layout.Pick(layout.ShopSlot(i), MobileInterfaceRegion.Shop).Contains(point)) return true;
 		return false;
 	}
 

@@ -1,21 +1,32 @@
 # Android launcher
 
-MainActivity renders the launcher with Jetpack Compose. Android overlays share the launcher theme and run in the SDL game process. The `ui/launcher` tree contains the historical browser preview.
+`MainActivity` hosts the [Rust and Compose launcher](ui-framework.md). Android overlays share the launcher theme and run in the SDL game process.
 
 ## Functional paths
 
-- Import Steam Terraria ZIPs, GOG Linux `.sh` offline installers or precompiled
-  tModLoader release ZIPs using the launcher's file browser. GOG installers are
-  parsed as data without running scripts; validation and installation are transactional.
-- Persist Terraria's source alongside its installed paths. Steam ZIP imports require an active Steam session and a fresh Terraria ownership ticket
-  before every launch. Steam downloads verify ownership during acquisition and can launch offline.
-  Existing Steam installations without acquisition records need one successful online check after upgrade. GOG imports/downloads skip this login/ownership gate. Legacy
-  installations without a source require Steam verification; reimport the GOG
-  `.sh` to establish a GOG source. Selecting GOG does not accept a renamed ZIP.
+- Download tModLoader in the launcher, then choose **Launch Steam client**.
+  On first use, the launcher copies the selected release into the embedded
+  Steam library if tModLoader is absent. Allow about 166 MiB for a current
+  stable copy. Steam can check or update releases it does not recognize.
+  Install Terraria in Steam, wait for the download to finish, then exit Steam.
+  With a compatible .NET runtime installed, you can play from the launcher
+  using its own tModLoader and the completed Terraria installation in place.
+  Unverified imports from older versions remain blocked.
+- Press Android Back twice to show or hide the **Tools** button. A brief
+  message explains how to reverse the change. Drag the button to move it
+  or tap it to open **Game tools**. The panel uses the launcher's dark
+  Terraria style with the selected launcher font and motion setting.
+- When you start tModLoader from the Steam library, open **Game tools**
+  and choose **Switch to Steam**. Tap
+  **Return to game** or press Android Back once to resume. This shortcut is
+  available while the game is connected to the running Steam client.
+- Import GOG Linux `.sh` offline installers or precompiled tModLoader release
+  ZIPs using the launcher's file browser. The installer parses GOG files without
+  running scripts and commits the source and installed paths together.
 - Browse paginated official GitHub Releases, filter stable/preview, confirm size,
   download, verify available hashes and install. Tasks report actual progress,
   support cancellation and retry, and survive launcher screen recreation.
-- Steam, GOG and tModLoader downloads open a progress window without navigating
+- GOG and tModLoader downloads open a progress window without navigating
   away from the current page. Minimize, Escape and Android Back dismiss the window
   while the task continues. The downloads page can reopen it, cancel the task,
   retry with the same selection, and show the latest session result. Background
@@ -61,13 +72,31 @@ readable. Version changes are blocked while the game process is running.
 Unrecognized tML version labels are not deduplicated: each such import is kept
 independently so an unidentified package cannot replace another by accident.
 
+## Reinstalling the Android launcher
+
+After uninstalling the launcher or clearing its Android app data, the first
+reconnection to its shared game folder keeps each instance's Players, Worlds,
+Mods (including enabled.json), ModConfigs, ModPacks and launcher-mod-packs.json.
+It removes other settings, layouts, resource packs, logs, caches and backups. The default instance
+is selected again. Export any backups you want to keep outside the launcher
+folder first. App updates and individual game version changes skip this cleanup.
+Android deletes private app storage on uninstall or data clearing.
+
+To reset mod settings, close the game and server and choose **Settings → Storage
+→ Reset mod settings**. After confirmation, the launcher moves the current
+instance's top-level mod JSON files from `userdata/ModConfigs` to a dated
+folder under `userdata/ConfigBackups`. This includes disabled mods. It leaves
+the enabled list, mod packages, MobileJoystick controls and servers, and nested
+folders alone. To restore a configuration, close the game and copy the file
+back to `ModConfigs` before reinstalling or clearing app data.
+
 ## Game and mod management pages
 
 Games has two tabs: Installed and Add game. Installed shows Terraria's local
 resource status and a single compact tML version list, with direct selection and
 uninstall controls. The current release uses one badge instead of a second disabled
 selection button. Add game groups official tML downloads/local ZIP import and
-Steam/GOG/local Terraria acquisition. Account shortcuts resolve to this same tab;
+the Steam client, GOG download and import, and Terraria PE selection. Account shortcuts resolve to this same tab;
 there is no separate mirrored account page or second resource-status card. The
 game page's launch dock contains the current-version picker, launch and logs,
 without another account shortcut.
@@ -103,19 +132,15 @@ presets do not bundle or automatically download missing mods.
 
 ## Current limits
 
-Steam uses SteamKit2 3.5.0 in the managed store host: account/password login,
-email/Steam Guard codes or mobile approval, refresh-token restore, a Terraria
-ownership ticket, Linux/public depot manifests and verified content chunks.
-`Content` resources and bounded version probes from the same manifests are
-downloaded and SHA-1 checked. Only Content and generated version metadata enter
-the resource ZIP; desktop executables are discarded before installation. The
-existing transactional installer commits the result.
+The Steam client requires an ARM64 build with Steam support. Steam manages
+sign-in, downloads and the installed files. The launcher checks the Linux
+depot manifests and game files before registering them.
 
 Terraria's detail page reads the public Steam Store app-details endpoint for
 app 105600: localized summary, developers, publishers, genres, release date and
 header art. Metadata uses a 24-hour native cache and retains cached content when
 offline. Artwork is restricted to official Terraria CDN paths and decoded to a
-bounded raster before entering the offline WebView. Detail requests do not need
+bounded raster before display in the launcher. Detail requests do not need
 Steam login and do not count as ownership verification.
 
 GOG uses a separate unprivileged Activity for the official authorization pages,
@@ -161,6 +186,8 @@ the game menu; that requires a real-device run with owned resources.
 
 ## Verification record (2026-11-16, 0.1.0)
 
+The versioned records below describe the builds tested at the time. For current UI checks, see [Launcher UI](ui-framework.md).
+
 The arm64 debug APK (`0.1.0`, version code `1040410`) was built and upgraded
 in place on a Xiaomi 23113RKC6C with WebView 143. Device checks covered the
 offline interface, actual GitHub release metadata, closing the release drawer
@@ -201,7 +228,7 @@ in that pass claim. No real account credentials were used during this run.
 
 Implementation boundaries: `managed/MobileLauncher.Stores` owns store protocols,
 `feature/stores` owns encrypted tokens, host transport and the official GOG
-Activity, and `ui/launcher/src/features/native/steam` / `gog.tsx` own account controls.
+Activity. The launcher UI presents account controls.
 The host listens on a Unix domain socket in the app's private files directory
 with a random per-process secret. It runs on a dedicated thread in the launcher
 process, independently of the `:game` CoreCLR instance. Store download archives
@@ -255,16 +282,15 @@ successful session navigates automatically to the resource library. Starting a
 download navigates immediately to the dedicated download route; completion keeps
 the verification/installation result there with a link to installed resources.
 
-`steam/state.tsx` owns the session view and current download request above page
-content, so progress, cancellation, error/retry and the last result survive
-navigation. This is in-memory state for the current app session. The page does
+In 0.1.3, session state and download requests survived page navigation, including
+progress, cancellation, error/retry and the last result. This is in-memory state for the current app session. The page does
 not claim persistent download history, transfer speed, pause/resume or a total
 size the native transport has not supplied. GOG retains its official-page flow.
 Steam account and password are still submitted through the existing SteamKit
 bridge; this UI does not use a browser OAuth login or expose unsupported QR login.
 
-Native routes reuse Animate UI PageTransition, support Android Back/Escape and
-retain per-page scroll positions. Browser native fixtures cover email Guard,
+Routes supported Android Back/Escape and retained per-page scroll positions.
+Browser fixtures covered email Guard,
 login/library/download navigation, six phone sizes, the keyboard viewport,
 navigation during download, failure, cancellation, retry and completion.
 
@@ -310,8 +336,7 @@ currently has neither Terraria nor tML installed.
 
 Production import, background selection and mod-pack JSON export use a reusable
 full-screen launcher file browser. Native OPEN_DOCUMENT, CREATE_DOCUMENT and
-WebView file chooser paths have been removed. Browser preview uploads retain
-normal browser behavior. Android's system permission screen remains necessary
+WebView file chooser paths have been removed. Android's system permission screen remains necessary
 when granting shared-storage access; it does not select files.
 
 The browser supports storage locations, Download/Documents shortcuts, parent/
@@ -423,10 +448,10 @@ release version (including its `v` prefix if present).
 Data-directory overrides are prohibited. Built-in Android compatibility hooks
 remain part of the launcher and cannot be disabled as optional patches.
 
-## Compose UI and lifecycle
+## Native launcher UI and lifecycle
 
 The launcher screens live in `android/app/src/main/java/app/com/tmlpocket/feature/launcher/ui`.
-Compose observes immutable controller snapshots and calls the existing Kotlin repositories through MainActivity.
+`MainActivity` dispatches actions and coordinates the Rust renderer and Compose fallback. The Rust UI lives in `android/native/perf-rs/crates/launcher-ui`.
 The controller retains workers across configuration changes. Android document pickers, external links,
 OAuth and game launches use system activities. The game process installs lifecycle and saved-state owners
 for Compose overlays alongside the SDL surface.

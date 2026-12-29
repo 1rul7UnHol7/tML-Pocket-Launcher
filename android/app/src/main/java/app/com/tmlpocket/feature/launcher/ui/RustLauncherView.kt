@@ -3,7 +3,7 @@ package app.com.tmlpocket.feature.launcher.ui
 import android.annotation.SuppressLint
 import android.content.Context
 import android.graphics.Typeface
-import app.com.tmlpocket.feature.launcher.LauncherFont
+import app.com.tmlpocket.core.ui.LauncherFont
 import android.os.Handler
 import android.os.HandlerThread
 import android.os.Looper
@@ -12,6 +12,7 @@ import android.view.Choreographer
 import android.view.MotionEvent
 import android.view.SurfaceHolder
 import android.view.SurfaceView
+import java.io.File
 import java.util.concurrent.atomic.AtomicBoolean
 
 // Lifecycle and screen ownership change independently on the main thread. The render
@@ -48,12 +49,16 @@ internal class LauncherRenderState(private val onPauseChanged: (Boolean) -> Unit
 internal class RustLauncherView(
     context: Context,
     private val onAction: (String) -> Unit,
+    onWallpaperFailure: (File) -> Unit,
     private val onSurfaceReset: () -> Unit = {},
 ) : SurfaceView(context), SurfaceHolder.Callback {
 
     private val mainHandler = Handler(Looper.getMainLooper())
     private val renderThread = HandlerThread("tml-rust-ui").apply { start() }
     private val renderHandler = Handler(renderThread.looper)
+    private val wallpaper = WallpaperPlayback(renderHandler) { file ->
+        mainHandler.post { onWallpaperFailure(file) }
+    }
     private val density = context.resources.displayMetrics.density.coerceAtLeast(1f)
     private val textPaint = TextPaint()
     private var font = Typeface.DEFAULT
@@ -85,6 +90,7 @@ internal class RustLauncherView(
 
         val needsText = RustUiBridge.nativePrepareFrame(handle, dt)
         val uploaded = if (needsText) RustUiBridge.servicePendingTextRequests(handle, textPaint, font) else false
+        wallpaper.updateFrame()
         RustUiBridge.nativeRenderFrame(handle, uploaded)
         drainActionsOnRenderThread()
         if (uploaded || RustUiBridge.nativeNeedsRedraw(handle)) {
@@ -151,9 +157,17 @@ internal class RustLauncherView(
         }
     }
 
+    fun setWallpaper(file: File?, audio: Boolean) {
+        renderHandler.post {
+            wallpaper.select(file, audio)
+            if (surfaceAttached) wallpaper.setActive(handle, !renderPaused)
+        }
+    }
+
     private fun onRenderPauseChanged(paused: Boolean) {
         if (!RustUiBridge.isLoaded) return
         renderHandler.post {
+            if (surfaceAttached) wallpaper.setActive(handle, !paused)
             lastFrameNanos = 0L
             if (!paused && surfaceAttached && handle != 0L) {
                 scheduleNextFrameOnRenderThread()
@@ -189,6 +203,7 @@ internal class RustLauncherView(
             surfaceAttached = false
             iconsUploaded = false
             if (handle != 0L) {
+                wallpaper.closeSurface()
                 RustUiBridge.nativeSetSurface(handle, null)
                 RustUiBridge.nativeDestroy(handle)
                 handle = 0L
@@ -215,6 +230,7 @@ internal class RustLauncherView(
                 latestState?.let { RustUiBridge.nativeSetState(handle, it) }
                 lastFrameNanos = 0L
                 if (!renderPaused) {
+                    wallpaper.setActive(handle, true)
                     scheduleNextFrameOnRenderThread()
                 }
             }
@@ -243,6 +259,7 @@ internal class RustLauncherView(
             // EGLContext and uploaded icon/atlas textures persist across surface detach/reattach.
             pendingThumbs.clear()
             if (handle != 0L) {
+                wallpaper.closeSurface()
                 RustUiBridge.nativeSetSurface(handle, null)
             }
             mainHandler.post { onSurfaceReset() }

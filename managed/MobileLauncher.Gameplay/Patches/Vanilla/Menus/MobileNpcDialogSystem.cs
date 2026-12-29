@@ -41,7 +41,7 @@ internal sealed class MobileNpcDialogSystem : MobileSystem
 
 	private static string T(string key) => MobileSettingsCatalog.Text(key);
 	private static bool DialogUiAvailable => UiTextureAssets.Available && MobileJoystickConfig.Instance?.EnableMobileControls == true
-		&& !PlayerInput.UsingGamepad && !MobileJoystickInput.AutoHiddenForKeyboardMouse && !Main.gameMenu && !Main.playerInventory && !Main.editSign && !Main.editChest
+		&& !MobileJoystickInput.UseNativeInterface && !Main.gameMenu && !Main.playerInventory && !Main.editSign && !Main.editChest
 		&& !string.IsNullOrEmpty(Main.npcChatText);
 	internal static bool IsTalking => DialogUiAvailable && Main.LocalPlayer.talkNPC >= 0 && Main.LocalPlayer.talkNPC < Main.maxNPCs;
 	// Signs share GUIChatDrawInner and Dialect's style selector, but use a separate owner key.
@@ -139,8 +139,7 @@ internal sealed class MobileNpcDialogSystem : MobileSystem
 		modTouch?.Reset();
 	}
 
-	private static bool DirectTouch => !MobileTrackpad.Enabled && !MobileTouchInput.UsingKeyboardMouse && !InputDeviceHud.HasTargets && !MobileChatSystem.IsOpen
-		&& MobileJoystickConfig.Instance?.EnableTouchInput == true;
+	private static bool DirectTouch => !MobileTouchInput.UsingKeyboardMouse && !InputDeviceHud.HasTargets && !MobileChatSystem.IsOpen;
 
 	private static bool AcceptsModPress(Vector2 point) => !MobileJoystickInput.NpcHudCovers(point)
 		&& !MobileJoystickInput.VisibleHotbarSlotAt(point) && !MobileInventorySystem.HotbarDetailsContains(point)

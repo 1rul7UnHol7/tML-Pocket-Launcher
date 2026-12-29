@@ -1,0 +1,34 @@
+--- a/server_memory.c
++++ b/server_memory.c
+@@ -3134,4 +3134,20 @@
+         if (test_type_mode(st, s, t, 0, 1)) ok |= 1u << t;
+     }
++    /* tML Pocket: Adreno may allow only a coherent, non-HOST_CACHED type for
++     * CPU_READ_OFTEN / CPU_WRITE_OFTEN AHBs. Probe the actual shared mapping with
++     * explicit sync before offering ANGLE a separate non-coherent readback type.
++     * Never opt in the CPU_RARELY fallback or change the native memory flags. */
++    if (!ok && s == VKB_MEM_AHB && !ahb_uncached()) {
++        VkPhysicalDeviceProperties props;
++        st->idt->vkGetPhysicalDeviceProperties(st->pd, &props);
++        if (props.vendorID == 0x5143) {
++            for (uint32_t t = 0; t < st->mp.memoryTypeCount; t++) {
++                VkMemoryPropertyFlags f = st->mp.memoryTypes[t].propertyFlags;
++                if (!(shareable & (1u << t)) || !(f & VK_MEMORY_PROPERTY_HOST_COHERENT_BIT) ||
++                    (f & VK_MEMORY_PROPERTY_HOST_CACHED_BIT)) continue;
++                if (test_type_mode(st, s, t, 0, 1)) ok |= 1u << t;
++            }
++        }
++    }
+     VKB_INFO("cached readback: %s, types 0x%x pass with cached pages", vkb_mem_strategy_name(s), ok);
+     return ok;
+@@ -3150,4 +3166,10 @@
+     if (e && *e) flags = *e == '0' ? 0 : !strcmp(e, "apps") ? VKB_CACHED_WSI | VKB_CACHED_APPS : VKB_CACHED_WSI;
+     else flags = mode == VKB_MODE_PERFORMANCE ? VKB_CACHED_WSI : 0;
++    const vkb_srv_proc *proc = vkb_srv_current_proc();
++    if (!e && proc && !strcmp(proc->comm, "steamwebhelper") && info->strategy == VKB_MEM_AHB && info->cached_types) {
++        info->cached_flags = flags | VKB_CACHED_APPS;
++        VKB_INFO("Steam WebHelper: enabling tested AHB readback types 0x%x", info->cached_types);
++        return;
++    }
+     if (!flags || !info->cached_types) {
+         info->cached_types = 0;

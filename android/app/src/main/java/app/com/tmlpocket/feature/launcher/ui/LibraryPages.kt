@@ -48,7 +48,7 @@ internal suspend fun LauncherUi.libraryCall(block: suspend () -> Unit) {
     } catch (cancel: CancellationException) {
         throw cancel
     } catch (failure: Exception) {
-        notify(t(failure.localizedMessage ?: "操作失败，请刷新后重试。"))
+        notify(t(failure.localizedMessage ?: "Operation failed. Refresh and try again."))
     }
 }
 
@@ -206,14 +206,14 @@ internal fun LibraryConfirm(ui: LauncherUi, label: String, title: String, messag
     LibraryButton(ui.t(label), enabled) { open = true }
     if (open) LauncherAlertDialog(onDismissRequest = { open = false }, title = { Text(title) }, text = { Text(message) },
         confirmButton = { Button(enabled = enabled, onClick = { open = false; onConfirm() }) { Text(ui.t(label)) } },
-        dismissButton = { TextButton(onClick = { open = false }) { Text(ui.t("取消")) } })
+        dismissButton = { TextButton(onClick = { open = false }) { Text(ui.t("Cancel")) } })
 }
 
 @Composable
 internal fun LibraryDetails(ui: LauncherUi, title: String, content: @Composable ColumnScope.() -> Unit) {
     var open by rememberSaveable { mutableStateOf(false) }
-    LibraryButton(ui.t("详情")) { open = true }
+    LibraryButton(ui.t("Details")) { open = true }
     if (open) LauncherAlertDialog(onDismissRequest = { open = false }, title = { Text(title) },
         text = { Column(verticalArrangement = Arrangement.spacedBy(8.dp), content = content) },
-        confirmButton = { TextButton(onClick = { open = false }) { Text(ui.t("关闭")) } })
+        confirmButton = { TextButton(onClick = { open = false }) { Text(ui.t("Close")) } })
 }

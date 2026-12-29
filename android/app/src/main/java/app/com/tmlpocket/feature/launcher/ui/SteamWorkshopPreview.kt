@@ -72,7 +72,7 @@ internal object SteamWorkshopPreview {
         while (true) {
             val count = input.read(buffer)
             if (count < 0) break
-            require(output.size() + count <= MAX_BYTES) { "Steam 图片过大" }
+            require(output.size() + count <= MAX_BYTES) { "The Steam image is too large." }
             output.write(buffer, 0, count)
         }
         return output.toByteArray()

@@ -24,17 +24,23 @@ function releaseUrl(release) {
     return `${repository}/releases/tag/${encodeURIComponent(release.tag_name)}`;
 }
 
-const editions = [
-    {
-        locale: 'zh-CN', language: '简体中文', file: 'index.html', stable: '正式版', preview: '预览版', notes: '查看发行说明',
-        download: '下载 APK', choose: '选择 APK', date: iso => iso.replaceAll('-', '.'),
-    },
-    {
-        locale: 'en', language: 'English', file: 'en.html', stable: 'Stable release', preview: 'Prerelease', notes: 'Release notes',
-        download: 'Download APK', choose: 'Choose an APK',
-        date: iso => new Intl.DateTimeFormat('en-US', { dateStyle: 'medium', timeZone: 'UTC' }).format(new Date(iso)),
-    },
-];
+async function readLocale(locale) {
+    const { release, home } = JSON.parse(await readFile(new URL('i18n/' + locale + '.json', site), 'utf8'));
+    const date = locale === 'zh-CN'
+        ? iso => iso.replaceAll('-', '.')
+        : iso => new Intl.DateTimeFormat('en-US', { dateStyle: 'medium', timeZone: 'UTC' }).format(new Date(iso));
+    return { ...release, home, date };
+}
+
+const editions = await Promise.all(['en', 'zh-CN'].map(readLocale));
+
+function renderHome(template, edition) {
+    // Home copy is trusted, versioned HTML. Release text is escaped separately.
+    return template.replace(/\{\{(\w+)}}/g, (_, key) => {
+        if (!edition.home[key]) throw new Error('Missing ' + edition.locale + ' home string ' + key);
+        return edition.home[key];
+    });
+}
 
 function releaseAnnouncement(release, edition) {
     const sections = (release.body ?? '').replace(/\r\n/g, '\n').split(/^## /m).slice(1);
@@ -129,8 +135,16 @@ await copyFile(new URL('language.js', site), resolve(output, 'language.js'));
 await copyFile(new URL('liquid-glass.js', site), resolve(output, 'liquid-glass.js'));
 await writeFile(resolve(output, '.nojekyll'), '');
 const editorial = JSON.parse(await readFile(new URL('announcements.json', site), 'utf8'));
+const homeTemplate = await readFile(new URL('index.html', site), 'utf8');
+const architecture = await readFile(new URL('architecture.html', site), 'utf8');
+const graph = JSON.parse(await readFile(new URL('i18n/architecture.json', site), 'utf8'));
+const graphJson = JSON.stringify(graph).replaceAll('<', '\\u003c');
+await writeFile(resolve(output, 'architecture.html'), architecture.replace('<!-- architecture-data -->', () => graphJson));
+for (const file of ['architecture.js', 'architecture.css']) {
+    await copyFile(new URL(file, site), resolve(output, file));
+}
 for (const edition of editions) {
-    const template = await readFile(new URL(edition.file, site), 'utf8');
+    const template = renderHome(homeTemplate, edition);
     const items = [...releases.slice(0, 8).map(release => releaseAnnouncement(release, edition)), ...editorial[edition.locale]]
         .sort((a, b) => b.date.localeCompare(a.date));
     const html = replaceSection(template, 'announcements', items.map((item, index) => renderAnnouncement(item, edition, index === 0)).join(''));
@@ -140,3 +154,6 @@ for (const edition of editions) {
     await writeFile(resolve(output, `news-${edition.locale}.json`), JSON.stringify(feed));
     await writeFile(resolve(output, edition.file), preferred ? addDownload(html, edition) : html);
 }
+
+// Preserve existing direct links to the English page.
+await copyFile(resolve(output, 'index.html'), resolve(output, 'en.html'));

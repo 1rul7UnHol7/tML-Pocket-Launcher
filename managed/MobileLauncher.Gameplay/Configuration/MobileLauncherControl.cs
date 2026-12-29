@@ -1,4 +1,6 @@
 using System;
+using System.Collections.Specialized;
+using System.ComponentModel;
 using System.IO;
 using System.Linq;
 using Microsoft.Xna.Framework;
@@ -64,11 +66,28 @@ public sealed class MobileLauncherControl
 		hasVisibilityToggleValid = false;
 	}
 
+	private void OnDataPropertyChanged(object sender, PropertyChangedEventArgs e) => InvalidateCache();
+	private void OnDataCollectionChanged(object sender, NotifyCollectionChangedEventArgs e) => InvalidateCache();
+
+	private void WatchData(JObject next)
+	{
+		if (ReferenceEquals(cachedData, next)) return;
+		if (cachedData != null) {
+			cachedData.PropertyChanged -= OnDataPropertyChanged;
+			cachedData.CollectionChanged -= OnDataCollectionChanged;
+		}
+		cachedData = next;
+		if (next != null) {
+			next.PropertyChanged += OnDataPropertyChanged;
+			next.CollectionChanged += OnDataCollectionChanged;
+		}
+	}
+
 	private void EnsureCache()
 	{
 		JObject current = data;
 		if (cacheValid && ReferenceEquals(cachedData, current)) return;
-		cachedData = current;
+		WatchData(current);
 		cacheValid = true;
 		if (current == null) {
 			cachedPresent = 0;
@@ -145,6 +164,8 @@ public sealed class MobileLauncherControl
 	{
 		get => data;
 		set {
+			if (ReferenceEquals(data, value)) return;
+			if (cachedData != null && ReferenceEquals(cachedData, data)) WatchData(null);
 			data = value;
 			InvalidateCache();
 		}
@@ -203,7 +224,6 @@ public sealed class MobileLauncherControl
 		Vector2 local = Local(point, center);
 		Vector2 uv = local / dimensions + new Vector2(.5f);
 		if (uv.X < 0 || uv.Y < 0 || uv.X > 1 || uv.Y > 1) return false;
-		if (GameSurface && cachedType == "button" && UiTextureAssets.UseCalamityTextures) return true;
 		if (cachedGameArtwork && cachedType == "button" && cachedShape == "CIRCLE")
 			return Vector2.DistanceSquared(uv, new Vector2(.5f)) <= .25f;
 		if (cachedShape == "CIRCLE" || cachedType is "joystick" or "radialmenu")

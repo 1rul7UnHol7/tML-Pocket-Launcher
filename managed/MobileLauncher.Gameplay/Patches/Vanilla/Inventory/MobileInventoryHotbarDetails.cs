@@ -1,7 +1,6 @@
 using System;
 using System.Collections.Generic;
 using Microsoft.Xna.Framework;
-using Microsoft.Xna.Framework.Input.Touch;
 using Terraria;
 using Terraria.GameInput;
 using Terraria.UI;
@@ -92,7 +91,7 @@ public partial class MobileInventorySystem
 		bool consumed = false;
 		for (int i = 0; i < contacts.Count; i++) {
 			var contact = contacts[i];
-			if (contact.State == TouchLocationState.Pressed) {
+			if (contact.State == TouchPhase.Pressed) {
 				captured.Remove(contact.Id);
 				if (owner.hotbarScrollFinger == contact.Id) owner.hotbarScrollFinger = null;
 				if (open && view.recipeDetailsBounds.Contains(contact.Position.ToPoint())) {

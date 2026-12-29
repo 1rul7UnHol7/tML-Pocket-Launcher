@@ -15,8 +15,7 @@ import app.com.tmlpocket.core.platform.NativeCoreClr
 import app.com.tmlpocket.core.platform.loadNativeLibrary
 import app.com.tmlpocket.core.runtime.AssetBootstrap
 import app.com.tmlpocket.core.runtime.GameRuntime
-import app.com.tmlpocket.feature.installation.GamePackageInstaller
-import app.com.tmlpocket.feature.installation.GameStorage
+import app.com.tmlpocket.feature.installation.platform.GameStorage
 import app.com.tmlpocket.feature.mods.ModDevelopmentPack
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
@@ -57,11 +56,11 @@ class ModBuildService : Service() {
 
     private fun compile(source: File, log: File) {
         val storage = GameStorage(this)
-        val root = GamePackageInstaller(storage.packageRoot).compilerRoot(storage.instances().versionId())
-            ?: error("当前实例缺少 tModLoader，请先在启动器安装。")
+        val root = storage.installer().compilerRoot(storage.instances().versionId())
+            ?: error("Install tModLoader for this instance in the launcher first.")
         val save = storage.userData()
         val pack = ModDevelopmentPack(filesDir)
-        check(pack.installed) { "缺少 .NET 10 开发包" }
+        check(pack.installed) { "Missing .NET 10 development pack" }
         val runtime = AssetBootstrap.requireComponentRuntime(this)
         val (dotnet, host) = AssetBootstrap.prepareLauncher(this, runtime)
         loadNativeLibrary("main")
@@ -69,22 +68,22 @@ class ModBuildService : Service() {
         val env = mapOf("TML_STUDIO_BUILD" to "1", "DOTNET_ROOT" to dotnet.absolutePath,
             "HOME" to save.absolutePath, "TMPDIR" to cacheDir.absolutePath, "DOTNET_EnableDiagnostics" to "0",
             "DOTNET_TieredCompilation" to "0")
-        for ((name, value) in env) check(NativeCoreClr.nativeSetEnv(name, value) == 0) { "无法设置 $name" }
+        for ((name, value) in env) check(NativeCoreClr.nativeSetEnv(name, value) == 0) { "Could not set $name" }
         val exit = NativeCoreClr.nativeLaunch(File(host, "MobileLauncher.Host.dll").absolutePath,
             arrayOf(root.absolutePath, save.absolutePath, source.absolutePath, pack.references.absolutePath, log.absolutePath),
             dotnet.absolutePath)
         check(exit == 0) {
-            GameRuntime.componentFailure(this, runtime, exit) { it.ifBlank { "编译器退出码 $exit" } }
+            GameRuntime.componentFailure(this, runtime, exit) { it.ifBlank { "Compiler exit code $exit" } }
         }
         val artifact = File(save, "Mods/${source.name}.tmod")
-        check(artifact.isFile && artifact.length() > 0) { "未找到输出文件 ${artifact.name}" }
+        check(artifact.isFile && artifact.length() > 0) { "Output file not found: ${artifact.name}" }
     }
 }
 
 private val compilerLock = Mutex()
 
 internal suspend fun runModBuild(context: Context, source: File): BuildReport {
-    check(compilerLock.tryLock()) { "已有模组正在编译，请稍后重试" }
+    check(compilerLock.tryLock()) { "A mod is already building. Try again later." }
     try {
         // Finish the snapshot before releasing its files, even if the editor closes.
         return withContext(NonCancellable) {
@@ -113,7 +112,7 @@ internal suspend fun runModBuild(context: Context, source: File): BuildReport {
                 override fun onNullBinding(name: ComponentName) { disconnected() }
             }
             check(context.bindService(Intent(context, ModBuildService::class.java), connection, Context.BIND_AUTO_CREATE)) {
-                "无法启动编译服务"
+                "Could not start the build service"
             }
             try { finished.await() } finally { context.unbindService(connection) }
             stopped.await()

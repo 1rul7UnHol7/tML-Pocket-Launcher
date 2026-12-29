@@ -17,7 +17,7 @@ internal static partial class MobileJoystickInput
     internal static bool AimOnlyStickHeld => AimStickHeld || launcherCursorActive;
     internal static bool AimOnlyWorld => AimOnlyMode && CanUseWorldItem && !Main.playerInventory;
     internal static Vector2 AimOnlyCursor => LimitStickRange && parkedStickOffset is { } offset
-        ? StickRange(false).Screen(offset)
+        ? StickRange(SmartCursorEnabled).Screen(offset)
         : ClampItemCursor(parkedCursor ?? MobileWorldInteraction.ToScreen(Main.LocalPlayer.MountedCenter));
 
     internal static Vector2 ClampCursor(Vector2 point) => Vector2.Clamp(point, Vector2.Zero,

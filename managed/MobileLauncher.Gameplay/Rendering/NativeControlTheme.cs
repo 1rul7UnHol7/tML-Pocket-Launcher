@@ -47,19 +47,12 @@ internal static class NativeControlTheme
 		Item rightClickItem = showRightClickItem ? MobileJoystickInput.GetHeldItem() : null;
 		bool hasRightClickItem = rightClickItem is { IsAir: false };
 		bool analogStick = role is MobileJoystickRole.Move or MobileJoystickRole.Aim;
-		if (!analogStick && UiTextureAssets.UseCalamityTextures) {
-			var action = role == MobileJoystickRole.Grapple ? MobileControlAction.Grapple : MobileControlAction.Unbound;
-			if (offset != Vector2.Zero)
-				Legacy(batch, "PhoneGrapplePad", center, radius * 2.6f, color * .42f);
-			MobileControlArtwork.DrawButton(batch, action, center + offset * radius, radius, color * knobOpacity,
-				pressed || selected, textureName: defaultKnob ? null : textureName);
-			return;
-		}
-		if (!DefaultControlTextures.TryDrawDefault(batch, "JoystickPad", center, radius * 2f, color) && analogStick) {
+		bool pe = defaultKnob && MobileControlArtwork.PeArtwork;
+		if (!DefaultControlTextures.TryDrawDefault(batch, "JoystickPad", center, radius * 2f, pe ? PadTint(color) : color) && analogStick) {
 			DrawMask(batch, "Disc", center, radius * 2f, color * .28f);
 			Outline(batch, center, radius, 2f, color * .7f);
 		}
-		Vector2 knob = center + offset * radius * .46f;
+		Vector2 knob = center + offset * radius * (role == MobileJoystickRole.Aim ? 1f : .46f);
 		radius *= knobRatio * 2;
 		color *= knobOpacity;
 		if (role == MobileJoystickRole.Grapple && defaultKnob) {
@@ -69,7 +62,7 @@ internal static class NativeControlTheme
 		string knobTexture = !defaultKnob ? textureName : role switch {
 			MobileJoystickRole.Move => "JoystickKnob",
 			MobileJoystickRole.Aim when !hasRightClickItem => MobileControlArtwork.AimKnobTexture,
-			MobileJoystickRole.Aim when UiTextureAssets.UseCalamityTextures => "AttackAimUse",
+			MobileJoystickRole.Aim when UiTextureAssets.UseOrnateTextures => "AttackAimUse",
 			_ => "ItemButtonFrame"
 		};
 		bool customKnob = DefaultControlTextures.TryDraw(batch, knobTexture, knob, radius,
@@ -78,11 +71,14 @@ internal static class NativeControlTheme
 			pressed || selected ? Color.White * knobOpacity : color);
 		if (!customKnob && analogStick) DrawMask(batch, "Disc", knob, radius, color * .78f);
 		if (role == MobileJoystickRole.Aim) {
-			if (hasRightClickItem) MobileJoystickSystem.DrawButtonItemIcon(batch, rightClickItem, knob, radius * .65f, color);
+			float itemSize = radius * (pe ? .52f : .65f);
+			if (hasRightClickItem) MobileJoystickSystem.DrawButtonItemIcon(batch, rightClickItem, knob, itemSize, color);
 			if (MobileJoystickInput.AimAndUseMode && defaultKnob)
-				MobileJoystickSystem.DrawButtonItemIcon(batch, itemOverride ?? MobileJoystickInput.GetHeldItem(), knob, radius * .65f, color);
+				MobileJoystickSystem.DrawButtonItemIcon(batch, itemOverride ?? MobileJoystickInput.GetHeldItem(), knob, itemSize, color);
 		}
 	}
+
+	internal static Color PadTint(Color color) => color.MultiplyRGB(new Color(28, 37, 43));
 
 	internal static void RalJoystick(SpriteBatch batch, Vector2 center, float radius, Vector2 offset, Color color,
 		bool pressed, float knobRatio = .35f, Color? background = null, Color? stroke = null,
@@ -178,7 +174,8 @@ internal static class NativeControlTheme
 			cached.Edge.SetData(edgePixels);
 		}
 		Vector2 origin = cached.Face.Size() * .5f;
-		float scale = diameter / cached.Face.Width;
+		// The mobile ring spans about 39 pixels for a 44-pixel precision cross.
+		float scale = diameter / cached.Face.Width * (mask == CursorMask.Ring ? .875f : 1f);
 		// The bright default uses white for both colors. Painting the same face five
 		// times would widen the strokes and fill the stair steps at small sizes.
 		bool pixelCursor = mask is CursorMask.Cross or CursorMask.Ring;
@@ -277,9 +274,9 @@ internal static class NativeControlTheme
 
 	internal static void Radial(SpriteBatch batch, Vector2 center, float radius, Color color)
 	{
-		float diameter = radius * 5.6f;
-		DefaultControlTextures.TryDrawDefault(batch, UiTextureAssets.UseCalamityTextures ? "JoystickPad" : RadialBaseTexture, center, diameter, color);
-		Color ringColor = UiTextureAssets.UseCalamityTextures ? color : color.MultiplyRGB(new Color(142, 124, 220));
+		float diameter = radius * (2 * RadialLayout.Expansion);
+		DefaultControlTextures.TryDrawDefault(batch, UiTextureAssets.UseOrnateTextures ? "JoystickPad" : RadialBaseTexture, center, diameter, color);
+		Color ringColor = UiTextureAssets.UseOrnateTextures ? color : color.MultiplyRGB(new Color(142, 124, 220));
 		DefaultControlTextures.TryDrawDefault(batch, RadialRingTexture, center, diameter, ringColor);
 		DefaultControlTextures.TryDrawDefault(batch, RadialCenterTexture, center, radius * 2f, color);
 	}

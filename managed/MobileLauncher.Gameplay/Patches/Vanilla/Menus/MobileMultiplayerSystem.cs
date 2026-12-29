@@ -30,6 +30,9 @@ internal sealed partial class MobileMultiplayerSystem : MobileSystem
 	private Page page;
 	private bool localExpanded = true, remoteExpanded = true, skipTrustPrompt, inviteOnly;
 	private readonly LocalServerBrowser localServers = new();
+	private readonly SteamFriendLobbies steamRooms = new();
+	private bool steamExpanded = true;
+	private static bool SteamOnline => SocialAPI.Network is Terraria.Social.Steam.NetClientSocialModule;
 	private CancellationTokenSource lookup;
 	private int maximumPlayers = 8;
 	private string hostPort = "7777";
@@ -53,7 +56,7 @@ internal sealed partial class MobileMultiplayerSystem : MobileSystem
 	internal static bool Active => !Main.dedServ && Main.gameMenu && Main.menuMode == MobileMenuMode && Enabled;
 	internal static bool HostWorldSelection => session && Main.menuMultiplayer && Main.menuServer;
 	private static bool Enabled => UiTextureAssets.Available
-		&& MobileJoystickConfig.Instance?.EnableMobileControls == true && !PlayerInput.UsingGamepad;
+		&& MobileJoystickConfig.Instance?.EnableMobileControls == true && !MobileJoystickInput.UseNativeInterface;
 	private static string T(string key) => MobileSettingsCatalog.Text(key);
 	private string EndpointPath => Path.Combine(Main.SavePath, "ModConfigs", "MobileJoystick_Servers.json");
 
@@ -118,7 +121,11 @@ internal sealed partial class MobileMultiplayerSystem : MobileSystem
 		if (!Active) { FinishEdit(false); CancelPress(); return; }
 		layout = CurrentLayout();
 		if (!Main.hasFocus || MobileTitleEditor.Active) { CancelPress(); return; }
-		if (page == Page.Browser && !previousDown) { localServers.Update(); ClampScroll(scroll); }
+		if (page == Page.Browser && !previousDown) {
+			if (SteamOnline && steamExpanded) steamRooms.Update();
+			localServers.Update();
+			ClampScroll(scroll);
+		}
 		bool escape = Keyboard.GetState().IsKeyDown(Keys.Escape);
 		if (escape && !escapeDown) { escapeDown = true; Back(); return; }
 		escapeDown = escape; ReadPointer();
@@ -142,14 +149,16 @@ internal sealed partial class MobileMultiplayerSystem : MobileSystem
 		previousDown = down;
 	}
 	private const int HeaderHeight = 50, RoomHeight = 90, SavedHeight = 56;
-	private int RemoteTop => HeaderHeight + (localExpanded ? Math.Max(1, localServers.Rooms.Count) * RoomHeight : 0);
+	private int SteamHeight => !SteamOnline ? 0 : HeaderHeight + (steamExpanded ? Math.Max(1, steamRooms.Rooms.Count) * SavedHeight : 0);
+	private Rectangle SteamCard(int index) => layout.ListRow(HeaderHeight + index * SavedHeight - scroll, SavedHeight - 4);
+	private int RemoteTop => SteamHeight + HeaderHeight + (localExpanded ? Math.Max(1, localServers.Rooms.Count) * RoomHeight : 0);
 	private void ClampScroll(float value)
 	{
 		int height = RemoteTop + (endpoints.Count == 0 ? 0 : HeaderHeight + (remoteExpanded ? endpoints.Count * SavedHeight : 0));
 		scroll = Math.Clamp(value, 0, Math.Max(0, height - layout.List.Height / layout.Scale));
 	}
-	private Rectangle LocalHeader => layout.ListRow(-scroll, HeaderHeight);
-	private Rectangle LocalCard(int index) => layout.ListRow(HeaderHeight + index * RoomHeight - scroll, RoomHeight - 5);
+	private Rectangle LocalHeader => layout.ListRow(SteamHeight - scroll, HeaderHeight);
+	private Rectangle LocalCard(int index) => layout.ListRow(SteamHeight + HeaderHeight + index * RoomHeight - scroll, RoomHeight - 5);
 	private Rectangle RemoteHeader => layout.ListRow(RemoteTop - scroll, HeaderHeight);
 	private Rectangle RemoteCard(int index) => layout.ListRow(RemoteTop + HeaderHeight + index * SavedHeight - scroll, SavedHeight - 4);
 	private void SetPlayerCount(float x) => maximumPlayers = Math.Clamp(1 + (int)Math.Round(7 * (x - layout.Slider.Left) / layout.Slider.Width), 1, 8);
@@ -161,6 +170,11 @@ internal sealed partial class MobileMultiplayerSystem : MobileSystem
 			if (layout.Add.Contains(p)) return 1;
 			if (layout.HostTab.Contains(p)) return 3;
 			if (!layout.List.Contains(p)) return -1;
+			if (SteamOnline) {
+				if (layout.ListRow(-scroll, HeaderHeight).Contains(p)) return 6;
+				if (steamExpanded) for (int i = 0; i < steamRooms.Rooms.Count; i++)
+					if (SteamCard(i).Contains(p)) return 10000 + i;
+			}
 			if (LocalHeader.Contains(p)) return 4;
 			if (localExpanded) for (int i = 0; i < localServers.Rooms.Count; i++) if (LocalCard(i).Contains(p)) return 200 + i;
 			if (endpoints.Count > 0 && RemoteHeader.Contains(p)) return 5;
@@ -194,6 +208,7 @@ internal sealed partial class MobileMultiplayerSystem : MobileSystem
 				CancelLookup(); page = Page.AddServer; notice = ""; address = password = ""; port = "7777"; break;
 			case 3: ShowHostWorlds(); break;
 			case 4: localExpanded = !localExpanded; scroll = 0; break;
+			case 6: steamExpanded = !steamExpanded; ClampScroll(scroll); break;
 			case 5: remoteExpanded = !remoteExpanded; scroll = 0; break;
 			case 10: Edit(0, address, v => address = v.Trim()); break;
 			case 11: Edit(1, port, v => port = v.Trim()); break;
@@ -227,7 +242,12 @@ internal sealed partial class MobileMultiplayerSystem : MobileSystem
 			case 32: Edit(2, hostPort, v => hostPort = v.Trim()); break;
 			case 33: Edit(3, hostPassword, v => hostPassword = v, true); break;
 			default:
-				if (action >= 200 && action - 200 < localServers.Rooms.Count) {
+				if (action >= 10000 && action - 10000 < steamRooms.Rooms.Count &&
+					SocialAPI.Network is Terraria.Social.Steam.NetClientSocialModule steam) {
+					CancelLookup();
+					session = choosingPlayer = false;
+					steam.ConnectToLobby(steamRooms.Rooms[action - 10000].Lobby);
+				} else if (action >= 200 && action - 200 < localServers.Rooms.Count) {
 					var endpoint = localServers.Rooms[action - 200].Endpoint;
 					Join(endpoint.Address.ToString(), endpoint.Port, "");
 				} else if (action >= 100 && action - 100 < endpoints.Count) {

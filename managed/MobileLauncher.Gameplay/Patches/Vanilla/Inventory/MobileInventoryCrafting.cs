@@ -6,6 +6,7 @@ using Terraria;
 using Terraria.GameContent;
 using Terraria.GameContent.Creative;
 using Terraria.GameContent.UI.States;
+using Terraria.GameInput;
 using Terraria.Localization;
 using Terraria.UI;
 
@@ -13,8 +14,8 @@ namespace MobileJoystick;
 
 public partial class MobileInventorySystem
 {
-	private bool craftingExpanded = true;
-	private int CraftPageSize => craftingExpanded ? 40 : 5;
+	private bool craftingExpanded;
+	private int CraftPageSize => craftingExpanded ? PeLayoutMetrics.Expanded : PeLayoutMetrics.Collapsed;
 	private readonly List<int> craftingRecipes = new();
 	private readonly IItemEntryFilter[] craftingFilters = {
 		new ItemFilters.Vanity(), new ItemFilters.Furniture(), new ItemFilters.MiscAccessories(),
@@ -27,9 +28,10 @@ public partial class MobileInventorySystem
 	private bool craftingCategoryOpen;
 	private bool recipeTouch, recipeScrolled;
 	private Vector2 recipePress;
-	private int pressedRecipe, recipePressStart;
+	private int pressedRecipe;
 	private float recipeScrollFraction;
-	private int RecipeStride => craftingExpanded ? 5 : 1;
+	private PeRecipeScroll recipeScroll;
+	private const int RecipeStride = PeLayoutMetrics.RecipeRows;
 	private int LastRecipeStart => Math.Max(0, (craftingRecipes.Count - CraftPageSize + RecipeStride - 1) / RecipeStride) * RecipeStride;
 	private int cachedCraftNumAvailable = -1, cachedCraftCategory = -1, cachedCraftGuideHash = -1;
 	private static int recipeRefreshGeneration;
@@ -167,11 +169,6 @@ public partial class MobileInventorySystem
 			Text(craftingSearch, layout.CraftSearchText, .7f);
 			if (TextButton(layout.CraftClearSearch, "×")) { craftingSearch = ""; recipeStart = 0; }
 		}
-		if (craftingRecipes.Count > CraftPageSize) {
-			if (TextButton(layout.CraftPrevious, "<")) recipeStart = Math.Max(0, recipeStart - CraftPageSize);
-			Text($"{recipeStart + 1}–{Math.Min(recipeStart + CraftPageSize, craftingRecipes.Count)}/{craftingRecipes.Count}", layout.CraftPageCount, .65f);
-			if (TextButton(layout.CraftNext, ">")) recipeStart = Math.Min(LastRecipeStart, recipeStart + CraftPageSize);
-		}
 		if (craftingRecipes.Count == 0 && !(guideSession && guideQuery && guideSlot[0].IsAir)) Text(T("NoMatchingRecipes"), layout.CraftAt(78, 108, 344, 44), .75f);
 		if (guideSession && guideQuery) DrawGuideQuerySlot();
 		else DrawCraftAction();
@@ -188,45 +185,84 @@ public partial class MobileInventorySystem
 
 	private void EndRecipeTouch()
 	{
+		recipeScroll = default;
 		if (recipeScrollFraction >= .5f) recipeStart = Math.Min(LastRecipeStart, recipeStart + RecipeStride);
 		recipeTouch = recipeScrolled = false;
 		recipeScrollFraction = 0;
 	}
 
-	private void DrawRecipeGrid()
+	private void UpdateRecipeScroll(int pitch)
+	{
+		ulong now = InventoryUiTick;
+		int limit = LastRecipeStart / RecipeStride;
+		if (recipeTouch) {
+			float delta = ((pointerReleased ? pointerReleasePosition : pointer).X - recipePress.X) / pitch;
+			recipeScroll.Drag(delta, limit, now);
+			recipeScrolled = recipeScroll.Dragging;
+		} else {
+			if (recipeScroll.Position == 0 && recipeStart != 0) recipeScroll.Begin(recipeStart / RecipeStride, now);
+			recipeScroll.Advance(limit, now);
+		}
+		int start = Math.Clamp((int)recipeScroll.Position, 0, limit);
+		recipeStart = start * RecipeStride;
+		recipeScrollFraction = recipeScroll.Position - start;
+	}
+
+	private int RecipeAt(Vector2 point, Rectangle grid, int pitch)
+	{
+		if (!grid.Contains(point.ToPoint())) return -1;
+		int shift = (int)MathF.Round(pitch * recipeScrollFraction);
+		for (int i = 0; i < CraftPageSize + (shift > 0 ? RecipeStride : 0) && recipeStart + i < craftingRecipes.Count; i++) {
+			int wrapped = i >= CraftPageSize ? i - RecipeStride : i;
+			var hit = layout.Pick(layout.Recipe(wrapped), MobileInterfaceRegion.Crafting);
+			int offset = shift - (wrapped == i ? 0 : pitch);
+			hit.Offset(offset, 0);
+			if (hit.Contains(point.ToPoint())) return i;
+		}
+		return -1;
+	}
+
+	private (Rectangle Grid, int Pitch) RecipeGeometry()
 	{
 		Rectangle first = layout.Recipe(0), next = layout.Recipe(RecipeStride);
-		int pitch = Math.Max(1, craftingExpanded ? first.X - next.X : next.Y - first.Y);
+		int pitch = Math.Max(1, first.X - next.X);
 		Rectangle grid = Rectangle.Union(first, layout.Recipe(CraftPageSize - 1));
 		// A player's layout can position individual cells outside the default grid.
 		for (int i = 1; i < CraftPageSize - 1; i++) grid = Rectangle.Union(grid, layout.Recipe(i));
+		return (grid, pitch);
+	}
+
+	private void DrawRecipeGrid()
+	{
+		var (grid, pitch) = RecipeGeometry();
 		if (!recipeTouch && touchInput && pointerPressed && !used && !craftingCategoryOpen && Hover(grid)) {
-			pressedRecipe = -1;
-			for (int i = 0; i < CraftPageSize && i + recipeStart < craftingRecipes.Count; i++)
-				if (layout.Recipe(i).Contains(pointer.ToPoint())) { pressedRecipe = craftingRecipes[recipeStart + i]; break; }
+			int cell = RecipeAt(pointer, grid, pitch);
+			pressedRecipe = cell < 0 ? -1 : craftingRecipes[recipeStart + cell];
+			recipeScroll.Begin(recipeStart / RecipeStride + recipeScrollFraction, InventoryUiTick);
 			recipeTouch = true;
 			recipePress = pointer;
-			recipePressStart = recipeStart;
 			ConsumeNativeClick();
+		}
+		if (!editorRendering) UpdateRecipeScroll(pitch);
+		if (!touchInput && Hover(grid) && PlayerInput.ScrollWheelDeltaForUI != 0) {
+			EndRecipeTouch();
+			recipeStart = Math.Clamp(recipeStart - Math.Sign(PlayerInput.ScrollWheelDeltaForUI) * RecipeStride, 0, LastRecipeStart);
 		}
 		if (recipeTouch) {
 			used = true;
-			Vector2 delta = (pointerReleased ? pointerReleasePosition : pointer) - recipePress;
-			float slop = 8f * layout.Scale;
-			recipeScrolled |= delta.LengthSquared() >= slop * slop;
-			if (recipeScrolled) {
-				float offset = Math.Clamp(recipePressStart / RecipeStride + (craftingExpanded ? delta.X : -delta.Y) / pitch,
-					0, LastRecipeStart / RecipeStride);
-				recipeStart = (int)offset * RecipeStride;
-				recipeScrollFraction = offset - (int)offset;
-			}
 			if (pointerReleased || !pointerDown) {
 				if (pointerReleased && !recipeScrolled && pressedRecipe >= 0) {
-					int cell = craftingRecipes.IndexOf(pressedRecipe) - recipeStart;
-					if ((uint)cell < CraftPageSize && layout.Recipe(cell).Contains(pointerReleasePosition.ToPoint()))
-						SelectCraftRecipe(pressedRecipe, layout.Recipe(cell));
+					int cell = RecipeAt(pointerReleasePosition, grid, pitch);
+					if (cell >= 0 && craftingRecipes[recipeStart + cell] == pressedRecipe) {
+						Rectangle anchor = layout.Recipe(cell >= CraftPageSize ? cell - RecipeStride : cell);
+						anchor.X += (int)MathF.Round(recipeScrollFraction * pitch) - (cell >= CraftPageSize ? pitch : 0);
+						SelectCraftRecipe(pressedRecipe, Rectangle.Intersect(grid, anchor));
+					}
 				}
-				EndRecipeTouch();
+				if (pointerReleased) {
+					recipeScroll.Release();
+					recipeTouch = recipeScrolled = false;
+				} else EndRecipeTouch();
 			}
 		}
 		int shift = (int)MathF.Round(pitch * recipeScrollFraction);
@@ -239,13 +275,13 @@ public partial class MobileInventorySystem
 			Main.spriteBatch.Begin(SpriteSortMode.Deferred, BlendState.AlphaBlend, SamplerState.LinearClamp, DepthStencilState.None, recipeDetailsClip);
 		}
 		try {
-			int count = CraftPageSize + (clipping ? RecipeStride : 0);
+			int count = CraftPageSize + (shift > 0 ? RecipeStride : 0);
 			for (int cell = 0; cell < count; cell++) {
 				bool extra = cell >= CraftPageSize;
 				var element = layout.Recipe(extra ? cell - RecipeStride : cell);
 				Rectangle r = element;
 				int delta = shift - (extra ? pitch : 0);
-				r.Offset(craftingExpanded ? delta : 0, craftingExpanded ? 0 : -delta);
+				r.Offset(delta, 0);
 				element = element with { Bounds = r };
 				int index = recipeStart + cell;
 				if (index >= craftingRecipes.Count) {
@@ -256,12 +292,18 @@ public partial class MobileInventorySystem
 				int id = craftingRecipes[index];
 				Item item = Main.recipe[id].createItem;
 				string material = id == selectedRecipe ? "SlotSelected" : "SlotPurple";
-				if (!DrawElement(element, Color.White * .86f, material)) InventorySurface(r, material, Color.White * .86f);
+				var selectedFace = id == selectedRecipe ? PeSlotPalette.Get(PeSlotFace.RecipeSelected) : null;
+				if (!DrawElement(element, Color.White * .86f, material))
+					InventorySurface(r, material, selectedFace != null ? Color.White : Color.White * .86f, selectedFace);
 				SetSlotScale(r);
 				MobileItemDrawing.DrawSlot(Main.spriteBatch, ref item, ItemSlot.Context.ChatItem, r.TopLeft());
 				if (!Hover(Rectangle.Intersect(grid, r)) || craftingCategoryOpen || recipeScrolled) continue;
-				Main.HoverItem = item.Clone();
-				Main.hoverItemName = item.Name;
+				// SDL keeps the pointer at the last touch after a swipe. Only a real
+				// mouse should open a desktop tooltip over the recipe grid.
+				if (MobileTouchInput.UsingKeyboardMouse) {
+					Main.HoverItem = item.Clone();
+					Main.hoverItemName = item.Name;
+				}
 				Main.LocalPlayer.mouseInterface = true;
 				if (!touchInput && Click(r)) SelectCraftRecipe(id, r);
 			}
@@ -289,11 +331,8 @@ public partial class MobileInventorySystem
 		// Only a new press on a populated recipe cell can bypass the panel.
 		if (!recipeDetailsOpen || recipeDetailsDragging || !pointerPressed || used
 			|| craftingCategoryOpen || !Hover(recipeDetailsBounds)) return;
-		for (int cell = 0; cell < CraftPageSize && recipeStart + cell < craftingRecipes.Count; cell++) {
-			if (!Hover(layout.Recipe(cell))) continue;
-			CloseRecipeDetails();
-			return;
-		}
+		var (grid, pitch) = RecipeGeometry();
+		if (RecipeAt(pointer, grid, pitch) >= 0) CloseRecipeDetails();
 	}
 
 	private void ToggleCraftingSize()
@@ -315,7 +354,15 @@ public partial class MobileInventorySystem
 		bool enabled = output != null && Main.guideItem.IsAir && MobileInventoryNative.CanReceiveCraftOutput(output);
 		InventoryButtonSurface(r, "SlotPurple", enabled ? Color.White * .86f : Color.White * .3f, enabled);
 		if (editorRendering) editorElements?.Add(new(button.Id, r, "SlotPurple", button.Panel));
-		MobileJoystickSystem.DrawButtonItemIcon(Main.spriteBatch, output, r.Center.ToVector2(),
+		if (UiTextureAssets.UseMobileTextures) {
+			Color tint = enabled ? Color.White : Color.Gray;
+			Rectangle icon = ActionInset(r, 10, 4, 42, 42);
+			if (output is { IsAir: false })
+				MobileItemDrawing.DrawIcon(output, ItemSlot.Context.InventoryItem, Main.spriteBatch,
+					icon.Center.ToVector2(), icon.Width / 52f, 32f, tint);
+			Text(T("Craft"), ActionInset(r, 0, 42, 62, 20), .8f, tint);
+		}
+		else MobileJoystickSystem.DrawButtonItemIcon(Main.spriteBatch, output, r.Center.ToVector2(),
 			Math.Min(r.Width, r.Height) * .72f, enabled ? Color.White : Color.Gray);
 		if (Hover(r)) Main.LocalPlayer.mouseInterface = true;
 		Item result = enabled && !craftingCategoryOpen ? output : null;

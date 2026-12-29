@@ -109,7 +109,6 @@ internal class RustLibraryState(
     var overlayPatchId by mutableStateOf<String?>(null)
     var overlayEditionManage by mutableStateOf<String?>(null)
     var overlayMissingDeps by mutableStateOf<JSONObject?>(null)
-    var overlaySteamImported by mutableStateOf(false)
     var overlayConfirmModUpdates by mutableStateOf(false)
 
     val hasComposeOverlay: Boolean
@@ -123,7 +122,6 @@ internal class RustLibraryState(
             overlayPatchId != null ||
             overlayEditionManage != null ||
             overlayMissingDeps != null ||
-            overlaySteamImported ||
             overlayConfirmModUpdates
 
     /** Bumped whenever any decoded thumbnail finishes uploading so Rust redraws immediately. */
@@ -335,12 +333,12 @@ internal class RustLibraryState(
                 val updates = results.values.count { it?.optBoolean("update") == true }
                 val failed = results.values.count { it?.optString("status") == "failed" }
                 if (force || updates > 0 || failed > 0) {
-                    val summary = mutableListOf("${ui.t("可更新")} $updates")
-                    for ((status, label) in mapOf("unmatched" to "未匹配到唯一工坊项目", "incompatible" to "无兼容版本", "failed" to "工坊查询失败")) {
+                    val summary = mutableListOf("${ui.t("Updates available")} $updates")
+                    for ((status, label) in mapOf("unmatched" to "No unique Workshop match", "incompatible" to "No compatible version", "failed" to "Workshop query failed")) {
                         val count = results.values.count { it?.optString("status") == status }
                         if (count > 0) summary += "${ui.t(label)} $count"
                     }
-                    if (unique.size != candidates.size) summary += "${ui.t("重复模组")} ${candidates.size - unique.size}"
+                    if (unique.size != candidates.size) summary += "${ui.t("Duplicate mods")} ${candidates.size - unique.size}"
                     ui.notify(summary.joinToString(" · "))
                 }
                 if (failed > 0) modsUpdatesCheckedKey = ""
@@ -349,7 +347,7 @@ internal class RustLibraryState(
             } catch (e: Exception) {
                 if (key == modsUpdatesCheckedKey) {
                     modsUpdatesCheckedKey = ""
-                    ui.notify(ui.t("工坊查询失败") + " · " + ui.t(e.localizedMessage.orEmpty()))
+                    ui.notify(ui.t("Workshop query failed") + " · " + ui.t(e.localizedMessage.orEmpty()))
                 }
             } finally {
                 if (key == modsUpdatesCheckedKey || modsUpdatesCheckedKey.isEmpty()) modsCheckingUpdates = false

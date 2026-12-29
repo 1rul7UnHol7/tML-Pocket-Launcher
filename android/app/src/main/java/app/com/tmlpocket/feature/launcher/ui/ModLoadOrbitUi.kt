@@ -268,7 +268,7 @@ internal object ModLoadIconLoader {
     fun resolveModsDir(context: android.content.Context, explicitPath: String): String {
         if (explicitPath.isNotBlank() && File(explicitPath).isDirectory) return explicitPath
         return runCatching {
-            File(app.com.tmlpocket.feature.installation.GameStorage(context).userData(), "Mods").absolutePath
+            File(app.com.tmlpocket.feature.installation.platform.GameStorage(context).userData(), "Mods").absolutePath
         }.getOrDefault("")
     }
 
@@ -431,7 +431,7 @@ internal fun rememberModIconIndex(modsDirPath: String, activeModId: String): Mod
     return index
 }
 
-internal val STAGE_LABELS = listOf("查找", "加载", "配置", "内容", "配方", "着色器")
+internal val STAGE_LABELS = listOf("Find", "Load", "Setup", "Content", "Recipes", "Shaders")
 
 private fun modAccentColor(id: String): Color {
     val palette = listOf(
@@ -1087,7 +1087,7 @@ internal fun SegmentedModProgressBlock(
         Spacer(Modifier.height(6.dp))
 
         Text(
-            text = subDetail.ifBlank { t("正在准备游戏…") },
+            text = subDetail.ifBlank { t("Preparing game…") },
             color = mutedColor,
             fontSize = 12.sp,
             textAlign = TextAlign.Center,

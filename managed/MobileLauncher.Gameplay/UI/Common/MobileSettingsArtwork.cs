@@ -9,10 +9,16 @@ namespace MobileJoystick;
 // menu, including its scroll capture, save policy and mod configuration flow.
 internal static partial class MobileMenuFrame
 {
-	private static Color SettingsTrim => UiTextureAssets.UseCalamityTextures
-		? new Color(211, 123, 55) : new Color(79, 148, 169);
-	internal static Color SettingsValue => UiTextureAssets.UseCalamityTextures
-		? new Color(255, 220, 149) : new Color(171, 238, 230);
+	private static Color SettingsTrim => UiTextureAssets.Source switch {
+		UiTextureSource.Fargo => FargoPalette.Trim,
+		UiTextureSource.Calamity => new Color(211, 123, 55),
+		_ => PcUiPalette.Trim
+	};
+	internal static Color SettingsValue => UiTextureAssets.Source switch {
+		UiTextureSource.Fargo => FargoPalette.Highlight,
+		UiTextureSource.Calamity => new Color(255, 220, 149),
+		_ => new Color(200, 224, 255)
+	};
 
 	private static void SettingsDividers(SpriteBatch batch, MobileMenuLayout layout)
 	{
@@ -21,6 +27,7 @@ internal static partial class MobileMenuFrame
 		ReadOnlySpan<int> separators = [76, 417];
 		foreach (int y in separators) {
 			batch.Draw(pixel, layout.At(16, y, 504, 2), trim * .55f);
+			if (PcUiPalette.Active) continue;
 			batch.Draw(pixel, layout.At(16, y, 14, 2), trim);
 			batch.Draw(pixel, layout.At(506, y, 14, 2), trim);
 		}
@@ -40,7 +47,7 @@ internal static partial class MobileMenuFrame
 
 	internal static Rectangle SettingsHeadingText(SpriteBatch batch, MobileMenuLayout layout)
 	{
-		if (UiTextureAssets.UseMobileTextures) return layout.Title;
+		if (UiTextureAssets.UseMobileTextures || PcUiPalette.Active) return layout.Title;
 		var clasp = UiTextureAssets.Request("MenuChrome/PlayerSliderKnob").Value;
 		batch.Draw(clasp, layout.At(131, -20, 26, 28), Color.White);
 		batch.Draw(clasp, layout.At(379, -20, 26, 28), Color.White);
@@ -56,7 +63,7 @@ internal static partial class MobileMenuFrame
 		"Autofire" or "SmartAxeAfterPickaxe" => "MobileInventory/Category10",
 		"ReverseArmorSetKey" => "MobileInventory/Equipment",
 		"SmartDoors" or "GameMainMenu" => "MobileInventory/House",
-		"HoverControl" or "ShowMouseCursor" or "MouseTouchSimulation" => "MobileControls/TrackpadGlyph",
+		"HoverControl" => "MobileControls/TrackpadGlyph",
 		"GameLanguage" or "InviteFriends" => "MobileHud/Chat",
 		"InterfaceLayoutEditor" or "HotbarOrientation" or "TopShortcuts" => "MenuChrome/Tab1",
 		"PerformanceHudDetail" or "FrameSkip" => "MobileControls/PerformanceGlyph",
@@ -77,14 +84,14 @@ internal static partial class MobileMenuFrame
 		"ToggleSmartCursor" or "SmartInteract" => "MobileControls/PhoneSmartCursorOnGlyph",
 		"LeftStickUpToJump" => "MobileControls/PhoneJumpGlyph",
 		"AimMode" => "MobileControls/PhoneAimModeGlyph",
+		"IncludeRightClickInAimCycle" => "MobileControls/PhoneInteractGlyph",
 		"CursorStyle" or "CursorSensitivity" or "CursorOpacity" => "MobileControls/PhoneSmartCursorGlyph",
 		"CursorAndBorderColors" or "ControlTextureSource" or "ControlOpacity" or "Opacity"
 			or "CursorSaturation" or "BorderSaturation" => "MobileInventory/EmptyDye",
 		"CursorLightness" or "BorderLightness" or "BorderOpacity" => "MenuChrome/Mana",
 		"TargetLockMode" or "LimitCursorRange" or "LockCalamityMeters" => "MobileControls/PhoneTargetLockedGlyph",
 		"TouchControls" or "PackTarget" => "MobileMenu/EditorCustom",
-		"TouchInput" => "MenuChrome/Tab5",
-		"HideGameControls" => "MobileInventory/VisibilityOff",
+		"PanelPriority" or "HideCoveredControls" or "RestoreCoveredControls" or "HideGameControls" => "MobileInventory/VisibilityOff",
 		"StickDeadzone" or "MoveStickAim" => "MobileMenu/EditorJoystick",
 		"CrosshairSensitivity" or "CrosshairSize" or "ReticleSize" or "AimDistance" => "MobileControls/PhoneAimCross",
 		"ModHotkeyWheel" => "MobileMenu/EditorRadial",
@@ -166,7 +173,7 @@ internal static partial class MobileMenuFrame
 		int height = Math.Max((int)(25 * layout.Scale), track.Height * layout.ListHeight / (count * 52));
 		var thumb = new Rectangle(track.X, track.Y + (int)((track.Height - height) * scroll / maximum), track.Width, height);
 		batch.Draw(pixel, thumb, pe ? peColor : SettingsTrim);
-		if (pe) return;
+		if (pe || PcUiPalette.Active) return;
 		int bevel = Math.Max(1, (int)(2 * layout.Scale));
 		batch.Draw(pixel, new Rectangle(thumb.X, thumb.Y, thumb.Width, bevel), SettingsValue);
 		batch.Draw(pixel, new Rectangle(thumb.X, thumb.Bottom - bevel, thumb.Width, bevel), SettingsValue);

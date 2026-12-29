@@ -3,7 +3,6 @@ using System.Collections.Generic;
 using Microsoft.Xna.Framework;
 using Microsoft.Xna.Framework.Graphics;
 using Microsoft.Xna.Framework.Input;
-using Microsoft.Xna.Framework.Input.Touch;
 using Terraria;
 using Terraria.Audio;
 using Terraria.GameContent;
@@ -33,7 +32,7 @@ internal sealed class MobileTitleSettingsSystem : MobileSystem
 	private static readonly RasterizerState rowsClip = new() { ScissorTestEnable = true, CullMode = CullMode.None };
 	private static string T(string key) => MobileSettingsCatalog.Text(key);
 
-	internal static bool Active => active && !Main.dedServ && Main.gameMenu && Main.menuMode == 0 && !Terraria.GameInput.PlayerInput.UsingGamepad;
+	internal static bool Active => active && !Main.dedServ && Main.gameMenu && Main.menuMode == 0 && !MobileJoystickInput.UseNativeInterface;
 
 	public override void OnWorldUnload() => Close();
 
@@ -109,6 +108,15 @@ internal sealed class MobileTitleSettingsSystem : MobileSystem
 
 	public override void PostUpdateInput()
 	{
+		if (MobileJoystickInput.UseNativeInterface) {
+			returningFromKeybinds = false;
+			if (active) {
+				SaveChanges();
+				Close();
+				if (Main.gameMenu && Main.menuMode == 0) Main.menuMode = 11;
+			}
+			return;
+		}
 		// UIManageControls returns to the native controls settings menu (1127).
 		if (returningFromKeybinds && Main.gameMenu && Main.menuMode is 1127 or 11) {
 			returningFromKeybinds = false;

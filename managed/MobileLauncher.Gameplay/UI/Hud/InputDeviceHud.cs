@@ -3,7 +3,6 @@ using System.Collections.Generic;
 using Microsoft.Xna.Framework;
 using Microsoft.Xna.Framework.Graphics;
 using Microsoft.Xna.Framework.Input;
-using Microsoft.Xna.Framework.Input.Touch;
 using ReLogic.Graphics;
 using Terraria;
 using Terraria.GameContent;
@@ -21,7 +20,8 @@ internal static partial class InputDeviceHud
 	internal static Rectangle MouseBounds { get; private set; }
 	internal static bool MouseVisible => MouseOpen && !MouseBounds.IsEmpty && Available;
 	internal static bool HasTargets => KeyboardOpen || MouseOpen;
-	internal static bool Available => Main.hasFocus && !Main.dedServ && MobileJoystickConfig.Instance?.EnableMobileControls == true;
+	internal static bool Available => Main.hasFocus && !Main.dedServ && MobileJoystickConfig.Instance?.EnableMobileControls == true
+		&& !PlayerInput.UsingGamepad && !MobileJoystickInput.AutoHiddenForKeyboardMouse;
 
 	private readonly record struct Cap(Keys Key, string Label, float Units = 1f);
 	private static Cap K(Keys key, string label = null, float size = 1) => new(key, label ?? key.ToString(), size);
@@ -100,15 +100,15 @@ internal static partial class InputDeviceHud
 	private static Rectangle Wheel(Rectangle r) => Section(r,.40f,.19f,.20f,.32f);
 	private static Vector2 Pixel(Vector2 normalized) => normalized * new Vector2(PlayerInput.RealScreenWidth, PlayerInput.RealScreenHeight);
 	internal static bool Hit(Vector2 normalized) {
-		if (!Available || !MobileJoystickConfig.Instance.EnableTouchInput) return false;
+		if (!Available) return false;
 		Point point = Pixel(normalized).ToPoint();
 		return KeyboardOpen && KeyboardBounds.Contains(point) || MouseOpen && MouseBounds.Contains(point);
 	}
 
-	internal static bool Consume(int id, TouchLocationState state, Vector2 normalized)
+	internal static bool Consume(int id, TouchPhase state, Vector2 normalized)
 	{
 		bool owned = fingers.TryGetValue(id, out var contact);
-		if (!owned && (state != TouchLocationState.Pressed || !Hit(normalized))) return false;
+		if (!owned && (state != TouchPhase.Pressed || !Hit(normalized))) return false;
 		CapturedThisSample = true;
 		Vector2 p = Pixel(normalized);
 		if (!owned) {
@@ -139,7 +139,7 @@ internal static partial class InputDeviceHud
 			box = MovePanel(box, (int)p.X - contact.Grip.X, (int)p.Y - contact.Grip.Y, viewport);
 			contact.Dragged |= box != contact.DragBox;
 			contact.DragBox = box;
-			if (contact.Dragged && state == TouchLocationState.Released) SavePlacement(contact);
+			if (contact.Dragged && state == TouchPhase.Released) SavePlacement(contact);
 		}
 		Vector2 delta = p - contact.Last;
 		if (contact.Part is Part.Pad or Part.Left or Part.Right) motion += delta;
@@ -148,10 +148,10 @@ internal static partial class InputDeviceHud
 			contact.WheelTravel -= delta.Y;
 			int steps = (int)(contact.WheelTravel / threshold);
 			if (steps != 0) { scroll += steps; contact.Scrolled = true; contact.WheelTravel -= steps * threshold; }
-			if (state == TouchLocationState.Released && !contact.Scrolled) middleClick = true;
+			if (state == TouchPhase.Released && !contact.Scrolled) middleClick = true;
 		}
 		contact.Last = p;
-		if (state == TouchLocationState.Released) fingers.Remove(id);
+		if (state == TouchPhase.Released) fingers.Remove(id);
 		else fingers[id] = contact;
 		return true;
 	}
@@ -241,7 +241,7 @@ internal static partial class InputDeviceHud
 			if (usingPanel || middleClick || scroll != 0 || motion != Vector2.Zero) {
 				var target = PointerTarget(pointer ?? MobileMouseButtons.LastPointer);
 				MobileMouseButtons.PositionPointer(target);
-				MobileTrackpad.SetScreenPosition(target);
+				MobileDirectPointer.SetScreenPosition(target);
 				pointer = target;
 				MobileMouseButtons.Scroll(scroll);
 			} else if (MobileTouchInput.UsingKeyboardMouse || MobileTouchInput.HasRawContacts && !CapturedThisSample) pointer = null;
@@ -284,7 +284,6 @@ internal static partial class InputDeviceHud
 
 	internal static void Draw(SpriteBatch batch)
 	{
-		bool hadMouse = !MouseBounds.IsEmpty;
 		KeyboardBounds = MouseBounds = Rectangle.Empty;
 		if (CanDraw && !MobileMenuSystem.PreviewingInputDeviceSize) {
 			viewport = SafeViewport;
@@ -295,7 +294,6 @@ internal static partial class InputDeviceHud
 				finally { batch.End(); }
 			}
 		}
-		if (hadMouse != !MouseBounds.IsEmpty) MobileTouchInput.SyncCursorSwitch();
 	}
 
 	internal static void DrawEditorPreview(SpriteBatch batch)

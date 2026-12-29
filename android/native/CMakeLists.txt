@@ -2,17 +2,21 @@ cmake_minimum_required(VERSION 3.22.1)
 project(main LANGUAGES C CXX)
 
 # Rust performance crates (zero external dependencies; builds offline).
-find_program(TML_CARGO_EXECUTABLE cargo
-    HINTS "$ENV{CARGO_HOME}/bin" "$ENV{HOME}/.cargo/bin" "$ENV{USERPROFILE}/.cargo/bin"
-    NO_CMAKE_FIND_ROOT_PATH
-    REQUIRED
-)
+if(NOT TML_CARGO_EXECUTABLE)
+    find_program(TML_CARGO_EXECUTABLE cargo
+        HINTS "$ENV{CARGO_HOME}/bin" "$ENV{HOME}/.cargo/bin" "$ENV{USERPROFILE}/.cargo/bin"
+        NO_CMAKE_FIND_ROOT_PATH
+        REQUIRED
+    )
+endif()
 get_filename_component(TML_CARGO_BIN_DIR "${TML_CARGO_EXECUTABLE}" DIRECTORY)
-find_program(TML_RUSTC_EXECUTABLE rustc
-    HINTS "${TML_CARGO_BIN_DIR}" "$ENV{CARGO_HOME}/bin" "$ENV{HOME}/.cargo/bin" "$ENV{USERPROFILE}/.cargo/bin"
-    NO_CMAKE_FIND_ROOT_PATH
-    REQUIRED
-)
+if(NOT TML_RUSTC_EXECUTABLE)
+    find_program(TML_RUSTC_EXECUTABLE rustc
+        HINTS "${TML_CARGO_BIN_DIR}" "$ENV{CARGO_HOME}/bin" "$ENV{HOME}/.cargo/bin" "$ENV{USERPROFILE}/.cargo/bin"
+        NO_CMAKE_FIND_ROOT_PATH
+        REQUIRED
+    )
+endif()
 if(ANDROID_ABI STREQUAL "arm64-v8a")
     set(TML_RUST_TARGET "aarch64-linux-android")
 elseif(ANDROID_ABI STREQUAL "armeabi-v7a")
@@ -81,7 +85,6 @@ set(SDL_AAUDIO_RECOVERY_FIX_PATCH "${CMAKE_CURRENT_SOURCE_DIR}/cmake/sdl-aaudio-
 set(SDL_ANDROID_EGL_BLOB_CACHE_PATCH "${CMAKE_CURRENT_SOURCE_DIR}/cmake/sdl-android-egl-blob-cache.patch")
 set(SDL_VULKAN_PRESENT_CAS_PATCH "${CMAKE_CURRENT_SOURCE_DIR}/cmake/sdl-vulkan-present-cas.patch")
 set(SDL_RENDERER_RECOVERY_PATCH "${CMAKE_CURRENT_SOURCE_DIR}/cmake/sdl-android-renderer-recovery.patch")
-set(SDL_VULKAN_GPU_PROFILE_PATCH "${CMAKE_CURRENT_SOURCE_DIR}/cmake/sdl-vulkan-gpu-profile.patch")
 set(SDL_VULKAN_BLIT_COPY_PATCH "${CMAKE_CURRENT_SOURCE_DIR}/cmake/sdl-vulkan-blit-copy.patch")
 set(SDL_VULKAN_EXPORT_CACHE_PATH_PATCH "${CMAKE_CURRENT_SOURCE_DIR}/cmake/sdl-vulkan-export-cache-path.patch")
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
@@ -103,7 +106,6 @@ set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
     "${SDL_ANDROID_EGL_BLOB_CACHE_PATCH}"
     "${SDL_VULKAN_PRESENT_CAS_PATCH}"
     "${SDL_RENDERER_RECOVERY_PATCH}"
-    "${SDL_VULKAN_GPU_PROFILE_PATCH}"
     "${SDL_VULKAN_BLIT_COPY_PATCH}"
     "${SDL_VULKAN_EXPORT_CACHE_PATH_PATCH}"
 )
@@ -230,8 +232,11 @@ execute_process(
     COMMAND_ERROR_IS_FATAL ANY
 )
 
+set(gpu_profile_patch "${CMAKE_CURRENT_SOURCE_DIR}/cmake/sdl-vulkan-gpu-profile.patch")
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${gpu_profile_patch}")
+target_include_directories(SDL3-shared PRIVATE "${LIBS_DIR}/FNA3D/src/GPUProfiles")
 execute_process(
-    COMMAND "${CMAKE_COMMAND}" "-DGIT_EXECUTABLE=${GIT_EXECUTABLE}" "-DPATCH_FILE=${SDL_VULKAN_GPU_PROFILE_PATCH}" -P "${SDL_PATCH_SCRIPT}"
+    COMMAND "${CMAKE_COMMAND}" "-DGIT_EXECUTABLE=${GIT_EXECUTABLE}" "-DPATCH_FILE=${gpu_profile_patch}" -P "${SDL_PATCH_SCRIPT}"
     WORKING_DIRECTORY "${SDL3_SOURCE_DIR}"
     COMMAND_ERROR_IS_FATAL ANY
 )
@@ -247,20 +252,6 @@ execute_process(
     WORKING_DIRECTORY "${SDL3_SOURCE_DIR}"
     COMMAND_ERROR_IS_FATAL ANY
 )
-
-add_library(tml_gpu_profiles STATIC
-    gpu-profiles/FNA3D_GPUIdentification.c
-    gpu-profiles/FNA3D_OpenGL_Profile.c
-    gpu-profiles/FNA3D_Vulkan_Profile.c
-)
-target_include_directories(tml_gpu_profiles PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/gpu-profiles")
-set_target_properties(tml_gpu_profiles PROPERTIES
-    C_STANDARD 99
-    C_VISIBILITY_PRESET hidden
-    POSITION_INDEPENDENT_CODE ON
-)
-target_compile_options(tml_gpu_profiles PRIVATE -Wall -Wextra -pedantic)
-target_link_libraries(SDL3-shared PRIVATE tml_gpu_profiles)
 
 file(GLOB ndk_shader_tool_dirs "${CMAKE_ANDROID_NDK}/shader-tools/*")
 find_program(TML_GLSLC glslc PATHS ${ndk_shader_tool_dirs} NO_DEFAULT_PATH NO_CMAKE_FIND_ROOT_PATH REQUIRED)
@@ -327,12 +318,10 @@ set(SDL3_LIBRARIES SDL3-shared)
 include(cmake/Sdl2CompatOptions.cmake)
 include(cmake/FaudioOptions.cmake)
 include(cmake/Fna3dOptions.cmake)
-include(cmake/Fna3dLegacy.cmake)
-set(fna3d_targets FNA3D FNA3D_017 FNA3D_016)
 include(cmake/Theorafile.cmake)
 
 # Use -O3 + ThinLTO on hot rendering/audio/ASTC paths, and -Os/-Oz on cold glue/compat layers.
-foreach(hot_target ${fna3d_targets} mojoshader FAudio-shared astcenc-neon-static astcenc-none-static)
+foreach(hot_target FNA3D mojoshader FAudio-shared astcenc-neon-static astcenc-none-static)
     if(TARGET ${hot_target})
         target_compile_options(${hot_target} PRIVATE
             "$<$<CONFIG:Debug>:-O2>"
@@ -340,7 +329,7 @@ foreach(hot_target ${fna3d_targets} mojoshader FAudio-shared astcenc-neon-static
         )
     endif()
 endforeach()
-foreach(size_target SDL3-shared theorafile tml_gpu_profiles)
+foreach(size_target SDL3-shared theorafile)
     if(TARGET ${size_target})
         target_compile_options(${size_target} PRIVATE
             "$<$<CONFIG:Debug>:-O2>"
@@ -367,14 +356,12 @@ foreach(noexc_target astcenc-neon-static astcenc-none-static)
         target_compile_options(${noexc_target} PRIVATE "$<$<COMPILE_LANGUAGE:CXX>:-fno-exceptions;-fno-rtti>")
     endif()
 endforeach()
-foreach(shared_perf_target SDL3-shared SDL2 ${fna3d_targets} FAudio-shared theorafile)
+foreach(shared_perf_target SDL3-shared SDL2 FNA3D FAudio-shared theorafile)
     if(TARGET ${shared_perf_target})
         target_link_options(${shared_perf_target} PRIVATE "$<$<NOT:$<CONFIG:Debug>>:-flto=thin;-Wl,--gc-sections;-Wl,--icf=safe>")
     endif()
 endforeach()
-foreach(engine IN LISTS fna3d_targets)
-    target_link_options(${engine} PRIVATE "-Wl,--exclude-libs,ALL")
-endforeach()
+target_link_options(FNA3D PRIVATE "-Wl,--exclude-libs,ALL")
 
 add_subdirectory("${DOTNETHOST_DIR}" "${CMAKE_BINARY_DIR}/dotnethost")
 
@@ -410,9 +397,11 @@ add_library(main SHARED
     src/discord_presence.cpp
     src/jni_entry.cpp
     src/logger.cpp
+    src/vorbis_shim.c
     src/dotnet/dotnet_launcher.cpp
     src/dotnet/monomod_jit.cpp
     src/sdl/sdl_entry.cpp
+    src/sdl/touch_controls.cpp
 )
 if(ANDROID_ABI STREQUAL "arm64-v8a")
     set(NET10_VERSION_FILE "${CMAKE_CURRENT_SOURCE_DIR}/../runtime/runtime-version.txt")
@@ -458,11 +447,27 @@ set(TML_SWAPPY_EXPORTS
     "-Wl,-u,tml_perf_copy_translate_vertices_xy"
     "-Wl,-u,tml_perf_copy_vertices_max_dist_sq"
     "-Wl,-u,tml_perf_translate_vertex_ranges_xy"
-    "-Wl,-u,tml_perf_scan_viewport_tiles"
-    "-Wl,-u,tml_perf_scan_viewport_liquids"
-    "-Wl,-u,tml_perf_copy_translate_vertex_ranges_xy"
     "-Wl,-u,tml_cpu_pin_loader_thread"
     "-Wl,-u,tml_cpu_restore_thread_affinity"
+    "-Wl,-u,tml_perf_scan_viewport_tiles"
+    "-Wl,-u,tml_perf_scan_viewport_liquids"
+    "-Wl,-u,tml_perf_apply_per_frame_lights"
+    "-Wl,-u,tml_perf_tile_light_scan_slice"
+    "-Wl,-u,tml_perf_copy_translate_vertex_ranges_xy"
+    "-Wl,-u,tml_perf_scan_liquid_behind_candidates"
+    "-Wl,-u,tml_perf_scan_black_runs"
+    "-Wl,-u,tml_perf_scan_wall_candidates"
+    "-Wl,-u,tml_perf_trail_sample_linear"
+    "-Wl,-u,tml_perf_trail_sample_catmull"
+    "-Wl,-u,tml_perf_scan_prepare_area"
+    "-Wl,-u,tml_perf_scene_metrics_scan"
+    "-Wl,-u,tml_perf_liquid_prepare_pass1"
+    "-Wl,-u,tml_perf_liquid_prepare_finish"
+    "-Wl,-u,tml_vorbis_abi_version"
+    "-Wl,-u,tml_vorbis_open"
+    "-Wl,-u,tml_vorbis_read_pcm16"
+    "-Wl,-u,tml_vorbis_seek_pcm"
+    "-Wl,-u,tml_vorbis_close"
 )
 if(ANDROID_ABI STREQUAL "arm64-v8a")
     list(APPEND TML_SWAPPY_EXPORTS "-Wl,-u,gpu_clock_pin_set")
@@ -483,17 +488,17 @@ target_link_libraries(main PRIVATE
     ${CXX_SHARED_LIB}
     dl
 )
+if(TARGET vorbisfile)
+    target_compile_definitions(main PRIVATE TML_HAS_VORBISFILE=1)
+    target_link_libraries(main PRIVATE vorbisfile vorbis ogg m)
+endif()
 
 # The stores process also loads main, before any game-library preloads. Keep the
 # game's libraries as build dependencies, not DT_NEEDED entries on libmain.
-add_dependencies(main FAudio-shared ${fna3d_targets} SDL2)
+add_dependencies(main FAudio-shared FNA3D SDL2)
 
-# Preload exactly one variant. FNA always imports the same SONAME.
-set_target_properties(FNA3D PROPERTIES OUTPUT_NAME "FNA3D_sdl3")
-foreach(engine IN LISTS fna3d_targets)
-    set_target_properties(${engine} PROPERTIES NO_SONAME TRUE)
-    target_link_options(${engine} PRIVATE "-Wl,-soname,libFNA3D.so")
-endforeach()
+set_target_properties(FNA3D PROPERTIES OUTPUT_NAME "FNA3D_sdl3" NO_SONAME TRUE)
+target_link_options(FNA3D PRIVATE "-Wl,-soname,libFNA3D.so")
 set_target_properties(FAudio-shared PROPERTIES OUTPUT_NAME "FAudio_sdl3" NO_SONAME TRUE)
 target_link_options(FAudio-shared PRIVATE "-Wl,-soname,libFAudio.so")
 

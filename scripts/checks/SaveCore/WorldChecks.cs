@@ -26,10 +26,10 @@ internal static class WorldChecks
         var original = File.ReadAllBytes(world);
         var originalTags = File.ReadAllBytes(mod);
         var info = WorldReader.Read(world, mod, ct);
-        Check(info["name"]!.GetValue<string>() == "测试🌿" && info["seed"]!.GetValue<string>() == "00039", "name and seed");
+        Check(info["name"]!.GetValue<string>() == LocaleFixtures.Get("WorldName") && info["seed"]!.GetValue<string>() == "00039", "name and seed");
         Check(info["canRename"]!.GetValue<bool>() && info["created"]!.GetValue<long>() == 1700000000123L, "footer and date");
-        Check(info["difficulty"]!.GetValue<string>() == "死亡" && info["usedMods"]![0]!.GetValue<string>() == "LabMod", "difficulty and mods");
-        Check(info["generatedWithMods"]!["LabMod"]!.GetValue<string>() == "1.2.3" && info["usedModPack"]!.GetValue<string>() == "测试包", "versions");
+        Check(info["difficulty"]!.GetValue<string>() == "Death" && info["usedMods"]![0]!.GetValue<string>() == "LabMod", "difficulty and mods");
+        Check(info["generatedWithMods"]!["LabMod"]!.GetValue<string>() == "1.2.3" && info["usedModPack"]!.GetValue<string>() == LocaleFixtures.Get("ModPack"), "versions");
         var map = WorldReader.Map(world, mod, root, ct);
         string name = map["file"]!.GetValue<string>();
         Check(Path.GetFileName(name) == name && !map["cacheHit"]!.GetValue<bool>(), "cache result");
@@ -65,7 +65,7 @@ internal static class WorldChecks
         Check(WorldReader.Map(world, mod, root, ct)["partial"]!.GetValue<bool>(), "truncated gzip");
         File.WriteAllBytes(mod, new byte[] { 10, 0, 0, 0 });
         var missingHeader = WorldReader.Read(world, mod, ct);
-        Check(missingHeader["partial"]!.GetValue<bool>() && missingHeader["name"]!.GetValue<string>() == "测试🌿", "vanilla header survives");
+        Check(missingHeader["partial"]!.GetValue<bool>() && missingHeader["name"]!.GetValue<string>() == LocaleFixtures.Get("WorldName"), "vanilla header survives");
         // Four edge-clipped blocks with explicit corner markers. Skip the original sidecar.
         using var encoded = new MemoryStream();
         for (int x = 0; x < 513; x++)
@@ -93,13 +93,13 @@ internal static class WorldChecks
         w.Write(279); w.Write("relogic"u8); w.Write((byte)2); w.Write(new byte[12]);
         w.Write((short)11); w.Write(new byte[44]); w.Write((short)301);
         byte[] flags = new byte[38]; flags[37] = 16; w.Write(flags);
-        Mark(0); w.Write("测试🌿"); w.Write("00039"); w.Write(new byte[24]); w.Write(42); w.Write(new byte[16]);
+        Mark(0); w.Write(LocaleFixtures.Get("WorldName")); w.Write("00039"); w.Write(new byte[24]); w.Write(42); w.Write(new byte[16]);
         w.Write(height); w.Write(width); w.Write(1); w.Write(new byte[8]);
         w.Write(long.MinValue | (621355968000000000L + 1700000000123L * 10000L));
         w.Write(new byte[69]); w.Write(1); w.Write(1); w.Write(1.0); w.Write(2.0); w.Write(new byte[23]); w.Write(true);
         Mark(1); w.Write(terrain);
         for (int i = 2; i < 10; i++) { Mark(i); w.Write(0); }
-        Mark(10); w.Write(true); w.Write("测试🌿"); w.Write(42);
+        Mark(10); w.Write(true); w.Write(LocaleFixtures.Get("WorldName")); w.Write(42);
         w.BaseStream.Position = 26;
         foreach (int pos in positions) w.Write(pos);
     }
@@ -124,7 +124,7 @@ internal static class WorldChecks
         }
         Field(10, ""); Field(10, "0header");
         Field(9, "usedMods"); Byte(8); Count(1); Text("LabMod");
-        Field(8, "usedModPack"); Text("测试包");
+        Field(8, "usedModPack"); Text(LocaleFixtures.Get("ModPack"));
         Field(10, "generatedWithMods"); Field(8, "LabMod"); Text("1.2.3"); Byte(0);
         Field(10, "modHeaders"); Field(10, "CalamityMod/WorldSelectionDifficultySystem");
         Field(1, "RevengeanceMode"); Byte(1); Field(1, "DeathMode"); Byte(1);

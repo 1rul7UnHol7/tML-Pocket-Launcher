@@ -1,6 +1,6 @@
 package app.com.tmlpocket.feature.launcher.ui
 
-import app.com.tmlpocket.feature.launcher.launcherThemeStyle
+import app.com.tmlpocket.feature.settings.launcherThemeStyle
 import android.os.Build
 import android.provider.Settings
 import android.view.View

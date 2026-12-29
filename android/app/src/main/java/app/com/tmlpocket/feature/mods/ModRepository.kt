@@ -17,7 +17,7 @@ class ModRepository @JvmOverloads constructor(
     private val workshopSources: File? = null,
 ) {
     class MissingDependencies(val versions: Map<String, String>) :
-        IllegalStateException("缺少依赖模组：" + versions.keys.joinToString("、"))
+        IllegalStateException("Missing dependencies: " + versions.keys.joinToString(", "))
 
     private val root = File(userData, "Mods")
     private val enabledFile = File(root, "enabled.json")
@@ -89,11 +89,13 @@ class ModRepository @JvmOverloads constructor(
         }
     }
 
+    private fun File.isTmodExtension(): Boolean = extension.equals("tmod", ignoreCase = true)
+
     private fun directoryTime() = runCatching { Files.getLastModifiedTime(root.toPath()) }.getOrNull()
 
     @Synchronized private fun scan(): List<Pair<File, Result<TmodMetadata>>> {
         val directoryTime = directoryTime()
-        val files = root.listFiles().orEmpty().filter { it.extension == "tmod" && it.isFile }.sortedBy { it.name }
+        val files = root.listFiles().orEmpty().filter { it.isTmodExtension() && it.isFile }.sortedBy { it.name }
         val saved = restoreIndex()
         for (removed in cache.keys - files.toSet()) invalidate(removed)
         val scanned = files.map { file ->
@@ -115,16 +117,16 @@ class ModRepository @JvmOverloads constructor(
         byName[id]?.firstOrNull { it.isFile }?.let { return it }
         byName.entries.firstOrNull { it.key.equals(id, ignoreCase = true) }?.value?.firstOrNull { it.isFile }?.let { return it }
         return root.listFiles()?.firstOrNull {
-            it.isFile && it.extension.equals("tmod", ignoreCase = true) && it.nameWithoutExtension.equals(id, ignoreCase = true)
+            it.isFile && it.isTmodExtension() && it.nameWithoutExtension.equals(id, ignoreCase = true)
         }
     }
 
     @Synchronized fun icons(ids: List<String>): JSONObject {
-        require(ids.size in 1..30) { "一次最多读取 30 个模组图标" }
+        require(ids.size in 1..30) { "Up to 30 mod icons can be read at once." }
         val icons = iconCache.value
         val result = JSONObject()
         val pending = ids.toMutableSet()
-        require(pending.all(modInternalName::matches)) { "无效模组名称" }
+        require(pending.all(modInternalName::matches)) { "Invalid mod name" }
         if (indexedDirectoryTime == null || indexedDirectoryTime != directoryTime()) scan()
         for (id in ids.distinct()) {
             for (file in byName[id].orEmpty()) {
@@ -144,7 +146,7 @@ class ModRepository @JvmOverloads constructor(
         // A file may have been replaced in place or have readable artwork but invalid metadata.
         if (pending.isNotEmpty()) for (file in root.listFiles().orEmpty().sortedBy { it.name }) {
             if (pending.isEmpty()) break
-            if (file.extension != "tmod" || Files.isSymbolicLink(file.toPath()) || !file.isFile) continue
+            if (!file.isTmodExtension() || Files.isSymbolicLink(file.toPath()) || !file.isFile) continue
             val (id, icon) = runCatching { TmodReader.readIcon(file, pending) }.getOrNull() ?: continue
             result.put(id, icon)
             pending.remove(id)
@@ -274,15 +276,15 @@ class ModRepository @JvmOverloads constructor(
         validate: (TmodMetadata) -> Unit = {},
     ): String {
         val staged = attributes(file)
-        require(staged.isRegularFile) { "模组暂存文件无效" }
+        require(staged.isRegularFile) { "Invalid temporary mod file" }
         val meta = TmodReader.read(file, verifyHash = true)
         validate(meta)
-        require(meta.name != LegacyTouchMod.ID) { "MobileJoystick 已作为启动器游戏补丁提供" }
-        check(root.isDirectory || root.mkdirs()) { "无法创建模组目录" }
+        require(meta.name != LegacyTouchMod.ID) { "MobileJoystick is included as a launcher game patch." }
+        check(root.isDirectory || root.mkdirs()) { "Could not create the mod directory." }
         val canonical = File(root, "${meta.name}.tmod")
         val ignoreCase = sourceId != null
         val existing = root.listFiles().orEmpty().filter { candidate ->
-            if (candidate.extension != "tmod") return@filter false
+            if (!candidate.isTmodExtension()) return@filter false
             val attrs = attributes(candidate)
             if (!attrs.isRegularFile) return@filter false
             // A directory timestamp misses in-place edits. Check each file and always
@@ -294,27 +296,27 @@ class ModRepository @JvmOverloads constructor(
             }
             runCatching { readMetadata(candidate, attrs).name }.getOrNull()?.equals(meta.name, ignoreCase) == true
         }
-        require(existing.size <= 1) { "发现多份同名模组 ${meta.name}，请保留一份后重新导入" }
+        require(existing.size <= 1) { "Multiple copies of ${meta.name} were found. Keep one copy and import again." }
         val destination = existing.singleOrNull() ?: canonical
-        require(!Files.isSymbolicLink(destination.toPath())) { "模组目标不能是符号链接" }
+        require(!Files.isSymbolicLink(destination.toPath())) { "The mod destination cannot be a symbolic link." }
         if (existing.isEmpty() && destination.isFile) {
-            require(runCatching { TmodReader.read(destination) }.isFailure) { "目标文件名已被其他模组占用：${destination.name}" }
+            require(runCatching { TmodReader.read(destination) }.isFailure) { "Another mod already uses this file name: ${destination.name}" }
         }
         val record = sourceRecord(destination)
         if (sourceId != null) {
             checkNotNull(record)
-            require(!update || existing.isNotEmpty()) { "找不到要更新的已安装模组，请重新检查更新" }
+            require(!update || existing.isNotEmpty()) { "Installed mod not found. Check for updates again." }
             val installedSource = if (destination.isFile) workshopSource(destination) { digest(destination) } else null
             if (localRevision != null) {
                 // A first Workshop update may adopt only the unchanged, unbound file the user selected.
-                require(update && installedSource == null && existing.size == 1) { "本地模组已更改，请重新检查更新" }
+                require(update && installedSource == null && existing.size == 1) { "The local mod has changed. Check for updates again." }
                 val installed = TmodReader.read(destination)
                 require(installed.name == meta.name && installed.version == localRevision.getString("version") &&
                     destination.lastModified() == localRevision.getLong("changed") && installed.size == localRevision.getLong("size") &&
-                    newerVersion(meta.version, installed.version)) { "本地模组已更改，请重新检查更新" }
+                    newerVersion(meta.version, installed.version)) { "The local mod has changed. Check for updates again." }
             } else {
                 require(!destination.exists() || installedSource == sourceId) {
-                    "已安装模组的工坊来源不同或未知，请通过模组管理检查更新"
+                    "The installed mod has a different or unknown Workshop source. Check for updates in Mods."
                 }
             }
         }
@@ -323,7 +325,7 @@ class ModRepository @JvmOverloads constructor(
         val current = attributes(file)
         require(current.isRegularFile && staged.size() == current.size() &&
             staged.lastModifiedTime() == current.lastModifiedTime() && staged.fileKey() == current.fileKey()) {
-            "模组暂存文件已更改，请重试"
+            "The temporary mod file changed. Try again."
         }
         // Clear the old binding first so an interruption cannot authorize the wrong source.
         if (record != null) Files.deleteIfExists(record.toPath())
@@ -334,7 +336,7 @@ class ModRepository @JvmOverloads constructor(
     }
 
     fun createImportTemp(): File {
-        check(userData.isDirectory || userData.mkdirs()) { "无法创建模组暂存目录" }
+        check(userData.isDirectory || userData.mkdirs()) { "Could not create the mod staging directory." }
         return File.createTempFile(".mod-import-", ".tmp", userData)
     }
 
@@ -344,7 +346,7 @@ class ModRepository @JvmOverloads constructor(
         val resolvedIds = linkedSetOf<String>()
         for (id in ids) {
             val canonical = canonicalByLower[id.lowercase()]
-            require(canonical != null) { "找不到所选模组" }
+            require(canonical != null) { "The selected mod could not be found." }
             resolvedIds.add(canonical)
         }
         val selected = if (replace) mutableSetOf() else enabled().mapNotNullTo(mutableSetOf()) { canonicalByLower[it.lowercase()] ?: it }
@@ -353,7 +355,7 @@ class ModRepository @JvmOverloads constructor(
             val missing = linkedMapOf<String, String>()
             fun enable(id: String, visiting: MutableSet<String>) {
                 if (id in validated) return
-                require(visiting.add(id)) { "模组存在循环依赖：$id" }
+                require(visiting.add(id)) { "Circular mod dependency: $id" }
                 val mod = mods.getValue(id)
                 mod.dependencies.forEach { reference ->
                     val (dependency, requiredVersion) = dependencyReference(reference)
@@ -392,12 +394,13 @@ class ModRepository @JvmOverloads constructor(
     }
 
     @Synchronized fun delete(id: String) {
-        require(id.matches(modInternalName)) { "无效模组名称" }
+        require(id.matches(modInternalName)) { "Invalid mod name" }
         if (id in metadata()) setEnabled(setOf(id), false)
         // Metadata name, rather than a user-supplied path, selects the file.
+        var deletedAny = false
         root
             .listFiles()
-            ?.filter { it.extension == "tmod" }
+            ?.filter { it.isTmodExtension() }
             ?.forEach { file ->
                 val result = runCatching { TmodReader.read(file).name }
                 if (
@@ -406,9 +409,15 @@ class ModRepository @JvmOverloads constructor(
                 )
                 {
                     sourceRecord(file)?.let { Files.deleteIfExists(it.toPath()) }
-                    check(file.delete()) { "无法删除模组" }
+                    check(file.delete()) { "Could not delete the mod." }
+                    invalidate(file)
+                    deletedAny = true
                 }
             }
+        if (deletedAny) {
+            byName = byName.filterKeys { it != id }
+            saveIndex()
+        }
     }
 
     fun packs(): JSONArray = if (packsFile.isFile) JSONArray(packsFile.readText()) else JSONArray()
@@ -422,24 +431,24 @@ class ModRepository @JvmOverloads constructor(
         }
         val reader = JSONTokener(String(bytes, charset).removePrefix("\uFEFF"))
         val value = reader.nextValue()
-        require(reader.nextClean() == '\u0000') { "模组包 JSON 末尾含有多余内容" }
+        require(reader.nextClean() == '\u0000') { "Unexpected content after the mod pack JSON." }
         val (name, list) = when (value) {
             is JSONArray -> defaultName to value
             is JSONObject -> {
-                val name = value.opt("name") as? String ?: error("模组包缺少名称")
-                name to (value.optJSONArray("mods") ?: error("模组包缺少 mods 清单"))
+                val name = value.opt("name") as? String ?: error("The mod pack has no name.")
+                name to (value.optJSONArray("mods") ?: error("The mod pack is missing its mods list."))
             }
-            else -> error("请选择包含模组清单的 JSON 文件")
+            else -> error("Choose a JSON file containing a mod list.")
         }
         val ids = (0 until list.length()).map { index ->
-            list.get(index) as? String ?: error("模组清单第 ${index + 1} 项应为模组内部名称")
+            list.get(index) as? String ?: error("Mod list entry ${index + 1} must be an internal mod name")
         }
         return savePack(name, ids)
     }
 
     fun savePack(name: String, ids: List<String> = enabled().sorted()): JSONObject {
-        require(name.trim().isNotEmpty() && name.length <= 80 && ids.size <= 4096) { "模组包名称或清单无效" }
-        require(ids.all(modInternalName::matches)) { "无效模组名称" }
+        require(name.trim().isNotEmpty() && name.length <= 80 && ids.size <= 4096) { "Invalid mod pack name or list" }
+        require(ids.all(modInternalName::matches)) { "Invalid mod name" }
         val array = packs()
         val pack = JSONObject().put("name", name.trim()).put("mods", JSONArray(ids.distinct()))
         val result = JSONArray()
@@ -447,7 +456,7 @@ class ModRepository @JvmOverloads constructor(
             array.getJSONObject(i).getString("name") != name.trim()
         )
             result.put(array.get(i))
-        require(result.length() < 200) { "模组包数量已达上限" }
+        require(result.length() < 200) { "The mod pack limit has been reached" }
         result.put(pack)
         write(packsFile, result.toString(2))
         return pack
@@ -459,7 +468,7 @@ class ModRepository @JvmOverloads constructor(
                 (0 until array.length())
                     .map { array.getJSONObject(it) }
                     .firstOrNull { it.getString("name") == name }
-            } ?: error("找不到模组包")
+            } ?: error("Mod pack could not be found")
         val ids = pack.getJSONArray("mods").strings().filter { it != LegacyTouchMod.ID }.toSet()
         // Resolve the complete selection before its single atomic commit.
         setEnabled(ids, true, replace = true)

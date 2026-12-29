@@ -32,7 +32,7 @@ internal object LoadingAudio {
                         val read = src.read(buffer)
                         if (read < 0) break
                         size += read
-                        if (size > MAX_AUDIO_BYTES) throw InvalidFile("音频文件不能超过 64 MiB")
+                        if (size > MAX_AUDIO_BYTES) throw InvalidFile("Audio file must be 64 MiB or smaller")
                         out.write(buffer, 0, read)
                     }
                 }
@@ -50,14 +50,14 @@ internal object LoadingAudio {
                     runCatching { retriever.release() }
                 }
             }
-            if (!hasAudio) throw InvalidFile("请选择包含音频的 MP3、MP4、OGG、M4A 或 WAV 文件")
+            if (!hasAudio) throw InvalidFile("Choose an MP3, MP4, OGG, M4A, or WAV file with an audio track")
 
             val probe = MediaPlayer()
             try {
                 FileInputStream(temp).use { probe.setDataSource(it.fd) }
                 probe.prepare()
             } catch (_: Exception) {
-                throw InvalidFile("无法解码该音频文件")
+                throw InvalidFile("Could not decode this audio file")
             } finally {
                 runCatching { probe.release() }
             }

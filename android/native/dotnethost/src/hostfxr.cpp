@@ -17,8 +17,8 @@
     typedef HMODULE LibraryHandle;
 #else
     #include <dlfcn.h>
-    // RTLD_NOW: 加载时立即解析所有符号，避免运行时符号解析卡住
-    // RTLD_GLOBAL: 使符号全局可见，供 .NET runtime 内部使用
+    // Resolve symbols immediately so lazy binding cannot stall the runtime.
+    // Expose symbols globally for the .NET runtime.
     #define LOAD_LIBRARY(path) dlopen(path, RTLD_NOW | RTLD_GLOBAL)
     #define GET_PROC_ADDRESS dlsym
     #define CLOSE_LIBRARY dlclose
@@ -29,12 +29,12 @@
 
 namespace dotnethost {
 
-// ========== 路径安全验证 ==========
+// Path validation
 
 bool Hostfxr::validate_library_path(const std::string& path) {
     if (path.empty()) return false;
 
-    // 禁止路径遍历
+    // Reject path traversal.
     if (path.find("..") != std::string::npos) {
 #ifdef __ANDROID__
         __android_log_print(ANDROID_LOG_ERROR, LOG_TAG,
@@ -43,7 +43,7 @@ bool Hostfxr::validate_library_path(const std::string& path) {
         return false;
     }
 
-    // 验证文件是否存在
+    // Check that the library exists.
 #ifdef __ANDROID__
     struct stat st;
     if (stat(path.c_str(), &st) != 0 || !S_ISREG(st.st_mode)) {
@@ -56,7 +56,7 @@ bool Hostfxr::validate_library_path(const std::string& path) {
     return true;
 }
 
-// ========== 构造 / 析构 ==========
+// Construction and destruction
 
 Hostfxr::Hostfxr(void* library_handle, const PdCString& hostfxr_path)
     : library_handle_(library_handle),
@@ -81,12 +81,12 @@ Hostfxr::~Hostfxr() {
     }
 }
 
-// ========== 加载 ==========
+// Loading
 
 std::shared_ptr<Hostfxr> Hostfxr::load_from_path(const PdCString& path) {
     const std::string path_str = path.to_string();
 
-    // 安全验证
+    // Validate the path before loading the library.
     if (!validate_library_path(path_str)) {
         throw HostingException(
             HostingError::CoreHostLibLoadFailure,
@@ -125,7 +125,7 @@ void Hostfxr::load_functions() {
         reinterpret_cast<bindings::hostfxr_close_fn>(
             GET_PROC_ADDRESS(lib, "hostfxr_close"));
 
-    // set_error_writer 是可选的（某些旧版本可能没有）
+    // Older hosts may not export set_error_writer.
     set_error_writer_fn_ =
         reinterpret_cast<bindings::hostfxr_set_error_writer_fn>(
             GET_PROC_ADDRESS(lib, "hostfxr_set_error_writer"));
@@ -147,7 +147,7 @@ void Hostfxr::load_functions() {
 #endif
 }
 
-// ========== 初始化运行时 ==========
+// Runtime initialization
 
 std::unique_ptr<HostfxrContextForCommandLine>
 Hostfxr::initialize_for_command_line(
@@ -158,7 +158,7 @@ Hostfxr::initialize_for_command_line(
 
     bindings::hostfxr_handle handle = nullptr;
 
-    // 构建 argv: argv[0] = 程序集路径，argv[1..n] = 用户参数
+    // The assembly path is argv[0]. User arguments follow it.
     std::vector<const bindings::char_t*> full_argv;
     full_argv.reserve(static_cast<size_t>(argc) + 1);
     full_argv.push_back(assembly_path.c_str());
@@ -191,7 +191,7 @@ Hostfxr::initialize_for_command_line(
     return std::make_unique<HostfxrContextForCommandLine>(handle, shared_from_this());
 }
 
-// ========== 错误输出回调 ==========
+// Error writer
 
 bindings::hostfxr_error_writer_fn Hostfxr::set_error_writer(bindings::hostfxr_error_writer_fn writer) {
     if (set_error_writer_fn_) {

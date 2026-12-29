@@ -1,5 +1,6 @@
 package app.com.tmlpocket.feature.launcher.ui
 
+import app.com.tmlpocket.core.localization.localeFixture
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -16,23 +17,23 @@ class ModLoadSnapshotTest {
         assertEquals(0 to 5, ModLoadSnapshot.resolveStageAndCount(-3, 2))
         assertEquals(3 to 6, ModLoadSnapshot.resolveStageAndCount(3, 6))
         assertEquals(6, STAGE_LABELS.size)
-        assertEquals("着色器", STAGE_LABELS[5])
+        assertEquals("Shaders", STAGE_LABELS[5])
     }
 
     @Test
     fun launcherMapsGameHeadersWithoutTranslatingModIdentity() {
-        val t = mapOf("查找模组…" to "Finding mods…", "初始化模组…" to "Initializing mods…",
-            "加载程序集" to "Loading assemblies", "正在取消…" to "Canceling…", "正在结束 {mod}…" to "Finishing {mod}…")
+        val t = mapOf("Finding mods…" to "Finding mods…", "Initializing mods…" to "Initializing mods…",
+            "Loading assemblies" to "Loading assemblies", "Canceling…" to "Canceling…", "Finishing {mod}…" to "Finishing {mod}…")
         fun translate(key: String) = t[key] ?: key
-        for (label in listOf("查找模组……", "Finding Mods...", "Поиск модов...", "Buscando mods...", "Encontrando Mods...")) {
+        for (label in listOf(localeFixture("findingHeader"), "Finding Mods...", "Поиск модов...", "Buscando mods...", "Encontrando Mods...")) {
             assertEquals("Finding mods…", ModLoadSnapshot(stageLabel = label).localized(::translate).displayTitle())
         }
-        val snap = ModLoadSnapshot(stageLabel = "加载程序集", modName = "初始化", modVersion = "1.0", index = 6, total = 9)
-        assertEquals("Loading assemblies: 初始化 v1.0 (6/9)", snap.localized(::translate).readableDetail())
-        assertEquals("Initializing mods…", ModLoadSnapshot(stageLabel = "初始化……").localized(::translate).displayTitle())
-        val cancel = snap.copy(cancelling = true, sub = "Finishing 我的模组...").localized(::translate)
+        val snap = ModLoadSnapshot(stageLabel = "Loading assemblies", modName = localeFixture("modName"), modVersion = "1.0", index = 6, total = 9)
+        assertEquals(localeFixture("assemblyDetail"), snap.localized(::translate).readableDetail())
+        assertEquals("Initializing mods…", ModLoadSnapshot(stageLabel = localeFixture("initializingHeader")).localized(::translate).displayTitle())
+        val cancel = snap.copy(cancelling = true, sub = localeFixture("finishingHeader")).localized(::translate)
         assertEquals("Canceling…", cancel.displayTitle())
-        assertEquals("Finishing 我的模组…", cancel.sub)
+        assertEquals(localeFixture("finishingDetail"), cancel.sub)
     }
 
     @Test

@@ -189,7 +189,7 @@ internal object LoadingArtwork {
                     val length = src.read(buffer)
                     if (length < 0) break
                     size += length
-                    if (size > MAX_IMPORT_BYTES) throw InvalidFile("文件不能超过 32 MiB")
+                    if (size > MAX_IMPORT_BYTES) throw InvalidFile("Choose a file of 32 MiB or less")
                     out.write(buffer, 0, length)
                 }
             } }
@@ -210,7 +210,7 @@ internal object LoadingArtwork {
                     bounds.outHeight !in 1..MAX_IMAGE_SIDE ||
                     bounds.outWidth.toLong() * bounds.outHeight > MAX_IMAGE_PIXELS
                 ) {
-                    throw InvalidFile(if (background) "请选择支持的背景文件" else "请选择 GIF、WebP、PNG、JPEG 或 MP4 文件")
+                    throw InvalidFile(if (background) "Choose a PNG, JPEG, GIF, WebP or MP4 file" else "Choose a GIF, WebP, PNG, JPEG or MP4 file")
                 }
                 if (AnimatedContainerDetector.isAnimated(temp, bounds.outMimeType)) {
                     if (Build.VERSION.SDK_INT >= 28) {
@@ -223,7 +223,7 @@ internal object LoadingArtwork {
                     }
                 } else {
                     val bitmap = decodeRasterBitmap(temp, cover = background, spec = null)
-                        ?: throw InvalidFile("无法读取图片")
+                        ?: throw InvalidFile("Could not read the image")
                     detectedSpec = try {
                         SpritesheetAnalyzer.detect(bitmap, background)
                     } finally {

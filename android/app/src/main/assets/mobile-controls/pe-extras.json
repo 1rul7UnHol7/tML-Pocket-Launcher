@@ -1,7 +1,6 @@
 {
   "MobileControls/DashGlyph": [[64,64],[16,16],[["svgPath","M1 3H5L10 8L5 13H1L6 8ZM7 3H11L16 8L11 13H7L12 8Z","#e3f5fc","#182b3b",1.15]]],
   "MobileControls/DashGlyphLeft": [[64,64],[16,16],[["svgPath","M15 3H11L6 8L11 13H15L10 8ZM9 3H5L0 8L5 13H9L4 8Z","#e3f5fc","#182b3b",1.15]]],
-  "MobileControls/DirectTouchGlyph": [[64,64],[16,16],[["svgPath","M5 8V2H8V6H10V7H12V8H14V12H12V15H5V13H3V11H1V8H3V9H5Z","#e3f5fc","#182b3b",1.15],["svgPath","M6 11H12V12H11V14H6Z","#4d7689",null,0]]],
   "MobileControls/KeyboardGlyph": [[64,64],[16,16],[["svgPath","M1 3H15V13H1Z","#e3f5fc","#182b3b",1.15],["svgPath","M2 5H4V7H2ZM5 5H7V7H5ZM8 5H10V7H8ZM11 5H14V7H11ZM3 8H5V9H3ZM6 8H8V9H6ZM9 8H11V9H9ZM12 8H14V9H12ZM4 10H12V12H4Z","#4d7689",null,0]]],
   "MobileControls/MouseLeftAndRightGlyph": [[64,64],[16,16],[["svgPath","M5 1H11V2H13V12H12V14H10V15H6V14H4V12H3V2H5Z","#e3f5fc","#182b3b",1.15],["svgPath","M4 3H7V8H4ZM9 3H12V8H9Z","#419c9d",null,0]]],
   "MobileControls/MouseMiddleGlyph": [[64,64],[16,16],[["svgPath","M5 1H11V2H13V12H12V14H10V15H6V14H4V12H3V2H5Z","#e3f5fc","#182b3b",1.15],["svgPath","M4 3H6V7H4ZM7 2H9V8H7ZM10 3H12V7H10Z","#4d7689",null,0]]],

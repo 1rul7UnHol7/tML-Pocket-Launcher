@@ -4,6 +4,7 @@ using Microsoft.Xna.Framework;
 using Terraria;
 using Terraria.ModLoader;
 using Terraria.ModLoader.Default;
+using Terraria.UI;
 
 namespace MobileJoystick;
 
@@ -15,6 +16,10 @@ internal static class MobileInventoryNative
 	private const BindingFlags StaticPrivate = BindingFlags.Static | BindingFlags.NonPublic;
 	private static readonly Action<Recipe> CraftItem = typeof(Main).GetMethod("CraftItem", StaticPrivate | BindingFlags.Public, null, new[] { typeof(Recipe) }, null)?.CreateDelegate<Action<Recipe>>();
 	private static readonly FieldInfo Accessories = typeof(ModAccessorySlotPlayer).GetField("exAccessorySlot", Private);
+	internal static readonly Func<Item[], Item, int, bool> AccessoryConflict = typeof(ItemSlot)
+		.GetMethod("AccCheck_ForLocalPlayer", StaticPrivate | BindingFlags.Public, null, new[] { typeof(Item[]), typeof(Item), typeof(int) }, null)
+		?.CreateDelegate<Func<Item[], Item, int, bool>>();
+	internal static Item[] ModAccessories => Accessories?.GetValue(Main.LocalPlayer.GetModPlayer<ModAccessorySlotPlayer>()) as Item[];
 	private static readonly FieldInfo Dyes = typeof(ModAccessorySlotPlayer).GetField("exDyesAccessory", Private);
 	private static readonly FieldInfo Hidden = typeof(ModAccessorySlotPlayer).GetField("exHideAccessory", Private);
 	private static readonly FieldInfo DrawCounter = typeof(AccessorySlotLoader).GetField("slotDrawLoopCounter", Private);

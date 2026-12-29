@@ -4,7 +4,7 @@
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <meta name="theme-color" content="#edf2f8">
-    <meta name="description" content="Interactive visual architecture of tML Pocket Launcher: explore the React offline UI, Kotlin Android services, C++ JNI/CoreCLR host, C# gameplay adapters, and SDL3/FNA3D renderer pipeline.">
+    <meta name="description" content="Interactive visual architecture of tML Pocket Launcher: explore the Rust and Compose launcher, Kotlin Android services, C++ JNI/CoreCLR host, C# gameplay adapters, and SDL3/FNA3D renderer pipeline.">
     <title>Architecture · tML Pocket Launcher</title>
     <link rel="icon" href="./assets/launcher-icon.png" type="image/png">
     <script>
@@ -20,6 +20,7 @@
     <link rel="stylesheet" href="./architecture.css">
     <script type="module" src="./liquid-glass.js"></script>
     <script defer src="./language.js"></script>
+    <script type="application/json" id="architecture-data"><!-- architecture-data --></script>
     <script defer src="./architecture.js"></script>
 </head>
 <body>
@@ -43,7 +44,7 @@
                     </nav>
 
                     <div class="nav-controls">
-                        <button type="button" id="arch-lang-toggle" class="nav-pill-btn">简体中文</button>
+                        <button type="button" id="arch-lang-toggle" class="nav-pill-btn">Chinese</button>
                         <button
                             type="button"
                             id="theme-toggle"
@@ -101,17 +102,16 @@
     <main id="main" tabindex="-1">
         <!-- Scenic Hero -->
         <section class="hero arch-hero" id="top" aria-labelledby="arch-hero-title">
-            <div class="hero-backdrop" aria-hidden="true"></div>
             <div class="wrap">
                 <liquid-glass class="arch-hero-card" radius="28" variant="regular">
                     <div class="arch-hero-inner">
                         <div>
                             <div class="platform-row">
                                 <span class="platform-chip"><span class="status-dot" aria-hidden="true"></span><span data-i18n="heroKicker">Visual Architecture · Live Map</span></span>
-                                <span class="platform-chip emerald">Kotlin · C++ · C# · React</span>
+                                <span class="platform-chip emerald">Kotlin · Rust · C++ · C#</span>
                             </div>
                             <h1 id="arch-hero-title"><span data-i18n="heroTitlePre">Inside </span><em data-i18n="heroTitleEm">tML Pocket</em></h1>
-                            <p class="hero-lead" data-i18n="heroLead">Explore how the offline React launcher, Android Kotlin services, native C++ JNI/CoreCLR host, C# managed adapters, and SDL3/FNA3D renderer stack connect across runtime boundaries.</p>
+                            <p class="hero-lead" data-i18n="heroLead">Explore how the Rust and Compose launcher, Android Kotlin services, native C++ JNI/CoreCLR host, C# managed adapters, and SDL3/FNA3D renderer stack connect across runtime boundaries.</p>
                             <div class="hero-actions">
                                 <button type="button" id="hero-open-fullscreen" class="button primary"><span data-i18n="btnFullscreen">Full Screen</span> <span aria-hidden="true">⤢</span></button>
                                 <a class="button secondary" href="#explorer"><span data-i18n="btnExplore">Explore Graph</span> <span aria-hidden="true">↓</span></a>
@@ -269,8 +269,8 @@
                                 <span class="contract-tag amber">Kotlin ↔ C++ JNI</span>
                                 <span class="arch-tech-pill">Versioned C ABI</span>
                             </div>
-                            <h3 data-i18n-en="NativeCoreClr &amp; Input Event ABI" data-i18n-zh="NativeCoreClr 与原生输入 C ABI">NativeCoreClr &amp; Input Event ABI</h3>
-                            <p data-i18n-en="NativeCoreClr package names, JNI entry symbols, and native FindClass lookups must always change together. Numeric input event IDs and C ABI struct layouts are strictly versioned — never reorder enum members." data-i18n-zh="NativeCoreClr 包名、JNI 入口符号与原生 FindClass 查找路径必须同步变更。数字输入事件 ID 与 C ABI 结构体布局属于严格版本化契约，严禁重排枚举成员。">NativeCoreClr package names, JNI entry symbols, and native FindClass lookups must always change together. Numeric input event IDs and C ABI struct layouts are strictly versioned — never reorder enum members.</p>
+                            <h3 data-i18n="nativeTitle">NativeCoreClr &amp; Input Event ABI</h3>
+                            <p data-i18n="nativeBody">NativeCoreClr package names, JNI entry symbols, and native FindClass lookups must always change together. Numeric input event IDs and C ABI struct layouts are strictly versioned — never reorder enum members.</p>
                             <div class="contract-code">app.com.tmlpocket.core.platform.NativeCoreClr ↔ android/native/src/jni_entry.cpp</div>
                         </article>
                     </liquid-glass>
@@ -281,8 +281,8 @@
                                 <span class="contract-tag emerald">Plugin Protocol v1</span>
                                 <span class="arch-tech-pill">Double SHA-256</span>
                             </div>
-                            <h3 data-i18n-en="Standalone Renderer APK Discovery" data-i18n-zh="独立渲染器插件 APK 发现协议">Standalone Renderer APK Discovery</h3>
-                            <p data-i18n-en="External renderer APKs export a passive marker service (never started or bound) plus assets/tml-renderer/manifest.json. Only allowlisted backend sets (gl4es, angle, mobilegl, mobileglues, dxvk) pass dual SHA-256 checks; failures fall back to System GLES 3." data-i18n-zh="外部渲染器 APK 声明被动标记 Service（不启动不绑定）与 manifest.json。仅白名单后端文件集合可通过发现与暂存双重 SHA-256 校验，失败自动回退至系统 GLES 3。">External renderer APKs export a passive marker service (never started or bound) plus assets/tml-renderer/manifest.json. Only allowlisted backend sets (gl4es, angle, mobilegl, mobileglues, dxvk) pass dual SHA-256 checks; failures fall back to System GLES 3.</p>
+                            <h3 data-i18n="rendererTitle">Standalone Renderer APK Discovery</h3>
+                            <p data-i18n="rendererBody">External renderer APKs export a passive marker service (never started or bound) plus assets/tml-renderer/manifest.json. Only allowlisted backend sets (gl4es, angle, mobilegl, mobileglues, dxvk) pass dual SHA-256 checks; failures fall back to System GLES 3.</p>
                             <div class="contract-code">action: dev.tml.mobilelauncher.action.RENDERER_PLUGIN → filesDir/renderers/</div>
                         </article>
                     </liquid-glass>
@@ -293,8 +293,8 @@
                                 <span class="contract-tag">CoreCLR ↔ MonoMod</span>
                                 <span class="arch-tech-pill">MVID Guard</span>
                             </div>
-                            <h3 data-i18n-en="APK-Owned Patches &amp; Native Pinning" data-i18n-zh="APK 专属补丁与原生库锁定">APK-Owned Patches &amp; Native Pinning</h3>
-                            <p data-i18n-en="MobileLauncher.Bootstrap loads imported tML &amp; FNA.dll while blocking Windows/Linux binaries inside release ZIPs from replacing APK Android libs. Only fixed APK-owned MobileLauncher.Patches.dll executes hooks, and multiplayer hosting verifies exact tML MVID." data-i18n-zh="MobileLauncher.Bootstrap 加载导入的 tML 与 FNA.dll，同时阻止发行包中的桌面动态库覆盖 APK 原生库。仅允许固定 APK 归属的 Patches.dll 执行挂钩，联机建房严格校验 tML 程序集 MVID。">MobileLauncher.Bootstrap loads imported tML &amp; FNA.dll while blocking Windows/Linux binaries inside release ZIPs from replacing APK Android libs. Only fixed APK-owned MobileLauncher.Patches.dll executes hooks, and multiplayer hosting verifies exact tML MVID.</p>
+                            <h3 data-i18n="patchesTitle">APK-Owned Patches &amp; Native Pinning</h3>
+                            <p data-i18n="patchesBody">MobileLauncher.Bootstrap loads imported tML &amp; FNA.dll while blocking Windows/Linux binaries inside release ZIPs from replacing APK Android libs. Only fixed APK-owned MobileLauncher.Patches.dll executes hooks, and multiplayer hosting verifies exact tML MVID.</p>
                             <div class="contract-code">MobileLauncher.Bootstrap → MobileLauncher.Patches.dll + Gameplay.dll → tModLoader.dll</div>
                         </article>
                     </liquid-glass>
@@ -305,8 +305,8 @@
                                 <span class="contract-tag emerald">ModLoad &amp; Workshop</span>
                                 <span class="arch-tech-pill">Cold-Boot Perf</span>
                             </div>
-                            <h3 data-i18n-en="ModLoadAccelerator &amp; Pooled SteamKit2" data-i18n-zh="模组冷启动加速与工坊连接池">ModLoadAccelerator &amp; Pooled SteamKit2</h3>
-                            <p data-i18n-en="ModLoadAccelerator pairs a cold-boot unload fast path, persistent SHA-1 hash cache, speculative pre-JIT, and concurrent GC with native prime-core CPU pinning. Meanwhile, MobileLauncher.Stores pools anonymous Steam connections and caches Workshop queries/thumbnails." data-i18n-zh="ModLoadAccelerator 将冷启动卸载快速路径、持久化 SHA-1 哈希缓存、推测式预 JIT、并发 GC 与原生超大核绑定结合；同时 MobileLauncher.Stores 复用匿名 Steam 连接池并缓存工坊查询与缩略图。">ModLoadAccelerator pairs a cold-boot unload fast path, persistent SHA-1 hash cache, speculative pre-JIT, and concurrent GC with native prime-core CPU pinning. Meanwhile, MobileLauncher.Stores pools anonymous Steam connections and caches Workshop queries/thumbnails.</p>
+                            <h3 data-i18n="loadTitle">ModLoadAccelerator &amp; Pooled SteamKit2</h3>
+                            <p data-i18n="loadBody">ModLoadAccelerator pairs a cold-boot unload fast path, persistent SHA-1 hash cache, speculative pre-JIT, and concurrent GC with native prime-core CPU pinning. Meanwhile, MobileLauncher.Stores pools anonymous Steam connections and caches Workshop queries/thumbnails.</p>
                             <div class="contract-code">ModLoadAccelerator.cs ↔ cpu_scheduling.cpp · SteamSession.cs ↔ StoreWorkshop.kt</div>
                         </article>
                     </liquid-glass>
@@ -329,46 +329,46 @@
                         <table class="storage-table">
                             <thead>
                                 <tr>
-                                    <th data-i18n-en="Path under filesDir" data-i18n-zh="应用私有目录路径">Path under filesDir</th>
-                                    <th data-i18n-en="Contents &amp; Responsibility" data-i18n-zh="内容与职责">Contents &amp; Responsibility</th>
-                                    <th data-i18n-en="Update Policy" data-i18n-zh="更新与保护策略">Update Policy</th>
+                                    <th data-i18n="pathHeading">Path under filesDir</th>
+                                    <th data-i18n="contentHeading">Contents &amp; Responsibility</th>
+                                    <th data-i18n="policyHeading">Update Policy</th>
                                 </tr>
                             </thead>
                             <tbody>
                                 <tr>
                                     <td><code>launcher/</code></td>
-                                    <td data-i18n-en="Managed host, bootstrap, gameplay, and APK-owned patch assemblies." data-i18n-zh="托管宿主、引导器、触控玩法与 APK 内置补丁程序集。">Managed host, bootstrap, gameplay, and APK-owned patch assemblies.</td>
-                                    <td><span class="storage-badge" data-i18n-en="APK asset prep" data-i18n-zh="随 APK 更新">APK asset prep</span></td>
+                                    <td data-i18n="managedPath">Managed host, bootstrap, gameplay, and APK-owned patch assemblies.</td>
+                                    <td><span class="storage-badge" data-i18n="managedPolicy">APK asset prep</span></td>
                                 </tr>
                                 <tr>
                                     <td><code>runtime/</code></td>
-                                    <td data-i18n-en="Extracted Android ARM64 .NET CoreCLR runtime binaries." data-i18n-zh="解压后的 Android ARM64 .NET CoreCLR 运行时。">Extracted Android ARM64 .NET CoreCLR runtime binaries.</td>
-                                    <td><span class="storage-badge" data-i18n-en="APK runtime extract" data-i18n-zh="运行时自动提取">APK runtime extract</span></td>
+                                    <td data-i18n="corePath">Extracted Android ARM64 .NET CoreCLR runtime binaries.</td>
+                                    <td><span class="storage-badge" data-i18n="corePolicy">APK runtime extract</span></td>
                                 </tr>
                                 <tr>
                                     <td><code>games/tmodloader[-UUID]/</code></td>
-                                    <td data-i18n-en="Independent tModLoader releases keyed by canonical UUID or legacy key." data-i18n-zh="按规范 UUID 或 legacy 键隔离存放的多版本 tModLoader 发行版。">Independent tModLoader releases keyed by canonical UUID or legacy key.</td>
-                                    <td><span class="storage-badge amber" data-i18n-en="Journaled atomic swap" data-i18n-zh="事务日志原子替换">Journaled atomic swap</span></td>
+                                    <td data-i18n="versionPath">Independent tModLoader releases keyed by canonical UUID or legacy key.</td>
+                                    <td><span class="storage-badge amber" data-i18n="versionPolicy">Journaled atomic swap</span></td>
                                 </tr>
                                 <tr>
                                     <td><code>games/terraria/</code></td>
-                                    <td data-i18n-en="Shared desktop Terraria Content/ assets imported from Steam, GOG, or PE." data-i18n-zh="来自 Steam、GOG 或 PE 转换的共享 Terraria 资源目录。">Shared desktop Terraria Content/ assets imported from Steam, GOG, or PE.</td>
-                                    <td><span class="storage-badge amber" data-i18n-en="Shared · never wiped" data-i18n-zh="跨版本共享 · 不随卸载删除">Shared · never wiped</span></td>
+                                    <td data-i18n="assetsPath">Shared Terraria Content/ assets from Steam, GOG, or PE.</td>
+                                    <td><span class="storage-badge amber" data-i18n="assetsPolicy">Shared · never wiped</span></td>
                                 </tr>
                                 <tr>
                                     <td><code>userdata/</code></td>
-                                    <td data-i18n-en="Worlds, Players, Mods, enabled.json, MobileControls.json, and SHA-1 load cache." data-i18n-zh="世界与角色存档、模组、enabled.json、触控布局与 SHA-1 缓存。">Worlds, Players, Mods, enabled.json, MobileControls.json, and SHA-1 load cache.</td>
-                                    <td><span class="storage-badge amber" data-i18n-en="Persistent · isolated" data-i18n-zh="永久隔离保护">Persistent · isolated</span></td>
+                                    <td data-i18n="savePath">Worlds, Players, Mods, enabled.json, MobileControls.json, and SHA-1 load cache.</td>
+                                    <td><span class="storage-badge amber" data-i18n="savePolicy">Persistent · isolated</span></td>
                                 </tr>
                                 <tr>
                                     <td><code>installed-packages.json</code></td>
-                                    <td data-i18n-en="Validated version catalog, active tML selection, and shared Terraria manifest." data-i18n-zh="经校验的版本清单、当前选中版本指针与共享资源索引。">Validated version catalog, active tML selection, and shared Terraria manifest.</td>
-                                    <td><span class="storage-badge" data-i18n-en="Atomic metadata commit" data-i18n-zh="原子元数据提交">Atomic metadata commit</span></td>
+                                    <td data-i18n="catalogPath">Validated version catalog, active tML selection, and shared Terraria manifest.</td>
+                                    <td><span class="storage-badge" data-i18n="catalogPolicy">Atomic metadata commit</span></td>
                                 </tr>
                                 <tr>
                                     <td><code>renderers/</code></td>
-                                    <td data-i18n-en="Verified external renderer plugin .so binaries (GL4ES, ANGLE, MobileGlues, DXVK) + shader cache." data-i18n-zh="经 SHA-256 校验暂存的外部渲染器动态库与着色器缓存目录。">Verified external renderer plugin .so binaries (GL4ES, ANGLE, MobileGlues, DXVK) + shader cache.</td>
-                                    <td><span class="storage-badge" data-i18n-en="SHA-256 staged" data-i18n-zh="启动前双重哈希校验">SHA-256 staged</span></td>
+                                    <td data-i18n="pluginPath">Verified external renderer plugin .so binaries (GL4ES, ANGLE, MobileGlues, DXVK) + shader cache.</td>
+                                    <td><span class="storage-badge" data-i18n="pluginPolicy">SHA-256 staged</span></td>
                                 </tr>
                             </tbody>
                         </table>

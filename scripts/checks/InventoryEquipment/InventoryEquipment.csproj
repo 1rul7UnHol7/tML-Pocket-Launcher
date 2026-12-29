@@ -1,0 +1,13 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <OutputType>Exe</OutputType>
+    <ImplicitUsings>enable</ImplicitUsings>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../../../managed/MobileLauncher.Gameplay/MobileLauncher.Gameplay.csproj" />
+    <Reference Include="../../../build/game-references/*.dll" />
+    <Reference Include="../../../external/monomod/*.dll" />
+    <None Include="../../../build/game-references/source.txt" Link="source.txt" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+</Project>

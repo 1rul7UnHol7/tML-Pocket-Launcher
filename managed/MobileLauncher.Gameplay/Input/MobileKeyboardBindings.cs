@@ -27,6 +27,7 @@ internal static class MobileKeyboardBindings
 	private static readonly Keys[] singleEscape = { Keys.Escape };
 
 	private static KeyboardState physical, previousPhysical;
+	private static KeyboardState deviceKeys;
 	private static bool merged, previouslyMerged;
 	private static bool pollingGameInput;
 	private static bool backAsEscape;
@@ -41,8 +42,9 @@ internal static class MobileKeyboardBindings
 	private static KeyboardState ReadKeyboard(Func<KeyboardState> original)
 	{
 		KeyboardState keyboard = original();
-		keyboard = InputDeviceHud.MergeKeys(keyboard);
-		if (!pollingGameInput && held.Count > 0 && MobileTextInputSystem.HasTextReader)
+		if (pollingGameInput) deviceKeys = keyboard;
+		if (MobileTouchInput.UsingTouch) keyboard = InputDeviceHud.MergeKeys(keyboard);
+		if (!pollingGameInput && MobileTouchInput.UsingTouch && held.Count > 0 && MobileTextInputSystem.HasTextReader)
 			keyboard = MergeHeld(keyboard, held);
 		return backAsEscape && keyboard.IsKeyUp(Keys.Escape)
 			? Merge(keyboard, singleEscape) : keyboard;
@@ -73,21 +75,7 @@ internal static class MobileKeyboardBindings
 	}
 
 
-	internal static bool HasPhysicalKeyDown()
-	{
-		if (MobileTextInputSystem.HasTextReader) return false;
-		KeyboardState state = Keyboard.GetState();
-		if (state == default) return false;
-		Keys[] pressed = state.GetPressedKeys();
-		for (int i = 0; i < pressed.Length; i++) {
-			Keys key = pressed[i];
-			if (key == Keys.None) continue;
-			if (backAsEscape && key == Keys.Escape) continue;
-			if (held.Contains(key)) continue;
-			return true;
-		}
-		return false;
-	}
+	internal static bool HasPhysicalKeyDown() => !MobileTextInputSystem.HasTextReader && deviceKeys != default;
 
 	internal static string Validate(string name) => KeyboardChord.Validate(name);
 	internal static void BeginFrame()
@@ -155,7 +143,6 @@ internal static class MobileKeyboardBindings
 		if ((merged || previouslyMerged) && !MobileJoystickInput.ShouldUseControls(MobileJoystickConfig.Instance)) Reset();
 		backAsEscape = TakeAndroidBack() != 0 && Main.hasFocus && !RouteBack();
 		MobileMouseButtons.BeginFrame();
-		if (InputDeviceHud.KeyboardOpen || InputDeviceHud.MouseOpen) MobileTouchInput.RefreshInputMode();
 		// Keep the hardware snapshot separate. Text fields polling after this pass
 		// should see custom modifiers and editing keys in Keyboard.GetState too.
 		pollingGameInput = true;
@@ -186,6 +173,7 @@ internal static class MobileKeyboardBindings
 		if (merged) Main.keyState = physical;
 		if (previouslyMerged) Main.oldKeyState = previousPhysical;
 		merged = previouslyMerged = false;
+		deviceKeys = default;
 		backAsEscape = false;
 		held.Clear();
 		previousHeld.Clear();

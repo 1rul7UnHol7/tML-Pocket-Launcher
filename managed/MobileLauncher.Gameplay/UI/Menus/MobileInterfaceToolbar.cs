@@ -9,10 +9,21 @@ namespace MobileJoystick;
 
 public partial class MobileMenuSystem
 {
-	private static Color InterfaceGold => new(255, 214, 132);
-	private static Color InterfaceAccent => UiTextureAssets.UseCalamityTextures ? new Color(255, 166, 97) : new Color(99, 227, 207);
-	private static Color InterfaceInk => UiTextureAssets.UseCalamityTextures ? new Color(41, 16, 30) : new Color(15, 24, 38);
-	private static Color InterfaceMuted => UiTextureAssets.UseCalamityTextures ? new Color(225, 188, 184) : new Color(179, 199, 215);
+	private static Color InterfaceGold => FargoPalette.Active ? FargoPalette.Highlight
+		: PcUiPalette.Active ? PcUiPalette.Focus : new Color(255, 214, 132);
+	private static Color InterfaceText => PcUiPalette.Active ? PcUiPalette.Text : InterfaceGold;
+	private static Color InterfaceAccent => FargoPalette.Active ? FargoPalette.Accent
+		: UiTextureAssets.Source == UiTextureSource.Calamity ? new Color(255, 166, 97)
+		: MobileInterfaceSkin.Active ? PcUiPalette.Accent : new Color(99, 227, 207);
+	private static Color InterfaceInk => UiTextureAssets.Source switch {
+		UiTextureSource.Calamity => new Color(41, 16, 30),
+		UiTextureSource.Fargo => FargoPalette.Ink,
+		UiTextureSource.Pe => new Color(15, 24, 38),
+		_ => PcUiPalette.Backdrop
+	};
+	private static Color InterfaceMuted => FargoPalette.Active ? FargoPalette.Muted
+		: PcUiPalette.Active ? PcUiPalette.Muted
+		: UiTextureAssets.Source == UiTextureSource.Calamity ? new Color(225, 188, 184) : new Color(179, 199, 215);
 
 	private static string InterfacePresetName()
 	{
@@ -28,6 +39,7 @@ public partial class MobileMenuSystem
 		int width = PlayerInput.RealScreenWidth, height = PlayerInput.RealScreenHeight;
 		float s = Math.Min(layout.Scale, width / 900f);
 		if (ModUiPickerOpen) { DrawModUiPicker(sb, width, height, s); return; }
+		if (layerPicker != null) { DrawModUiLayerPicker(sb, width, height); return; }
 		if (inventoryTexturesOpen) { DrawInventoryTextures(sb, width, height, s); return; }
 		if (inventoryPagePickerOpen) { DrawInventoryPagePicker(sb, width, height, s); return; }
 
@@ -80,27 +92,33 @@ public partial class MobileMenuSystem
 	private void DrawInterfaceBarFrame(SpriteBatch sb, InterfaceToolbarLayout bar)
 	{
 		var pixel = TextureAssets.MagicPixel.Value;
-		var shadow = bar.Bounds;
-		shadow.Offset(0, Math.Max(2, (int)(4 * bar.Scale)));
-		sb.Draw(pixel, shadow, Color.Black * .32f);
+		bool pc = PcUiPalette.Active;
+		if (!pc) {
+			var shadow = bar.Bounds;
+			shadow.Offset(0, Math.Max(2, (int)(4 * bar.Scale)));
+			sb.Draw(pixel, shadow, Color.Black * .32f);
+		}
 		MobileMenuFrame.DrawMenuPanel(sb, "Panel", bar.Bounds, Color.White, bar.Scale, 12);
-		var inner = bar.Bounds;
-		inner.Inflate(-(int)(6 * bar.Scale), -(int)(6 * bar.Scale));
-		sb.Draw(pixel, inner, InterfaceInk * .84f);
+		if (!pc) {
+			var inner = bar.Bounds;
+			inner.Inflate(-(int)(6 * bar.Scale), -(int)(6 * bar.Scale));
+			sb.Draw(pixel, inner, InterfaceInk * .84f);
+		}
 		for (int y = 0; y < 3; y++) for (int x = 0; x < 2; x++)
-			sb.Draw(pixel, bar.At(15 + x * 6, (interfaceToolbarHidden ? 19 : 23) + y * 7, 3, 4), InterfaceGold * .76f);
+			sb.Draw(pixel, bar.At(15 + x * 6, (interfaceToolbarHidden ? 19 : 23) + y * 7, 3, 4), InterfaceText * .76f);
 		int top = interfaceToolbarHidden ? 6 : 9;
-		Label(sb, T("InterfaceEditTitle"), bar.At(35, top, 114, 23), .87f, false, InterfaceGold, display: true);
+		Label(sb, T("InterfaceEditTitle"), bar.At(35, top, 114, 23), .87f, false, InterfaceText, display: true);
 		Label(sb, InterfacePresetName(), bar.At(35, top + 23, 114, 21), .69f, false, InterfaceMuted);
 		if (interfaceToolbarHidden) {
 			DrawFoldMark(sb, bar.At(150, 6, 42, 44), true);
 			return;
 		}
-		sb.Draw(pixel, bar.At(14, 60, 940, 1), InterfaceGold * .34f);
-		sb.Draw(pixel, bar.At(14, 61, 940, 1), Color.Black * .64f);
-		sb.Draw(pixel, bar.At(149, 16, 2, 32), InterfaceGold * .27f);
-		sb.Draw(pixel, bar.At(566, 16, 2, 32), InterfaceGold * .27f);
-		sb.Draw(pixel, bar.At(716, 16, 2, 32), InterfaceGold * .27f);
+		Color divider = pc ? PcUiPalette.Accent : InterfaceGold;
+		sb.Draw(pixel, bar.At(14, 60, 940, 1), divider * .34f);
+		if (!pc) sb.Draw(pixel, bar.At(14, 61, 940, 1), Color.Black * .64f);
+		sb.Draw(pixel, bar.At(149, 16, 2, 32), divider * .27f);
+		sb.Draw(pixel, bar.At(566, 16, 2, 32), divider * .27f);
+		sb.Draw(pixel, bar.At(716, 16, 2, 32), divider * .27f);
 	}
 
 	private void DrawFoldMark(SpriteBatch sb, Rectangle r, bool up)
@@ -109,7 +127,7 @@ public partial class MobileMenuSystem
 		for (int i = -3; i <= 3; i++) {
 			int y = (Math.Abs(i) - 2) * (up ? 1 : -1);
 			sb.Draw(TextureAssets.MagicPixel.Value, new Rectangle(r.Center.X + i * unit - unit / 2,
-				r.Center.Y + y * unit - unit / 2, unit, unit * 2), EditorPressed(r) ? Color.White : InterfaceGold);
+				r.Center.Y + y * unit - unit / 2, unit, unit * 2), EditorPressed(r) ? Color.White : InterfaceText);
 		}
 	}
 
@@ -125,7 +143,7 @@ public partial class MobileMenuSystem
 		int current = interfaceEditor.ExternalView ? 3 : pauseEditorView ? 2 : interfaceEditor.InventoryView ? 1 : 0;
 		for (int i = 0; i < 4; i++) {
 			var (key, glyph) = i switch {
-				0 => ("InterfaceHudScene", "MenuChrome/Tab1"),
+				0 => ("VanillaUI", "MenuChrome/Tab1"),
 				1 => ("Inventory", "MobileInventory/Bag"),
 				2 => ("InterfacePauseScene", null),
 				_ => ("ModUI", "MobileMenu/EditorGear")
@@ -141,9 +159,9 @@ public partial class MobileMenuSystem
 				space = (int)(31 * bar.Scale);
 				for (int j = 0; j < 2; j++) {
 					int x = 156 + i * 102 + 11 + j * 10;
-					sb.Draw(pixel, bar.At(x - 2, 21, 10, 22), Color.Black * .72f);
-					sb.Draw(pixel, bar.At(x, 23, 6, 18), active ? InterfaceAccent : InterfaceGold);
-					sb.Draw(pixel, bar.At(x, 23, 4, 3), Color.White * .7f);
+					if (!PcUiPalette.Active) sb.Draw(pixel, bar.At(x - 2, 21, 10, 22), Color.Black * .72f);
+					sb.Draw(pixel, bar.At(x, 23, 6, 18), active ? InterfaceAccent : InterfaceText);
+					if (!PcUiPalette.Active) sb.Draw(pixel, bar.At(x, 23, 4, 3), Color.White * .7f);
 				}
 			}
 			else if (UiTextureAssets.HasAsset(glyph)) {
@@ -156,6 +174,7 @@ public partial class MobileMenuSystem
 			if (!enabled || !Hit(tab)) continue;
 			if (i == 3) { OpenModUiPicker(); return true; }
 			if (active) continue;
+			ClearInterfaceControlSelection();
 			pauseEditorView = i == 2;
 			interfaceEditor.ExternalView = false;
 			interfaceEditor.InventoryView = i == 1;
@@ -233,9 +252,13 @@ public partial class MobileMenuSystem
 		}
 		else {
 			var choices = interfaceEditor.SceneRegions;
-			string name = choices.Length == 0 ? "—" : InterfaceRegionName(interfaceEditor.Selected);
-			Label(sb, name + (choices.Length > 1 ? "  ›" : ""), box, .84f, true, InterfaceAccent);
-			if (choices.Length > 1 && Hit(box))
+			var control = interfaceEditor.Control(interfaceControlId);
+			string name = control == null
+				? choices.Length == 0 ? "—" : InterfaceRegionName(interfaceEditor.Selected)
+				: PropertyControlName(control);
+			Label(sb, name + (control == null && choices.Length > 1 ? "  ›" : ""), box, .75f, true, InterfaceAccent);
+			if (control != null && Hit(box)) ClearInterfaceControlSelection();
+			if (control == null && choices.Length > 1 && Hit(box))
 				interfaceEditor.Selected = choices[(Array.IndexOf(choices, interfaceEditor.Selected) + 1) % choices.Length];
 		}
 		return false;
@@ -243,6 +266,13 @@ public partial class MobileMenuSystem
 
 	private void DrawInterfaceScale(SpriteBatch sb, InterfaceToolbarLayout bar, int width, int height, bool beginScale, float contactX)
 	{
+		if (interfaceEditor.Control(interfaceControlId) is { } control) {
+			var button = Rectangle.Union(bar.Size, bar.Factor);
+			DrawEditorSurface(sb, button, control.ModUiLayer != null);
+			Label(sb, T("ModUiLayer") + " · " + DirectionLabel(control.ModUiLayer) + "  ›", button, .74f, true, InterfaceAccent);
+			if (Hit(button)) OpenInterfaceLayerPicker(control);
+			return;
+		}
 		var adapter = interfaceEditor.ExternalView ? interfaceEditor.SelectedExternalUi : null;
 		bool enabled = CanScaleInterfaceSelection;
 		if (!enabled) {
@@ -271,11 +301,12 @@ public partial class MobileMenuSystem
 		if (x > track.X + inset)
 			sb.Draw(TextureAssets.MagicPixel.Value, new Rectangle(track.X + inset, track.Center.Y - h / 2, x - track.X - inset, h), InterfaceAccent);
 		InterfaceIcon(sb, Texture("PlayerSliderKnob"), new Point(x, track.Center.Y), (int)(32 * bar.Scale));
-		Label(sb, $"{value:0.00}×", bar.Factor, .79f, true, InterfaceGold);
+		Label(sb, $"{value:0.00}×", bar.Factor, .79f, true, InterfaceText);
 	}
 
 	private bool DrawInterfaceReset(SpriteBatch sb, InterfaceToolbarLayout bar, int width, int height)
 	{
+		if (interfaceControlId != null) return false;
 		bool hasTarget = EditingElements ? selectedElementId != null :
 			interfaceEditor.ExternalView ? interfaceEditor.SelectedExternalUi != null : interfaceEditor.SceneRegions.Length != 0;
 		if (hasTarget && EditorPressed(bar.Reset)) sb.Draw(TextureAssets.MagicPixel.Value, bar.Reset, InterfaceAccent * .18f);

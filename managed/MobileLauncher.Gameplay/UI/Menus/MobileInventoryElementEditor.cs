@@ -71,8 +71,8 @@ public partial class MobileMenuSystem
 			"SelectedAction" => "OpenUse", "ReforgeAction" or "ReforgeSlot" => "LayoutReforge",
 			"CraftAction" when element.Material == "UnequipBag" => "Unequip", "EquipmentVisibility" => "EquipmentVisibility",
 			"Trash" => "InvArtTrash", "CraftClearSearch" => "InventoryClearSearch",
-			"HousingPrevious" or "CraftPrevious" => "InventoryPreviousPage",
-			"HousingNext" or "CraftNext" => "InventoryNextPage",
+			"HousingPrevious" => "InventoryPreviousPage",
+			"HousingNext" => "InventoryNextPage",
 			"SplitInput" => "InventorySplitInput", "SplitOutput" => "InventorySplitOutput",
 			_ => null
 		};

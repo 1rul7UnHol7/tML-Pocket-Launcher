@@ -42,10 +42,12 @@ public sealed partial class MobileExternalUiSystem
 	private static bool TryLegacyTransform(object view, out LegacyUiTransform transform)
 	{
 		transform = LegacyUiTransform.Identity;
+		heroPrefix?.Place(view);
 		if (legacyByView.TryGetValue(view, out var panel)) return panel.TryTransform(out transform);
 		if (IsHeroHotbar(view) && legacyHookTypes.TryGetValue(view.GetType(), out bool ready) && ready
 			&& TryGetHeroBarScale(view, out Vector2 pivot, out float scale) && scale != 1f) {
-			transform = new(scale, (1 - scale) * pivot);
+			var mapping = ExternalUiTransform.Around(pivot, scale);
+			transform = new(mapping.Scale, mapping.Offset);
 			return true;
 		}
 		return false;

@@ -8,27 +8,27 @@ import android.os.Build
 import android.system.Os
 import android.util.Log
 import android.view.Display
-import app.com.tmlpocket.feature.installation.GameInstances
-import app.com.tmlpocket.feature.installation.GameStorage
-import app.com.tmlpocket.feature.installation.TouchDrawings
-import app.com.tmlpocket.feature.installation.PeInterfaceArt
-import app.com.tmlpocket.R
 import app.com.tmlpocket.BuildConfig
+import app.com.tmlpocket.R
+import app.com.tmlpocket.core.config.DotnetRuntime
+import app.com.tmlpocket.core.config.EngineEffectsConfig
+import app.com.tmlpocket.core.config.PerfCustomConfig
 import app.com.tmlpocket.core.platform.AndroidBridge
 import app.com.tmlpocket.core.platform.NativeCoreClr
-import app.com.tmlpocket.feature.launcher.EngineEffectsConfig
-import app.com.tmlpocket.feature.launcher.LauncherSettings
-import app.com.tmlpocket.feature.launcher.PerfCustomConfig
+import app.com.tmlpocket.feature.installation.conversion.PeInterfaceArt
+import app.com.tmlpocket.feature.installation.conversion.TouchDrawings
+import app.com.tmlpocket.feature.installation.platform.GameInstances
+import app.com.tmlpocket.feature.installation.platform.GameStorage
 import app.com.tmlpocket.feature.mods.ModDevelopmentPack
 import app.com.tmlpocket.feature.patches.PatchRepository
 import app.com.tmlpocket.feature.renderers.CombinedRendererPluginPackageSource
-import app.com.tmlpocket.feature.renderers.Fna3dVersion
 import app.com.tmlpocket.feature.renderers.RendererBackend
 import app.com.tmlpocket.feature.renderers.RendererLaunchEnvironment
 import app.com.tmlpocket.feature.renderers.RendererPluginAssetStager
 import app.com.tmlpocket.feature.renderers.RendererPluginRepository
-import app.com.tmlpocket.feature.renderers.TurnipDriver
 import app.com.tmlpocket.feature.renderers.RendererSelection
+import app.com.tmlpocket.feature.renderers.TurnipDriver
+import app.com.tmlpocket.feature.settings.LauncherSettings
 import java.io.File
 import kotlin.math.roundToInt
 
@@ -43,7 +43,6 @@ object GameRuntime {
         arguments: Array<String>,
         diagnose: Boolean = false,
         renderer: String? = null,
-        engine: Fna3dVersion = Fna3dVersion.CURRENT,
     ) {
         val launcherSettings = LauncherSettings(context)
         val preferences = launcherSettings.read()
@@ -67,9 +66,7 @@ object GameRuntime {
             }
             true
         }
-        val controlTextureSource = GameStorage(context).instances().initializeControlTextureSource(
-            if (prepared.terrariaSource.name == "ANDROID") "pe" else "drawn",
-        )
+        val controlTextureSource = GameStorage(context).instances().initializeControlTextureSource(prepared.terrariaSource)
         preferences.put("controlTextureSource", controlTextureSource)
         setEnvironment("TML_NATIVE_WORLD_SAVE", "1")
         loadAndroidCryptoProvider(prepared.runtimeRoot, runtime)
@@ -114,8 +111,10 @@ object GameRuntime {
         val deviceMemInfo = ActivityManager.MemoryInfo()
         runCatching { context.getSystemService(ActivityManager::class.java)?.getMemoryInfo(deviceMemInfo) }
         val totalRamMiB = deviceMemInfo.totalMem.coerceAtLeast(0L) / (1024L * 1024L)
+        val socModel = EngineEffectsConfig.currentSocName()
+        setEnvironment("TML_GPU_SOC", socModel)
         val recommendedTier = EngineEffectsConfig.recommendTier(
-            soc = EngineEffectsConfig.currentSocName(),
+            soc = socModel,
             gpu = EngineEffectsConfig.readCachedGpuRenderer(context),
             cpuCores = Runtime.getRuntime().availableProcessors(),
             totalRamMiB = totalRamMiB,
@@ -153,15 +152,16 @@ object GameRuntime {
         setEnvironment("TML_CONTROL_TEXTURE_SOURCE", controlTextureSource)
         setEnvironment("TML_CONTROL_TEXTURE_SOURCE_PATH", GameInstances.controlTextureSourceFile(File(prepared.userDataDirectory)).absolutePath)
         setEnvironment("TML_DRAWN_CONTROL_ART", TouchDrawings.load(context).prepareGame(context).absolutePath)
-        // Both built-in sets can be selected in game, including on PC-only installs.
-        val calamity = try {
-            TouchDrawings.calamity(context).prepareGame(context).absolutePath
+        // Prepare each optional theme independently for live in-game switching.
+        fun prepareTheme(source: String) = try {
+            TouchDrawings.forSource(context, source).prepareGame(context).absolutePath
         } catch (error: Exception) {
-            if (controlTextureSource == "calamity") throw error
-            Log.w(TAG, "Calamity interface assets unavailable", error)
+            if (controlTextureSource == source) throw error
+            Log.w(TAG, "$source interface assets unavailable", error)
             ""
         }
-        setEnvironment("TML_CALAMITY_CONTROL_ART", calamity)
+        setEnvironment("TML_CALAMITY_CONTROL_ART", prepareTheme("calamity"))
+        setEnvironment("TML_FARGO_CONTROL_ART", prepareTheme("fargo"))
         setEnvironment("TML_ANDROID_CACHE", context.cacheDir.absolutePath)
         val performanceProfile = preferences.optString("performanceProfile")
             .takeIf { it in LauncherSettings.PERFORMANCE_PROFILES }
@@ -176,7 +176,21 @@ object GameRuntime {
             performanceProfile,
             preferences.optBoolean("adpfEnabled", true),
         )
+        val frameRateCap = preferences.getInt("gameFrameRateCap")
         val swappyEnabled = preferences.optBoolean("swappyEnabled", true)
+        val expectedRefreshHz = resolveExpectedRefreshRateHz(
+            context = context,
+            frameCap = frameRateCap,
+            highRefreshRate = preferences.optBoolean("highRefreshRate", true),
+        )
+        val effectiveSwappyEnabled = shouldEnableSwappyForCap(
+            swappyRequested = swappyEnabled,
+            frameCap = frameRateCap,
+            expectedRefreshHz = expectedRefreshHz,
+        )
+        if (swappyEnabled && !effectiveSwappyEnabled && frameRateCap > 0) {
+            Log.i(TAG, "Auto-bypassing Swappy for non-divisor frame cap ${frameRateCap} FPS on ${expectedRefreshHz} Hz display (using RTSS pacer)")
+        }
         val extremePerf = PerfCustomConfig.isExtremePerformance(preferences, performanceProfile)
         setEnvironment("TML_PERFORMANCE_PROFILE", effectiveNativeProfile)
         // Keep CPU scheduling independent from ADPF in custom performance mode.
@@ -186,7 +200,7 @@ object GameRuntime {
         setEnvironment("TML_STEADY_CORES", if (preferences.optBoolean("steadyCores") && !extremePerf) "1" else "0")
         setEnvironment("TML_GPU_HIGH_CLOCK", if (preferences.optBoolean("gpuHighClock") || extremePerf) "1" else "0")
         setEnvironment("TML_PERF_ADPF", if (adpfEnabled) "1" else "0")
-        setEnvironment("TML_PERF_SWAPPY", if (swappyEnabled) "1" else "0")
+        setEnvironment("TML_PERF_SWAPPY", if (effectiveSwappyEnabled) "1" else "0")
         setEnvironment("TML_PERF_SWAPPY_VK", "1")
         val fasterModLoading = preferences.optBoolean("modLoadFastPath", true)
         setEnvironment("TML_FAST_MOD_LOAD", "0")
@@ -219,23 +233,23 @@ object GameRuntime {
         // compile straight to optimized Tier 1 (PrepareMethod ignores QuickJit anyway).
         setEnvironment("DOTNET_TC_QuickJitForLoops", "0")
         setEnvironment("DOTNET_TieredPGO", tiering)
-        val frameRateCap = preferences.getInt("gameFrameRateCap")
         val hyperOs = isHyperOs()
         val vulkanMode = preferences.optString("vulkanMode", "fast")
         val vulkanCompatible = vulkanMode == "compatible"
-        val useVulkanMailbox = !vulkanCompatible && (frameRateCap == 0 || hyperOs || !swappyEnabled || extremePerf)
+        // TML_VULKAN_MAILBOX only affects FNA3D_PRESENTINTERVAL_IMMEDIATE fallback so runtime Swappy
+        // auto-bypass on non-divisor displays still gets tear-free MAILBOX instead of blocking FIFO.
+        val useVulkanMailbox = !vulkanCompatible
         val forceVulkanMailboxVsync = !vulkanCompatible && shouldForceVulkanMailboxVsync(
             frameRateCap = frameRateCap,
-            swappyEnabled = swappyEnabled,
+            swappyEnabled = effectiveSwappyEnabled,
             hyperOs = hyperOs,
             customVulkanDriver = false,
         )
-        setEnvironment("TML_HYPEROS_VULKAN_MAILBOX", if (!vulkanCompatible && hyperOs) "1" else "0")
-        vulkanModeEnvironment(vulkanMode).forEach { (name, value) -> setEnvironment(name, value) }
+        setEnvironment("TML_HYPEROS_VULKAN_MAILBOX", if (hyperOs) "1" else "0")
         setEnvironment("TML_VULKAN_MAILBOX", if (useVulkanMailbox) "1" else "0")
         setEnvironment("FNA3D_VULKAN_FORCE_MAILBOX_VSYNC", if (forceVulkanMailboxVsync) "1" else "0")
         if (useVulkanMailbox || forceVulkanMailboxVsync) {
-            Log.i(TAG, "Vulkan MAILBOX enabled (frameRateCap=$frameRateCap, swappy=$swappyEnabled, vsyncMailbox=$forceVulkanMailboxVsync, hyperOs=$hyperOs, model=${Build.MODEL}, SDK=${Build.VERSION.SDK_INT})")
+            Log.i(TAG, "Vulkan MAILBOX enabled (frameRateCap=$frameRateCap, swappy=$effectiveSwappyEnabled, vsyncMailbox=$forceVulkanMailboxVsync, hyperOs=$hyperOs, model=${Build.MODEL}, SDK=${Build.VERSION.SDK_INT})")
         } else if (vulkanCompatible) {
             Log.i(TAG, "Vulkan Compatible mode enabled (strict FIFO, staging buffers, prerotate/single-submit/batch-init off)")
         }
@@ -286,11 +300,9 @@ object GameRuntime {
         setEnvironment("FNA3D_MOJOSHADER_PROFILE", "glsles3")
         // A renderer can fall back to GLES after selection. The driver checks ES3 support.
         setEnvironment("TML_RENDER_DIAGNOSTICS", if (diagnose) "1" else "0")
-        val rendererPerfProfile = if (extremePerf) PerfCustomConfig.PROFILE_ULTRA else effectiveCpuProfile
-        val selectedRenderer = applyRendererSelection(context, preferences, rendererPerfProfile, diagnose, engine)
+        val selectedRenderer = applyRendererSelection(context, preferences, effectiveNativeProfile, diagnose)
         val supportsAstc = selectedRenderer.supportsAstc
-        val supportsCas = engine == Fna3dVersion.CURRENT && supportsAstc
-        val worldUpscaleFilter = if (requestedUpscaleFilter == "cas" && !supportsCas) "smooth" else requestedUpscaleFilter
+        val worldUpscaleFilter = if (requestedUpscaleFilter == "cas" && !supportsAstc) "smooth" else requestedUpscaleFilter
         val backbufferCasEnabled = shouldEnableBackbufferCas(
             worldUpscaleFilter = worldUpscaleFilter,
             decoupledWorldScale = decoupledWorldScale,
@@ -305,7 +317,7 @@ object GameRuntime {
         val isVulkanDirect = preferences.optString("rendererPlugin", "native") == RendererSelection.VULKAN
         setEnvironment(
             "FNA3D_SHADER_LOW_PRECISION",
-            if (engine == Fna3dVersion.CURRENT && supportsAstc && !isVulkanDirect && preferences.optBoolean("shaderLowPrecision", false)) "1" else "0",
+            if (supportsAstc && !isVulkanDirect && preferences.optBoolean("shaderLowPrecision", false)) "1" else "0",
         )
         val glesMode = preferences.optString("glesMode", "fast")
         glesModeEnvironment(
@@ -328,14 +340,16 @@ object GameRuntime {
         setEnvironment("TML_TEXTURE_MEMORY_SAVING", if (textureMemorySaving) "1" else "0")
         setEnvironment("TML_ASTC_ORIGINALS_ON_DISK", if (textureMemorySaving && preferences.optBoolean("textureOriginalsOnDisk", true)) "1" else "0")
         if (textureMemorySaving) {
-            val textureCache = File(context.cacheDir, astcCacheDirName(engine))
+            val textureCache = File(context.cacheDir, "astc-6x6-v1")
             if (textureCache.isDirectory || textureCache.mkdirs()) {
-                if (engine == Fna3dVersion.CURRENT) cleanOrphanAstcFiles(textureCache)
+                cleanOrphanAstcFiles(textureCache)
                 setEnvironment("TML_ASTC_CACHE", textureCache.absolutePath)
             } else {
                 setEnvironment("TML_ASTC_CACHE", "")
             }
         }
+        // SDL3 fingers feed one gesture-aware mouse. Automatic synthesis would
+        // also click under the sticks and convert a physical mouse into a finger.
         setEnvironment("SDL_TOUCH_MOUSE_EVENTS", "0")
         setEnvironment("SDL_MOUSE_TOUCH_EVENTS", "0")
         setEnvironment("SDL_AUDIODRIVER", if (Build.VERSION.SDK_INT >= 27) "aaudio" else "openslES")
@@ -368,9 +382,6 @@ object GameRuntime {
             error(strings.getString(R.string.runtime_coreclr_failure, result, detail))
         }
     }
-
-    internal fun astcCacheDirName(engine: Fna3dVersion): String =
-        if (engine == Fna3dVersion.CURRENT) "astc-6x6-v1" else "astc-6x6-legacy-v1"
 
     internal fun shouldEnableBackbufferCas(
         worldUpscaleFilter: String,
@@ -679,6 +690,59 @@ object GameRuntime {
         )
     }
 
+
+    internal fun selectPreferredRefreshRate(rates: List<Float>, frameCap: Int): Float? {
+        if (rates.isEmpty()) return null
+        if (frameCap <= 0) return rates.maxOrNull()
+        val targetHz = frameCap.toFloat()
+        val exact = rates.filter { kotlin.math.abs(it - targetHz) <= 1.5f }
+            .minByOrNull { kotlin.math.abs(it - targetHz) }
+        val harmonic = rates.filter {
+            val ratio = it / targetHz
+            ratio >= 1.9f && kotlin.math.abs(ratio - ratio.roundToInt()) <= 0.05f
+        }.minByOrNull { it }
+        return if (frameCap == 60) {
+            harmonic ?: exact ?: rates.maxOrNull()
+        } else {
+            exact ?: harmonic ?: rates.maxOrNull()
+        }
+    }
+
+    internal fun isCleanSwappyDivisor(frameCap: Int, refreshRateHz: Float): Boolean {
+        if (frameCap <= 0 || refreshRateHz < 24f || refreshRateHz > 360f) return false
+        val desiredNs = (1_000_000_000L + frameCap / 2L) / frameCap.toLong()
+        val refreshNs = kotlin.math.round(1_000_000_000.0 / refreshRateHz.toDouble()).toLong()
+        if (refreshNs <= 0L) return false
+        val mult = ((desiredNs + refreshNs / 2L) / refreshNs).coerceAtLeast(1L)
+        val candidateNs = mult * refreshNs
+        return kotlin.math.abs(candidateNs - desiredNs) * 20L <= desiredNs
+    }
+
+    internal fun shouldEnableSwappyForCap(
+        swappyRequested: Boolean,
+        frameCap: Int,
+        expectedRefreshHz: Float,
+    ): Boolean {
+        if (!swappyRequested || frameCap <= 0) return false
+        if (expectedRefreshHz < 24f || expectedRefreshHz > 360f) return true
+        return isCleanSwappyDivisor(frameCap, expectedRefreshHz)
+    }
+
+    private fun resolveExpectedRefreshRateHz(
+        context: Context,
+        frameCap: Int,
+        highRefreshRate: Boolean,
+    ): Float = runCatching {
+        val display = context.getSystemService(DisplayManager::class.java)?.getDisplay(Display.DEFAULT_DISPLAY)
+            ?: return@runCatching 0f
+        if (!highRefreshRate) return@runCatching display.refreshRate
+        val current = display.mode
+        val sameResRates = display.supportedModes
+            .filter { it.physicalWidth == current.physicalWidth && it.physicalHeight == current.physicalHeight }
+            .map { it.refreshRate }
+        selectPreferredRefreshRate(sameResRates, frameCap) ?: display.refreshRate
+    }.getOrDefault(0f)
+
     internal fun shouldForceVulkanMailboxVsync(
         frameRateCap: Int,
         swappyEnabled: Boolean,
@@ -806,7 +870,6 @@ object GameRuntime {
         preferences: org.json.JSONObject,
         performanceProfile: String,
         diagnose: Boolean,
-        engine: Fna3dVersion,
     ): SelectedRendererCapabilities {
         unsetEnvironment("DXVK_CONFIG")
         val identity = preferences.optString("rendererPlugin", "native")
@@ -849,7 +912,7 @@ object GameRuntime {
             setEnvironment("TML_VULKAN_GLES_FALLBACK", "1")
             setEnvironment("TML_VULKAN_DIAGNOSTICS", if (diagnose || preferences.optBoolean("vulkanDiagnostics")) "1" else "0")
             Log.i(TAG, "Requesting SDL_GPU Vulkan with driver capability checks and GLES fallback")
-            return SelectedRendererCapabilities(supportsAstc = engine.supportsVulkanAstc, angleActive = false)
+            return SelectedRendererCapabilities(supportsAstc = true, angleActive = false)
         }
         try {
             val repository = RendererPluginRepository(
@@ -859,9 +922,6 @@ object GameRuntime {
                 RendererPluginRepository.processAbis(),
             )
             val staged = repository.stage(identity)
-            check(staged.backend != RendererBackend.DXVK || engine == Fna3dVersion.CURRENT) {
-                "DXVK requires the current FNA3D version"
-            }
             RendererLaunchEnvironment.forRenderer(
                 staged,
                 cacheRoot = context.cacheDir,
@@ -932,8 +992,8 @@ object GameRuntime {
                 setEnvironment("TML_EGL_BLOB_CACHE_DIR", nativeBlobDir.absolutePath)
             }
             AndroidBridge.setStartupStatus(
-                "使用系统渲染器",
-                "所选渲染器不可用，已回退到 OpenGL ES 3：${failure.message ?: "未知错误"}",
+                "Use system renderer",
+                "Selected renderer unavailable. Using OpenGL ES 3: ${failure.message ?: "Unknown error"}",
                 -1,
             )
             return SelectedRendererCapabilities(supportsAstc = true, angleActive = false)

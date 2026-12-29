@@ -72,12 +72,12 @@ internal class ImportedVulkanDrivers(
         cancelled: () -> Boolean,
         displayNameOverride: String? = null,
     ): Driver {
-        require(archive.length() in 1..MAX_BYTES) { "驱动包过大或为空" }
+        require(archive.length() in 1..MAX_BYTES) { "Driver package is empty or exceeds 256 MiB" }
         val hash = MessageDigest.getInstance("SHA-256")
         val buffer = ByteArray(64 * 1024)
         archive.inputStream().use { input ->
             while (true) {
-                if (cancelled()) throw InterruptedIOException("已取消")
+                if (cancelled()) throw InterruptedIOException("Cancelled")
                 val count = input.read(buffer)
                 if (count < 0) break
                 hash.update(buffer, 0, count)
@@ -101,41 +101,41 @@ internal class ImportedVulkanDrivers(
         val stage = Files.createTempDirectory(root.toPath(), ".import-").toFile()
         try {
             ZipFile(archive).use { zip ->
-                require(zip.size() in 2..512) { "无效的 Vulkan 驱动包" }
+                require(zip.size() in 2..512) { "Invalid Vulkan driver package" }
                 var remaining = MAX_BYTES
                 for (entry in zip.entries()) {
                     val name = entry.name
                     if (name != "meta.json" && !libraryPattern.matches(name)) continue
                     val limit = if (name == "meta.json") minOf(remaining, 64 * 1024L) else remaining
-                    require(entry.size in 1..limit) { "无效的 Vulkan 驱动包" }
+                    require(entry.size in 1..limit) { "Invalid Vulkan driver package" }
                     val dest = File(stage, name)
-                    require(dest.createNewFile()) { "无效的 Vulkan 驱动包" }
+                    require(dest.createNewFile()) { "Invalid Vulkan driver package" }
                     var copied = 0L
                     val crc = CRC32()
                     zip.getInputStream(entry).use { input ->
                         dest.outputStream().use { output ->
                             while (true) {
-                                if (cancelled()) throw InterruptedIOException("已取消")
+                                if (cancelled()) throw InterruptedIOException("Cancelled")
                                 val count = input.read(buffer)
                                 if (count < 0) break
                                 copied += count
-                                require(copied <= entry.size) { "无效的 Vulkan 驱动包" }
+                                require(copied <= entry.size) { "Invalid Vulkan driver package" }
                                 crc.update(buffer, 0, count)
                                 output.write(buffer, 0, count)
                             }
                         }
                     }
-                    require(copied == entry.size && crc.value == entry.crc) { "无效的 Vulkan 驱动包" }
+                    require(copied == entry.size && crc.value == entry.crc) { "Invalid Vulkan driver package" }
                     if (name != "meta.json") {
                         val header = ByteArray(20)
-                        require(copied >= 64) { "驱动必须是 ARM64 共享库" }
+                        require(copied >= 64) { "The driver must contain ARM64 shared libraries" }
                         DataInputStream(dest.inputStream()).use { it.readFully(header) }
                         require(header.copyOfRange(0, 6).contentEquals(byteArrayOf(127, 69, 76, 70, 2, 1)) &&
                             header[16] == 3.toByte() && header[17] == 0.toByte() &&
-                            header[18] == 183.toByte() && header[19] == 0.toByte()) { "驱动必须是 ARM64 共享库" }
+                            header[18] == 183.toByte() && header[19] == 0.toByte()) { "The driver must contain ARM64 shared libraries" }
                         if (pageSizeBytes > 4096L) {
                             require(TurnipDriver.isElfAlignedForPageSize(dest, pageSizeBytes)) {
-                                "驱动库 $name 不支持 ${pageSizeBytes / 1024} KiB 页大小"
+                                "Driver library $name is not aligned for ${pageSizeBytes / 1024} KiB page size"
                             }
                         }
                     }
@@ -144,22 +144,22 @@ internal class ImportedVulkanDrivers(
                 }
             }
             val metaFile = File(stage, "meta.json")
-            require(metaFile.isFile) { "驱动 ZIP 根目录需要 meta.json" }
+            require(metaFile.isFile) { "The driver ZIP must contain meta.json at its root" }
             val meta = JSONObject(metaFile.readText())
             val metaName = meta.optCleanString("name")
-            require(meta.optInt("schemaVersion", 1) == 1 && metaName.isNotBlank()) { "无效的 Vulkan 驱动包" }
-            require(meta.optInt("minApi", 0) <= sdkInt) { "驱动需要更高的 Android 版本" }
+            require(meta.optInt("schemaVersion", 1) == 1 && metaName.isNotBlank()) { "Invalid Vulkan driver package" }
+            require(meta.optInt("minApi", 0) <= sdkInt) { "This driver requires a newer Android version" }
             val library = meta.optCleanString("libraryName")
-            require(libraryPattern.matches(library) && File(stage, library).isFile) { "找不到驱动清单指定的入口库" }
+            require(libraryPattern.matches(library) && File(stage, library).isFile) { "The library named in the driver manifest is missing or invalid" }
             if (cleanOverride != null) {
                 val overrideFile = File(stage, DISPLAY_NAME_FILE)
                 overrideFile.writeText(cleanOverride)
                 check(overrideFile.setReadOnly())
             }
-            if (cancelled()) throw InterruptedIOException("已取消")
+            if (cancelled()) throw InterruptedIOException("Cancelled")
             val installed = File(root, id)
             if (installed.exists() && find(id) == null) installed.deleteRecursively()
-            check(stage.renameTo(installed) || find(id) != null) { "无法保存驱动包" }
+            check(stage.renameTo(installed) || find(id) != null) { "Could not save the driver package" }
             return checkNotNull(find(id))
         } finally {
             if (stage.exists()) stage.deleteRecursively()

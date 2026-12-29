@@ -1087,7 +1087,7 @@ def main():
     for name in ("Category1", "Category3", "DepositAll", "LootAll", "CraftLock", "UnequipBag", "DefenseComplete"):
         sizes["MobileInventory/" + name] = [32, 32]
     sizes.update({f"Items/Item_{item}": [24, 28] for item in (28, 110, 2349)})
-    for name in ("KeyboardGlyph", "PerformanceGlyph", "TrackpadGlyph", "DirectTouchGlyph", "MouseMiddleGlyph", "MouseLeftAndRightGlyph",
+    for name in ("KeyboardGlyph", "PerformanceGlyph", "TrackpadGlyph", "MouseMiddleGlyph", "MouseLeftAndRightGlyph",
                  "MouseWheelUpGlyph", "MouseWheelDownGlyph"):
         sizes["MobileControls/" + name] = [32, 32]
 
@@ -1109,7 +1109,7 @@ def main():
         if path.startswith("MobileControls/"):
             size = [dimension * 2 for dimension in size]
         drawings[path] = [size, viewport, svg[path]]
-    # Compile both built-in themes from the same set of named layers.
+    # Compile the built-in themes from the same set of named layers.
     subprocess.run(["node", str(Path(__file__).with_name("touch-themes.mjs")), str(target)],
                    input=json.dumps(drawings, separators=(",", ":")).encode("utf-8"), check=True)
 

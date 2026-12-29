@@ -18,7 +18,7 @@ public static partial class Library
 
     private static int[] Sections(BinaryReader reader)
     {
-        if (reader.ReadInt32() != 279) throw new InvalidDataException("不支持的世界存档版本。");
+        if (reader.ReadInt32() != 279) throw new InvalidDataException("Unsupported world save version.");
         FileMetadata.Read(reader, FileType.World);
         if (reader.ReadInt16() != 11) throw new InvalidDataException();
         var offsets = new int[11];
@@ -37,7 +37,7 @@ public static partial class Library
     {
         using var reader = new BinaryReader(File.OpenRead(path));
         var stream = reader.BaseStream;
-        if (stream.Length > 128 * 1024 * 1024) throw new InvalidDataException("世界过大，无法安全重命名。");
+        if (stream.Length > 128 * 1024 * 1024) throw new InvalidDataException("World too large to rename safely.");
         var offsets = Sections(reader);
         stream.Position = offsets[0];
         var original = reader.ReadString();
@@ -47,7 +47,7 @@ public static partial class Library
         int id = reader.ReadInt32();
         stream.Position = offsets[^1];
         if (!reader.ReadBoolean() || reader.ReadString() != original || reader.ReadInt32() != id || stream.Position != stream.Length)
-            throw new InvalidDataException("世界结尾校验失败。");
+            throw new InvalidDataException("World footer verification failed.");
         using var output = new MemoryStream((int)stream.Length + 512);
         using var writer = new BinaryWriter(output);
         stream.Position = 0;

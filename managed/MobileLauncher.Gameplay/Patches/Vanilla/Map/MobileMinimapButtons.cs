@@ -3,7 +3,6 @@ using System.Collections.Generic;
 using System.Runtime.CompilerServices;
 using Microsoft.Xna.Framework;
 using Microsoft.Xna.Framework.Graphics;
-using Microsoft.Xna.Framework.Input.Touch;
 using Terraria;
 using Terraria.Audio;
 using Terraria.GameContent;
@@ -117,7 +116,7 @@ public partial class MobileMinimapSystem
 		if (buttonFinger != int.MinValue && !contacts.Exists(c => c.Id == buttonFinger)) ResetButtonTouch();
 		for (int i = 0; i < contacts.Count; ++i) {
 			var contact = contacts[i];
-			bool pressed = contact.State == TouchLocationState.Pressed;
+			bool pressed = contact.State == TouchPhase.Pressed;
 			if (pressed && buttonFinger == int.MinValue) {
 				var key = KeyAt(contact.Position);
 				if (key == MapKey.None || MobileJoystickInput.ButtonOwnsContact(contact.Id)

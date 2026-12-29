@@ -106,18 +106,18 @@ internal fun LibraryDependency(ui: LauncherUi, dependency: JSONObject) {
     val status = dependency.optString("status")
     val installed = dependency.libraryString("installedVersion")
     val statusLabel = when (status) {
-        "missing" -> "缺失"
-        "outdated" -> "版本不足"
-        "enabled" -> "已启用"
-        else -> "未启用"
+        "missing" -> "Missing"
+        "outdated" -> "Outdated"
+        "enabled" -> "Enabled"
+        else -> "Not enabled"
     }
     Text(
         listOf(
             title,
-            ui.t(if (dependency.optBoolean("optional")) "可选" else "必需"),
+            ui.t(if (dependency.optBoolean("optional")) "Optional" else "Required"),
             ui.t(statusLabel),
-            if (required.isEmpty()) "" else ui.t("至少 {version}").replace("{version}", required),
-            if (installed.isEmpty()) "" else ui.t("已安装 {version}").replace("{version}", installed),
+            if (required.isEmpty()) "" else ui.t("Requires {version} or later").replace("{version}", required),
+            if (installed.isEmpty()) "" else ui.t("Installed {version}").replace("{version}", installed),
         ).filter(String::isNotBlank).joinToString(" · "),
     )
     if (status == "missing" || status == "outdated") {

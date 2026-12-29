@@ -46,7 +46,7 @@ public class MobileSelectionSystem : MobileSystem
 	private bool IsHostBrowser => Main.MenuUI?.CurrentState is UIWorldSelect && MobileMultiplayerSystem.HostWorldSelection;
 	private bool IsSelection => Main.gameMenu && Main.menuMode == 888 && Main.MenuUI?.CurrentState is UICharacterSelect or UIWorldSelect;
 	private bool Enabled => UiTextureAssets.Available && PlayerList != null && WorldList != null && WorldIcon != null && WorldDifficulty != null
-		&& MobileJoystickConfig.Instance?.EnableMobileControls == true && !PlayerInput.UsingGamepad;
+		&& MobileJoystickConfig.Instance?.EnableMobileControls == true && !MobileJoystickInput.UseNativeInterface;
 	internal static bool Active => !Main.dedServ && Main.MenuUI != null
 		&& MobileControlsSession.Get<MobileSelectionSystem>() is { } instance
 		&& instance.Enabled && instance.IsSelection && !instance.nativeView;
@@ -199,7 +199,7 @@ public class MobileSelectionSystem : MobileSystem
 			Nine("MultiplayerTitle", layout.Title, Color.White);
 			bool player = state is UICharacterSelect;
 			Rectangle title = layout.Title;
-			if (!UiTextureAssets.UseMobileTextures) {
+			if (!UiTextureAssets.UseMobileTextures && !PcUiPalette.Active) {
 				DrawResourceIcon(UiTextureAssets.Request(player ? "MobileInventory/EmptyHead" : "MobileHud/Map").Value,
 					layout.At(506, 30, 32, 32));
 				DrawResourceIcon(player ? UiTextureAssets.Request("MobileInventory/Category10").Value : Tex("WorldSeed"),
@@ -210,7 +210,8 @@ public class MobileSelectionSystem : MobileSystem
 		}
 		Button(T("Back"), layout.Back, 1.2f, "Back");
 		Button(T("New"), layout.New, 1.2f, "+");
-		Main.spriteBatch.Draw(TextureAssets.MagicPixel.Value, layout.At(367, 474, 546, 2), new Color(12, 20, 42, 150));
+		Main.spriteBatch.Draw(TextureAssets.MagicPixel.Value, layout.At(367, 474, 546, 2),
+			PcUiPalette.Active ? PcUiPalette.Divider * .6f : new Color(12, 20, 42, 150));
 		Rectangle oldClip = Main.instance.GraphicsDevice.ScissorRectangle;
 		Main.spriteBatch.End(); Main.instance.GraphicsDevice.ScissorRectangle = layout.List;
 		Main.spriteBatch.Begin(SpriteSortMode.Deferred, BlendState.AlphaBlend, SamplerState.LinearClamp, DepthStencilState.None, clip);
@@ -225,7 +226,8 @@ public class MobileSelectionSystem : MobileSystem
 		} finally { Main.spriteBatch.End(); Main.instance.GraphicsDevice.ScissorRectangle = oldClip; Begin(); }
 		if (maximumScroll <= 0) return;
 		int height = Math.Max(12, (int)(layout.List.Height * (layout.List.Height / layout.Scale) / (layout.List.Height / layout.Scale + maximumScroll)));
-		Main.spriteBatch.Draw(TextureAssets.MagicPixel.Value, new Rectangle(layout.List.Right + 3, layout.List.Top + (int)((layout.List.Height - height) * scroll / maximumScroll), Math.Max(2, (int)(3 * layout.Scale)), height), Color.LightSlateGray);
+		Main.spriteBatch.Draw(TextureAssets.MagicPixel.Value, new Rectangle(layout.List.Right + 3, layout.List.Top + (int)((layout.List.Height - height) * scroll / maximumScroll), Math.Max(2, (int)(3 * layout.Scale)), height),
+			PcUiPalette.Active ? PcUiPalette.Trim : Color.LightSlateGray);
 	}
 	private void DrawCard(UIElement item, Rectangle card, GameTime time)
 	{
@@ -261,7 +263,8 @@ public class MobileSelectionSystem : MobileSystem
 		var divider = ResourcePackUi.FromPack("Images/UI/Divider");
 		Color rule = UiTextureAssets.Source switch {
 			UiTextureSource.Calamity => new Color(215, 126, 64),
-			UiTextureSource.Pc => new Color(94, 155, 176),
+			UiTextureSource.Fargo => FargoPalette.Trim,
+			UiTextureSource.Pc => (expanded ? PcUiPalette.Muted : PcUiPalette.Divider) * .55f,
 			_ => new Color(63, 91, 100)
 		};
 		Main.spriteBatch.Draw(divider ?? TextureAssets.MagicPixel.Value, layout.CardAt(card, 86, 40, 430, 2),
@@ -326,7 +329,7 @@ public class MobileSelectionSystem : MobileSystem
 	private void Info(string text, Rectangle r, Color? color = null) { Nine("Stat", r, Color.White); Label(text, r, .95f, true, color); }
 	private void Button(string text, Rectangle r, float size, string icon = null)
 	{
-		bool play = icon == "Images/UI/ButtonPlay" && !UiTextureAssets.UseMobileTextures;
+		bool play = icon == "Images/UI/ButtonPlay" && UiTextureAssets.UseOrnateTextures;
 		Nine(play ? "CreationOptionSelected" : "MultiplayerButton", r, Color.White);
 		if (icon != null) {
 			Rectangle image = new(r.X + (int)(9 * layout.Scale), r.Y + (int)(10 * layout.Scale), (int)(26 * layout.Scale), (int)(26 * layout.Scale));

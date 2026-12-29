@@ -1,17 +1,30 @@
 package app.com.tmlpocket.core.runtime
 
-import app.com.tmlpocket.feature.installation.deleteTree
-import app.com.tmlpocket.feature.installation.syncAndroidDirectory
+import android.system.ErrnoException
+import android.system.Os
+import android.system.OsConstants
+import app.com.tmlpocket.feature.installation.domain.deleteTree
 import java.io.File
 import java.nio.file.Files
 import java.nio.file.LinkOption.NOFOLLOW_LINKS
 import java.nio.file.Path
 import java.nio.file.StandardCopyOption.ATOMIC_MOVE
 
+private fun syncAssetDirectory(path: Path) {
+    val descriptor = Os.open(path.toString(), OsConstants.O_RDONLY or OsConstants.O_NOFOLLOW, 0)
+    try {
+        Os.fsync(descriptor)
+    } catch (failure: ErrnoException) {
+        if (failure.errno !in setOf(OsConstants.EINVAL, OsConstants.EOPNOTSUPP, OsConstants.ENOSYS)) throw failure
+    } finally {
+        Os.close(descriptor)
+    }
+}
+
 /** Mutations run under the launcher assets lock. Only verified sibling directories are published. */
 internal class AssetDirectory(
     private val target: File,
-    private val flushDirectory: (Path) -> Unit = ::syncAndroidDirectory,
+    private val flushDirectory: (Path) -> Unit = ::syncAssetDirectory,
     private val move: (File, File) -> Unit = { from, to -> Files.move(from.toPath(), to.toPath(), ATOMIC_MOVE) },
 ) {
     // The backup name is the undo record. It must never match a staging cleanup prefix.

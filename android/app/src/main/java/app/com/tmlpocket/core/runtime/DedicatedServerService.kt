@@ -18,7 +18,7 @@ import android.system.Os
 import android.util.Log
 import app.com.tmlpocket.core.platform.NativeCoreClr
 import app.com.tmlpocket.core.platform.loadNativeLibrary
-import app.com.tmlpocket.feature.launcher.LauncherAppIcon
+import app.com.tmlpocket.feature.settings.LauncherAppIcon
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger

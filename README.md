@@ -16,7 +16,8 @@
 
 [![Download Android APK](https://img.shields.io/badge/Download-APK-238636?logo=android&logoColor=white)](https://fireworksky.github.io/tML-Pocket-Launcher/en.html#install)
 [![iOS project](https://img.shields.io/badge/iOS-Project-0969da?logo=apple&logoColor=white)](https://github.com/IndiiSkies/tML-Pocket-iOS)
-[![Discord members](https://img.shields.io/badge/dynamic/json?url=https%3A%2F%2Fdiscord.com%2Fapi%2Fv10%2Finvites%2FEzChN5tDW%3Fwith_counts%3Dtrue&query=%24.approximate_member_count&label=Discord&suffix=%20members&logo=discord&logoColor=white&color=5865F2)](https://discord.gg/EzChN5tDW)
+[![Server Hoster](https://img.shields.io/badge/Server-Hoster-409566?logo=github&logoColor=white)](https://github.com/ItzOliverGuys/tML-Pocket-Hoster)
+[![Discord members](https://img.shields.io/badge/dynamic/json?url=https%3A%2F%2Fdiscord.com%2Fapi%2Fv10%2Finvites%2FEzChN5tDW%3Fwith_counts%3Dtrue&query=%24.approximate_member_count&label=Discord&suffix=%20members&logo=discord&logoColor=white&color=5865F2)](https://discord.gg/RE5ffzDXWx)
 [![QQ group](https://img.shields.io/badge/QQ-Group-12b7f5?logo=qq&logoColor=white)](https://qm.qq.com/q/260HNI4rsU)
 [![YouTube](https://img.shields.io/badge/YouTube-%40tMLPocketLauncher-202124?logo=youtube&logoColor=white)](https://www.youtube.com/@tMLPocketLauncher)
 
@@ -31,11 +32,11 @@ The iPhone and iPad port is experimental. [Check device requirements and setup i
 ## Features
 
 - **Mods** — Install Workshop mods, fetch missing dependencies, and share modpacks with a share code or QR code.
-- **Game sources** — Download Terraria from Steam or GOG, import local files, or use an installed copy of Terraria PE.
+- **Game sources** — Install Terraria through the Steam client, download or import the GOG edition, or use an installed copy of Terraria PE.
 - **Profiles** — Keep multiple tModLoader versions installed. Each instance has its own characters, worlds, mods, and optional automatic backups.
 - **Controls** — Move joysticks and buttons in-game, bind mod hotkeys, or use a keyboard and mouse.
 - **Performance** — Switch between OpenGL ES and Vulkan. Adjust resolution, memory, and frame rate.
-- **Multiplayer** — Host a world on your phone and invite friends to join (experimental).
+- **Multiplayer** — Host a world on your phone and invite friends to join (experimental), or run a dedicated server with [tML Pocket Hoster](https://github.com/ItzOliverGuys/tML-Pocket-Hoster).
 
 ## Quick start
 
@@ -50,7 +51,7 @@ You need **Android 9 or later (ARM64)** and a copy of Terraria from [Steam](http
 <details>
 <summary>Offline play, PE conversion, and compatibility</summary>
 
-- Terraria downloaded through the launcher from Steam and imported GOG copies work offline. Steam ZIP imports require an online ownership check at every launch. GOG imports require a single-file installer.
+- For Steam, choose **Games → Launch Steam client** and install Terraria in your Steam library. GOG imports require a single-file Linux installer and work offline.
 - For Terraria PE, install the international or Japanese Android edition and leave at least 2 GiB free for initial conversion.
 - Hosting supports tModLoader `2026.09.3.1` and `2026.10.3.1`. Mod compatibility and performance depend on the device and GPU driver.
 - ARM64 ships with .NET 10 and can download .NET 11. [Experimental ARMv7 builds](docs/development.md#building-the-armv7-test-apk) use .NET 11 only.
@@ -60,7 +61,7 @@ You need **Android 9 or later (ARM64)** and a copy of Terraria from [Steam](http
 
 ## Community and contact
 
-[Discord](https://discord.gg/EzChN5tDW) · [QQ group](https://qm.qq.com/q/260HNI4rsU) · [QQ Channel](https://pd.qq.com/s/dl5d1o946h) · [YouTube](https://www.youtube.com/@tMLPocketLauncher) · [Issues](https://github.com/FireworkSky/tML-Pocket-Launcher/issues) · [Patreon](https://www.patreon.com/cw/tMLPocketLauncher)
+[Discord](https://discord.gg/RE5ffzDXWx) · [QQ group](https://qm.qq.com/q/260HNI4rsU) · [QQ Channel](https://pd.qq.com/s/dl5d1o946h) · [YouTube](https://www.youtube.com/@tMLPocketLauncher) · [Issues](https://github.com/FireworkSky/tML-Pocket-Launcher/issues) · [Patreon](https://www.patreon.com/cw/tMLPocketLauncher)
 
 [Contributing](CONTRIBUTING.md) · [Development](docs/development.md) · [Security](SECURITY.md)
 
@@ -83,6 +84,7 @@ Install these tools on either Windows or Linux before building:
 - JDK 21 (or an Android Studio JBR 21)
 - Android SDK Platform 37, NDK `30.0.14904198 rc1`, and CMake `3.28.3`, `3.31.6`, or `3.22.1` (Gradle automatically picks from those versions under `$ANDROID_HOME/cmake/`)
 - Git and Python 3.10+ (`python` on Windows, `python3` on Linux)
+- Node.js 22+ for compiling the built-in PC and Calamity touch artwork
 - A precompiled Terraria `1.4.4.9` / tModLoader `2026.09.3.1` directory for compile-only references (copied to ignored `build/game-references/`, never packaged in the APK)
 
 Set `JAVA_HOME` and `ANDROID_HOME` in your environment, or create an ignored `android/local.properties` containing `sdk.dir=<path-to-android-sdk>`.
@@ -135,17 +137,16 @@ python3 scripts/checks/check-runtime-assets.py android/app/build/outputs/apk/deb
 - ARM64 release APK: replace `:app:assembleDebug` with `:app:assembleRelease`
 - Experimental ARMv7 test APK (`armeabi-v7a`, Android API 25, .NET 11): pass `-Parm32` (for example `./android/gradlew -p android -Parm32 :app:assembleDebug` or `.\android\gradlew.bat -p android -Parm32 :app:assembleDebug`); output is written to `android/app/build/outputs/apk/debug/app-armeabi-v7a-debug.apk` (see [development](docs/development.md#building-the-armv7-test-apk))
 
-Both Debug and Release builds (from Android Studio or the command line) include the Terraria PE converter. For the archived browser preview in `ui/launcher/`, run `npm ci` and `npm run dev` inside `ui/launcher`, then open `http://127.0.0.1:8769/preview.html`. See [development](docs/development.md), [renderer plugins](docs/renderer-plugin.md), and [Android behavior and limitations](docs/android-launcher.md) for more build options.
+Both Debug and Release builds (from Android Studio or the command line) include the Terraria PE converter. See [development](docs/development.md), [renderer plugins](docs/renderer-plugin.md), and [Android behavior and limitations](docs/android-launcher.md) for more build options.
 
 ## Layout
 
 | Directory          | Responsibility                                                             |
 | ------------------ | -------------------------------------------------------------------------- |
-| `android/`         | Kotlin/Java Compose app, native CoreCLR/SDL3/FNA3D host, PE converter      |
+| `android/`         | Compose and Rust UI, native CoreCLR/SDL3/FNA3D host, PE converter         |
 | `managed/`         | C# host, compatibility, stores, and bundled MobileJoystick gameplay mod    |
 | `plugins/`         | Opt-in boss optimization patches (Calamity, Fargo's Souls, Wrath)          |
 | `website/`         | GitHub Pages site and bilingual announcements                              |
-| `ui/launcher/`     | Archived React/TypeScript browser preview                                  |
 | `scripts/build/`   | Windows and Linux launcher asset preparation and renderer manifest scripts |
 | `scripts/checks/`  | Layout, runtime, SDL JNI, and APK verification scripts                     |
 | `scripts/website/` | Static site builder used by `.github/workflows/pages.yml`                  |
@@ -163,7 +164,7 @@ Terraria assets and third-party marks belong to their respective owners. [Third-
 <details>
 <summary>Third-party components and licenses</summary>
 
-The tables list the main libraries and assets shipped in the Android launcher. See [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) for Android forks, bundled notice files, and the separate notices for the archived browser demo in `ui/launcher/`.
+The tables list the main libraries and assets shipped in the Android launcher. See [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) for Android forks and bundled license notices.
 
 ### Runtime, graphics, and resource loading
 

@@ -16,6 +16,7 @@
 
 [![下载 Android APK](https://img.shields.io/badge/Download-APK-238636?logo=android&logoColor=white)](https://fireworksky.github.io/tML-Pocket-Launcher/index.html#install)
 [![iOS 项目](https://img.shields.io/badge/iOS-Project-0969da?logo=apple&logoColor=white)](https://github.com/IndiiSkies/tML-Pocket-iOS)
+[![服务端托管](https://img.shields.io/badge/Server-Hoster-409566?logo=github&logoColor=white)](https://github.com/ItzOliverGuys/tML-Pocket-Hoster)
 [![Discord 成员人数](https://img.shields.io/badge/dynamic/json?url=https%3A%2F%2Fdiscord.com%2Fapi%2Fv10%2Finvites%2FEzChN5tDW%3Fwith_counts%3Dtrue&query=%24.approximate_member_count&label=Discord&suffix=%20members&logo=discord&logoColor=white&color=5865F2)](https://discord.gg/EzChN5tDW)
 [![QQ 群](https://img.shields.io/badge/QQ-Group-12b7f5?logo=qq&logoColor=white)](https://qm.qq.com/q/260HNI4rsU)
 [![YouTube](https://img.shields.io/badge/YouTube-%40tMLPocketLauncher-202124?logo=youtube&logoColor=white)](https://www.youtube.com/@tMLPocketLauncher)
@@ -31,11 +32,11 @@ iPhone 和 iPad 版仍处于实验阶段。[查看 iOS 设备要求与安装指�
 ## 主要功能
 
 - **模组管理**　导入本地模组、检查更新、下载前置模组，用分享码或二维码共享模组包。
-- **游戏来源**　从 Steam、GOG 下载或导入游戏，也能直接转换已安装的 Terraria PE 资源。
+- **游戏来源**　通过 Steam 客户端安装游戏，下载或导入 GOG 版，也能直接转换已安装的 Terraria PE 资源。
 - **多版本与存档**　同时安装多个 tModLoader 版本，分开管理角色、世界和模组，启动前可自动备份。
 - **触控与键鼠**　在游戏里调整摇杆和按键位置，绑定模组快捷键，或接入键鼠。
 - **性能调节**　切换 OpenGL ES 或 Vulkan，调整分辨率、内存和帧率上限。
-- **多人联机**　用手机创建多人世界，与好友联机（实验性）。
+- **多人联机**　用手机创建多人世界，与好友联机（实验性），或使用配套应用 [tML Pocket Hoster](https://github.com/ItzOliverGuys/tML-Pocket-Hoster) 开设专用服务器。
 
 ## 开始使用
 
@@ -50,7 +51,7 @@ iPhone 和 iPad 版仍处于实验阶段。[查看 iOS 设备要求与安装指�
 <details>
 <summary>离线启动、PE 转换与兼容性</summary>
 
-- 通过启动器下载的 Steam 版和导入的 GOG 版可离线启动。手动导入 Steam ZIP 后，每次启动都需要联网验证所有权。GOG 仅支持单文件安装包。
+- 使用 Steam 版时，点击「游戏 → 启动 Steam 客户端」，在 Steam 库中安装泰拉瑞亚。GOG 版支持导入 Linux 单文件安装包，导入后可离线启动。
 - 支持已安装的国际版和日版 Terraria PE。首次转换请预留至少 2 GiB 空间。
 - 联机托管支持 tModLoader `2026.09.3.1` 和 `2026.10.3.1`。模组兼容性和实际帧率取决于设备及驱动。
 - ARMv7 测试版使用 .NET 11，详见[构建指南](docs/development.md#building-the-armv7-test-apk)。[更多兼容性说明](docs/android-launcher.md)
@@ -85,7 +86,7 @@ iPhone 和 iPad 版仍处于实验阶段。[查看 iOS 设备要求与安装指�
 | Android SDK | Platform 37                                                    |
 | Android NDK | `30.0.14904198 rc1`，见 Gradle 配置                            |
 | CMake       | `3.22.1`                                                       |
-| Node.js     | 22+，仅用于旧版网页预览，配合 npm                                                  |
+| Node.js     | 22+，用于生成内置 PC 和 Calamity 触控图形                      |
 | Python      | 3.10+，用于编译触控界面的几何绘图指令                       |
 | Git         | 支持子模块；首次克隆需要 `--recurse-submodules`                |
 | 编译参考    | 已安装的预编译 Terraria `1.4.4.9` / tML `2026.09.3.1` 发行目录 |
@@ -101,19 +102,9 @@ Set-Location tML-Pocket-Launcher
 .\scripts\checks\verify.ps1 -Android -Assemble
 ```
 
-首次构建需要下载 Gradle、Maven、NuGet 和 npm 依赖。详见 [开发指南](docs/development.md)，不要把本机 SDK 路径、账号凭据或游戏资源加入仓库。
+首次构建需要下载 Gradle、Maven 和 NuGet 依赖。详见 [开发指南](docs/development.md)，不要把本机 SDK 路径、账号凭据或游戏资源加入仓库。
 
 调试 APK 输出到 `android/app/build/outputs/apk/debug/app-arm64-v8a-debug.apk`。
-
-### 单独预览界面
-
-```powershell
-Set-Location ui/launcher
-npm ci
-npm run dev
-```
-
-打开 `http://127.0.0.1:8769/preview.html` 可查看横竖屏手机预览。该预览对应旧版网页界面。生产 APK 的启动器及 Android 游戏工具使用 Jetpack Compose，游戏渲染在独立 SDL/CoreCLR 进程中运行。
 
 ### 验证
 
@@ -121,12 +112,8 @@ npm run dev
 # 布局、命名规范与托管构建
 .\scripts\checks\verify.ps1
 
-# 旧版浏览器预览的类型检查、构建与格式检查
-Push-Location ui/launcher
-npm run check
-npm run build
-npm run format:check
-Pop-Location
+# Android 启动器单元测试
+.\android\gradlew.bat -p android :app:testDebugUnitTest
 
 # APK 的必要文件与游戏本体排除检查
 .\scripts\checks\check-apk.ps1 -ApkPath android/app/build/outputs/apk/debug/app-arm64-v8a-debug.apk
@@ -141,11 +128,12 @@ Android Studio 和命令行的 Debug、Release 构建默认包含 Terraria PE �
 ```text
 tML-Pocket-Launcher/
 ├── android/                  Android 应用、Gradle、JNI 与原生运行宿主
-│   └── app/src/              Android Kotlin/Java 源码
+│   ├── app/src/              Android Kotlin/Java 源码与 Compose 界面
+│   └── native/               Rust 界面、JNI 桥接与原生库
 ├── managed/                  C# 宿主、平台兼容与 Steam/GOG 服务
 │   ├── MobileLauncher.Bootstrap/、Host/Stores/ 启动器托管组件
 │   ├── MobileLauncher.Gameplay/ 游戏内输入、原版界面与模组适配
-├── ui/launcher/              旧版 React + TypeScript 浏览器预览
+├── website/                  中英文官网与公告
 ├── scripts/
 │   ├── build/                启动器构建准备脚本
 │   ├── checks/               结构、运行时与 APK 校验
@@ -156,7 +144,7 @@ tML-Pocket-Launcher/
 └── MobileLauncher.slnx       C# 解决方案入口
 ```
 
-Android、C# 与 Web UI 源码分别归位；`build/`、`bin/`、`obj/` 和缓存不上传。架构与数据目录见 [架构说明](docs/architecture.md)。
+`build/`、`bin/`、`obj/` 和缓存不上传。架构与数据目录见 [架构说明](docs/architecture.md)。
 
 </details>
 
@@ -169,7 +157,7 @@ Terraria 资源和第三方标志归各自权利人所有。[第三方声明](TH
 <details>
 <summary>致谢与第三方组件授权</summary>
 
-感谢 [tModLoader](https://github.com/tModLoader/tModLoader)、[FNA](https://github.com/FNA-XNA/FNA)、Re-Logic、[RotatingArtDev](https://github.com/RotatingArtDev)、SteamKit、SDL、FNA3D、FAudio、MonoMod，以及 React、Animate UI、Inspira UI、Lucide 等依赖的贡献者。
+感谢 [tModLoader](https://github.com/tModLoader/tModLoader)、[FNA](https://github.com/FNA-XNA/FNA)、Re-Logic、[RotatingArtDev](https://github.com/RotatingArtDev)、SteamKit、SDL、FNA3D、FAudio、MonoMod 和 AndroidX 等项目的贡献者。
 
 启动器和 README 使用用户选定的像素齿轮与树木图标。当前图标原图、各尺寸导出和 Android 裁切预览见 [`docs/branding/tml-pocket-launcher/current`](docs/branding/tml-pocket-launcher/current)；其他方案保留为历史设计。
 
@@ -193,11 +181,7 @@ Terraria 资源和第三方标志归各自权利人所有。[第三方声明](TH
 
 | 库或素材 | 版权署名 | 许可证 | 官方链接 |
 | --- | --- | --- | --- |
-| React / React DOM | Meta Platforms, Inc. and affiliates | MIT | [facebook/react](https://github.com/facebook/react) |
-| Motion | Motion B.V. | MIT | [Motion](https://motion.dev/) |
-| Radix UI | WorkOS | MIT | [Radix UI](https://www.radix-ui.com/) |
-| Animate UI 2.4.5 | Elliot Sutton | MIT + Commons Clause | [Animate UI](https://animate-ui.com/docs) |
-| Inspira UI · LiquidGlass | rahulv.dev | MIT | [unovue/inspira-ui](https://github.com/unovue/inspira-ui) |
-| core-js | Denis Pushkarev, CoreJS Company | MIT | [zloirock/core-js](https://github.com/zloirock/core-js) |
+| Jetpack Compose 与 AndroidX | Google / Android Open Source Project | Apache-2.0 | [AndroidX](https://developer.android.com/jetpack/androidx) |
+| LiquidGlass | shayann07 | Apache-2.0 | [shayann07/liquidglass](https://github.com/shayann07/liquidglass) |
 
 </details>

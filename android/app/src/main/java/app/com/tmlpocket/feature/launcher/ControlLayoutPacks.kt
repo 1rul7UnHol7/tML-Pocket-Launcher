@@ -1,10 +1,10 @@
 package app.com.tmlpocket.feature.launcher
 
-import android.content.res.AssetManager
+import app.com.tmlpocket.core.localization.LocalizedInputs
+import app.com.tmlpocket.feature.installation.domain.TerrariaSource
+import app.com.tmlpocket.feature.installation.platform.GameInstances
 import java.io.File
 import java.io.InputStream
-import java.security.MessageDigest
-import java.util.Base64
 import java.nio.file.Files
 import java.nio.file.StandardCopyOption.ATOMIC_MOVE
 import java.nio.file.StandardCopyOption.REPLACE_EXISTING
@@ -13,35 +13,140 @@ import java.util.zip.ZipFile
 import org.json.JSONArray
 import org.json.JSONObject
 
+internal const val PE_TEXTURES_UNAVAILABLE = "The game needs to load Terraria Mobile assets on first launch."
+
+// A theme changes the artwork independently of the player's bindings.
+internal enum class ClassicLayout(val source: String, val title: String, val description: String,
+                                 val author: String = "tML Pocket Launcher") {
+    PC("drawn", "PC layout", "Original PC interface and controls"),
+    PE("pe", "PE layout", "Imported mobile interface and controls"),
+    CALAMITY("calamity", "Calamity layout", "Original Calamity interface and controls"),
+    FARGO("fargo", "Fargo layout", "Fargo interface and controls"),
+    COMPACT("compact", "Compact layout", "Uses the original button artwork with two sticks and sixteen action buttons arranged for mobile play.",
+        LocalizedInputs.compactLayoutAuthor);
+
+    val filename = "classic-$source.zip"
+    val id = UUID.nameUUIDFromBytes("control-layouts/$filename".toByteArray()).toString()
+
+    fun pack() = ControlLayoutArchive.Pack(
+        ControlLayoutArchive.Metadata(title, author, "1.0", description, textureSource = source),
+        JSONObject().put("ControlLayout", 1),
+    )
+
+    // Compare artwork on a fixed factory layout, even when the active pack has been edited.
+    fun preview() = pack().profile.put("textureSource", source)
+
+    companion object {
+        val retiredDefaultId = UUID.nameUUIDFromBytes("control-layouts/svg-dual-stick.zip".toByteArray()).toString()
+        // Previously seeded archives remain on upgraded devices. Never offer them as imported packs.
+        val compactPredecessors = setOf("5455188a-9162-3731-801d-a71107b44bf9", "2308a3fe-4528-3627-b0bf-19eda209d4cc")
+        val retiredIds = compactPredecessors + setOf(
+            retiredDefaultId, "b24ce372-6985-3df3-b1b4-d99a8d7cbf68",
+            "3e8e9047-8e89-330d-bbce-0b57d4f6557b", "e80fc46b-7466-35a5-bfa2-947a4b3ce495",
+            "1bd16ab0-b88d-3a75-919f-cb0646ea8329", "72d16386-3da4-35ba-9b44-bfe8725deeb0",
+            "567dea0e-aec0-399d-817b-17bb37579e74", "0585494e-3def-3516-a63d-ff40b1c5256d",
+        )
+        private val retiredPresetNames = setOf("Default layout", "Tech layout", "SVG dual sticks") + LocalizedInputs.lines("retired-layouts.txt")
+
+        private fun followsEdition(live: JSONObject, hasLayoutHistory: () -> Boolean): Boolean {
+            if (live.has(MobileControlsSettings.AUTOMATIC_LAYOUT)) return live.optBoolean(MobileControlsSettings.AUTOMATIC_LAYOUT)
+            // Previous releases seeded PC for all editions. Preserve manual switches and edited layouts.
+            return live.optString(MobileControlsSettings.ACTIVE_PACK) == PC.id &&
+                live.optString("ControlLayout") in setOf("1", "Advanced") && live.isNull("EditedAdvanced") && !hasLayoutHistory()
+        }
+
+        fun initializeDefault(
+            settings: MobileControlsSettings,
+            live: JSONObject,
+            edition: TerrariaSource?,
+            savedTexture: String?,
+            hasLayoutHistory: () -> Boolean = { false },
+            savedPc: () -> JSONObject? = { null },
+        ): Boolean {
+            // Listing packs before installation must not pin a desktop default.
+            if (edition == null) return false
+            val active = live.optString(MobileControlsSettings.ACTIVE_PACK)
+            val target = entries.single { it.source == GameInstances.defaultControlTextureSource(edition) }
+            val saved = entries.firstOrNull { it.source == savedTexture }
+            val profile = when {
+                active == retiredDefaultId -> migrateDefault(live)
+                active in compactPredecessors -> {
+                    settings.backupRetiredLayout(live)
+                    settings.applyPack(CompactArtwork.upgrade(live), COMPACT.id, COMPACT.source)
+                    return true
+                }
+                active in retiredIds -> {
+                    settings.backupRetiredLayout(live)
+                    savedPc() ?: target.pack().profile
+                }
+                active.isEmpty() && MobileControlsSettings.layoutOf(live).length() == 0 -> {
+                    if (saved != null) {
+                        settings.applyPack(saved.pack().profile, saved.id, saved.source)
+                        return true
+                    }
+                    target.pack().profile
+                }
+                active == PC.id || active == PE.id -> {
+                    if (!followsEdition(live, hasLayoutHistory)) return false
+                    // The in-game picker writes the texture file independently of the launcher.
+                    if (saved != null && saved.id != active) {
+                        settings.applyPack(live, saved.id, saved.source)
+                        return true
+                    }
+                    if (active == target.id && saved == target && live.optBoolean(MobileControlsSettings.AUTOMATIC_LAYOUT))
+                        return false
+                    live
+                }
+                else -> return false
+            }
+            settings.applyPack(profile, target.id, target.source, automatic = true)
+            return true
+        }
+
+        fun migrateDefault(profile: JSONObject): JSONObject {
+            val preset = profile.optJSONArray("CustomPresets")?.optJSONObject(0)
+            if (preset?.optString("Name") in retiredPresetNames) preset?.put("Name", PC.title)
+            if (!profile.has("ControlScale")) profile.put("ControlScale", 2.0)
+            return profile
+        }
+    }
+}
+
 /** Shared library with a separate working copy for each instance that edits a pack. */
-internal class ControlLayoutPacks(private val directory: File, private val assets: AssetManager) {
+internal class ControlLayoutPacks(
+    private val directory: File,
+    private val selectedSource: () -> TerrariaSource?,
+    private val savedTextureSource: () -> String?,
+    private val hasPeTextures: () -> Boolean,
+) {
+    private fun currentTextureSource() = savedTextureSource() ?: "drawn"
+
     private var bundledReady = false
-    private val retiredMobileId = bundledId("builtin-1").toString()
-    private val defaultPackId = bundledId("svg-dual-stick.zip").toString()
-    private val styledPacks = setOf("calamity-mobile.zip", "player-mobile.zip")
-    private val styledPackIds = styledPacks.map { bundledId(it).toString() }.toSet()
-    private val extraBundledPacks = setOf("compact-small-screen.zip", "low-end-boss-combat.zip", "ral-default.zip")
-    private val extraBundledPackIds = extraBundledPacks.map { bundledId(it).toString() }.toSet()
-    private val defaultLayoutName = "默认布局"
-    private val previousDefaultNames = setOf("SVG 双摇杆", "科技风布局")
+    private val classic = ClassicLayout.entries.associateBy { it.id }
 
     @Synchronized fun list(settings: MobileControlsSettings): JSONObject {
         prepareBundled(settings)
-        val files = directory.listFiles { file -> file.isFile && file.extension == "zip" }.orEmpty()
+        // Keep old drafts on disk for migration, but never expose the retired library entry.
+        val files = directory.listFiles { file ->
+            file.isFile && file.extension == "zip" && file.nameWithoutExtension !in ClassicLayout.retiredIds
+        }.orEmpty()
         val packs = JSONArray()
         val active = activeId(settings.snapshot())
-        for (file in files.sortedByDescending { it.lastModified() }) {
+        val order = compareBy<File> { classic[it.nameWithoutExtension]?.ordinal ?: Int.MAX_VALUE }
+            .thenByDescending { it.lastModified() }
+        for (file in files.sortedWith(order)) {
             val metadata = ZipFile(file).use(ControlLayoutArchive::manifest)
             val id = file.nameWithoutExtension
             packs.put(metadata.json().put("id", id).put("createdAt", file.lastModified())
-                .put("bundled", id == defaultPackId || id in styledPackIds || id in extraBundledPackIds)
+                .put("bundled", id in classic)
+                .put("classic", id in classic)
                 .put("sizeBytes", instanceArchive(settings, file).length()))
         }
         return JSONObject().put("packs", packs).put("activeId", active)
     }
 
     @Synchronized fun save(params: JSONObject, settings: MobileControlsSettings): JSONObject {
-        val metadata = ControlLayoutArchive.metadata(params)
+        val metadata = ControlLayoutArchive.metadata(params).copy(textureSource = currentTextureSource())
         val live = settings.snapshot()
         preserveActive(settings, live)
         val id = UUID.randomUUID().toString()
@@ -65,9 +170,11 @@ internal class ControlLayoutPacks(private val directory: File, private val asset
     }
 
     @Synchronized fun preview(id: String, settings: MobileControlsSettings): JSONObject {
+        classic[id]?.let { return it.preview() }
         val file = archive(id)
         val live = settings.read()
-        val profile = if (activeId(live) == id) live else ControlLayoutArchive.read(instanceArchive(settings, file)).profile
+        val archived = if (activeId(live) == id) null else ControlLayoutArchive.read(instanceArchive(settings, file))
+        val profile = archived?.profile ?: live
         // Send only the visible preset. Other presets may each contain embedded artwork.
         val slot = profile.optInt("ActiveCustomPresetIndex", 0)
         val preset = profile.optJSONArray("CustomPresets")?.optJSONObject(slot)
@@ -75,14 +182,13 @@ internal class ControlLayoutPacks(private val directory: File, private val asset
         val uiScale = runCatching {
             JSONObject(gameConfig.readText().removePrefix("\uFEFF")).optDouble("UIScale", 1.0)
         }.getOrDefault(1.0).takeIf { it.isFinite() } ?: 1.0
-        val defaultPack = id == defaultPackId
-        val controlScale = profile.optDouble("ControlScale", if (defaultPack) 2.0 else 1.8)
         return MobileControlsSettings.layoutOf(profile)
             .apply {
+                put("HotbarStyle", live.hotbarOverride)
                 put("InterfaceLayout", profile.activeInterfaceLayout())
                 remove("InterfaceLayouts")
             }
-            .put("ControlScale", controlScale.coerceIn(.6, if (defaultPack) 2.5 else 2.0))
+            .put("textureSource", archived?.textureSource ?: currentTextureSource())
             .put("UIScale", uiScale.coerceIn(.5, 1.0))
             .put("ActiveCustomPresetIndex", 0)
             .put("CustomPresets", JSONArray().apply { if (preset != null) put(preset) })
@@ -92,11 +198,25 @@ internal class ControlLayoutPacks(private val directory: File, private val asset
         val file = archive(id)
         val live = settings.snapshot()
         if (activeId(live) != id) {
-            val next = ControlLayoutArchive.read(instanceArchive(settings, file))
+            val next = resolvePack(settings, file, live)
+            check(next.textureSource != "pe" || hasPeTextures()) { PE_TEXTURES_UNAVAILABLE }
             preserveActive(settings, live)
-            settings.applyPack(next.profile, id)
+            settings.applyPack(next.profile, id, next.textureSource)
+        } else if (live.optBoolean(MobileControlsSettings.AUTOMATIC_LAYOUT)) {
+            settings.applyPack(live, id)
         }
         return list(settings)
+    }
+
+    private fun resolvePack(settings: MobileControlsSettings, file: File, live: JSONObject): ControlLayoutArchive.Pack {
+        val source = instanceArchive(settings, file)
+        val pack = ControlLayoutArchive.read(source)
+        val theme = classic[file.nameWithoutExtension] ?: return pack
+        val active = activeId(live)
+        // Switching between built-in themes keeps the current bindings
+        // and positions. A custom pack's embedded PNGs must not mask the native art.
+        val profile = if (active in classic) live else pack.profile
+        return pack.copy(metadata = pack.metadata.copy(textureSource = theme.source), profile = profile)
     }
 
     @Synchronized fun forExport(id: String, settings: MobileControlsSettings): File {
@@ -107,6 +227,11 @@ internal class ControlLayoutPacks(private val directory: File, private val asset
             return draft(settings, id)
         }
         val source = instanceArchive(settings, file)
+        if (id in classic) {
+            val pack = resolvePack(settings, file, live)
+            // Sharing a theme preview must not overwrite another layout's instance draft.
+            return File(directory, "exports/$id.zip").also { write(it, pack) }
+        }
         // Pre-metadata ZIPs may contain other game settings. Migrate those
         // library entries before copying them to a document or sharing them.
         if (!ZipFile(source).use(ControlLayoutArchive::hasLegacyManifest)) return source
@@ -114,6 +239,7 @@ internal class ControlLayoutPacks(private val directory: File, private val asset
     }
 
     @Synchronized fun delete(id: String, settings: MobileControlsSettings): JSONObject {
+        require(id !in classic) { "Built-in layouts cannot be deleted." }
         Files.delete(archive(id).toPath())
         File(directory, "edits/$id").listFiles()?.forEach { it.delete() }
         File(directory, "edits/$id").delete()
@@ -121,12 +247,17 @@ internal class ControlLayoutPacks(private val directory: File, private val asset
     }
 
     private fun archive(id: String): File {
-        require(UUID.fromString(id).toString() == id) { "布局包编号无效" }
-        return File(directory, "$id.zip").also { require(it.isFile) { "布局包不存在" } }
+        require(UUID.fromString(id).toString() == id && id !in ClassicLayout.retiredIds) { "Invalid layout pack ID." }
+        return File(directory, "$id.zip").also { require(it.isFile) { "Layout pack not found." } }
     }
 
     private fun activeId(live: JSONObject): String? {
         val id = live.optString(MobileControlsSettings.ACTIVE_PACK)
+        if (id in ClassicLayout.retiredIds) return null
+        if (id in classic) {
+            val source = currentTextureSource()
+            return ClassicLayout.entries.firstOrNull { it.source == source }?.id ?: id
+        }
         return id.takeIf { runCatching { UUID.fromString(it).toString() == it }.getOrDefault(false) &&
             File(directory, "$it.zip").isFile }
     }
@@ -142,167 +273,38 @@ internal class ControlLayoutPacks(private val directory: File, private val asset
     private fun preserveActive(settings: MobileControlsSettings, live: JSONObject) {
         val id = activeId(live) ?: return
         val metadata = ZipFile(archive(id)).use(ControlLayoutArchive::manifest)
-        write(draft(settings, id), ControlLayoutArchive.Pack(metadata, live))
+        val edited = metadata.copy(textureSource = currentTextureSource())
+        write(draft(settings, id), ControlLayoutArchive.Pack(edited, live))
     }
 
-    @Synchronized fun prepareBundled(settings: MobileControlsSettings) {
+    @Synchronized fun prepareBundled(settings: MobileControlsSettings, edition: TerrariaSource? = selectedSource()) {
         seedBundled()
-        val oldId = bundledId("pack_1781518072758.ralpack").toString()
-        val live = settings.snapshot()
-        val active = live.optString(MobileControlsSettings.ACTIVE_PACK)
-        if (active.isEmpty() && MobileControlsSettings.layoutOf(live).length() == 0) {
-            val file = File(directory, "$defaultPackId.zip")
-            if (file.isFile) settings.applyPack(ControlLayoutArchive.read(file).profile, defaultPackId)
-            return
-        }
-        if (active == defaultPackId && renameSvgPreset(live)) {
-            settings.applyPack(live, active)
-            return
-        }
-        if (active == retiredMobileId) {
-            settings.clearActivePack(live)
-            return
-        }
-        val replacementId = when (active) {
-            oldId -> bundledId("calamity-mobile.zip").toString()
-            in styledPackIds -> active
-            else -> return
-        }
-        val replacement = File(directory, "$replacementId.zip")
-        if (!replacement.isFile) return
-        val instance = UUID.nameUUIDFromBytes(settings.userData.canonicalPath.toByteArray())
-        val marker = File(directory, ".styled-$replacementId-$instance")
-        val uiMarker = File(directory, ".ui-1.2-$replacementId-$instance")
-        val appearanceMarker = File(directory, ".appearance-1.3-$replacementId-$instance")
-        if (active != oldId && marker.exists() && uiMarker.exists() && appearanceMarker.exists()) return
-        if (active == oldId || !marker.exists() && live.optString("ControlLayout", "1").lowercase() in setOf("1", "advanced")) {
-            val styled = ControlLayoutArchive.read(replacement).profile
-            val next = MobileControlsSettings.layoutOf(live).apply {
-                val hasLayout = has("ControlLayout") || has("CustomPresets")
-                styled.keys().forEach { key ->
-                    val selection = key in setOf("ControlLayout", "ActiveCustomPresetIndex", "CustomPresets")
-                    if (!has(key) && key !in setOf("InterfaceLayout", "InterfaceLayouts") && !(selection && hasLayout)) put(key, styled.get(key))
-                }
-                addInterfaceStyle(this, styled)
-            }
-            settings.applyPack(next, replacementId)
-        } else if (!uiMarker.exists() && !live.optJSONObject("InterfaceLayout").hasStyle()) {
-            val next = MobileControlsSettings.layoutOf(live)
-            addInterfaceStyle(next, ControlLayoutArchive.read(replacement).profile)
-            settings.applyPack(next, replacementId)
-        }
-        if (!appearanceMarker.exists()) {
-            val current = settings.snapshot()
-            val name = styledPacks.first { bundledId(it).toString() == replacementId }
-            if (migrateAppearance(current, ControlLayoutArchive.read(replacement).profile, name))
-                settings.applyPack(current, replacementId)
-            appearanceMarker.createNewFile()
-        }
-        marker.createNewFile()
-        uiMarker.createNewFile()
-    }
-
-    private fun JSONObject?.hasStyle() = this?.has("Style") == true
-
-    private fun addInterfaceStyle(profile: JSONObject, source: JSONObject) {
-        val layout = profile.optJSONObject("InterfaceLayout") ?: JSONObject()
-            .put("FormatVersion", 1).put("Regions", JSONObject())
-        if (!layout.hasStyle()) layout.put("Style", source.getJSONObject("InterfaceLayout").getString("Style"))
-        profile.put("InterfaceLayout", layout)
-    }
-
-    private fun renameSvgPreset(profile: JSONObject): Boolean {
-        val preset = profile.optJSONArray("CustomPresets")?.optJSONObject(0) ?: return false
-        if (preset.optString("Name") !in previousDefaultNames) return false
-        preset.put("Name", defaultLayoutName)
-        return true
-    }
-
-    private val legacyTextures by lazy {
-        assets.open("legacy-control-textures.json").bufferedReader().use { JSONObject(it.readText()) }
-    }
-
-    // Match the old built-in artwork by content so replacements, deleted buttons and custom positions survive.
-    private fun migrateAppearance(profile: JSONObject, reference: JSONObject, assetName: String): Boolean {
-        val hashes = legacyTextures.getJSONObject(assetName.removeSuffix(".zip"))
-        val templates = reference.getJSONArray("CustomPresets").getJSONObject(0).getJSONArray("Controls")
-        val styles = (0 until templates.length()).associate { i ->
-            val button = templates.getJSONObject(i)
-            hashes.getString(button.getString("Id")) to button.getJSONObject("Appearance")
-        }
-        val digest = MessageDigest.getInstance("SHA-256")
-        var changed = false
-        val presets = profile.optJSONArray("CustomPresets") ?: return false
-        for (i in 0 until presets.length()) {
-            val controls = presets.optJSONObject(i)?.optJSONArray("Controls") ?: continue
-            for (j in 0 until controls.length()) {
-                val control = controls.getJSONObject(j)
-                val uri = control.optString("CustomTexture")
-                if (!uri.startsWith("data:image/png;base64,") || !control.isNull("Appearance")) continue
-                val bytes = runCatching { Base64.getDecoder().decode(uri.substringAfter(',')) }.getOrNull() ?: continue
-                val hash = digest.digest(bytes).joinToString("") { "%02x".format(it) }
-                val style = styles[hash] ?: continue
-                if (control.isNull("Launcher")) control.put("Appearance", JSONObject(style.toString()))
-                else if (control.optJSONObject("Launcher")?.optJSONObject("Data")?.optBoolean("paintOverTexture") != true) continue
-                control.remove("CustomTexture")
-                changed = true
+        val pcDraft = draft(settings, ClassicLayout.PC.id)
+        ClassicLayout.initializeDefault(
+            settings, settings.snapshot(), edition, savedTextureSource(),
+            hasLayoutHistory = { File(directory, "edits").listFiles().orEmpty().any { File(it, pcDraft.name).isFile } },
+            savedPc = { pcDraft.takeIf(File::isFile)?.let { ControlLayoutArchive.read(it).profile } },
+        )
+        // Preserve inactive per-instance edits without reinstalling a retired archive.
+        fun copyDraft(oldId: String, theme: ClassicLayout, convert: (JSONObject) -> JSONObject) {
+            val target = draft(settings, theme.id)
+            val old = draft(settings, oldId)
+            if (!target.exists() && old.isFile) {
+                write(target, theme.pack().copy(profile = convert(ControlLayoutArchive.read(old).profile)))
             }
         }
-        return changed
+        copyDraft(ClassicLayout.retiredDefaultId, ClassicLayout.PC, ClassicLayout.Companion::migrateDefault)
+        for (id in ClassicLayout.compactPredecessors)
+            copyDraft(id, ClassicLayout.COMPACT, CompactArtwork::upgrade)
     }
 
     private fun seedBundled() {
         if (bundledReady) return
-        for (name in assets.list("control-layouts").orEmpty().filter { it.endsWith(".ralpack") || it.endsWith(".zip") }) {
-            seed(name) { file -> assets.open("control-layouts/$name").use { install(it, file) } }
-            if (name == "svg-dual-stick.zip") {
-                val original = File(directory, "$defaultPackId.zip")
-                val drafts = File(directory, "edits/$defaultPackId").listFiles().orEmpty().filter { it.extension == "zip" }
-                for (file in listOf(original) + drafts) {
-                    if (!file.isFile || ZipFile(file).use(ControlLayoutArchive::manifest).name !in previousDefaultNames) continue
-                    val pack = ControlLayoutArchive.read(file)
-                    renameSvgPreset(pack.profile)
-                    write(file, pack.copy(metadata = pack.metadata.copy(name = defaultLayoutName)))
-                }
-            }
-            if (name in styledPacks) {
-                val id = bundledId(name)
-                val original = File(directory, "$id.zip")
-                if (!original.isFile) continue
-                val drafts = File(directory, "edits/$id").listFiles().orEmpty().filter { it.extension == "zip" }
-                for (file in listOf(original) + drafts) {
-                    val version = ZipFile(file).use(ControlLayoutArchive::manifest).layoutVersion
-                    if (version !in setOf("1.0.0", "1.1.0", "1.2.0")) continue
-                    val previous = ControlLayoutArchive.read(file)
-                    val updated = if (file == original) {
-                        assets.open("control-layouts/$name").use { install(it, original) }
-                        continue
-                    } else ControlLayoutArchive.read(original)
-                    if (version == "1.0.0" && previous.profile.optString("ControlLayout", "1").lowercase() in setOf("1", "advanced")) {
-                        updated.profile.keys().forEach { key -> if (key !in setOf("InterfaceLayout", "InterfaceLayouts")) previous.profile.put(key, updated.profile.get(key)) }
-                    }
-                    migrateAppearance(previous.profile, updated.profile, name)
-                    addInterfaceStyle(previous.profile, updated.profile)
-                    write(file, previous.copy(metadata = updated.metadata))
-                }
-            }
+        for (theme in ClassicLayout.entries) {
+            val file = File(directory, "${theme.id}.zip")
+            if (!file.isFile) write(file, theme.pack())
         }
-        Files.deleteIfExists(File(directory, "${bundledId("builtin-0")}.zip").toPath())
-        Files.deleteIfExists(File(directory, "${bundledId("pack_1781518072758.ralpack")}.zip").toPath())
-        Files.deleteIfExists(File(directory, "${bundledId("keyboard-terraria.ralpack")}.zip").toPath())
-        Files.deleteIfExists(File(directory, "$retiredMobileId.zip").toPath())
         bundledReady = true
-    }
-
-    private fun bundledId(name: String) = UUID.nameUUIDFromBytes("control-layouts/$name".toByteArray())
-
-    private fun seed(name: String, create: (File) -> Unit) {
-        val id = bundledId(name)
-        val marker = File(directory, ".seeded-$id")
-        if (marker.exists()) return
-        val file = File(directory, "$id.zip")
-        if (!file.exists()) create(file)
-        marker.createNewFile()
     }
 
     private fun install(input: InputStream, file: File) {

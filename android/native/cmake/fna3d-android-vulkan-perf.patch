@@ -1771,13 +1771,13 @@ index 54e0695..95c173b 100644
 +		SDL_UnmapGPUTransferBuffer(renderer->device, transferBuffer);
  	}
 -	else if (
--		renderer->bufferUploadBufferOffset + dataLength >= TRANSFER_BUFFER_SIZE
+-		renderer->bufferUploadBufferOffset + dataLength > renderer->gpuProfile.bufferTransferBytes
 -	) {
 -		if (renderer->bufferUploadCycleCount < MAX_UPLOAD_CYCLE_COUNT)
 +	else
 +	{
 +		if (
-+			renderer->bufferUploadBufferOffset + dataLength >= TRANSFER_BUFFER_SIZE
++			renderer->bufferUploadBufferOffset + dataLength > renderer->gpuProfile.bufferTransferBytes
 +		) {
 +			if (renderer->bufferUploadCycleCount < MAX_UPLOAD_CYCLE_COUNT)
 +			{

@@ -1,7 +1,6 @@
 using System;
 using System.Collections.Generic;
 using Microsoft.Xna.Framework;
-using Microsoft.Xna.Framework.Input.Touch;
 using Terraria;
 using Terraria.ID;
 using Terraria.ModLoader;
@@ -77,7 +76,7 @@ public partial class MobileResourceLayoutSystem
 	internal static bool ReadBuffTouches(List<MobileTouchContact> contacts)
 	{
 		if (Main.playerInventory || Main.hideUI || Main.mapFullscreen || Main.ingameOptionsWindow || Main.inFancyUI
-			|| MobileMenuSystem.DrawingEditorHud || MobileChatSystem.IsOpen || MobileTrackpad.Enabled || !Main.hasFocus) {
+			|| MobileMenuSystem.DrawingEditorHud || MobileChatSystem.IsOpen || !Main.hasFocus) {
 			ResetBuffTouch();
 			return false;
 		}
@@ -87,7 +86,7 @@ public partial class MobileResourceLayoutSystem
 		for (int i = 0; i < contacts.Count; i++) {
 			var contact = contacts[i];
 			if (contact.Id < 0 || MobileNpcDialogSystem.OwnsContact(contact.Id)) continue;
-			if (contact.State == TouchLocationState.Pressed && buffFinger < 0) {
+			if (contact.State == TouchPhase.Pressed && buffFinger < 0) {
 				int type = BuffAt(contact.Position);
 				if (type == 0 || MobileExternalUiSystem.BlocksInventory(contact.Position)) {
 					firstBuffFinger = -1;
@@ -101,7 +100,7 @@ public partial class MobileResourceLayoutSystem
 			if (BuffAt(contact.Position) != pressedBuff || Vector2.Distance(contact.Position, buffPressPosition) >
 				12 * buffPlacement.Scale * Main.UIScale) pressedBuff = 0;
 			if (contact.IsReleased) {
-				if (pressedBuff > 0 && contact.State == TouchLocationState.Released
+				if (pressedBuff > 0 && contact.State == TouchPhase.Released
 					&& !MobileExternalUiSystem.BlocksInventory(contact.Position)) TapBuff(pressedBuff);
 				buffFinger = -1;
 			}

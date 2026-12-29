@@ -3,12 +3,12 @@ package app.com.tmlpocket.feature.launcher.ui
 import app.com.tmlpocket.R
 
 internal val mainRail = listOf(
-    "home" to "首页",
-    "games" to "游戏",
-    "mods" to "模组",
-    "manage" to "管理",
-    "controls" to "控制",
-    "settings" to "设置",
+    "home" to "Home",
+    "games" to "Games",
+    "mods" to "Mods",
+    "manage" to "Manage",
+    "controls" to "Controls",
+    "settings" to "Settings",
 )
 
 internal fun mainRailRoute(page: String): String = when (page) {
@@ -32,5 +32,6 @@ internal fun routeIcon(route: String) = when (route) {
     "logs", "news" -> R.drawable.launcher_file
     "accounts", "steam", "gog" -> R.drawable.launcher_user
     "patches" -> R.drawable.launcher_patch
+    "hoster" -> R.drawable.launcher_server
     else -> R.drawable.launcher_folder
 }

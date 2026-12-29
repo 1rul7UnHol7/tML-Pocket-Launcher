@@ -1,0 +1,13 @@
+{
+  "ArmorData": "Hat: { DisplayName: \"帽\", SetBonus: \"一套\" }",
+  "ItemData": "Hat.DisplayName: 译名\nHat.Tooltip: '''\n 第一行\n 第二行\n'''",
+  "PrefixData": "Mods: { LabMod.Prefixes.Bright.DisplayName: \"明亮\" }",
+  "LocalName": "译名",
+  "Tooltip": "第一行\n第二行",
+  "Bonus": "一套",
+  "Bright": "明亮",
+  "Hat": "帽",
+  "Wing": "翼",
+  "ModPack": "测试包",
+  "WorldName": "测试🌿"
+}

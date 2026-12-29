@@ -18,8 +18,8 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import app.com.tmlpocket.feature.launcher.LauncherAppIcon
-import app.com.tmlpocket.feature.launcher.LauncherFont
+import app.com.tmlpocket.feature.settings.LauncherAppIcon
+import app.com.tmlpocket.core.ui.LauncherFont
 import app.com.tmlpocket.feature.launcher.LoadingArtwork
 import app.com.tmlpocket.feature.launcher.LoadingAudio
 import app.com.tmlpocket.feature.launcher.LoadingMusicPlayer
@@ -31,9 +31,9 @@ import kotlinx.coroutines.withContext
 @Composable
 internal fun AppearanceSheet(ui: LauncherUi, sheet: String, close: () -> Unit) {
     val title = when (sheet) {
-        "font" -> "启动器字体"
-        "icon" -> "TMLP 图标"
-        else -> "加载界面自定义"
+        "font" -> "Launcher font"
+        "icon" -> "TMLP Icon"
+        else -> "Loading screen customization"
     }
     SettingsSheet(ui, title, "", close) {
         when (sheet) {
@@ -69,13 +69,13 @@ private fun LauncherFontSettings(ui: LauncherUi) {
                     withContext(Dispatchers.IO) { LauncherFont.import(context, uri) }
                     ui.launcherFontVersion++
                     ui.save("launcherFont", "custom")
-                    ui.notify(ui.t("已应用自定义字体"))
+                    ui.notify(ui.t("Custom font applied"))
                 } catch (cancelled: kotlinx.coroutines.CancellationException) {
                     throw cancelled
                 } catch (error: LauncherFont.InvalidFile) {
                     ui.notify(ui.t(error.messageKey))
                 } catch (_: Exception) {
-                    ui.notify(ui.t("字体文件导入失败"))
+                    ui.notify(ui.t("Failed to import font file"))
                 } finally {
                     busy = false
                 }
@@ -84,22 +84,22 @@ private fun LauncherFontSettings(ui: LauncherUi) {
     }
 
     val options = buildMap {
-        put("system", "系统默认")
-        put("sans", "无衬线")
-        put("serif", "衬线体")
-        put("mono", "等宽体")
-        put("cursive", "手写体")
-        if (hasCustomFont) put("custom", "自定义字体")
+        put("system", "System default")
+        put("sans", "Sans-serif")
+        put("serif", "Serif")
+        put("mono", "Monospace")
+        put("cursive", "Cursive")
+        if (hasCustomFont) put("custom", "Custom font")
     }
-    Choice(ui, "启动器字体", if (selectedFont == "custom" && !hasCustomFont) "system" else selectedFont, options) {
+    Choice(ui, "Launcher font", if (selectedFont == "custom" && !hasCustomFont) "system" else selectedFont, options) {
         ui.save("launcherFont", it)
     }
-    SettingsRow(ui, "导入自定义字体", "支持 TTF / OTF 字体文件，实时生效于启动器界面。") {
+    SettingsRow(ui, "Import custom font", "Supports TTF / OTF font files and applies immediately across the launcher UI.") {
         TextButton(
             enabled = !busy,
             onClick = { fontPicker.launch(arrayOf("font/ttf", "font/otf", "application/x-font-ttf", "application/x-font-otf", "application/octet-stream", "*/*")) },
         ) {
-            Text(ui.t("选择 TTF/OTF"))
+            Text(ui.t("Choose TTF/OTF"))
         }
         if (hasCustomFont) {
             TextButton(
@@ -109,11 +109,11 @@ private fun LauncherFontSettings(ui: LauncherUi) {
                         ui.launcherFontVersion++
                         if (selectedFont == "custom") ui.save("launcherFont", "system")
                     } else {
-                        ui.notify(ui.t("无法清除自定义字体"))
+                        ui.notify(ui.t("Could not clear custom font"))
                     }
                 },
             ) {
-                Text(ui.t("恢复默认字体"))
+                Text(ui.t("Reset font"))
             }
         }
     }
@@ -133,13 +133,13 @@ private fun LauncherAppIconSettings(ui: LauncherUi) {
                 try {
                     withContext(Dispatchers.IO) { LauncherAppIcon.importCustom(context, uri) }
                     ui.launcherIconVersion++
-                    ui.notify(ui.t("已更新自定义图标"))
+                    ui.notify(ui.t("Custom icon updated"))
                 } catch (cancelled: kotlinx.coroutines.CancellationException) {
                     throw cancelled
                 } catch (error: LauncherAppIcon.InvalidFile) {
                     ui.notify(ui.t(error.messageKey))
                 } catch (_: Exception) {
-                    ui.notify(ui.t("图标文件导入失败"))
+                    ui.notify(ui.t("Failed to import icon file"))
                 } finally {
                     busy = false
                 }
@@ -148,12 +148,12 @@ private fun LauncherAppIconSettings(ui: LauncherUi) {
     }
 
     val presetChoices = linkedMapOf(
-        LauncherAppIcon.CLASSIC to "经典（绿树）",
-        LauncherAppIcon.PREVIEW to "金树图标",
+        LauncherAppIcon.CLASSIC to "Classic (Green Tree)",
+        LauncherAppIcon.PREVIEW to "Golden Tree",
     )
     Choice(
         ui = ui,
-        label = "TMLP 图标",
+        label = "TMLP Icon",
         value = selectedPreset,
         choices = presetChoices,
         before = { LauncherAppIconBadge(ui, Modifier.size(34.dp)) },
@@ -161,14 +161,14 @@ private fun LauncherAppIconSettings(ui: LauncherUi) {
         ui.save("launcherIcon", chosen)
         val ok = LauncherAppIcon.applyLauncherAlias(context, chosen)
         ui.launcherIconVersion++
-        ui.notify(ui.t(if (ok) "已切换应用图标，桌面图标将在稍后刷新" else "切换应用图标失败"))
+        ui.notify(ui.t(if (ok) "App icon switched; home-screen icon will refresh shortly" else "Failed to switch app icon"))
     }
-    SettingsRow(ui, "自定义应用内图标", "支持 PNG / JPEG / WebP，应用于启动器与游戏内悬浮球按钮。") {
+    SettingsRow(ui, "Custom in-app icon", "Supports PNG / JPEG / WebP for the launcher badge and in-game floating tools button.") {
         TextButton(
             enabled = !busy,
             onClick = { iconPicker.launch(arrayOf("image/png", "image/jpeg", "image/webp")) },
         ) {
-            Text(ui.t("选择图片"))
+            Text(ui.t("Choose an image"))
         }
         if (hasCustomIcon) {
             TextButton(
@@ -176,13 +176,13 @@ private fun LauncherAppIconSettings(ui: LauncherUi) {
                 onClick = {
                     if (LauncherAppIcon.clearCustom(context)) {
                         ui.launcherIconVersion++
-                        ui.notify(ui.t("已恢复默认图标"))
+                        ui.notify(ui.t("Default icon restored"))
                     } else {
-                        ui.notify(ui.t("无法清除自定义图标"))
+                        ui.notify(ui.t("Could not clear custom icon"))
                     }
                 },
             ) {
-                Text(ui.t("恢复默认图标"))
+                Text(ui.t("Reset icon"))
             }
         }
     }
@@ -215,13 +215,13 @@ private fun LoadingCustomizationSettings(ui: LauncherUi) {
                 try {
                     withContext(Dispatchers.IO) { LoadingAudio.import(context, uri) }
                     ui.loadingAudioVersion++
-                    ui.notify(ui.t("已保存自定义加载音乐"))
+                    ui.notify(ui.t("Custom loading music saved"))
                 } catch (cancelled: kotlinx.coroutines.CancellationException) {
                     throw cancelled
                 } catch (error: LoadingAudio.InvalidFile) {
                     ui.notify(ui.t(error.messageKey))
                 } catch (_: Exception) {
-                    ui.notify(ui.t("加载音乐保存失败"))
+                    ui.notify(ui.t("Could not save loading music"))
                 } finally {
                     audioBusy = false
                 }
@@ -244,15 +244,15 @@ private fun LoadingCustomizationSettings(ui: LauncherUi) {
     var dragMusicVol by remember(savedMusicVol) { mutableStateOf<Int?>(null) }
     val effectiveMusicVol = dragMusicVol ?: savedMusicVol
 
-    SettingsHeading(ui.t("加载界面自定义"))
+    SettingsHeading(ui.t("Loading screen customization"))
 
     // Custom loading background music (MP3 / MP4 / OGG / M4A / WAV)
-    SettingsRow(ui, "加载背景音乐", "自定义 MP3 / MP4 / OGG / M4A / WAV 音频，在启动与重载模组时循环播放。") {
+    SettingsRow(ui, "Custom loading music", "Loop a custom MP3, MP4 (audio track), OGG, M4A, or WAV during launch & mod reload.") {
         TextButton(
             enabled = !audioBusy,
             onClick = { audioPicker.launch(arrayOf("audio/*", "video/mp4")) },
         ) {
-            Text(ui.t("选择音乐/MP4"))
+            Text(ui.t("Choose audio / MP4"))
         }
         if (hasCustomAudio) {
             TextButton(
@@ -267,7 +267,7 @@ private fun LoadingCustomizationSettings(ui: LauncherUi) {
                     }
                 },
             ) {
-                Text(ui.t(if (previewPlayer != null) "停止试听" else "试听"))
+                Text(ui.t(if (previewPlayer != null) "Stop" else "Listen"))
             }
             TextButton(
                 enabled = !audioBusy,
@@ -275,10 +275,10 @@ private fun LoadingCustomizationSettings(ui: LauncherUi) {
                     previewPlayer?.releaseNow()
                     previewPlayer = null
                     if (LoadingAudio.custom(context).delete()) ui.loadingAudioVersion++
-                    else ui.notify(ui.t("无法清除加载音乐"))
+                    else ui.notify(ui.t("Could not remove loading music"))
                 },
             ) {
-                Text(ui.t("清除音乐"))
+                Text(ui.t("Clear music"))
             }
         }
     }
@@ -286,7 +286,7 @@ private fun LoadingCustomizationSettings(ui: LauncherUi) {
     if (hasCustomAudio || hasBgVideoAudio) {
         Column(Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 6.dp)) {
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                Text(ui.t("加载音乐音量"), fontSize = 13.sp)
+                Text(ui.t("Loading music volume"), fontSize = 13.sp)
                 Text("$effectiveMusicVol%", fontSize = 12.sp, color = MaterialTheme.colorScheme.primary)
             }
             Slider(
@@ -306,12 +306,12 @@ private fun LoadingCustomizationSettings(ui: LauncherUi) {
         }
     }
 
-    SettingToggle(ui, "loadingMuteGameMusic", "加载时静音 tML 原生音乐", true)
+    SettingToggle(ui, "loadingMuteGameMusic", "Mute tModLoader music while loading", true)
 
     if (p.optBoolean("loadingAnimationEnabled", true)) {
         Column(Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 6.dp)) {
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                Text(ui.t("加载动画大小"), fontSize = 13.sp)
+                Text(ui.t("Loading animation size"), fontSize = 13.sp)
                 Text("$effectiveArtworkScale%", fontSize = 12.sp, color = MaterialTheme.colorScheme.primary)
             }
             Slider(
@@ -329,34 +329,34 @@ private fun LoadingCustomizationSettings(ui: LauncherUi) {
 
     Choice(
         ui,
-        "模组图标环绕样式",
+        "Mod icon orbit style",
         orbitStyle,
         mapOf(
-            "classic" to "经典环绕",
-            "ophanim2" to "3D 圣轮 (双环)",
-            "ophanim3" to "3D 圣轮 (三环)",
-            "off" to "不显示",
+            "classic" to "Classic Orbit",
+            "ophanim2" to "3D Ophanim (2 Rings)",
+            "ophanim3" to "3D Ophanim (3 Rings)",
+            "off" to "Do not show",
         ),
     ) { ui.save("loadingOrbitStyle", it) }
 
     if (orbitStyle != "off") {
         Choice(
             ui,
-            "环绕旋转速度",
+            "Orbit speed",
             orbitSpeed,
-            mapOf("slow" to "舒缓", "normal" to "标准", "fast" to "疾速"),
+            mapOf("slow" to "Slow", "normal" to "Standard", "fast" to "Very fast"),
         ) { ui.save("loadingOrbitSpeed", it) }
 
         Choice(
             ui,
-            "环绕模组数量",
+            "Orbiting mod count",
             orbitIcons.toString(),
             mapOf("4" to "4", "6" to "6", "8" to "8", "10" to "10", "12" to "12"),
         ) { ui.save("loadingOrbitIcons", it.toIntOrNull() ?: 8) }
 
         Column(Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 6.dp)) {
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                Text(ui.t("环绕轨道大小"), fontSize = 13.sp)
+                Text(ui.t("Orbit ring size"), fontSize = 13.sp)
                 Text("$effectiveOrbitScale%", fontSize = 12.sp, color = MaterialTheme.colorScheme.primary)
             }
             Slider(
@@ -371,11 +371,11 @@ private fun LoadingCustomizationSettings(ui: LauncherUi) {
             )
         }
 
-        SettingToggle(ui, "loadingRingGlow", "轨道光效与星点", true)
+        SettingToggle(ui, "loadingRingGlow", "Ring glow & celestial nodes", true)
     }
 
-    SettingToggle(ui, "loadingShowStages", "五段式加载进度条", true)
-    SettingToggle(ui, "loadingShowTimer", "显示加载计时器", true)
+    SettingToggle(ui, "loadingShowStages", "5-stage milestone progress bar", true)
+    SettingToggle(ui, "loadingShowTimer", "Show elapsed loading timer", true)
     LoadingBarColorSettings(ui)
 }
 
@@ -388,13 +388,13 @@ private fun LoadingBarColorSettings(ui: LauncherUi) {
     var pickerOpen by remember { mutableStateOf(false) }
 
     val presets = listOf(
-        Triple("主题默认", "", ""),
-        Triple("樱粉", "#ff8ec7", "#60d5ff"),
-        Triple("深海蓝", "#3b82f6", "#22d3ee"),
-        Triple("翡翠绿", "#10b981", "#a3e635"),
-        Triple("耀阳金", "#f59e0b", "#fde047"),
-        Triple("绯红", "#ef4444", "#fb923c"),
-        Triple("星紫", "#8b5cf6", "#ec4899"),
+        Triple("Theme default", "", ""),
+        Triple("Sakura", "#ff8ec7", "#60d5ff"),
+        Triple("Ocean", "#3b82f6", "#22d3ee"),
+        Triple("Emerald", "#10b981", "#a3e635"),
+        Triple("Solar Gold", "#f59e0b", "#fde047"),
+        Triple("Crimson", "#ef4444", "#fb923c"),
+        Triple("Amethyst", "#8b5cf6", "#ec4899"),
     )
 
     val previewColors = run {
@@ -407,9 +407,9 @@ private fun LoadingBarColorSettings(ui: LauncherUi) {
     Column(Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
-                Text(ui.t("加载进度条颜色"), fontSize = 13.sp)
+                Text(ui.t("Loading bar color"), fontSize = 13.sp)
                 Text(
-                    if (startHex.isEmpty()) ui.t("当前跟随主题默认渐变") else "$startHex → ${endHex.ifEmpty { ui.t("自动高光") }}",
+                    if (startHex.isEmpty()) ui.t("Following active theme gradient") else "$startHex → ${endHex.ifEmpty { ui.t("Auto highlight") }}",
                     fontSize = 11.sp,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -446,7 +446,7 @@ private fun LoadingBarColorSettings(ui: LauncherUi) {
                 }
             }
             LauncherButton(onClick = { pickerOpen = true }) {
-                Text(ui.t("自定义 RGB"), fontSize = 12.sp)
+                Text(ui.t("Custom RGB"), fontSize = 12.sp)
             }
         }
     }
@@ -490,7 +490,7 @@ private fun LoadingBarColorDialog(
 
     LauncherAlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text(ui.t("自定义进度条渐变色")) },
+        title = { Text(ui.t("Custom progress bar gradient")) },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Box(
@@ -509,10 +509,10 @@ private fun LoadingBarColorDialog(
                 )
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     LauncherButton(selected = !editingEnd, onClick = { editingEnd = false }, modifier = Modifier.weight(1f)) {
-                        Text("${ui.t("起点")} $startHex", fontSize = 12.sp)
+                        Text("${ui.t("Start")} $startHex", fontSize = 12.sp)
                     }
                     LauncherButton(selected = editingEnd, onClick = { editingEnd = true }, modifier = Modifier.weight(1f)) {
-                        Text("${ui.t("终点")} $endHex", fontSize = 12.sp)
+                        Text("${ui.t("End")} $endHex", fontSize = 12.sp)
                     }
                 }
                 listOf("R", "G", "B").forEachIndexed { index, label ->
@@ -534,7 +534,7 @@ private fun LoadingBarColorDialog(
                 }
             }
         },
-        dismissButton = { LauncherButton(onClick = onDismiss) { Text(ui.t("取消")) } },
-        confirmButton = { LauncherButton(onClick = { onConfirm(startHex, endHex) }) { Text(ui.t("确定")) } },
+        dismissButton = { LauncherButton(onClick = onDismiss) { Text(ui.t("Cancel")) } },
+        confirmButton = { LauncherButton(onClick = { onConfirm(startHex, endHex) }) { Text(ui.t("OK")) } },
     )
 }

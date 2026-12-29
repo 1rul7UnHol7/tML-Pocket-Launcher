@@ -829,16 +829,6 @@
         0
       ],
       "scale": 1
-    },
-    "mobile.action.direct-touch": {
-      "displayName": "Direct touch",
-      "file": "MobileControls/DirectTouchGlyph.png",
-      "category": "action",
-      "offset": [
-        0,
-        0
-      ],
-      "scale": 1
     }
   },
   "mappings": {
@@ -926,7 +916,6 @@
     "DashGlyphLeft": "mobile.action.dash-left",
     "PerformanceGlyph": "mobile.action.performance",
     "EditCurrentPageGlyph": "mobile.action.edit-current-page",
-    "TrackpadGlyph": "mobile.action.trackpad",
-    "DirectTouchGlyph": "mobile.action.direct-touch"
+    "TrackpadGlyph": "mobile.action.trackpad"
   }
 }

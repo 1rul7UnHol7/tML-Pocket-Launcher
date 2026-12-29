@@ -49,10 +49,10 @@ object TmodReader {
     // ID from the header without loading the file table or inflating Info.
     internal fun readName(file: File): String =
         DataInputStream(BufferedInputStream(file.inputStream(), 512)).use { input ->
-            require(input.readInt() == 0x544D4F44) { "游戏模组格式无效" } // TMOD
+            require(input.readInt() == 0x544D4F44) { "Invalid mod format." } // TMOD
             readString(input) // loader version
             val skip = 20 + 256 + 4 // hash, signature and body length
-            require(input.skipBytes(skip) == skip) { "模组长度不匹配或已损坏" }
+            require(input.skipBytes(skip) == skip) { "The mod file has an incorrect length or is damaged." }
             readString(input)
         }
 
@@ -60,16 +60,16 @@ object TmodReader {
         fun integer(): Int = Integer.reverseBytes(input.readInt())
         fun string(): String = readString(input)
         val magic = ByteArray(4).also(input::readFully)
-        require(String(magic, Charsets.US_ASCII) == "TMOD") { "游戏模组格式无效" }
+        require(String(magic, Charsets.US_ASCII) == "TMOD") { "Invalid mod format." }
         string()
         input.seek(input.filePointer + 20 + 256)
         val dataLength = integer()
-        require(dataLength >= 0 && input.length() - input.filePointer == dataLength.toLong()) { "模组长度不匹配或已损坏" }
+        require(dataLength >= 0 && input.length() - input.filePointer == dataLength.toLong()) { "The mod file has an incorrect length or is damaged." }
         val id = string()
         if (id !in requested) return@use null
         string()
         val count = integer()
-        require(count in 1..100_000) { "模组文件表超出限制" }
+        require(count in 1..100_000) { "The mod file table exceeds the limit." }
         data class Entry(val name: String, val size: Int, val packed: Int, val offset: Long)
         val entries = ArrayList<Entry>()
         val tableBuffer = object : BufferedInputStream(Channels.newInputStream(input.channel)) {
@@ -81,13 +81,13 @@ object TmodReader {
             val name = readString(table)
             val size = Integer.reverseBytes(table.readInt())
             val packed = Integer.reverseBytes(table.readInt())
-            require(size >= 0 && packed >= 0) { "模组文件长度无效" }
+            require(size >= 0 && packed >= 0) { "Invalid mod file length." }
             entries.add(Entry(name, size, packed, offset))
             offset = Math.addExact(offset, packed.toLong())
-            require(offset <= dataLength) { "模组文件表越界" }
+            require(offset <= dataLength) { "The mod file table extends past the end of the file." }
         }
         val dataStart = input.filePointer - tableBuffer.unreadBytes
-        require(dataStart + offset == input.length()) { "模组数据区不完整" }
+        require(dataStart + offset == input.length()) { "The mod data is incomplete." }
         val choices = listOf(
             "icon_workshop.gif", "icon.gif", "icon_small.gif",
             "icon_workshop.webp", "icon.webp", "icon_small.webp",
@@ -97,7 +97,7 @@ object TmodReader {
             it.name.equals(target, true) && it.size in 1..MAX_ICON_BYTES && it.packed in 1..MAX_ICON_BYTES
         } }
             ?: return@use null
-        require(dataStart + icon.offset + icon.packed <= input.length()) { "模组图标数据越界" }
+        require(dataStart + icon.offset + icon.packed <= input.length()) { "The mod icon extends past the end of the file." }
         input.seek(dataStart + icon.offset)
         val packed = ByteArray(icon.packed).also(input::readFully)
         val bytes = if (icon.size == icon.packed) packed else inflateIcon(packed, icon.size)
@@ -115,23 +115,23 @@ object TmodReader {
             fun integer(): Int = Integer.reverseBytes(input.readInt())
             fun string(): String = readString(input)
             val magic = ByteArray(4).also(input::readFully)
-            require(String(magic, Charsets.US_ASCII) == "TMOD") { "游戏模组格式无效" }
+            require(String(magic, Charsets.US_ASCII) == "TMOD") { "Invalid mod format." }
             val loader = string()
             require(
                 (loader.substringBefore('.').toIntOrNull() ?: 0) >= 1 || loader.startsWith("0.11")
             ) {
-                "游戏模组格式过旧，请导入适用于新版 tModLoader 的模组"
+                "This mod uses an old format. Import a mod built for a newer tModLoader."
             }
             val hash = ByteArray(20).also(input::readFully)
             input.seek(input.filePointer + 256)
             val length = integer()
             val hashStart = input.filePointer
-            require(length >= 0 && input.length() - hashStart == length.toLong()) { "模组长度不匹配或已损坏" }
+            require(length >= 0 && input.length() - hashStart == length.toLong()) { "The mod file has an incorrect length or is damaged." }
             val name = string()
-            require(name.matches(modInternalName)) { "无效的模组内部名称" }
+            require(name.matches(modInternalName)) { "Invalid internal mod name." }
             val version = string()
             val count = integer()
-            require(count in 1..100_000) { "模组文件表超出限制" }
+            require(count in 1..100_000) { "The mod file table exceeds the limit." }
             data class InfoEntry(
                 val length: Int,
                 val compressed: Int,
@@ -148,19 +148,19 @@ object TmodReader {
                 val path = readString(table)
                 val unpacked = Integer.reverseBytes(table.readInt())
                 val packed = Integer.reverseBytes(table.readInt())
-                require(unpacked >= 0 && packed >= 0) { "模组文件长度无效" }
+                require(unpacked >= 0 && packed >= 0) { "Invalid mod file length." }
                 if (path == "Info") {
-                    if (infoEntry != null) throw IOException("缺少唯一的 Info 元数据")
+                    if (infoEntry != null) throw IOException("The mod must contain exactly one Info metadata entry.")
                     infoEntry = InfoEntry(unpacked, packed, offset)
                 }
                 offset += packed
-                require(offset <= length) { "模组文件表越界" }
+                require(offset <= length) { "The mod file table extends past the end of the file." }
             }
             val dataStart = input.filePointer - tableBuffer.unreadBytes
-            require(dataStart + offset == input.length()) { "模组数据区不完整" }
+            require(dataStart + offset == input.length()) { "The mod data is incomplete." }
             val info =
-                infoEntry ?: throw IOException("缺少唯一的 Info 元数据")
-            require(info.length <= 1024 * 1024 && info.compressed <= 1024 * 1024) { "模组元数据过大" }
+                infoEntry ?: throw IOException("The mod must contain exactly one Info metadata entry.")
+            require(info.length <= 1024 * 1024 && info.compressed <= 1024 * 1024) { "Mod metadata is too large." }
             if (verifyHash) {
                 input.seek(hashStart)
                 val digest = MessageDigest.getInstance("SHA-1")
@@ -170,7 +170,7 @@ object TmodReader {
                     if (read < 0) break
                     digest.update(buffer, 0, read)
                 }
-                require(MessageDigest.isEqual(hash, digest.digest())) { "模组 SHA-1 完整性校验失败" }
+                require(MessageDigest.isEqual(hash, digest.digest())) { "The mod failed SHA-1 verification." }
             }
             input.seek(dataStart + info.offset)
             val raw = ByteArray(info.compressed).also(input::readFully)
@@ -183,10 +183,10 @@ object TmodReader {
                         while (true) {
                             val read = stream.read(buffer)
                             if (read < 0) break
-                            require(output.size() + read <= info.length) { "模组 Info 解压长度不匹配" }
+                            require(output.size() + read <= info.length) { "The extracted mod Info length does not match." }
                             output.write(buffer, 0, read)
                         }
-                        require(output.size() == info.length) { "模组 Info 解压长度不匹配" }
+                        require(output.size() == info.length) { "The extracted mod Info length does not match." }
                         output.toByteArray()
                     }
             var title = name
@@ -223,7 +223,7 @@ object TmodReader {
                             var entry = text()
                             var items = 0
                             while (entry.isNotEmpty()) {
-                                require(++items <= 4096) { "模组依赖列表过长" }
+                                require(++items <= 4096) { "The mod dependency list is too long." }
                                 if (tag == "modReferences") deps.add(entry)
                                 if (tag == "weakReferences") optionalDeps.add(entry)
                                 entry = text()
@@ -231,7 +231,7 @@ object TmodReader {
                         }
                         in textTags -> text()
                         in flags -> Unit
-                        else -> throw IOException("未知的游戏模组元数据字段：$tag，请更新启动器")
+                        else -> throw IOException("Unknown mod metadata field: $tag. Update the launcher.")
                     }
                 }
             }
@@ -254,13 +254,13 @@ object TmodReader {
         var shift = 0
         while (true) {
             val next = input.readUnsignedByte()
-            require(shift < 28 || next <= 7) { "游戏模组中的字符串长度无效" }
+            require(shift < 28 || next <= 7) { "Invalid string length in the mod." }
             size = size or ((next and 127) shl shift)
             if (next and 128 == 0) break
             shift += 7
-            require(shift <= 28) { "游戏模组中的字符串长度无效" }
+            require(shift <= 28) { "Invalid string length in the mod." }
         }
-        require(size in 0..262_144) { "游戏模组中的字符串过长" }
+        require(size in 0..262_144) { "A string in the mod is too long." }
         return ByteArray(size).also(input::readFully).toString(Charsets.UTF_8)
     }
 
@@ -271,10 +271,10 @@ object TmodReader {
             while (true) {
                 val read = stream.read(buffer)
                 if (read < 0) break
-                require(output.size() + read <= expectedSize && output.size() + read <= MAX_ICON_BYTES) { "模组图标解压长度超出限制" }
+                require(output.size() + read <= expectedSize && output.size() + read <= MAX_ICON_BYTES) { "The extracted mod icon exceeds the size limit." }
                 output.write(buffer, 0, read)
             }
-            require(output.size() == expectedSize) { "模组图标解压长度不匹配" }
+            require(output.size() == expectedSize) { "The extracted mod icon length does not match." }
             output.toByteArray()
         }
 

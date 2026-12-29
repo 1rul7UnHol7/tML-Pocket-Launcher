@@ -1,6 +1,10 @@
 package app.com.tmlpocket.feature.launcher.ui
 
 import android.content.Intent
+import app.com.tmlpocket.feature.launcher.InstalledModTranslator
+import app.com.tmlpocket.feature.mods.TranslationScope
+import app.com.tmlpocket.feature.mods.TranslationTitle
+import app.com.tmlpocket.feature.mods.isTranslationWorkshopId
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
@@ -56,11 +60,96 @@ internal data class ModDetailTarget(
     val initialTab: String = "overview", // "overview" | "comments" | "changes" | "config"
 )
 
+internal data class DetailTranslationInputs(
+    val bodyScope: TranslationScope, val bodyTexts: List<String>,
+    val descriptionScope: TranslationScope, val description: String,
+)
+
+internal fun detailTranslationInputs(
+    title: TranslationTitle, page: String, tab: String, detail: JSONObject?, localMod: JSONObject?,
+    comments: List<JSONObject>, changes: List<JSONObject>,
+): DetailTranslationInputs {
+    // Even an incomplete overview can match item passages. Only descriptions belong to that scene.
+    val bodyScene = when {
+        tab != "overview" -> tab
+        page == "mods" || page == "workshop-resources" -> page
+        else -> "workshop"
+    }
+    val body = buildList {
+        when (tab) {
+            "overview" -> {
+                val features = detail?.optJSONArray("features").storeStrings()
+                addAll(features.ifEmpty { detail?.optJSONArray("tags").storeStrings().take(5) }.take(6))
+                add(detail?.optString("modSide").orEmpty())
+            }
+            "changes" -> changes.forEach { add(it.optString("description")) }
+            "comments" -> comments.forEach { add(it.optString("text")) }
+            else -> Unit
+        }
+    }.filter(String::isNotBlank).distinct()
+    val full = if (detail?.optBoolean("hasFullDescription", false) == true) {
+        detail.optString("fullDescription").takeIf { it.isNotBlank() }
+    } else null
+    val description = full ?: detail?.optString("description")?.takeIf { it.isNotBlank() }
+        ?: localMod?.optString("description").orEmpty()
+    return DetailTranslationInputs(title.pageScope(bodyScene), body,
+        title.scope.copy(scene = "overview", complete = full != null), description)
+}
+
+internal data class DetailDependency(
+    val title: TranslationTitle, val suffix: String = "", val link: Boolean = false,
+) {
+    fun label(translations: TranslationResult, original: Boolean): String {
+        val text = stripTerrariaAndBbCode(if (original) title.source else translations.title(title))
+        if (link) return (if (text.isBlank()) "" else "$text · ") + "Workshop #${title.workshopId} ↗"
+        return text.ifBlank { title.modId } + suffix
+    }
+}
+
+internal fun detailDependencies(
+    local: JSONObject?, detail: JSONObject?, installed: JSONArray?, matches: Map<String, JSONObject?>,
+): List<DetailDependency> {
+    val rows = local?.optJSONArray("dependencies").objects()
+    val references = if (rows.isEmpty()) detail?.tag("modreferences").orEmpty().split(',')
+        .map(String::trim).filter(String::isNotBlank) else emptyList()
+    val byName = mutableMapOf<String, String>()
+    if (rows.isNotEmpty() || references.isNotEmpty()) {
+        for (mod in installed.objects()) {
+            val name = mod.libraryString("id")
+            if (name.isBlank() || mod.libraryString("error").isNotBlank()) continue
+            val key = name.lowercase()
+            // Multiple installed copies are not an unambiguous Workshop match.
+            byName[key] = if (key in byName) "" else mod.libraryString("workshopId").takeIf(::isTranslationWorkshopId)
+                ?: matches[name]?.libraryString("id")?.takeIf(::isTranslationWorkshopId).orEmpty()
+        }
+    }
+    fun title(name: String, source: String, id: String = ""): TranslationTitle {
+        val workshop = id.takeIf(::isTranslationWorkshopId) ?: byName[name.lowercase()].orEmpty()
+        return TranslationTitle(source.ifBlank { name }, workshop, name)
+    }
+    if (rows.isNotEmpty()) return rows.map { dep ->
+        val input = title(dep.libraryString("name"), dep.libraryString("title"), dep.libraryString("workshopId"))
+        DetailDependency(input, " (${dep.optString("status")})")
+    }
+    return buildList {
+        for (reference in references) {
+            val name = reference.substringBefore('@')
+            add(DetailDependency(title(name, name), reference.removePrefix(name)))
+        }
+        // Steam child IDs and mod references are independent lists, not parallel arrays.
+        // An ID alone can resolve a manual name without asking the model to translate an ID.
+        for (id in detail?.optJSONArray("dependencyIds").storeStrings()) {
+            if (isTranslationWorkshopId(id)) add(DetailDependency(TranslationTitle("", id), link = true))
+        }
+    }
+}
+
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun ModDetailSheet(
     ui: LauncherUi,
     target: ModDetailTarget,
+    dependencyMatches: Map<String, JSONObject?> = emptyMap(),
     onToggleEnabled: ((String, Boolean) -> Unit)? = null,
     onDeleted: ((String) -> Unit)? = null,
     onClose: () -> Unit,
@@ -77,7 +166,7 @@ internal fun ModDetailSheet(
     val isInstalled = localMod != null
     val isBuiltin = localMod?.optBoolean("builtin") == true
     val workshopId = target.workshopId.ifBlank { target.initialWorkshopItem?.optString("id").orEmpty() }
-    val hasWorkshop = workshopId.matches(Regex("[0-9]{1,20}"))
+    val hasWorkshop = workshopId.matches(Regex("[1-9][0-9]{0,19}"))
 
     var activeTab by rememberSaveable(workshopId, localId) {
         mutableStateOf(
@@ -94,15 +183,6 @@ internal fun ModDetailSheet(
     var detailLoading by remember(workshopId) { mutableStateOf(hasWorkshop) }
     var detailError by remember(workshopId) { mutableStateOf("") }
 
-    // Steam session state (for voting & posting comments)
-    var steamSignedIn by remember { mutableStateOf(false) }
-    var steamAccount by remember { mutableStateOf("") }
-
-    // Social state
-    var myVote by remember(workshopId) { mutableStateOf<Boolean?>(null) }
-    var voteBusy by remember(workshopId) { mutableStateOf(false) }
-    var socialToast by remember(workshopId) { mutableStateOf("") }
-
     // Gallery index
     var shotIndex by remember(workshopId) { mutableIntStateOf(0) }
 
@@ -118,8 +198,6 @@ internal fun ModDetailSheet(
     var comments by remember(workshopId) { mutableStateOf<List<JSONObject>>(emptyList()) }
     var commentsLoaded by remember(workshopId) { mutableStateOf(false) }
     var commentsError by remember(workshopId) { mutableStateOf("") }
-    var commentDraft by remember(workshopId) { mutableStateOf("") }
-    var postingComment by remember(workshopId) { mutableStateOf(false) }
 
     // Safe 2-tap Delete state
     var deleteArmed by remember(localId) { mutableStateOf(false) }
@@ -138,12 +216,6 @@ internal fun ModDetailSheet(
     }
 
     LaunchedEffect(workshopId) {
-        runCatching {
-            val status = ui.request("store.status") as? JSONObject
-            val steam = status?.optJSONObject("steam")
-            steamSignedIn = steam?.optString("phase") == "ready"
-            steamAccount = steam?.optString("account").orEmpty()
-        }
         if (hasWorkshop) {
             detailLoading = true
             detailError = ""
@@ -194,7 +266,7 @@ internal fun ModDetailSheet(
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                commentsError = e.message ?: ui.t("读取评论失败")
+                commentsError = e.message ?: ui.t("Failed to load comments")
             } finally {
                 commentsLoading = false
             }
@@ -211,19 +283,56 @@ internal fun ModDetailSheet(
     val rawTitle = detail?.optString("title")?.takeIf { it.isNotBlank() }
         ?: localMod?.optString("title")?.takeIf { it.isNotBlank() }
         ?: localId.ifBlank { workshopId }
-    val title = stripTerrariaAndBbCode(rawTitle).ifBlank { localId.ifBlank { workshopId } }
-    val richTitle = remember(rawTitle, darkSurface, colors.primary) {
-        formatTerrariaRichText(rawTitle, darkSurface = darkSurface, accentColor = colors.primary)
+    val translator = InstalledModTranslator.get(context)
+    val translationState by translator.state.collectAsState()
+    val translatingEnabled = translationState.activeFor(ui.language) && !ui.launching && !ui.state.optBoolean("gameRunning")
+    var original by rememberSaveable(workshopId, localId, translatingEnabled) { mutableStateOf(false) }
+    var configResult by remember(workshopId, localId, activeTab) { mutableStateOf(TranslationResult()) }
+    val modId = localId.ifBlank {
+        if (target.appId == RustStoreState.MODS_APP_ID) detail?.workshopModId().orEmpty().ifBlank {
+            target.initialWorkshopItem?.workshopModId().orEmpty()
+        } else ""
+    }
+    // Keep title corrections separate even when the description contains exactly the same text.
+    val title = remember(rawTitle) { stripTerrariaAndBbCode(rawTitle) }.ifBlank { localId.ifBlank { workshopId } }
+    val titleInput = TranslationTitle(rawTitle, workshopId, modId)
+    val installedMods = ui.state.optJSONArray("mods")
+    val dependencies = if (activeTab == "overview") remember(localMod, detail, installedMods, dependencyMatches) {
+        detailDependencies(localMod, detail, installedMods, dependencyMatches)
+    } else emptyList()
+    val titleInputs = remember(titleInput, dependencies) {
+        dependencies.mapTo(linkedSetOf(titleInput)) { it.title }
+    }
+    val titleResult = rememberWorkshopTitles(ui, titleInputs)
+    val translatedTitle = titleResult.title(titleInput)
+    val inputs = remember(titleInput, ui.page, activeTab, detail, localMod, comments, changes) {
+        detailTranslationInputs(titleInput, ui.page, activeTab, detail, localMod, comments, changes)
+    }
+    val result = rememberTranslationResult(ui, inputs.bodyTexts, inputs.bodyScope)
+    // The document must not share a result map with tags or a dependency of the same name.
+    val description = inputs.description
+    val descriptionResult = if (activeTab == "overview" && description.isNotBlank()) {
+        rememberTranslationResult(ui, listOf(description), inputs.descriptionScope)
+    } else TranslationResult()
+    val translations = result.display(original)
+    val displayTitle = if (original || !translatingEnabled) rawTitle else translatedTitle
+    val header = detailTranslationControls(
+        enabled = translatingEnabled, workshop = hasWorkshop, overview = activeTab == "overview",
+        original = original, title = titleResult, body = result, config = configResult, description = descriptionResult,
+    )
+    var editing by remember { mutableStateOf<WorkshopReviewSession?>(null) }
+    val richTitle = remember(displayTitle, darkSurface, colors.primary) {
+        formatTerrariaRichText(displayTitle, darkSurface = darkSurface, accentColor = colors.primary)
     }
     val author = localMod?.optString("author")?.takeIf { it.isNotBlank() }
         ?: detail?.optString("author")?.takeIf { it.isNotBlank() }
         ?: detail?.optString("creator")?.takeIf { it.isNotBlank() && it != "0" }
-        ?: ui.t("未知作者")
+        ?: ui.t("Unknown author")
     val versionStr = localMod?.optString("version")?.takeIf { it.isNotBlank() }?.let {
         if (!it.startsWith("v", ignoreCase = true)) "v$it" else it
     } ?: ""
     val sizeBytes = localMod?.optLong("size")?.takeIf { it > 0 } ?: detail?.optLong("fileSize") ?: 0L
-    val updatedStr = detail?.optLong("timeUpdated")?.takeIf { it > 0L }?.let { "${ui.t("更新于")} ${formatEpochDate(it)}" } ?: ""
+    val updatedStr = detail?.optLong("timeUpdated")?.takeIf { it > 0L }?.let { "${ui.t("Updated")} ${formatEpochDate(it)}" } ?: ""
     val subtitle = listOf(author, versionStr, if (sizeBytes > 0) librarySize(sizeBytes) else "", updatedStr)
         .filter(String::isNotBlank)
         .joinToString(" · ")
@@ -248,21 +357,41 @@ internal fun ModDetailSheet(
 
     val tabs = remember(hasWorkshop, isInstalled, commentsTotal, changesTotal) {
         buildList {
-            add("overview" to ui.t("概览"))
+            add("overview" to ui.t("Overview"))
             if (hasWorkshop) {
                 val cmSuffix = if (commentsTotal > 0) " (${formatCompactCount(commentsTotal.toLong())})" else ""
-                add("comments" to "${ui.t("评论")}$cmSuffix")
+                add("comments" to "${ui.t("Comments")}$cmSuffix")
                 val chSuffix = if (changesTotal > 0) " ($changesTotal)" else ""
-                add("changes" to "${ui.t("更新日志")}$chSuffix")
+                add("changes" to "${ui.t("Change Notes")}$chSuffix")
             }
-            if (isInstalled) add("config" to ui.t("配置"))
+            if (isInstalled) add("config" to ui.t("Setup"))
         }
     }
 
     LauncherPopup(onClose, LauncherPopupKind.WideModal) {
         BoxWithConstraints(Modifier.fillMaxSize().imePadding()) {
             val portrait = maxWidth < 560.dp
-            val showHeaderSteam = maxWidth >= 700.dp
+            val showHeaderSteam = maxWidth >= 700.dp || header.showCorrection
+            val separateActions = portrait || (header.showCorrection && maxWidth < 700.dp)
+            val actions: @Composable () -> Unit = {
+                tabs.forEach { (id, label) ->
+                    DetailTabButton(label, activeTab == id, btnShape) { activeTab = id }
+                }
+                if (hasWorkshop && showHeaderSteam) {
+                    DetailTabButton("Steam ↗", false, btnShape) {
+                        ui.open("https://steamcommunity.com/sharedfiles/filedetails/?id=$workshopId")
+                    }
+                }
+                if (header.showCorrection) {
+                    DetailTabButton(ui.t("Correct a translation"), false, btnShape, enabled = !detailLoading) {
+                        editing = WorkshopReviewSession(inputs.descriptionScope, translationState.effectiveTargetLanguage,
+                            title, stripTerrariaAndBbCode(translatedTitle), description, inputs.descriptionScope.complete)
+                    }
+                }
+                if (header.viewLabel.isNotEmpty()) {
+                    DetailTabButton(ui.t(header.viewLabel), false, btnShape, enabled = header.canToggle) { original = !original }
+                }
+            }
             Column(Modifier.fillMaxSize()) {
                 // Wide Split-Modal Header: Icon + Badge/Title/Subtitle on left, inline Tabs + Steam + Close on landscape
                 Column(
@@ -326,28 +455,23 @@ internal fun ModDetailSheet(
                             }
                         }
                         Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-                            if (!portrait) {
-                                tabs.forEach { (id, label) ->
-                                    DetailTabButton(label, activeTab == id, btnShape) { activeTab = id }
-                                }
-                                if (hasWorkshop && showHeaderSteam) {
-                                    DetailTabButton("Steam ↗", false, btnShape) {
-                                        ui.open("https://steamcommunity.com/sharedfiles/filedetails/?id=$workshopId")
-                                    }
-                                }
-                            }
-                            PackButton("×", accessibility = ui.t("关闭"), click = onClose)
+                            if (!separateActions) actions()
+                            PackButton("×", accessibility = ui.t("Close"), click = onClose)
                         }
                     }
-                    if (portrait) {
+                    if (separateActions) {
                         Row(
-                            Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        ) {
-                            tabs.forEach { (id, label) ->
-                                DetailTabButton(label, activeTab == id, btnShape) { activeTab = id }
-                            }
-                        }
+                            Modifier.align(Alignment.End).horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.End),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) { actions() }
+                    }
+                    editing?.let { session ->
+                        WorkshopTranslationEditor(
+                            ui, session, !header.showCorrection || !session.matches(inputs.descriptionScope, translationState.effectiveTargetLanguage),
+                            onClose = { editing = null },
+                            onSaved = { editing = null; original = false },
+                        )
                     }
                 }
 
@@ -357,7 +481,7 @@ internal fun ModDetailSheet(
                 Box(Modifier.weight(1f).fillMaxWidth()) {
                     when (activeTab) {
                         "config" -> {
-                            if (isInstalled) ModConfigEditorTab(ui, localId, title)
+                            if (isInstalled) ModConfigEditorTab(ui, localId, stripTerrariaAndBbCode(displayTitle), original) { configResult = it }
                         }
                         "changes" -> {
                             Column(
@@ -369,7 +493,7 @@ internal fun ModDetailSheet(
                                     horizontalArrangement = Arrangement.SpaceBetween,
                                 ) {
                                     Text(
-                                        "${ui.t("更新日志")} ($changesTotal)",
+                                        "${ui.t("Change Notes")} ($changesTotal)",
                                         fontSize = 13.sp,
                                         fontWeight = FontWeight.SemiBold,
                                     )
@@ -380,7 +504,7 @@ internal fun ModDetailSheet(
                                     changesLoading -> Box(Modifier.fillMaxWidth().padding(24.dp), contentAlignment = Alignment.Center) {
                                         CircularProgressIndicator(Modifier.size(24.dp), strokeWidth = 2.5.dp)
                                     }
-                                    changes.isEmpty() -> Text(ui.t("暂无工坊更新日志。"), fontSize = 12.sp, color = colors.onSurfaceVariant)
+                                    changes.isEmpty() -> Text(ui.t("No Workshop change notes available."), fontSize = 12.sp, color = colors.onSurfaceVariant)
                                     else -> changes.forEach { ch ->
                                         Column(
                                             Modifier
@@ -396,8 +520,8 @@ internal fun ModDetailSheet(
                                                 fontWeight = FontWeight.SemiBold,
                                                 color = colors.primary,
                                             )
-                                            val formattedChange = remember(ch.optString("description"), darkSurface, colors.primary) {
-                                                formatTerrariaRichText(ch.optString("description"), darkSurface = darkSurface, accentColor = colors.primary)
+                                            val formattedChange = remember(ch.optString("description"), translations, darkSurface, colors.primary) {
+                                                formatTerrariaRichText(translations[ch.optString("description")] ?: ch.optString("description"), darkSurface = darkSurface, accentColor = colors.primary)
                                             }
                                             if (formattedChange.text.isNotBlank()) {
                                                 Text(
@@ -408,7 +532,7 @@ internal fun ModDetailSheet(
                                                 )
                                             } else {
                                                 Text(
-                                                    ui.t("无文字说明"),
+                                                    ui.t("No description"),
                                                     fontSize = 12.sp,
                                                     color = colors.onSurfaceVariant,
                                                     lineHeight = 18.sp,
@@ -429,12 +553,12 @@ internal fun ModDetailSheet(
                                     verticalAlignment = Alignment.CenterVertically,
                                 ) {
                                     Text(
-                                        "${ui.t("评论")} · $commentsTotal",
+                                        "${ui.t("Comments")} · $commentsTotal",
                                         fontSize = 12.sp,
                                         fontWeight = FontWeight.SemiBold,
                                     )
                                     Text(
-                                        ui.t(if (steamSignedIn) "已登录：$steamAccount" else "公开只读"),
+                                        ui.t("Public read-only"),
                                         Modifier
                                             .background(colors.primaryContainer, shape)
                                             .padding(horizontal = 7.dp, vertical = 2.dp),
@@ -455,7 +579,7 @@ internal fun ModDetailSheet(
                                             CircularProgressIndicator(Modifier.size(24.dp), strokeWidth = 2.5.dp)
                                         }
                                     } else if (comments.isEmpty()) {
-                                        Text(ui.t("暂无评论。"), fontSize = 12.sp, color = colors.onSurfaceVariant)
+                                        Text(ui.t("No comments yet."), fontSize = 12.sp, color = colors.onSurfaceVariant)
                                     } else {
                                         comments.forEach { cm ->
                                             val isCreator = cm.optBoolean("isCreator")
@@ -486,12 +610,12 @@ internal fun ModDetailSheet(
                                                     ) {
                                                         Row(horizontalArrangement = Arrangement.spacedBy(5.dp), verticalAlignment = Alignment.CenterVertically) {
                                                             Text(cm.optString("author"), fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
-                                                            if (isCreator) SettingsBadge(ui.t("作者"))
+                                                            if (isCreator) SettingsBadge(ui.t("Creator"))
                                                         }
                                                         Text(cm.optString("timestamp"), fontSize = 10.sp, color = colors.onSurfaceVariant)
                                                     }
-                                                    val formattedComment = remember(cm.optString("text"), darkSurface, colors.primary) {
-                                                        formatTerrariaRichText(cm.optString("text"), darkSurface = darkSurface, accentColor = colors.primary)
+                                                    val formattedComment = remember(cm.optString("text"), translations, darkSurface, colors.primary) {
+                                                        formatTerrariaRichText(translations[cm.optString("text")] ?: cm.optString("text"), darkSurface = darkSurface, accentColor = colors.primary)
                                                     }
                                                     Text(formattedComment, fontSize = 12.sp, lineHeight = 17.sp)
                                                 }
@@ -503,85 +627,14 @@ internal fun ModDetailSheet(
                                                     onClick = { loadComments(comments.size, append = true) },
                                                     enabled = !commentsLoading,
                                                 ) {
-                                                    Text(ui.t(if (commentsLoading) "正在加载…" else "加载更多评论"), fontSize = 12.sp)
+                                                    Text(ui.t(if (commentsLoading) "Loading…" else "Load more comments"), fontSize = 12.sp)
                                                 }
                                             }
                                         }
                                     }
                                 }
-                                HorizontalDivider(color = colors.outline)
-                                // Comment composer bar (Steam-only post, anonymous read)
-                                Box(Modifier.fillMaxWidth().padding(10.dp)) {
-                                    if (!steamSignedIn) {
-                                        Row(
-                                            Modifier
-                                                .fillMaxWidth()
-                                                .background(colors.surfaceVariant.copy(alpha = 0.4f), shape)
-                                                .border(1.dp, colors.outline, shape)
-                                                .padding(horizontal = 12.dp, vertical = 8.dp),
-                                            horizontalArrangement = Arrangement.SpaceBetween,
-                                            verticalAlignment = Alignment.CenterVertically,
-                                        ) {
-                                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-                                                Icon(Icons.Rounded.Lock, null, Modifier.size(15.dp), tint = colors.onSurfaceVariant)
-                                                Text(ui.t("登录 Steam 账户后即可发表评论"), fontSize = 12.sp, color = colors.onSurfaceVariant)
-                                            }
-                                            LauncherButton(onClick = {
-                                                onClose()
-                                                ui.navigate("steam")
-                                            }) { Text(ui.t("登录 Steam"), fontSize = 11.sp) }
-                                        }
-                                    } else {
-                                        fun submitComment() {
-                                            val text = commentDraft.trim()
-                                            val creator = detail?.optString("creator").orEmpty()
-                                            if (text.isEmpty() || creator.isBlank() || postingComment) return
-                                            scope.launch {
-                                                postingComment = true
-                                                commentsError = ""
-                                                try {
-                                                    val res = ui.request(
-                                                        "workshop.comments.post",
-                                                        params("creator" to creator, "id" to workshopId, "comment" to text),
-                                                    ) as JSONObject
-                                                    commentDraft = ""
-                                                    commentsTotal = res.optInt("total", commentsTotal + 1)
-                                                    val refreshed = res.optJSONArray("comments").objects()
-                                                    if (refreshed.isNotEmpty()) comments = refreshed
-                                                    else loadComments(0, append = false)
-                                                    ui.notify(ui.t("评论已发布"))
-                                                } catch (e: CancellationException) {
-                                                    throw e
-                                                } catch (e: Exception) {
-                                                    commentsError = e.message ?: ui.t("发表评论失败")
-                                                } finally {
-                                                    postingComment = false
-                                                }
-                                            }
-                                        }
-                                        Row(
-                                            Modifier.fillMaxWidth(),
-                                            horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                            verticalAlignment = Alignment.CenterVertically,
-                                        ) {
-                                            OutlinedTextField(
-                                                value = commentDraft,
-                                                onValueChange = { commentDraft = it.take(1000) },
-                                                modifier = Modifier.weight(1f),
-                                                singleLine = true,
-                                                placeholder = { Text(ui.t("添加 Steam 创意工坊评论…"), fontSize = 12.sp) },
-                                                textStyle = LocalTextStyle.current.copy(fontSize = 12.sp),
-                                                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
-                                                keyboardActions = KeyboardActions(onSend = { submitComment() }),
-                                            )
-                                            LauncherButton(
-                                                onClick = ::submitComment,
-                                                enabled = commentDraft.isNotBlank() && !postingComment,
-                                            ) {
-                                                Text(ui.t(if (postingComment) "发送中" else "发布"), fontSize = 12.sp)
-                                            }
-                                        }
-                                    }
+                                LauncherButton(onClick = { ui.open("https://steamcommunity.com/sharedfiles/filedetails/?id=$workshopId") }) {
+                                    Text("Steam ↗")
                                 }
                             }
                         }
@@ -702,47 +755,22 @@ internal fun ModDetailSheet(
 
                                     // Compact Social Bar (Upvote / Downvote / Share)
                                     if (hasWorkshop) {
-                                        val votesUp = (detail?.optLong("votesUp") ?: 0L) + if (myVote == true) 1L else 0L
-                                        val votesDown = (detail?.optLong("votesDown") ?: 0L) + if (myVote == false) 1L else 0L
+                                        val votesUp = (detail?.optLong("votesUp") ?: 0L)
+                                        val votesDown = (detail?.optLong("votesDown") ?: 0L)
                                         Row(
                                             Modifier.fillMaxWidth(),
                                             horizontalArrangement = Arrangement.spacedBy(6.dp),
                                             verticalAlignment = Alignment.CenterVertically,
                                         ) {
-                                            fun submitVote(up: Boolean) {
-                                                if (!steamSignedIn) {
-                                                    socialToast = ui.t("请先登录 Steam 再进行投票")
-                                                    return
-                                                }
-                                                if (voteBusy) return
-                                                scope.launch {
-                                                    voteBusy = true
-                                                    socialToast = ""
-                                                    try {
-                                                        ui.request("workshop.vote", params("id" to workshopId, "voteUp" to up))
-                                                        myVote = up
-                                                        socialToast = ui.t(if (up) "已点赞" else "已点踩")
-                                                    } catch (e: CancellationException) {
-                                                        throw e
-                                                    } catch (e: Exception) {
-                                                        socialToast = e.message ?: ui.t("投票失败")
-                                                    } finally {
-                                                        voteBusy = false
-                                                    }
-                                                }
-                                            }
-                                            DetailTabButton("👍 ${formatCompactCount(votesUp)}", myVote == true, btnShape) { submitVote(true) }
-                                            DetailTabButton("👎 ${formatCompactCount(votesDown)}", myVote == false, btnShape) { submitVote(false) }
-                                            DetailTabButton(ui.t("分享"), false, btnShape) {
+                                            DetailTabButton("👍 ${formatCompactCount(votesUp)}", false, btnShape) { ui.open("https://steamcommunity.com/sharedfiles/filedetails/?id=$workshopId") }
+                                            DetailTabButton("👎 ${formatCompactCount(votesDown)}", false, btnShape) { ui.open("https://steamcommunity.com/sharedfiles/filedetails/?id=$workshopId") }
+                                            DetailTabButton(ui.t("Share"), false, btnShape) {
                                                 val shareUrl = "https://steamcommunity.com/sharedfiles/filedetails/?id=$workshopId"
                                                 val share = Intent(Intent.ACTION_SEND)
                                                     .setType("text/plain")
                                                     .putExtra(Intent.EXTRA_SUBJECT, title)
                                                     .putExtra(Intent.EXTRA_TEXT, "$title\n$shareUrl")
-                                                runCatching { context.startActivity(Intent.createChooser(share, ui.t("分享创意工坊链接"))) }
-                                            }
-                                            if (socialToast.isNotEmpty()) {
-                                                Text(socialToast, fontSize = 11.sp, color = colors.primary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                                runCatching { context.startActivity(Intent.createChooser(share, ui.t("Share Workshop Link"))) }
                                             }
                                         }
                                     }
@@ -758,21 +786,25 @@ internal fun ModDetailSheet(
                                         Text(detailError, fontSize = 12.sp, color = colors.error)
                                     }
 
-                                    // Formatted Description
-                                    val rawDesc = detail?.optString("fullDescription")?.takeIf { it.isNotBlank() }
-                                        ?: detail?.optString("description")?.takeIf { it.isNotBlank() }
-                                        ?: localMod?.optString("description").orEmpty()
+                                    val rawDesc = descriptionResult.display(original)[description] ?: description
                                     val formattedDesc = remember(rawDesc, darkSurface, colors.primary) {
-                                        val parsed = formatTerrariaRichText(rawDesc, darkSurface = darkSurface, accentColor = colors.primary)
-                                        if (parsed.length > 4000) parsed.subSequence(0, 4000) else parsed
+                                        formatTerrariaRichText(rawDesc, darkSurface = darkSurface, accentColor = colors.primary)
                                     }
+                                    var expanded by remember(workshopId, description) { mutableStateOf(false) }
+                                    val truncated = !expanded && formattedDesc.length > 4000
                                     Text(
-                                        formattedDesc.takeIf { it.text.isNotBlank() }
-                                            ?: androidx.compose.ui.text.AnnotatedString(ui.t("暂无模组简介。")),
+                                        when {
+                                            formattedDesc.text.isBlank() -> androidx.compose.ui.text.AnnotatedString(ui.t("No mod description available."))
+                                            truncated -> formattedDesc.subSequence(0, if (formattedDesc[3999].isHighSurrogate()) 3999 else 4000)
+                                            else -> formattedDesc
+                                        },
                                         fontSize = 12.sp,
                                         color = colors.onSurface,
                                         lineHeight = 18.sp,
                                     )
+                                    if (truncated) {
+                                        TextButton(onClick = { expanded = true }) { Text(ui.t("Show full description")) }
+                                    }
 
                                     // Feature #tag chips matching the approved design
                                     val tagChips = remember(detail, localMod) {
@@ -790,7 +822,7 @@ internal fun ModDetailSheet(
                                         ) {
                                             tagChips.forEach { chip ->
                                                 Text(
-                                                    chip,
+                                                    if (chip.startsWith("#")) "#" + (translations[chip.drop(1)] ?: chip.drop(1)) else translations[chip] ?: chip,
                                                     Modifier
                                                         .background(colors.primaryContainer.copy(alpha = 0.65f), shape)
                                                         .border(1.dp, colors.primary.copy(alpha = 0.35f), shape)
@@ -814,25 +846,25 @@ internal fun ModDetailSheet(
                                     ) {
                                         if (hasWorkshop && detail != null) {
                                             val info = detail!!
-                                            MetaRow(ui.t("订阅数"), formatCompactCount(info.optLong("subscriptions")))
+                                            MetaRow(ui.t("Subscribers"), formatCompactCount(info.optLong("subscriptions")))
                                             val modSide = info.optString("modSide").ifBlank { "—" }
-                                            MetaRow(ui.t("模组端"), modSide)
+                                            MetaRow(ui.t("Mod Side"), translations[modSide] ?: modSide)
                                             val tmlVers = info.optJSONArray("tmlVersions").storeStrings()
                                             if (tmlVers.isNotEmpty()) MetaRow("tModLoader", tmlVers.joinToString(", "))
                                             val langs = info.optJSONArray("languages").storeStrings()
                                             if (langs.isNotEmpty()) {
                                                 val shown = langs.take(4).joinToString(", ") + if (langs.size > 4) " +${langs.size - 4}" else ""
-                                                MetaRow(ui.t("语言"), shown)
+                                                MetaRow(ui.t("Languages"), shown)
                                             }
-                                            MetaRow(ui.t("发布于"), formatEpochDate(info.optLong("timeCreated")))
-                                            MetaRow(ui.t("更新于"), formatEpochDate(info.optLong("timeUpdated")))
+                                            MetaRow(ui.t("Posted"), formatEpochDate(info.optLong("timeCreated")))
+                                            MetaRow(ui.t("Updated"), formatEpochDate(info.optLong("timeUpdated")))
                                             HorizontalDivider(color = colors.outline)
                                             Row(
                                                 Modifier.fillMaxWidth(),
                                                 horizontalArrangement = Arrangement.SpaceBetween,
                                             ) {
                                                 Text(
-                                                    ui.t("查看更新日志 →"),
+                                                    ui.t("Change Notes →"),
                                                     Modifier.clickable { activeTab = "changes" },
                                                     fontSize = 11.sp,
                                                     fontWeight = FontWeight.SemiBold,
@@ -848,48 +880,33 @@ internal fun ModDetailSheet(
                                                 )
                                             }
                                         } else if (localMod != null) {
-                                            MetaRow(ui.t("模组标识"), localId)
-                                            if (versionStr.isNotBlank()) MetaRow(ui.t("版本"), versionStr)
-                                            if (sizeBytes > 0) MetaRow(ui.t("大小"), librarySize(sizeBytes))
-                                            MetaRow(ui.t("来源"), ui.t(if (isBuiltin) "内置组件" else "本地 .tmod 文件"))
+                                            MetaRow(ui.t("Mod ID"), localId)
+                                            if (versionStr.isNotBlank()) MetaRow(ui.t("Version"), versionStr)
+                                            if (sizeBytes > 0) MetaRow(ui.t("Size"), librarySize(sizeBytes))
+                                            MetaRow(ui.t("Source"), ui.t(if (isBuiltin) "Built-in components" else "Local .tmod file"))
                                         }
 
                                         // Dependencies / Required Mods
-                                        val localDeps = localMod?.optJSONArray("dependencies").objects().orEmpty()
-                                        val wsDepNames = detail?.optJSONObject("keyValues")?.optString("modreferences")
-                                            ?.split(',')?.map(String::trim)?.filter(String::isNotBlank).orEmpty()
-                                        val wsDepIds = detail?.optJSONArray("dependencyIds").storeStrings()
-                                        if (localDeps.isNotEmpty() || wsDepNames.isNotEmpty() || wsDepIds.isNotEmpty()) {
+                                        if (dependencies.isNotEmpty()) {
                                             HorizontalDivider(color = colors.outline)
-                                            Text(ui.t("依赖模组"), fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
-                                            localDeps.forEach { dep ->
-                                                val depTitle = stripTerrariaAndBbCode(dep.optString("title", dep.optString("name"))).ifBlank { dep.optString("name") }
+                                            Text(ui.t("Required Mods"), fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+                                            dependencies.forEach { dep ->
                                                 Text(
-                                                    "• $depTitle (${dep.optString("status")})",
+                                                    "• ${dep.label(titleResult, original)}",
+                                                    if (dep.link) Modifier.clickable {
+                                                        ui.open("https://steamcommunity.com/sharedfiles/filedetails/?id=${dep.title.workshopId}")
+                                                    } else Modifier,
                                                     fontSize = 11.sp,
-                                                    color = colors.onSurfaceVariant,
+                                                    color = if (dep.link) colors.primary else colors.onSurfaceVariant,
                                                 )
-                                            }
-                                            if (localDeps.isEmpty()) {
-                                                wsDepNames.forEach { name ->
-                                                    Text("• $name", fontSize = 11.sp, color = colors.onSurfaceVariant)
-                                                }
-                                                wsDepIds.forEach { cid ->
-                                                    Text(
-                                                        "• Workshop #$cid ↗",
-                                                        Modifier.clickable { ui.open("https://steamcommunity.com/sharedfiles/filedetails/?id=$cid") },
-                                                        fontSize = 11.sp,
-                                                        color = colors.primary,
-                                                    )
-                                                }
                                             }
                                         }
                                     }
 
                                     if (deleteArmed && enabledDependents.isNotEmpty()) {
                                         Text(
-                                            ui.t("警告：以下已启用模组依赖此模组，删除后将一并停用：") +
-                                                enabledDependents.joinToString("、"),
+                                            ui.t("Warning: enabled mod(s) depend on this mod and will be disabled: ") +
+                                                enabledDependents.joinToString(ui.t(", ")),
                                             fontSize = 11.sp,
                                             color = colors.error,
                                         )
@@ -944,7 +961,7 @@ internal fun ModDetailSheet(
                                                     ),
                                                 ) {
                                                     Text(
-                                                        ui.t(if (deleteArmed) "再次点击确认删除" else "删除"),
+                                                        ui.t(if (deleteArmed) "Tap again to delete" else "Delete"),
                                                         fontSize = 11.sp,
                                                         fontWeight = if (deleteArmed) FontWeight.Bold else FontWeight.Medium,
                                                     )
@@ -961,20 +978,20 @@ internal fun ModDetailSheet(
                                                     }
                                                 }
                                                 if (dep != null && dep.satisfiedBy(installed?.optString("version"))) {
-                                                    Text("✓ ${ui.t("已安装")}", color = colors.primary)
+                                                    Text("✓ ${ui.t("Installed")}", color = colors.primary)
                                                 } else {
-                                                    StoreWorkshopDownload(ui, dep?.args() ?: params("appId" to target.appId, "id" to workshopId), title)
+                                                    StoreWorkshopDownload(ui, dep?.args() ?: params("appId" to target.appId, "id" to workshopId), title, translationModId = modId)
                                                 }
                                             } else if (isInstalled && !isBuiltin && onToggleEnabled != null) {
                                                 val enabledNow = localMod.optBoolean("enabled")
                                                 LauncherButton(
                                                     onClick = { onToggleEnabled(localId, !enabledNow) },
                                                 ) {
-                                                    Text(ui.t(if (enabledNow) "停用此模组" else "启用此模组"), fontSize = 12.sp)
+                                                    Text(ui.t(if (enabledNow) "Disable this mod" else "Enable Mod"), fontSize = 12.sp)
                                                 }
                                             } else if (isInstalled) {
                                                 Text(
-                                                    "✓ ${ui.t("已安装")}",
+                                                    "✓ ${ui.t("Installed")}",
                                                     Modifier
                                                         .clip(btnShape)
                                                         .background(colors.primaryContainer)
@@ -1023,6 +1040,7 @@ private fun DetailTabButton(
     label: String,
     active: Boolean,
     shape: androidx.compose.ui.graphics.Shape,
+    enabled: Boolean = true,
     onClick: () -> Unit,
 ) {
     val colors = MaterialTheme.colorScheme
@@ -1032,7 +1050,7 @@ private fun DetailTabButton(
             .clip(shape)
             .background(if (active) colors.primaryContainer else colors.surfaceVariant.copy(alpha = 0.4f))
             .border(1.dp, if (active) colors.primary else colors.outline, shape)
-            .clickable(onClick = onClick)
+            .clickable(enabled = enabled, role = androidx.compose.ui.semantics.Role.Button, onClick = onClick)
             .padding(horizontal = 10.dp, vertical = 5.dp),
         fontSize = 11.sp,
         fontWeight = if (active) FontWeight.SemiBold else FontWeight.Medium,

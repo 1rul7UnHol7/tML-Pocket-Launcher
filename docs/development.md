@@ -6,7 +6,7 @@
 - JDK 21
 - Android SDK Platform 37 and NDK 30.0.14904198 rc1
 - CMake 3.22.1, Git and PowerShell
-- Node.js 22+ and npm for the historical browser demo
+- Node.js 22+ for the built-in control artwork.
 
 Configure `JAVA_HOME` and `ANDROID_HOME` locally, or use an ignored `android/local.properties` with `sdk.dir`. Do not embed developer machine paths in committed files. Native dependency sources live under `external/`; managed game sources are not build inputs.
 
@@ -38,6 +38,18 @@ Pop-Location
 
 The general patch assembly is checked out from `external/tML-Pocket-Patches`. The gameplay patch assembly is built from `managed/MobileLauncher.Gameplay`. Both use this checkout's game references and MonoMod dependencies.
 
+### Building the ARM64 Steam client
+
+Use the MaliBridge revision listed in [third-party notices](../THIRD_PARTY_NOTICES.md). The bridge build applies the Steam AHardwareBuffer readback probe to a temporary copy of the server source. Rebuild both components and stage the WebHelper wrapper together before assembling the signed APK.
+
+```powershell
+python scripts/build/build_deck_bridge.py '<MaliBridge>' '<NDK>' '<zig>'
+python scripts/build/prepare_deck_pocket.py '<Deck Pocket>' --steam-api '<Android arm64 libsteam_api.so>'
+.\android\gradlew.bat -p android :app:assembleRelease -PdeckPocket=true
+```
+
+Steam WebHelper uses ANGLE's Vulkan backend through the system driver bridge. Xwayland still needs its GLX entry for startup discovery. The existing runtime download includes Mesa libraries, but the launcher no longer selects Zink. Verify the login page, the Steam menu background and the on-screen keyboard after a driver or WebHelper update.
+
 ### Building the ARMv7 test APK
 
 On ARM64, Settings → Game and runtime selects .NET 10.0.16 (default) or .NET 11.0.0 for the next game launch. Each instance saves its own selection. Both ARM64 runtimes download on demand from NuGet. Upgrading from 10.0.4 requires a new .NET 10 download. All instances on the device share the installation.
@@ -56,7 +68,7 @@ When preparing APK assets, the launcher script also passes `DirectoryBuildPropsP
 
 The APK includes launcher/store hosts and Android native libraries. When the player chooses Set Up Game without a usable tML version selected, the launcher opens the release catalog. The player chooses which release to download and install. The catalog and default download use Gitee for mainland China (CN) and the official GitHub repository elsewhere. Android supplies the mobile network country when available, with the system region as fallback.
 
-The app can download or import additional tML releases. Terraria imports accept Steam ZIPs and GOG Linux `.sh` installers. Downloads use SteamKit/GOG account authorization. Steam downloads verify ownership before downloading and can launch offline. Imported Steam ZIPs require an online ownership check at launch. GOG resources require no login at launch.
+The app can download or import additional tML releases. For Steam, choose **Launch Steam client** and install Terraria in the embedded client. The launcher detects completed installations on return. For GOG, download the game or import a single-file Linux `.sh` installer. GOG resources require no login at launch.
 
 Gradle compiles the Compose launcher and in-game Android overlays with the Android app. Run `:app:compileDebugKotlin` to check UI compilation or `:app:assembleDebug` to build an APK.
 See [implemented Android paths and limits](android-launcher.md).
@@ -80,11 +92,11 @@ Terraria resources again.
 Keep at least 2 GiB free on the device during conversion. The converter uses the installed Terraria PE APK as the
 source of music, sound effects, fonts, and available textures.
 
-Install the APK, import Terraria Content, select/download or import tML, and launch. Confirm the game reaches its main menu, then check touch controls, text input and a second launch for the selected tML release.
+Install the APK, add your Terraria edition, select or install tML, and launch. Confirm the game reaches its main menu, then check touch controls, text input and a second launch for the selected tML release.
 
-For account transport validation, use an account owning Terraria from Games >
-Accounts. Complete Steam Guard or the separate GOG official login page on the
-device; do not put passwords/codes in scripts or logs. Verify ownership, download,
+For account transport validation, use an account that owns Terraria. Open the
+Steam client or the GOG sign-in page from Games. Complete authentication on the
+device and keep passwords and codes out of scripts and logs. Verify ownership, download,
 cancellation, installation rollback on failure and token restore after reopening.
 Store protocol code is in `managed/MobileLauncher.Stores`; Android token/runtime
 glue is in `feature/stores`. Run managed compilation before the Gradle build,

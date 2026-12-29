@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Globalization;
+using System.Reflection;
 using System.Runtime.InteropServices;
 using System.Text;
 using Microsoft.Xna.Framework;
@@ -22,6 +23,7 @@ public sealed class MobileTextInputSystem : MobileSystem
     private static object owner;
     private static bool started;
     private static bool manualKeyboard;
+    private static FieldInfo imeToggleField;
     private Hook startTextHook, stopTextHook;
     private static bool fnaField;
     [ThreadStatic] private static bool managingFna;
@@ -39,7 +41,7 @@ public sealed class MobileTextInputSystem : MobileSystem
     private static ulong? lastTextReader;
     internal static bool HasTextReader => Main.hasFocus && (HasNativeTextField || owner != null || PlayerInput.WritingText
         || lastTextReader is ulong frame && inputFrame - frame <= 1);
-    internal static bool AutoInput => AutoImeEnabled && Main.hasFocus && !MobileTouchInput.UsingKeyboardMouse && !MobileMenuSystem.DrawingEditorScene;
+    internal static bool AutoInput => AutoImeEnabled && Main.hasFocus && MobileJoystickConfig.Instance?.EnableMobileControls == true && !MobileMenuSystem.DrawingEditorScene;
     internal static readonly bool AutoImeEnabled = ReadAutoImeEnabled();
     private static bool ReadAutoImeEnabled()
     {
@@ -55,6 +57,7 @@ public sealed class MobileTextInputSystem : MobileSystem
             On_Main.clrInput += ClearInput;
             On_Main.HandleIME += HandleIme;
             On_PlayerInput.UpdateInput += BeforeUpdateInput;
+            imeToggleField = typeof(Main).GetField("_imeToggle", BindingFlags.Instance | BindingFlags.NonPublic);
             Platform.Get<IImeService>().AddKeyListener(CaptureOverflowKey);
             startTextHook = new Hook(typeof(TextInputEXT).GetMethod(nameof(TextInputEXT.StartTextInput)), (Action<Action>)StartFnaInput);
             stopTextHook = new Hook(typeof(TextInputEXT).GetMethod(nameof(TextInputEXT.StopTextInput)), (Action<Action>)StopFnaInput);
@@ -104,7 +107,8 @@ public sealed class MobileTextInputSystem : MobileSystem
         bool shift = keyboard.IsKeyDown(Keys.LeftShift) || keyboard.IsKeyDown(Keys.RightShift);
         bool shortcut = control && !alt
             || shift && (keyboard.IsKeyDown(Keys.Insert) || keyboard.IsKeyDown(Keys.Delete));
-        if (!Main.hasFocus || keyboard.IsKeyDown(Keys.Back) || shortcut) {
+        if (MobileJoystickConfig.Instance?.EnableMobileControls != true || !Main.hasFocus
+            || keyboard.IsKeyDown(Keys.Back) || shortcut) {
             overflowKeys.Clear();
             seenKeyCount = 0;
             return orig(oldString, allowMultiLine);
@@ -212,6 +216,12 @@ public sealed class MobileTextInputSystem : MobileSystem
     private const int ManualImeRequest = 3;
     private const int FieldClickImeRequest = 4;
 
+    private static void SyncImeToggle(bool enabled)
+    {
+        if (imeToggleField != null && Main.instance != null)
+            imeToggleField.SetValue(Main.instance, enabled);
+    }
+
     private static void OpenSession(Rectangle bounds, bool manualRequest = false)
     {
         if (bounds.Width > 0) TextInputEXT.SetInputRectangle(bounds);
@@ -219,6 +229,8 @@ public sealed class MobileTextInputSystem : MobileSystem
         try {
             var service = Platform.Get<IImeService>();
             if (!service.IsEnabled) service.Enable();
+            // Direct Enable/Disable bypasses Main.HandleIME's _imeToggle cache; keep it in sync.
+            SyncImeToggle(true);
             if (!TextInputEXT.IsTextInputActive()) TextInputEXT.StartTextInput();
         }
         finally { managingFna = false; }
@@ -274,15 +286,21 @@ public sealed class MobileTextInputSystem : MobileSystem
 
     private static void Stop()
     {
+        var service = Platform.Get<IImeService>();
         if (started) {
             started = false;
             managingFna = true;
             try {
-                Platform.Get<IImeService>().Disable();
+                if (service.IsEnabled) service.Disable();
+                SyncImeToggle(false);
                 TextInputEXT.StopTextInput();
             }
             finally { managingFna = false; }
             SetImeVisible(0);
+        }
+        else if (!service.IsEnabled) {
+            // Android can dismiss the IME outside HandleIME; clear _imeToggle so the next field re-arms.
+            SyncImeToggle(false);
         }
         manualKeyboard = fnaField = false;
     }

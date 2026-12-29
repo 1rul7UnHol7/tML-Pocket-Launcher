@@ -37,10 +37,11 @@ internal data class HomeAccount(
     val label get() = if (platform == "steam") "Steam" else "GOG"
     val ready get() = phase == "ready"
     val status get() = when (phase) {
-        "ready" -> "已登录"
-        "signedOut", "disconnected", "error" -> "尚未登录"
-        "unknown" -> "未知"
-        else -> "正在检查"
+        "external" -> LAUNCH_STEAM_CLIENT
+        "ready" -> "Signed in"
+        "signedOut", "disconnected", "error" -> "Signed out"
+        "unknown" -> "Unknown"
+        else -> "Checking"
     }
 }
 
@@ -48,6 +49,7 @@ internal fun List<HomeAccount>.primaryAccount(source: String): HomeAccount? =
     firstOrNull { it.ready && it.platform == source } ?: firstOrNull { it.ready }
 
 private fun profiles(status: JSONObject?, fallback: String) = listOf("steam", "gog").map { platform ->
+    if (platform == "steam") return@map HomeAccount(platform, "external")
     val data = status?.optJSONObject(platform)
     val phase = data?.optString("phase", fallback) ?: fallback
     if (data == null || phase != "ready") HomeAccount(platform, phase)
@@ -70,9 +72,9 @@ internal fun HomeAccounts(ui: LauncherUi, compact: Boolean) {
                     profiles(null, "unknown")
                 }
                 // Sign-ins and persona callbacks are asynchronous. Guests need no polling.
-                if (accounts.all { it.phase == "signedOut" }) break
+                if (accounts.all { it.phase == "signedOut" || it.phase == "external" }) break
                 delay(when {
-                    accounts.any { it.status == "正在检查" } -> 1_800L
+                    accounts.any { it.status == "Checking" } -> 1_800L
                     expanded -> 5_000L
                     else -> 15_000L
                 })
@@ -80,10 +82,12 @@ internal fun HomeAccounts(ui: LauncherUi, compact: Boolean) {
         }
     }
     val primary = accounts.primaryAccount(ui.state.libraryString("terrariaSource"))
-    val status = ui.t(accounts.firstOrNull { it.status != "尚未登录" }?.status ?: "尚未登录")
+    val status = ui.t(accounts.firstOrNull { it.phase != "external" && it.status != "Signed out" }?.status ?: "Signed out")
     val both = accounts.all { it.ready }
-    val description = ui.t("商店账户") + ", " + accounts.joinToString(", ") {
-        "${it.label} ${ui.t(it.status)} ${it.id}"
+    fun accountTitle(account: HomeAccount) = if (account.phase == "external") ui.t(account.status)
+        else "${account.label} · ${ui.t(account.status)}"
+    val description = ui.t("Store accounts") + ", " + accounts.joinToString(", ") {
+        "${accountTitle(it)} ${it.id}".trimEnd()
     }
     Row(
         Modifier.height(40.dp).clip(CircleShape).clickable(role = Role.Button) { expanded = true }
@@ -97,7 +101,7 @@ internal fun HomeAccounts(ui: LauncherUi, compact: Boolean) {
                 Text(if (primary == null) status else primary.label + if (both) " +1" else "",
                     fontWeight = FontWeight.SemiBold, fontSize = 12.sp, lineHeight = 15.sp,
                     maxLines = 1, overflow = TextOverflow.Ellipsis)
-                if (primary != null) Text(primary.id.ifBlank { primary.name.ifBlank { ui.t("已登录") } },
+                if (primary != null) Text(primary.id.ifBlank { primary.name.ifBlank { ui.t("Signed in") } },
                     color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 10.sp, lineHeight = 13.sp,
                     maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
@@ -105,7 +109,7 @@ internal fun HomeAccounts(ui: LauncherUi, compact: Boolean) {
     }
     if (expanded) LauncherAlertDialog(
         onDismissRequest = { expanded = false },
-        title = { Text(ui.t("商店账户")) },
+        title = { Text(ui.t("Store accounts")) },
         text = {
             Column {
                 accounts.forEach { account ->
@@ -116,7 +120,7 @@ internal fun HomeAccounts(ui: LauncherUi, compact: Boolean) {
                         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                         ProfileAvatar(account, small = false)
                         Column(Modifier.weight(1f)) {
-                            Text("${account.label} · ${ui.t(account.status)}", style = MaterialTheme.typography.titleSmall)
+                            Text(accountTitle(account), style = MaterialTheme.typography.titleSmall)
                             if (account.name.isNotBlank()) Text(account.name, maxLines = 1, overflow = TextOverflow.Ellipsis)
                             if (account.id.isNotBlank()) Text("ID  ${account.id}", style = MaterialTheme.typography.bodySmall)
                         }
@@ -125,7 +129,7 @@ internal fun HomeAccounts(ui: LauncherUi, compact: Boolean) {
                 }
             }
         },
-        confirmButton = { TextButton(onClick = { expanded = false }) { Text(ui.t("关闭")) } },
+        confirmButton = { TextButton(onClick = { expanded = false }) { Text(ui.t("Close")) } },
     )
 }
 

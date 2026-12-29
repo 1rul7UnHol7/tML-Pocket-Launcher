@@ -1,6 +1,10 @@
 package app.com.tmlpocket.feature.launcher.ui
 
-import app.com.tmlpocket.feature.launcher.LauncherStrings
+import android.content.res.Resources
+import androidx.annotation.StringRes
+import app.com.tmlpocket.core.localization.LauncherStrings
+import app.com.tmlpocket.feature.settings.LauncherSettings
+import app.com.tmlpocket.feature.settings.resolvedLanguage
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import androidx.activity.ComponentActivity
@@ -72,7 +76,7 @@ internal class LauncherUi(
         }
         val message = snapshot.optString("message")
         if (message != previousMessage && !snapshot.isNull("message")) {
-            record(message, if (snapshot.optBoolean("busy")) "任务" else "提示")
+            record(message, if (snapshot.optBoolean("busy")) "Tasks" else "Notices")
         }
         previousMessage = message
     }
@@ -129,7 +133,7 @@ internal class LauncherUi(
             try {
                 request(operation, params("selectAfterInstall" to selectForGame))
                 completeRuntimeSetup()
-                notify(t("已安装 .NET {version} 运行时").replace("{version}", major))
+                notify(t(".NET {version} runtime installed").replace("{version}", major))
                 if (selectForGame && firstRuntimeInstall && state.libraryString("tml").isEmpty()) {
                     chooseGuidedTml()
                 }
@@ -150,11 +154,11 @@ internal class LauncherUi(
         state.libraryString("tml").isNotEmpty() && state.libraryString("terraria").isNotEmpty() &&
         !state.optBoolean("peContentMismatch")
     val runtimeStatus get() = when {
-        !state.has("runtimeAvailability") -> "正在检查运行时…"
-        isDownloadingDotnetRuntime -> state.optString("message").ifBlank { "正在下载 .NET 运行时…" }
+        !state.has("runtimeAvailability") -> "Checking the runtime…"
+        isDownloadingDotnetRuntime -> state.optString("message").ifBlank { "Downloading .NET runtime…" }
         state.optBoolean("runtime") -> ".NET " + state.optString("effectiveRuntime")
-        canDownloadDotnetRuntime -> "尚未下载 .NET 运行时"
-        else -> "运行时资产缺失"
+        canDownloadDotnetRuntime -> ".NET runtime not downloaded"
+        else -> "Runtime assets missing"
     }
 
     fun startGuidedSetup() {
@@ -169,7 +173,7 @@ internal class LauncherUi(
             state.libraryString("terraria").isEmpty() -> advanceGuidedSetupToAssets()
             needsRuntimeSetup -> {
                 guidedSetupStage = GuidedSetupStage.Idle
-                settingSection = "性能与运行"
+                settingSection = "Performance and runtime"
                 navigate("settings")
                 notify(runtimeStatus)
             }
@@ -190,7 +194,7 @@ internal class LauncherUi(
         if (state.libraryString("terraria").isNotEmpty() && !state.optBoolean("peContentMismatch")) {
             guidedSetupStage = GuidedSetupStage.Idle
             goHome()
-            notify(if (state.optBoolean("ready")) "游戏准备完成，可以开始游玩！" else runtimeStatus)
+            notify(if (state.optBoolean("ready")) "Game setup complete — ready to play!" else runtimeStatus)
         } else {
             advanceGuidedSetupToAssets()
         }
@@ -211,7 +215,7 @@ internal class LauncherUi(
                     startGuidedAndroidSetup(detected)
                 } else {
                     guidedSetupStage = GuidedSetupStage.ManualAssets
-                    if (compatible.isEmpty()) notify("未检测到兼容的 Terraria PE，请选择 Steam、GOG 或本地导入游戏资源。")
+                    if (compatible.isEmpty()) notify("No compatible Terraria PE detected. Launch the Steam client or use the GOG edition.")
                 }
             } catch (cancelled: CancellationException) {
                 throw cancelled
@@ -238,7 +242,7 @@ internal class LauncherUi(
         guidedSetupStage = GuidedSetupStage.Idle
     }
     var patchScope by mutableStateOf("game")
-    var settingSection by mutableStateOf("性能与运行")
+    var settingSection by mutableStateOf("Performance and runtime")
     val launchHistory = mutableStateListOf<String>()
     private var currentDetail by mutableStateOf("")
     var launchDetail: String
@@ -258,8 +262,12 @@ internal class LauncherUi(
     var handoff by mutableStateOf(false)
     var launchError by mutableStateOf("")
     var lastLaunch = JSONObject()
+    private val transition = GameLaunchTransition()
+    val launching get() = transition.active
+    val showingGameLoading get() = launching && launchError.isEmpty()
+
     fun finishLaunch() {
-        launching = false
+        transition.finish()
         launchProgressPercent = 0
         modLoad = null
         launchModsDir = ""
@@ -268,22 +276,25 @@ internal class LauncherUi(
         launchError = ""
     }
 
-    var launching by mutableStateOf(false)
     var missingPe by mutableStateOf(false)
     var returnToGame by mutableStateOf<(() -> Unit)?>(null)
     val pages = mutableStateListOf("home")
     val page get() = pages.last()
     val preferences get() = state.optJSONObject("preferences") ?: JSONObject()
-    val language get() = when (val choice = preferences.optString("language", "system")) {
-        "system" -> activity.resources.configuration.locales[0].language
-        else -> choice.substringBefore('-')
-    }
+    val language get() = preferences.resolvedLanguage(activity.resources.configuration.locales[0].toLanguageTag())
     private val strings = LauncherStrings(activity.resources)
     override fun t(source: String): String = strings.translate(language, source)
+
+    // Resolve XML strings against the launcher selection, not the device's default locale.
+    private val resourcesByLanguage = mutableMapOf<String, Resources>()
+    fun localizedString(@StringRes id: Int): String = resourcesByLanguage.getOrPut(language) {
+        LauncherSettings(activity).localizedContext(preferences).resources
+    }.getString(id)
+
     var toast by mutableStateOf("")
         private set
     private var toastTimer: Job? = null
-    fun notify(message: String, kind: String = "提示") {
+    fun notify(message: String, kind: String = "Notices") {
         record(message, kind)
         toast = t(message)
         toastTimer?.cancel()
@@ -292,7 +303,18 @@ internal class LauncherUi(
             toast = ""
         }
     }
+    private val launcherSettings by lazy { app.com.tmlpocket.feature.settings.LauncherSettings(activity) }
+    val steamVerificationMessage get() = launcherSettings.localizedContext()
+            .getString(app.com.tmlpocket.R.string.deck_verification)
+
+    var openSteam: (() -> Unit)? = null
+    var manageSteam: (() -> Unit)? = null
+
     fun navigate(page: String) {
+        if (page == "steam") {
+            openSteam?.invoke()
+            return
+        }
         if (guidedSetupStage == GuidedSetupStage.ChooseTml && page != "versions" && page != "installed-versions") {
             cancelGuidedSetup()
         } else if (guidedSetupStage == GuidedSetupStage.ManualAssets && page == "home") {
@@ -325,9 +347,9 @@ internal class LauncherUi(
             if (disableMod) {
                 try {
                     request("mods.enable", params("ids" to JSONArray(warning.modIds), "enabled" to false))
-                    notify(t("已禁用「{mods}」模组，正在启动…").replace("{mods}", warning.modNames.joinToString("、")))
+                    notify(t("Disabled \"{mods}\" mod, launching…").replace("{mods}", warning.modNames.joinToString(t(", "))))
                 } catch (cancelled: CancellationException) { throw cancelled }
-                catch (_: Exception) { notify("禁用模组失败，将继续启动") }
+                catch (_: Exception) { notify("Failed to disable mod; continuing launch") }
             }
             action("launch", warning.args)
         }
@@ -338,7 +360,7 @@ internal class LauncherUi(
         perfFixesConflictDismissed = false
         run {
             request("mods.enable", params("ids" to JSONArray(modIds), "enabled" to false))
-            notify(t("已禁用「{mods}」模组").replace("{mods}", modNames.joinToString("、")))
+            notify(t("Disabled \"{mods}\" mod").replace("{mods}", modNames.joinToString(t(", "))))
         }
     }
     fun proceedAfterWarning(optimize: Boolean) {
@@ -349,9 +371,9 @@ internal class LauncherUi(
             if (optimize) {
                 try {
                     enableLowMemory()
-                    notify("已开启低内存优化，正在启动…")
+                    notify("Low-RAM optimization enabled, launching…")
                 } catch (cancelled: CancellationException) { throw cancelled }
-                catch (_: Exception) { notify("低内存设置保存失败，将继续启动") }
+                catch (_: Exception) { notify("Could not save low-RAM settings; launching anyway") }
             }
             action("launch", warning.args)
         }
@@ -369,50 +391,76 @@ internal class LauncherUi(
             perfFixesConflictDismissed = false
         }
         if (method == "launch") {
-            if (launching || state.optBoolean("launchBlocked", state.optBoolean("busy"))) return@run
-            if (state.has("runtimeAvailability") && !state.optBoolean("runtime") && canDownloadDotnetRuntime) {
-                openRuntimeSetup()
-                return@run
-            }
-            if (!perfFixesConflictDismissed && !params.has("editor")) {
-                perfFixesConflict = evaluatePerfFixesConflict(state, params)
-                if (perfFixesConflict != null) return@run
-            }
-            if (!lowRamDismissed && !params.has("editor")) {
-                lowRamWarning = evaluateLowRam(activity, state, params)
-                if (lowRamWarning != null) return@run
-            }
-            perfFixesConflictDismissed = false
-            lastLaunch = JSONObject(params.toString())
-            launchHistory.clear()
-            launchError = ""
-            launchStage = 0
-            launchProgressPercent = 5
-            handoff = false
-            missingPe = false
-            launchDetail = "正在检查游戏资源…"
-            launching = true
-            try {
-                val result = request(method, params) as? JSONObject
-                if (!launching) return@run
-                missingPe = result?.optBoolean("missingTerrariaPe") == true
-                if (missingPe) {
-                    launchError = "本机未检测到支持的 Terraria 手机版。"
-                    launchDetail = launchError
-                    launching = false
-                } else {
-                    launchStage = 2
-                    launchProgressPercent = maxOf(launchProgressPercent, 22)
-                    launchDetail = "正在进入游戏…"
-                    handoff = true
-                }
-            } catch (cancelled: CancellationException) { throw cancelled }
-            catch (failure: Exception) {
-                launchError = failure.localizedMessage ?: failure.javaClass.simpleName
-                launchDetail = launchError
-                launching = false
-            }
+            if (!launching) launchGame(params)
         } else request(method, params)
+    }
+
+    fun launchFromSteam(check: suspend () -> JSONObject?) = run {
+        transition.prepareSteam {
+            resetLoadingProgress()
+            check()?.let { launchGame(it) }
+        }
+    }
+
+    fun cancelLaunch() {
+        if (handoff) return
+        if (transition.cancelSteamCheck()) {
+            if (operationRunning("store.deck.check")) action("cancel", params("operation" to "store.deck.check"))
+        } else action("cancel", params("operation" to "launch.check"))
+    }
+
+    private fun resetLoadingProgress() {
+        launchHistory.clear()
+        launchError = ""
+        launchStage = 0
+        launchProgressPercent = 5
+        modLoad = null
+        launchModsDir = ""
+        handoff = false
+        missingPe = false
+        launchDetail = "Checking game assets…"
+    }
+
+    private suspend fun launchGame(params: JSONObject) {
+        if (state.optBoolean("launchBlocked", state.optBoolean("busy"))) return
+        if (state.has("runtimeAvailability") && !state.optBoolean("runtime") && canDownloadDotnetRuntime) {
+            openRuntimeSetup()
+            return
+        }
+        if (!perfFixesConflictDismissed && !params.has("editor")) {
+            perfFixesConflict = evaluatePerfFixesConflict(state, params)
+            if (perfFixesConflict != null) return
+        }
+        if (!lowRamDismissed && !params.has("editor")) {
+            lowRamWarning = evaluateLowRam(activity, state, params)
+            if (lowRamWarning != null) return
+        }
+        perfFixesConflictDismissed = false
+        lastLaunch = JSONObject(params.toString())
+        if (!launching) resetLoadingProgress()
+        transition.beginLaunch()
+        try {
+            val result = request("launch", params) as? JSONObject
+            if (!launching) return
+            missingPe = result?.optBoolean("missingTerrariaPe") == true
+            if (missingPe) {
+                launchError = "No supported Terraria mobile edition was found on this device."
+                launchDetail = launchError
+                transition.finish()
+            } else {
+                launchStage = 2
+                launchProgressPercent = maxOf(launchProgressPercent, 22)
+                launchDetail = "Opening the game…"
+                handoff = true
+            }
+        } catch (cancelled: CancellationException) {
+            transition.finish()
+            throw cancelled
+        } catch (failure: Exception) {
+            launchError = failure.localizedMessage ?: failure.javaClass.simpleName
+            launchDetail = launchError
+            transition.finish()
+        }
     }
     override fun run(block: suspend () -> Unit) {
         activity.lifecycleScope.launch {

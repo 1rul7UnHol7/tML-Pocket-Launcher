@@ -1,6 +1,7 @@
 package app.com.tmlpocket.feature.mods
 
-import app.com.tmlpocket.feature.installation.SaveBackupRepository
+import app.com.tmlpocket.core.localization.localeFixture
+import app.com.tmlpocket.feature.installation.domain.SaveBackupRepository
 import java.io.File
 import java.io.IOException
 import java.nio.file.Path
@@ -33,7 +34,7 @@ class WorkshopWorldTest {
 
     private fun install(data: File, archive: File, title: String = "One", sync: (Path) -> Unit = {}) {
         val saves = SaveBackupRepository(data, File(temp.root, "backups"), sync)
-        val installer = WorkshopContentInstaller(data, { error("Unexpected mod install") }, { saves })
+        val installer = WorkshopContentInstaller(data, { error("Unexpected mod install") }, saves::importWorkshopWorld)
         installer.install(WorkshopContentInstaller.TERRARIA_APP_ID, "42", title, archive)
     }
 
@@ -149,7 +150,7 @@ class WorkshopWorldTest {
     @Test
     fun longTitlesLeaveSpaceForTheWorkshopIdAndGameBackups() {
         val data = temp.newFolder()
-        val title = "界".repeat(100)
+        val title = localeFixture("worldChar").repeat(100)
         val payload = archive("world.wld" to "fresh", "world.twld" to "companion")
         repeat(2) { install(data, payload, title) }
         val files = data.resolve("Worlds").listFiles()!!

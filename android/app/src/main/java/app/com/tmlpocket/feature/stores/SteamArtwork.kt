@@ -5,7 +5,7 @@ import android.graphics.BitmapFactory
 import android.util.Base64
 import java.io.ByteArrayOutputStream
 
-/** Send a bounded raster image to the local WebView; remote HTML never loads there. */
+/** Decode Steam artwork into a bounded raster image for the launcher. */
 internal object SteamArtwork {
     fun encode(bytes: ByteArray): String {
         val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
@@ -32,7 +32,7 @@ internal object SteamArtwork {
                     return "data:image/jpeg;base64," +
                         Base64.encodeToString(output.toByteArray(), Base64.NO_WRAP)
             }
-            error("Steam 封面过大")
+            error("The Steam cover image is too large.")
         } finally {
             bitmap.recycle()
         }

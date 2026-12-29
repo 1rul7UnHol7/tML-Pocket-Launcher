@@ -2,8 +2,8 @@
 #define DOTNETHOST_PDCSTRING_HPP
 
 /**
- * 平台相关字符串类型
- * Windows: wchar_t (UTF-16)  |  其他平台: char (UTF-8)
+ * Platform-specific string type.
+ * UTF-16 wchar_t on Windows and UTF-8 char elsewhere.
  */
 
 #include <string>

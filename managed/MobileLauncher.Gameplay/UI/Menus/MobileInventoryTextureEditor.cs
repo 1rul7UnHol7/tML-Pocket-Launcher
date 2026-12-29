@@ -43,7 +43,7 @@ public partial class MobileMenuSystem
 		bool ready = inventoryTextureRequest == null;
 		var panel = new Rectangle(left - unit / 5, top - unit / 5, unit * columns + 2 * (unit / 5), unit * 5 + 2 * (unit / 5));
 		batch.Draw(TextureAssets.MagicPixel.Value, new Rectangle(0, 0, width, height), Color.Black * .65f);
-		batch.Draw(TextureAssets.MagicPixel.Value, panel, new Color(28, 34, 43));
+		batch.Draw(TextureAssets.MagicPixel.Value, panel, PcUiPalette.Active ? PcUiPalette.Panel : new Color(28, 34, 43));
 		bool Button(int x, int y, int span, string label, bool enabled = true) {
 			var r = new Rectangle(left + x * unit + 2, top + y * unit + 2, span * unit - 4, unit - 4);
 			DrawEditorSurface(batch, r, false, enabled);

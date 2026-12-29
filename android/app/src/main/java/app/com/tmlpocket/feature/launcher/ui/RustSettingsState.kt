@@ -11,6 +11,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import app.com.tmlpocket.BuildConfig
 import app.com.tmlpocket.R
+import app.com.tmlpocket.feature.installation.platform.GameInstances.ResetTarget
 import app.com.tmlpocket.feature.releases.LauncherRelease
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -18,6 +19,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.runInterruptible
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
@@ -41,6 +43,13 @@ internal class RustSettingsState(
 
     // ---- Settings Workspace local state ----
     var settingsQuery by mutableStateOf("")
+    var translationPackage by mutableStateOf(app.com.tmlpocket.feature.launcher.TranslationState())
+    var translationBusy by mutableStateOf(false)
+    var translationAction by mutableStateOf("")
+    var translationWindow by mutableStateOf(TranslationWindow("", emptyList()))
+    var translationPage by mutableStateOf("")
+    var translationLabel by mutableStateOf("")
+    var translationOriginal by mutableStateOf(false)
     var perfDetailsExpanded by mutableStateOf(false)
     var perfCustomExpanded by mutableStateOf(false)
     var engineEffectsExpanded by mutableStateOf(false)
@@ -60,7 +69,6 @@ internal class RustSettingsState(
     private var loadedControlsInstance = ""
     private var loadedStorageKey = ""
     private var rendererCatalogRequested = false
-    private var turnipCatalogRequested = false
 
     // ---- Control Pack Library state ----
     var controlListing by mutableStateOf<JSONObject?>(null)
@@ -71,7 +79,7 @@ internal class RustSettingsState(
     var controlLoading by mutableStateOf(false)
     var controlShowBg by mutableStateOf(controlsPrefs.getBoolean("background", false))
     var controlBgThumbId by mutableLongStateOf(0L)
-    private var loadedControlPackInstance = ""
+    private var loadedControlPackKey: Pair<String, String>? = null
     private var bgThumbUploaded = false
     private var listingJob: Job? = null
     private var previewJob: Job? = null
@@ -79,10 +87,13 @@ internal class RustSettingsState(
     private var artworkKey = ""
     var controlThumbs by mutableStateOf<Map<Int, Long>>(emptyMap())
         private set
+    var controlArtworkLoading by mutableStateOf(false)
+        private set
 
     private fun clearArtwork() {
         artworkJob?.cancel()
         artworkKey = ""
+        controlArtworkLoading = false
         controlThumbs = emptyMap()
     }
 
@@ -92,10 +103,14 @@ internal class RustSettingsState(
         if (artworkKey == key) return
         clearArtwork()
         artworkKey = key
+        if (previewTextureSource(ui) == "pe" && !hasPeTextures(ui)) return
+        controlArtworkLoading = true
         artworkJob = scope.launch {
             try {
-                val textures = ui.request("controls.art") as JSONObject
-                val images = withContext(Dispatchers.Default) { renderControlThumbnails(preview, textures, key) }
+                val textures = ui.request("controls.art", params("source" to previewTextureSource(ui))) as JSONObject
+                val labels = if (preview.optString("textureSource") == "compact")
+                    preview.previewControls().map { it.controlName(ui) } else emptyList()
+                val images = withContext(Dispatchers.Default) { renderControlThumbnails(preview, textures, key, labels) }
                 if (!isActive || key != controlArtKey(ui) || controlPreview !== preview) return@launch
                 for (image in images.values) uploadThumb(image.id, image.width, image.height, image.rgba)
                 controlThumbs = images.mapValues { it.value.id }
@@ -104,13 +119,21 @@ internal class RustSettingsState(
             } catch (e: Exception) {
                 artworkKey = ""
                 controlError = e.localizedMessage.orEmpty()
+            } finally {
+                if (isActive) controlArtworkLoading = false
             }
         }
     }
 
+    fun hasPeTextures(ui: LauncherUi) = ui.state.optJSONArray("installedTerraria").objects().any { it.optBoolean("hasPeTextures") }
+
+    private fun previewTextureSource(ui: LauncherUi) =
+        controlPreview?.optString("textureSource")?.takeIf { it.isNotBlank() }
+            ?: ui.preferences.optString("controlTextureSource", "drawn")
+
     private fun controlArtKey(ui: LauncherUi) = listOf(
-        ui.state.optString("activeInstance"), controlSelectedId, ui.preferences.optString("controlTextureSource", "drawn"),
-        ui.state.optString("packageRevision"), ui.state.optJSONArray("installedTerraria").objects().any { it.optBoolean("hasPeTextures") },
+        ui.state.optString("activeInstance"), controlSelectedId, previewTextureSource(ui), ui.language,
+        ui.state.optString("packageRevision"), hasPeTextures(ui),
     ).joinToString(":")
 
     // ---- Diagnostic Logs state ----
@@ -152,7 +175,6 @@ internal class RustSettingsState(
     // ---- Transient Compose Overlays (Phase 3 specialized dialogs/pickers) ----
     var appearanceSheet by mutableStateOf<String?>(null)
     var overlayRendererPlugins by mutableStateOf(false)
-    var overlayTurnipDrivers by mutableStateOf(false)
     var overlayCustomResolution by mutableStateOf(false)
     var overlaySpritesheetBg by mutableStateOf<Boolean?>(null)
     var overlayTintDialog by mutableStateOf(false)
@@ -160,12 +182,14 @@ internal class RustSettingsState(
     var overlayControlNew by mutableStateOf(false)
     var overlayControlFileMode by mutableStateOf<String?>(null) // "import" | "export"
     var overlayNotice by mutableStateOf(false)
+    var overlayTranslation by mutableStateOf(false)
     var overlayChannelReleases by mutableStateOf(false)
     var overlayPreviewUnlock by mutableStateOf(false)
     var overlayCrashUploadFile by mutableStateOf<File?>(null)
+    var overlayTurnipDrivers by mutableStateOf(false)
 
     val hasComposeOverlay: Boolean
-        get() = appearanceSheet != null || overlayRendererPlugins || overlayTurnipDrivers ||
+        get() = overlayTranslation || appearanceSheet != null || overlayRendererPlugins || overlayTurnipDrivers ||
             overlayCustomResolution ||
             overlaySpritesheetBg != null ||
             overlayTintDialog ||
@@ -196,24 +220,20 @@ internal class RustSettingsState(
         when (page) {
             "settings" -> {
                 when (ui.settingSection) {
-                    "性能与运行", "游戏渲染" -> {
+                    "Performance and runtime", "Game Rendering" -> {
                         refreshLiveMemory()
                         refreshChildProcessLimit(ui)
                         if (!rendererCatalogRequested) {
                             rendererCatalogRequested = true
                             scope.launch { runCatching { ui.request("renderers.catalog", params("force" to false)) } }
                         }
-                        if (!turnipCatalogRequested) {
-                            turnipCatalogRequested = true
-                            scope.launch { runCatching { ui.request("turnip.catalog", params("force" to false)) } }
-                        }
                     }
-                    "控制", "触控与输入", "游戏补丁" -> {
+                    "Controls", "Touch & Input", "Game patches" -> {
                         if (loadedControlsInstance != instance || controlsProfile == null) {
                             loadInputProfile(ui)
                         }
                     }
-                    "存储" -> {
+                    "Storage" -> {
                         val skey = "$instance:${ui.state.optBoolean("storageGranted")}"
                         if (loadedStorageKey != skey) loadStorageInfo(ui)
                     }
@@ -224,11 +244,8 @@ internal class RustSettingsState(
                 if (loadedStorageKey != skey) loadStorageInfo(ui)
             }
             "controls" -> {
-                if (loadedControlsInstance != instance || controlsProfile == null) {
-                    loadInputProfile(ui)
-                }
                 if (controlShowBg) ensureControlWorldBgThumb()
-                if (loadedControlPackInstance != instance || controlListing == null) {
+                if (loadedControlPackKey != controlPackKey(ui) || controlListing == null) {
                     loadControlPacks(ui)
                 } else {
                     refreshControlArtwork(ui)
@@ -300,24 +317,7 @@ internal class RustSettingsState(
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                ui.notify(e.localizedMessage ?: "Android 操作失败")
-            } finally {
-                controlsSaving = false
-            }
-        }
-    }
-
-    fun setControlMode(ui: LauncherUi, mode: String) {
-        if (controlsSaving) return
-        val normalized = app.com.tmlpocket.feature.launcher.MobileControlsSettings.normalizeControlMode(mode)
-        controlsSaving = true
-        scope.launch {
-            try {
-                controlsProfile = ui.request("controls.save", params("category" to "controls", "settings" to params("ControlMode" to normalized))) as JSONObject
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                ui.notify(e.localizedMessage ?: "Android 操作失败")
+                ui.notify(e.localizedMessage ?: "Android operation failed")
             } finally {
                 controlsSaving = false
             }
@@ -353,13 +353,13 @@ internal class RustSettingsState(
         }
     }
 
-    fun resetGameConfig(ui: LauncherUi, instance: String, includeSettings: Boolean) {
+    fun resetGameConfig(ui: LauncherUi, instance: String, target: ResetTarget) {
         scope.launch {
             ui.libraryCall {
-                val changed = ui.request("gameConfig.reset", params("instance" to instance, "includeSettings" to includeSettings)) as Boolean
+                val changed = ui.request("gameConfig.reset", params("instance" to instance, "target" to target.name)) as Boolean
                 // Control previews read UIScale from config.json. Rebuild on the next visit.
-                if (changed && includeSettings) loadedControlPackInstance = ""
-                ui.notify(if (changed) "已备份并重置配置，下次启动游戏时生效。" else "当前实例没有需要重置的配置。")
+                if (changed && target == ResetTarget.GAME_AND_INPUT) loadedControlPackKey = null
+                ui.notify(if (changed) "Settings backed up and reset. Changes take effect the next time you start the game." else "There are no matching settings to reset in this instance.")
             }
         }
     }
@@ -368,28 +368,31 @@ internal class RustSettingsState(
         scope.launch {
             ui.libraryCall {
                 storageInfo = ui.request("cache.clear") as JSONObject
-                ui.notify("缓存已清理")
+                ui.notify("Cache cleared")
             }
         }
     }
 
+    private fun controlPackKey(ui: LauncherUi) =
+        ui.state.optString("activeInstance") to ui.state.libraryString("terrariaSource")
+
     fun loadControlPacks(ui: LauncherUi) {
-        val instance = ui.state.optString("activeInstance")
+        val key = controlPackKey(ui)
         listingJob?.cancel()
-        if (loadedControlPackInstance != instance) {
+        if (loadedControlPackKey != key) {
             previewJob?.cancel()
             clearArtwork()
             controlListing = null
             controlPreview = null
             controlSelectedId = ""
         }
-        loadedControlPackInstance = instance
+        loadedControlPackKey = key
         controlLoading = true
         controlError = ""
         listingJob = scope.launch {
             try {
                 val res = ui.request("controls.packs.list") as JSONObject
-                if (!isActive || instance != ui.state.optString("activeInstance")) return@launch
+                if (!isActive || key != controlPackKey(ui)) return@launch
                 applyControlListing(res, ui)
             } catch (e: CancellationException) {
                 throw e
@@ -415,15 +418,15 @@ internal class RustSettingsState(
                 val res = ui.request("controls.packs.$action", args) as JSONObject
                 if (res.has("packs")) applyControlListing(res, ui)
                 when (action) {
-                    "apply" -> ui.notify("布局已应用，下次启动游戏时生效。")
-                    "export" -> ui.notify("布局包已导出")
-                    "copy" -> ui.notify("布局包文件已复制")
+                    "apply" -> ui.notify("Layout applied. Changes take effect on the next game launch.")
+                    "export" -> ui.notify("Layout pack exported")
+                    "copy" -> ui.notify("Layout pack file copied")
                 }
-                loadControlPacks(ui)
+                if (!res.has("packs")) loadControlPacks(ui)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                ui.notify(e.localizedMessage ?: "操作失败，请刷新后重试。")
+                ui.notify(e.localizedMessage ?: "Operation failed. Refresh and try again.")
             } finally {
                 controlBusy = false
             }
@@ -441,6 +444,7 @@ internal class RustSettingsState(
 
     private fun loadControlPreview(ui: LauncherUi, id: String) {
         previewJob?.cancel()
+        controlError = ""
         clearArtwork()
         controlPreview = null
         if (id.isBlank()) return
@@ -547,18 +551,15 @@ internal class RustSettingsState(
                 val info = ui.request("launcher.update") as JSONObject
                 val tag = info.optString("tag")
                 if (tag.isBlank()) return@launch
-                if (LauncherRelease.isNewerRelease(
-                    remoteTag = tag,
-                    currentVersion = current,
-                    isPrerelease = info.optBoolean("prerelease", BuildConfig.IS_PREVIEW),
-                    installedIsPreview = BuildConfig.IS_PREVIEW,
-                )) {
-                    val htmlUrl = info.optString("htmlUrl").ifBlank { LauncherRelease.RELEASES_PAGE }
+                val isPrerelease = info.optBoolean("prerelease", BuildConfig.IS_PREVIEW)
+                val releasesPage = LauncherRelease.releasesPageFor(BuildConfig.IS_PREVIEW)
+                if (LauncherRelease.isNewerRelease(tag, current, isPrerelease = isPrerelease, installedIsPreview = BuildConfig.IS_PREVIEW)) {
+                    val htmlUrl = info.optString("htmlUrl").ifBlank { releasesPage }
                     val apkUrl = info.optString("apkUrl")
                     val apkName = info.optString("apkName")
                     val apkSize = info.optLong("apkSize", -1L)
                     val title = info.optString("title", tag).ifBlank { tag }
-                    val notes = info.libraryString("notes").trim().ifEmpty { ui.t("此版本未提供更新说明。") }
+                    val notes = info.libraryString("notes").trim().ifEmpty { ui.t("No release notes were provided.") }
                     pendingUpdate = LauncherUpdateInfo(
                         tag = tag,
                         title = title,
@@ -572,7 +573,7 @@ internal class RustSettingsState(
                     if (silent && (updateDownloadActive || ui.rustLocalModal != null || ui.showRuntimeSetupDialog || ui.runtimeDownloadScreenVisible)) {
                         return@launch
                     }
-                    val header = ui.t("当前版本：{current}  →  最新版本：{latest}")
+                    val header = ui.t("Current: {current}  →  Latest: {latest}")
                         .replace("{current}", current)
                         .replace("{latest}", tag)
                     val assetLine = if (apkName.isNotBlank() && apkSize > 0L) {
@@ -600,8 +601,8 @@ internal class RustSettingsState(
         val info = pendingUpdate ?: return
         if (updateDownloadActive) return
         if (info.apkUrl.isBlank()) {
-            ui.notify("未在 GitHub Release 中找到适配当前架构的 APK，请前往网页下载。")
-            ui.open(info.htmlUrl.ifBlank { LauncherRelease.RELEASES_PAGE })
+            ui.notify("No matching APK found in this GitHub release. Open the release page to download manually.")
+            ui.open(info.htmlUrl.ifBlank { LauncherRelease.releasesPageFor(BuildConfig.IS_PREVIEW) })
             return
         }
         val rawName = info.apkName.ifBlank { "tML-Pocket-Launcher-${info.tag}.apk" }
@@ -612,14 +613,14 @@ internal class RustSettingsState(
 
         updateDownloadActive = true
         updateDownloadProgress = -1
-        updateDownloadStatus = "${ui.t("正在下载更新")} · ${info.tag}"
-        updateDownloadDetail = ui.t("正在连接 GitHub 下载安装包…")
+        updateDownloadStatus = "${ui.t("Downloading Update")} · ${info.tag}"
+        updateDownloadDetail = ui.t("Connecting to GitHub to download APK…")
 
         updateDownloadJob?.cancel()
         val generation = ++updateDownloadGeneration
         updateDownloadJob = scope.launch {
             try {
-                val downloaded = withContext(Dispatchers.IO) {
+                val downloaded = runInterruptible(Dispatchers.IO) {
                     LauncherRelease.downloadApk(
                         url = info.apkUrl,
                         destFile = destFile,
@@ -642,7 +643,8 @@ internal class RustSettingsState(
                                 }
                             }
                         },
-                        isCancelled = { !isActive },
+                        isCancelled = { !isActive || Thread.currentThread().isInterrupted },
+                        expectedBytes = info.apkSize,
                     )
                 }
                 if (generation == updateDownloadGeneration) {
@@ -654,18 +656,18 @@ internal class RustSettingsState(
             } catch (e: CancellationException) {
                 if (generation == updateDownloadGeneration) {
                     updateDownloadActive = false
-                    ui.notify("已取消更新下载")
+                    ui.notify("Update download cancelled")
                 }
                 throw e
             } catch (_: InterruptedIOException) {
                 if (generation == updateDownloadGeneration) {
                     updateDownloadActive = false
-                    ui.notify("已取消更新下载")
+                    ui.notify("Update download cancelled")
                 }
             } catch (e: Exception) {
                 if (generation == updateDownloadGeneration) {
                     updateDownloadActive = false
-                    ui.rustLocalModal = "updateDownloadError:${e.localizedMessage ?: ui.t("下载失败，请重试")}"
+                    ui.rustLocalModal = "updateDownloadError:${e.localizedMessage ?: ui.t("Download failed, please retry")}"
                 }
             } finally {
                 if (generation == updateDownloadGeneration) updateDownloadJob = null
@@ -683,6 +685,11 @@ internal class RustSettingsState(
     companion object {
         private const val LAUNCHER_SITE = "https://fireworksky.github.io/tML-Pocket-Launcher/"
         private const val NEWS_REFRESH_MS = 60_000L
+
+        private fun parseVerParts(version: String): List<Long> {
+            val clean = version.trim().trimStart('v', 'V').substringBefore('-').substringBefore('+')
+            return clean.split('.').mapNotNull { it.toLongOrNull() }.ifEmpty { listOf(0L) }
+        }
 
         private fun parseNewsJson(body: String): List<JSONObject> {
             val raw = JSONArray(body)

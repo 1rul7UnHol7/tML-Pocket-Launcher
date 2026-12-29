@@ -1,0 +1,25 @@
+{
+  "skill_name": "tml-pocket-code-quality",
+  "evals": [
+    {
+      "id": 1,
+      "prompt": "Review a change that adds custom CPU, ADPF, thermal, and GC performance settings to tML-Pocket-Launcher. Verify that choosing CPU=high with ADPF=balanced still affects the native scheduler, and report any broken configuration paths with file and line references.",
+      "expected_output": "A focused review that traces settings through Kotlin, environment variables, and Rust, catches dimension mixing, and gives a reproducible finding with a minimal fix."
+    },
+    {
+      "id": 2,
+      "prompt": "Implement a new custom performance dimension in the Android launcher and Rust runtime. Add validation, safe fallbacks, unit coverage, and a release-readiness report without reformatting unrelated legacy files.",
+      "expected_output": "The implementation keeps the dimension independent, adds targeted tests, runs supported checks, and reports blocked checks without claiming they passed."
+    },
+    {
+      "id": 3,
+      "prompt": "Check whether the current tML-Pocket-Launcher performance feature is ready to commit. The repository has Kotlin settings code, Rust native code, and an Android build that may be unavailable on this host.",
+      "expected_output": "A severity-ranked quality report with passed checks, exact environment blockers, remaining device risks, and a clear commit recommendation."
+    },
+    {
+      "id": 4,
+      "prompt": "Add a new performance settings panel to tML-Pocket-Launcher. It must work in Simplified Chinese, English, Russian, Spanish, and Portuguese, preserve technical placeholders, and fail the quality gate when a locale is missing a visible label.",
+      "expected_output": "The implementation routes visible strings through the translation mechanism, updates all five locale entries, adds a locale consistency test, and reports missing translations as failures."
+    }
+  ]
+}

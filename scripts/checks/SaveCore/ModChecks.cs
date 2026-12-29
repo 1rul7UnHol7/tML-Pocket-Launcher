@@ -30,10 +30,10 @@ internal static class ModChecks
             ("Items/A/Twin.rawimg", raw, false), ("Items/B/Twin.rawimg", raw, false),
             ("../Items/Unsafe.rawimg", raw, false),
             ("Localization/en-US_Mods.LabMod.Items.hjson", "Hat.Tooltip: English"u8.ToArray(), false),
-            ("Localization/zh-Hans_Mods.LabMod.Items.Armor.hjson", "Hat: { DisplayName: \"帽\", SetBonus: \"一套\" }"u8.ToArray(), true));
+            ("Localization/zh-Hans_Mods.LabMod.Items.Armor.hjson", System.Text.Encoding.UTF8.GetBytes(LocaleFixtures.Get("ArmorData")), true));
         Pack(Path.Combine(mods, "translation.tmod"), "Translation_CN",
-            ("Localization/zh-Hans/Mods.LabMod/Items.hjson", "Hat.DisplayName: 译名\nHat.Tooltip: '''\n 第一行\n 第二行\n'''"u8.ToArray(), true),
-            ("Localization/zh-Hans.hjson", "Mods: { LabMod.Prefixes.Bright.DisplayName: \"明亮\" }"u8.ToArray(), false));
+            ("Localization/zh-Hans/Mods.LabMod/Items.hjson", System.Text.Encoding.UTF8.GetBytes(LocaleFixtures.Get("ItemData")), true),
+            ("Localization/zh-Hans.hjson", System.Text.Encoding.UTF8.GetBytes(LocaleFixtures.Get("PrefixData")), false));
         Pack(Path.Combine(mods, "other.tmod"), "OtherMod",
             ("Localization/en-US.hjson", "Mods.OtherMod.Items.Hat.DisplayName: Other"u8.ToArray(), false));
         File.WriteAllBytes(Path.Combine(mods, "broken.tmod"), "TMOD"u8.ToArray());
@@ -42,8 +42,8 @@ internal static class ModChecks
             "LabMod/Twin", "LabMod/Large", "LabMod/Unsafe", "../Bad", "LabMod/Hat"], "zh-Hans", default)["items"]!.AsObject();
         var rows = Read();
         var hat = rows["LabMod/Hat"]!;
-        Check(hat["name"]?.ToString() == "译名" && hat["tip"]?.ToString() == "第一行\n第二行", "translation overlay");
-        Check(hat["bonus"]?.ToString() == "一套" && rows["LabMod/Bright"]?["prefix"]?.ToString() == "明亮", "bonus and prefix");
+        Check(hat["name"]?.ToString() == LocaleFixtures.Get("LocalName") && hat["tip"]?.ToString() == LocaleFixtures.Get("Tooltip"), "translation overlay");
+        Check(hat["bonus"]?.ToString() == LocaleFixtures.Get("Bonus") && rows["LabMod/Bright"]?["prefix"]?.ToString() == LocaleFixtures.Get("Bright"), "bonus and prefix");
         Check(rows["OtherMod/Hat"]?["name"]?.ToString() == "Other", "namespace separation");
         Check(rows["Broken/Hat"] == null && rows["../Bad"] == null, "invalid archive or key");
         Check(rows["LabMod/Twin"]?["images"]?["icon"]?.ToString() == "ambiguous", "duplicate leaf");
@@ -55,7 +55,7 @@ internal static class ModChecks
         File.WriteAllBytes(cached, new byte[raw.Length]);
         File.WriteAllText(config, "[\"LabMod\"]");
         var filtered = Read();
-        Check(filtered["OtherMod/Hat"] == null && filtered["LabMod/Hat"]?["name"]?.ToString() == "帽" &&
+        Check(filtered["OtherMod/Hat"] == null && filtered["LabMod/Hat"]?["name"]?.ToString() == LocaleFixtures.Get("Hat") &&
             filtered["LabMod/Hat"]?["tip"]?.ToString() == "English", "disabled package, field fallback");
         Check(File.ReadAllBytes(cached).SequenceEqual(raw), "repair stale cache");
         Check(SHA256.HashData(File.ReadAllBytes(primary)).SequenceEqual(original), "read-only package");

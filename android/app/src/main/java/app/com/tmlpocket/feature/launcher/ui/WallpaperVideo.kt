@@ -26,12 +26,12 @@ internal class WallpaperVideo(private val context: Context) {
                         val count = input.read(buffer)
                         if (count < 0) break
                         total += count
-                        require(total <= 512L * 1024 * 1024) { "请选择 512 MB 以内的视频。" }
+                        require(total <= 512L * 1024 * 1024) { "Choose a video no larger than 512 MB." }
                         output.write(buffer, 0, count)
                     }
                 }
             }
-            require(next.length() > 0) { "视频文件为空，请重新选择。" }
+            require(next.length() > 0) { "The video file is empty. Choose another file." }
             val extractor = MediaExtractor()
             val hasVideoTrack = try {
                 next.inputStream().use { stream ->
@@ -41,7 +41,7 @@ internal class WallpaperVideo(private val context: Context) {
                     }
                 }
             } finally { extractor.release() }
-            require(hasVideoTrack) { "未识别到视频轨道，请选择本地视频。" }
+            require(hasVideoTrack) { "No video track found. Choose a local video file." }
             val metadata = MediaMetadataRetriever()
             val detected = try {
                 runCatching {

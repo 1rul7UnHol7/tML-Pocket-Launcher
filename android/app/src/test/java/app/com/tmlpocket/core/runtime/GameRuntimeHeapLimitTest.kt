@@ -1,10 +1,8 @@
 package app.com.tmlpocket.core.runtime
 
-import app.com.tmlpocket.feature.renderers.Fna3dVersion
 import java.io.File
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
-import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -98,17 +96,6 @@ class GameRuntimeHeapLimitTest {
     }
 
     @Test
-    fun astcCacheDirectoryIsolatesCurrentAndLegacyEngines() {
-        val currentDir = GameRuntime.astcCacheDirName(Fna3dVersion.CURRENT)
-        val v017Dir = GameRuntime.astcCacheDirName(Fna3dVersion.V017)
-        val v016Dir = GameRuntime.astcCacheDirName(Fna3dVersion.V016)
-        assertEquals("astc-6x6-v1", currentDir)
-        assertEquals("astc-6x6-legacy-v1", v017Dir)
-        assertEquals("astc-6x6-legacy-v1", v016Dir)
-        assertNotEquals(currentDir, v017Dir)
-    }
-
-    @Test
     fun cleanOrphanAstcFilesDeletesOnlyTa4AndTa8() {
         val dir = temp.newFolder("astc-6x6-v1")
         val keep = File(dir, "128x128-0123456789abcdef0123456789abcdef.ta6").apply { writeBytes(byteArrayOf(1)) }
@@ -143,6 +130,37 @@ class GameRuntimeHeapLimitTest {
         assertTrue(GameRuntime.shouldForceVulkanMailboxVsync(0, swappyEnabled = true, hyperOs = false, customVulkanDriver = false))
         assertTrue(GameRuntime.shouldForceVulkanMailboxVsync(60, swappyEnabled = true, hyperOs = true, customVulkanDriver = false))
         assertTrue(GameRuntime.shouldForceVulkanMailboxVsync(60, swappyEnabled = true, hyperOs = false, customVulkanDriver = true))
+    }
+
+    @Test
+    fun swappyDivisorAutoHybridYieldsNonDivisorsToRtss() {
+        // Exact integer divisors (+/-5%) stay on Swappy.
+        assertTrue(GameRuntime.shouldEnableSwappyForCap(true, 60, 120f))
+        assertTrue(GameRuntime.shouldEnableSwappyForCap(true, 120, 120f))
+        assertTrue(GameRuntime.shouldEnableSwappyForCap(true, 30, 120f))
+        assertTrue(GameRuntime.shouldEnableSwappyForCap(true, 40, 120f))
+        assertTrue(GameRuntime.shouldEnableSwappyForCap(true, 90, 90f))
+        assertTrue(GameRuntime.shouldEnableSwappyForCap(true, 45, 90f))
+        assertTrue(GameRuntime.shouldEnableSwappyForCap(true, 144, 144f))
+        assertTrue(GameRuntime.shouldEnableSwappyForCap(true, 72, 144f))
+        assertTrue(GameRuntime.shouldEnableSwappyForCap(true, 60, 119.88f))
+        // Non-divisors and caps above panel refresh bypass Swappy for exact RTSS pacing.
+        assertFalse(GameRuntime.shouldEnableSwappyForCap(true, 90, 120f))
+        assertFalse(GameRuntime.shouldEnableSwappyForCap(true, 75, 120f))
+        assertFalse(GameRuntime.shouldEnableSwappyForCap(true, 45, 120f))
+        assertFalse(GameRuntime.shouldEnableSwappyForCap(true, 120, 144f))
+        assertFalse(GameRuntime.shouldEnableSwappyForCap(true, 60, 144f))
+        assertFalse(GameRuntime.shouldEnableSwappyForCap(true, 144, 120f))
+        assertFalse(GameRuntime.shouldEnableSwappyForCap(true, 0, 120f))
+        assertFalse(GameRuntime.shouldEnableSwappyForCap(false, 60, 120f))
+    }
+
+    @Test
+    fun ultraGcKeepsIndependentGen0Floors() {
+        val gib = 1024L * 1024L * 1024L
+        assertEquals("2000000", GameRuntime.resolveGcGen0SizeHex(12 * gib, "0", "ultra"))
+        assertEquals("1400000", GameRuntime.resolveGcGen0SizeHex(6 * gib, "0", "ultra"))
+        assertEquals("a00000", GameRuntime.resolveGcGen0SizeHex(4 * gib, "0", "ultra"))
     }
 
     @Test

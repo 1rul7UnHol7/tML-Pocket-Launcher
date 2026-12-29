@@ -5,7 +5,7 @@ public enum AndroidInputEventKind
     Lifecycle,
     Text,
     Key,
-    Touch, // Reserved ABI slot; contacts now use the SDL/FNA path exclusively.
+    Touch, // Reserved ABI slot. Contacts come directly from SDL3.
     Focus,
     Back,
     Permission,

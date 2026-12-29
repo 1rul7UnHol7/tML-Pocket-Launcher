@@ -40,26 +40,41 @@ public partial class MobileMenuSystem
             selection: editing ? (placeholder ? 0 : nameStart, placeholder ? 0 : nameEnd) : null);
         if (editing || !Hit(row)) return;
         FinishModName(true);
+        if (!OpenInlineText(field, control.Name ?? "", fallback)) return;
+        initialName = control.Name;
+        editingName = initialName ?? "";
+        namingControl = control;
+    }
+
+    private bool OpenInlineText(Rectangle field, string value, string hint)
+    {
         float width = Math.Max(1, PlayerInput.RealScreenWidth), height = Math.Max(1, PlayerInput.RealScreenHeight);
-        var options = new { value = control.Name ?? "", hint = fallback, x = field.Left / width, y = field.Top / height,
+        var options = new { value, hint, x = field.Left / width, y = field.Top / height,
             right = field.Right / width, bottom = field.Bottom / height };
         // ASCII JSON also carries supplementary characters through JNI's modified UTF-8 interface.
         string json = JsonConvert.SerializeObject(options, new JsonSerializerSettings { StringEscapeHandling = StringEscapeHandling.EscapeNonAscii });
-        if (OpenName(json, ++nameSession) != 0) return;
-        initialName = control.Name;
-        editingName = initialName ?? "";
-        nameStart = nameEnd = editingName.Length;
-        namingControl = control;
+        if (OpenName(json, ++nameSession) != 0) return false;
+        nameStart = nameEnd = value.Length;
+        return true;
+    }
+
+    private int PollInlineText(out string value)
+    {
+        int state = ReadName(nameSession, nameUnits, out int length, out int start, out int end);
+        value = null;
+        if (state == 0) return 0;
+        nameStart = start;
+        nameEnd = end;
+        value = System.Text.Encoding.Unicode.GetString(MemoryMarshal.AsBytes(nameUnits.AsSpan(0, length)));
+        return state;
     }
 
     private void PollModName()
     {
         if (namingControl == null) return;
-        int state = ReadName(nameSession, nameUnits, out int length, out int start, out int end);
+        int state = PollInlineText(out string value);
         if (state == 0) return;
-        nameStart = start;
-        nameEnd = end;
-        editingName = System.Text.Encoding.Unicode.GetString(MemoryMarshal.AsBytes(nameUnits.AsSpan(0, length)));
+        editingName = value;
         namingControl.Name = string.IsNullOrWhiteSpace(editingName) ? null : editingName.Trim();
         if (state == 2) FinishModName(true);
     }

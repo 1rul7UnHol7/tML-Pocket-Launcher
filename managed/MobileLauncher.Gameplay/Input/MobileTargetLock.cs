@@ -33,7 +33,7 @@ internal static class MobileTargetLock
 			return;
 		}
 		if (!Main.hasFocus || Main.playerInventory || Main.mapFullscreen) return;
-		if (MobileTouchInput.UsingKeyboardMouse || !MobileTouchInput.UsingTouch && !MobileTrackpad.Enabled && !MobileJoystickInput.HasAnyControlTouch) {
+		if (MobileTouchInput.UsingKeyboardMouse || !MobileTouchInput.UsingTouch && !MobileJoystickInput.HasAnyControlTouch) {
 			var mouse = PlayerInput.MouseInfo;
 			cursorScreen = new Vector2(mouse.X, mouse.Y) * PlayerInput.RawMouseScale;
 			return;
@@ -41,7 +41,6 @@ internal static class MobileTargetLock
 		if (!MobileJoystickInput.CanUseWorldItem) return;
 		if (MobileWorldInteraction.DirectUseHeld) cursorScreen = MobileWorldInteraction.PrecisionPosition;
 		else if (MobileJoystickInput.HasTouchAimPosition) cursorScreen = MobileJoystickInput.TouchAimPosition;
-		else if (MobileTrackpad.Enabled) cursorScreen = MobileTrackpad.ScreenPosition;
 	}
 
 	internal static void Release()
@@ -75,7 +74,7 @@ internal static class MobileTargetLock
 	private static void Update(Action original)
 	{
 		if (MobileJoystickInput.AimOnlyWorld) { Suspend(); return; }
-		if (!MobileJoystickInput.TargetLockEnabled || !MobileJoystickInput.EnabledThisFrame || Main.mapFullscreen || PlayerInput.UsingGamepad) {
+		if (!MobileJoystickInput.TargetLockEnabled || !MobileJoystickInput.EnabledThisFrame || Main.mapFullscreen || !MobileTouchInput.UsingTouch) {
 			Suspend();
 			original();
 			return;

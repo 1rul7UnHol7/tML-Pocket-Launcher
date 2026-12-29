@@ -60,8 +60,8 @@ internal static class WorldReader
                 if (tag.GetValueOrDefault("modHeaders") is Dictionary<string, object> headers &&
                     headers.GetValueOrDefault("CalamityMod/WorldSelectionDifficultySystem") is Dictionary<string, object> flags)
                 {
-                    if (flags.GetValueOrDefault("DeathMode") is byte death && death == 1) result["difficulty"] = "死亡";
-                    else if (flags.GetValueOrDefault("RevengeanceMode") is byte revenge && revenge == 1) result["difficulty"] = "复仇";
+                    if (flags.GetValueOrDefault("DeathMode") is byte death && death == 1) result["difficulty"] = "Death";
+                    else if (flags.GetValueOrDefault("RevengeanceMode") is byte revenge && revenge == 1) result["difficulty"] = "Revengeance";
                 }
             }
             catch (Exception ex) when (ex is IOException or InvalidDataException or ArgumentException or UnauthorizedAccessException or OverflowException or FormatException)

@@ -185,8 +185,206 @@ void TestDialogueLayers()
     MobileMouseButtons.ScopedUiMouse = null;
 }
 
+TestNativePointer();
+MagicStorageSearch.CheckClicks(Check);
 TestFargoSkillDragAndHitbox();
 TestInnoVaultUniversalLayout();
+
+void TestNativePointer()
+{
+    Game.hasFocus = true;
+    Game.gameMenu = Game.playerInventory = false;
+    Game.screenWidth = 1600;
+    Game.screenHeight = 720;
+    PlayerInput.CacheOriginalScreenDimensions();
+    typeof(Terraria.Player).GetProperty("talkNPC").SetValue(Game.LocalPlayer, -1);
+    var contacts = MobileTouchInput.GetState();
+    var point = new Vector2(893, 161);
+    var mode = typeof(MobileJoystickInput).GetField("aimStickMode", BindingFlags.Static | BindingFlags.NonPublic)!;
+    var savedMode = mode.GetValue(null);
+    var enabled = typeof(MobileJoystickInput).GetProperty("EnabledThisFrame")!;
+    var previousEnabled = enabled.GetValue(null);
+    var session = new MobileControlsSession();
+    const BindingFlags hidden = BindingFlags.Instance | BindingFlags.NonPublic;
+    typeof(MobileControlsSession).GetField("ready", hidden)!.SetValue(session, true);
+    var updateUi = typeof(MobileControlsSession).GetMethod("UpdateModUI", hidden)!
+        .CreateDelegate<Action<Action<GameTime>, GameTime>>(session);
+    var poll = typeof(MobileMouseButtons).GetMethod("ReadMouse", BindingFlags.Static | BindingFlags.NonPublic)!
+        .CreateDelegate<Func<Func<MouseState>, MouseState>>();
+    enabled.SetValue(null, true);
+    try {
+        foreach (var aim in Enum.GetValues<AimStickMode>())
+        foreach (float scale in new[] { 1f, 1.25f, 1.5f }) {
+            mode.SetValue(null, aim);
+            MobileDirectPointer.Reset();
+            MobileItemDrawing.UiScaleUsed(null) = scale;
+            var state = new UIState();
+            var button = new UIElement();
+            var local = MobileModPopupTouch.LocalPoint(point, scale);
+            button.Left.Set(local.X - 10, 0);
+            button.Top.Set(local.Y - 10, 0);
+            button.Width.Set(21, 0);
+            button.Height.Set(21, 0);
+            state.Append(button);
+            var ui = new UserInterface();
+            ui.Use();
+            ui.SetState(state);
+            ui.Recalculate();
+            int presses = 0, releases = 0, clicks = 0;
+            button.OnLeftMouseDown += (_, _) => {
+                Game.LocalPlayer.mouseInterface = true;
+                presses++;
+            };
+            button.OnLeftMouseUp += (_, _) => releases++;
+            button.OnLeftClick += (_, _) => clicks++;
+            Game.mouseLeft = false;
+            var dt = TimeSpan.FromMilliseconds(100);
+            var clock = new GameTime(dt, dt);
+            ui.Update(clock);
+            foreach (var phase in new[] { TouchPhase.Pressed, TouchPhase.Moved, TouchPhase.Released }) {
+                contacts.Clear();
+                contacts.Add(new MobileTouchContact(82, point, phase));
+                var sample = MobileDirectPointer.Sample();
+                bool down = phase != TouchPhase.Released;
+                Check(sample == (point, down), "An unregistered UIState receives the standard touch mouse");
+                PlayerInput.MouseInfoOld = PlayerInput.MouseInfo;
+                PlayerInput.MouseInfo = MobileMouseButtons.WithUiPointer(default, point, down);
+                Game.mouseLeft = PlayerInput.Triggers.Current.MouseLeft = down;
+                Game.mouseLeftRelease = phase != TouchPhase.Moved;
+                PlayerInput.Triggers.JustPressed.MouseLeft = phase == TouchPhase.Pressed;
+                Game.mouseX = (int)point.X;
+                Game.mouseY = (int)point.Y;
+                PlayerInput.CacheMousePositionForZoom();
+                PlayerInput.SetZoom_UI();
+                if (phase == TouchPhase.Pressed) {
+                    Game.LocalPlayer.mouseInterface = false;
+                    updateUi(ui.Update, clock);
+                    Check(presses == 1 && MobileDirectPointer.InterfaceActive, "A native button claims the first down without registration");
+                }
+                Check(!MobileJoystickInput.CanUseWorldItem, "Interface ownership prevents world actions through release");
+                MobileMouseButtons.BeginFrame();
+                MobileWorldInteraction.UpdateInput();
+                MobileJoystickInput.ApplyGameplayTriggers();
+                MobileMouseButtons.SuppressWorldLeft();
+                MobileMouseButtons.Apply(false, false);
+                var raw = PlayerInput.MouseInfo;
+                Check(poll(() => raw) == raw, "A polling widget observes the native snapshot");
+                MobileMouseButtons.UpdateWorld((_, _) => {
+                    Check(poll(() => raw).LeftButton == ButtonState.Released, "Raw weapon polling sees the world view");
+                    Check(!Game.mouseLeft && PlayerInput.MouseInfo.LeftButton == ButtonState.Released
+                        && !PlayerInput.Triggers.Current.MouseLeft && !PlayerInput.Triggers.JustPressed.MouseLeft,
+                        "Weapon polling cannot use a panel tap");
+                    Game.LocalPlayer.controlUseItem = Game.LocalPlayer.controlUseTile = true;
+                    MobileWorldInteraction.SetControls(Game.LocalPlayer);
+                    Check(!Game.LocalPlayer.controlUseItem && !Game.LocalPlayer.controlUseTile, "No use or interaction through a panel");
+                }, null!, null!);
+                Check(poll(() => raw) == raw, "Restore raw polling after simulation");
+                if (phase == TouchPhase.Pressed) {
+                    var failure = new InvalidOperationException("Simulated world callback");
+                    try {
+                        MobileMouseButtons.UpdateWorld((_, _) => throw failure, null!, null!);
+                    } catch (InvalidOperationException caught) when (ReferenceEquals(failure, caught)) { }
+                    Check(poll(() => raw) == raw && Game.mouseLeft, "Restore the pointer when a world callback throws");
+                }
+                Check(Game.mouseLeft == down && PlayerInput.Triggers.Current.MouseLeft == down
+                    && PlayerInput.Triggers.JustPressed.MouseLeft == (phase == TouchPhase.Pressed)
+                    && (PlayerInput.MouseInfo.LeftButton == ButtonState.Pressed) == down && Game.MouseScreen == local,
+                    $"Preserve native pointer at {scale} in {aim} during {phase}");
+                updateUi(ui.Update, clock);
+                updateUi(ui.Update, clock);
+                if (phase == TouchPhase.Pressed) {
+                    Game.mouseLeftRelease = false;
+                    updateUi(ui.Update, clock);
+                    Check(!Game.mouseLeftRelease, "A later UI pass cannot re-arm a consumed button");
+                }
+            }
+            Check(presses == 1 && releases == 1 && clicks == 1,
+                $"Single UIState click at {scale} in {aim}, observed {presses}/{releases}/{clicks}");
+            contacts.Clear();
+            MobileDirectPointer.Reset();
+            int rightDown = 0, rightUp = 0, rightClicks = 0;
+            button.OnRightMouseDown += (_, _) => rightDown++;
+            button.OnRightMouseUp += (_, _) => rightUp++;
+            button.OnRightClick += (_, _) => rightClicks++;
+            var pad = new LayoutTouchpadGesture();
+            var buttons = typeof(MobileJoystickInput).GetProperty("TouchpadButtons", BindingFlags.Static | BindingFlags.NonPublic)!;
+            MobileTouchContact Finger(int id, TouchPhase phase) => new(id, new Vector2(50 * id, 500), phase);
+            void PadFrame(long ms, params MobileTouchContact[] fingers)
+            {
+                MobileMouseButtons.BeginFrame();
+                var sample = pad.Sample([.. fingers], ms, 720);
+                buttons.SetValue(null, sample.Buttons);
+                PlayerInput.MouseInfoOld = PlayerInput.MouseInfo;
+                // Supply the parked render point without requiring a world graphics device.
+                bool fallbackLeft = ms == 130;
+                PlayerInput.MouseInfo = MobileMouseButtons.WithUiPointer(default, point, fallbackLeft);
+                PlayerInput.Triggers.Reset();
+                Game.mouseLeft = PlayerInput.Triggers.Current.MouseLeft = PlayerInput.Triggers.JustPressed.MouseLeft = fallbackLeft;
+                Game.mouseRight = false;
+                Game.mouseLeftRelease = Game.mouseRightRelease = true;
+                Game.mouseX = (int)point.X;
+                Game.mouseY = (int)point.Y;
+                PlayerInput.CacheMousePositionForZoom();
+                MobileMouseButtons.Apply(false, false);
+                PlayerInput.SetZoom_UI();
+                var raw = PlayerInput.MouseInfo;
+                bool right = sample.Buttons == MobileMouseButtons.Buttons.Right;
+                Check(Game.MouseScreen == local && Game.mouseRight == right && PlayerInput.Triggers.Current.MouseRight == right
+                    && (poll(() => raw).RightButton == ButtonState.Pressed) == right, "Right state and cursor agree across mouse readers");
+                if (right) {
+                    Check(!Game.mouseLeft && !PlayerInput.Triggers.Current.MouseLeft && !PlayerInput.Triggers.JustPressed.MouseLeft
+                        && raw.LeftButton == ButtonState.Released,
+                        "Two-finger click sends no left press");
+                    Check(PlayerInput.Triggers.JustPressed.MouseRight == (ms == 130 || ms == 700),
+                        "Exactly one right down per gesture");
+                    MobileMouseButtons.UpdateWorld((_, _) => {
+                        Check(!Game.mouseRight && !PlayerInput.Triggers.Current.MouseRight && !PlayerInput.Triggers.JustPressed.MouseRight
+                            && PlayerInput.MouseInfo.RightButton == ButtonState.Released && poll(() => raw).RightButton == ButtonState.Released,
+                            "A pad context click cannot trigger a weapon");
+                        Game.LocalPlayer.controlUseItem = Game.LocalPlayer.controlUseTile = true;
+                        MobileWorldInteraction.SetControls(Game.LocalPlayer);
+                        Check(!Game.LocalPlayer.controlUseItem && !Game.LocalPlayer.controlUseTile, "No tile or item use from pad right");
+                    }, null!, null!);
+                    Check(Game.mouseRight && PlayerInput.Triggers.Current.MouseRight && poll(() => raw) == raw,
+                        "World simulation restores the pad right button");
+                }
+                if (ms is 160 or 900) {
+                    Check(PlayerInput.Triggers.JustReleased.MouseRight && !Game.mouseRight,
+                        "Right release reaches the UI");
+                    MobileMouseButtons.UpdateWorld((_, _) =>
+                        Check(!PlayerInput.Triggers.JustReleased.MouseRight && PlayerInput.MouseInfoOld.RightButton == ButtonState.Released,
+                            "A pad release cannot end a world attack"), null!, null!);
+                    Check(PlayerInput.Triggers.JustReleased.MouseRight, "World simulation restores the release");
+                }
+                updateUi(ui.Update, clock);
+                updateUi(ui.Update, clock);
+            }
+            PadFrame(0, Finger(1, TouchPhase.Pressed));
+            PadFrame(40, Finger(1, TouchPhase.Released));
+            PadFrame(70, Finger(1, TouchPhase.Pressed));
+            PadFrame(100, Finger(1, TouchPhase.Moved), Finger(2, TouchPhase.Pressed));
+            PadFrame(130, Finger(2, TouchPhase.Released), Finger(1, TouchPhase.Moved));
+            PadFrame(160, Finger(1, TouchPhase.Released));
+            Check(clicks == 2 && rightDown == 1 && rightUp == 1 && rightClicks == 1,
+                $"Left selection then right details at {scale} in {aim}, observed {clicks}/{rightDown}/{rightUp}/{rightClicks}");
+            PadFrame(300, Finger(1, TouchPhase.Pressed), Finger(2, TouchPhase.Pressed));
+            PadFrame(700, Finger(2, TouchPhase.Moved), Finger(1, TouchPhase.Moved));
+            PadFrame(800, Finger(1, TouchPhase.Moved), Finger(2, TouchPhase.Moved));
+            PadFrame(900, Finger(1, TouchPhase.Released), Finger(2, TouchPhase.Released));
+            Check(clicks == 2 && rightDown == 2 && rightUp == 2 && rightClicks == 2, "Right hold delivers a single click");
+            MobileJoystickInput.ResetTouchpad();
+        }
+    } finally {
+        Game.LocalPlayer.mouseInterface = false;
+        mode.SetValue(null, savedMode);
+        enabled.SetValue(null, previousEnabled);
+        MobileItemDrawing.UiScaleUsed(null) = 1f;
+        MobileJoystickInput.ResetTouchpad();
+        contacts.Clear();
+        MobileDirectPointer.Reset();
+        MobileMouseButtons.Reset();
+    }
+}
 
 void TestInnoVaultUniversalLayout()
 {
@@ -598,11 +796,6 @@ void TestBossBars()
         finally { mobile.Unload(); }
     }
 }
-
-HotkeyChecks.TestIcons(Check);
-HotkeyChecks.TestWheel(Check);
-WheelRefreshChecks.Run(Check);
-Wave3Checks.Run(Check);
 
 Console.WriteLine($"Mod compatibility checks passed ({checks}).");
 

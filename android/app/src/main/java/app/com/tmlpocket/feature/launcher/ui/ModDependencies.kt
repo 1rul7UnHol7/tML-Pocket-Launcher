@@ -89,12 +89,12 @@ internal fun DependencyDialog(
                     val found = ui.request("workshop.checkMods", params("mods" to JSONArray().put(candidate))) as JSONObject
                     found.optJSONObject(dep.name)?.optString("id").orEmpty()
                 }
-                check(id.matches(Regex("[0-9]{1,20}"))) { ui.t("无法在工坊中唯一匹配依赖模组：{detail}").replace("{detail}", dep.name) }
+                check(id.matches(Regex("[0-9]{1,20}"))) { ui.t("Could not find a unique Workshop match for the dependency: {detail}").replace("{detail}", dep.name) }
                 if (ui.state.optString("activeInstance") == instance) {
                     detail = ModDetailTarget(workshopId = id, dependency = dep.copy(workshopId = id))
                 }
             } catch (e: CancellationException) { throw e }
-            catch (e: Exception) { error = ui.t(e.message ?: "工坊项目读取失败，请重试。") }
+            catch (e: Exception) { error = ui.t(e.message ?: "Failed to load Workshop item. Please retry.") }
             finally { resolving = null }
         }
     }
@@ -104,7 +104,7 @@ internal fun DependencyDialog(
     }
     LauncherAlertDialog(
         onDismissRequest = close,
-        title = { Text(ui.t(if (downloadParent != null) "依赖模组" else "缺少必需模组")) },
+        title = { Text(ui.t(if (downloadParent != null) "Required Mods" else "Required mods are missing")) },
         text = {
             Column(Modifier.fillMaxWidth()) {
                 Text(message)
@@ -112,11 +112,11 @@ internal fun DependencyDialog(
                     val version = installed(dep)
                     val pending = queue.pendingDependency(dep)
                     val status = when {
-                        dep.satisfiedBy(version) -> "已安装"
-                        pending?.status == "paused" -> "已暂停"
-                        pending != null -> "已有下载任务"
-                        version != null -> "版本不足"
-                        else -> "缺失"
+                        dep.satisfiedBy(version) -> "Installed"
+                        pending?.status == "paused" -> "Paused"
+                        pending != null -> "Already in downloads"
+                        version != null -> "Outdated"
+                        else -> "Missing"
                     }
                     Row(Modifier.fillMaxWidth().clickable(enabled = resolving == null) { open(dep) }
                         .padding(vertical = 9.dp), verticalAlignment = Alignment.CenterVertically,
@@ -124,7 +124,7 @@ internal fun DependencyDialog(
                         Column(Modifier.weight(1f)) {
                             Text(stripTerrariaAndBbCode(dep.title).ifBlank { dep.name.ifEmpty { dep.workshopId } } + " ↗",
                                 color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.SemiBold)
-                            if (dep.minimumVersion.isNotBlank()) Text(ui.t("至少 {version}").replace("{version}", dep.minimumVersion),
+                            if (dep.minimumVersion.isNotBlank()) Text(ui.t("Requires {version} or later").replace("{version}", dep.minimumVersion),
                                 style = MaterialTheme.typography.bodySmall)
                         }
                         if (resolving == dep) CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp)
@@ -140,15 +140,15 @@ internal fun DependencyDialog(
                 for (dep in needed) {
                     val task = queue.pendingDependency(dep)
                     if (task?.status == "paused") queue.retry(task)
-                    else if (task == null && queue.enqueue("workshop.download", dep.args(), dep.title, "tModLoader 创意工坊") == null)
+                    else if (task == null && queue.enqueue("workshop.download", dep.args(), dep.title, "tModLoader Workshop") == null)
                         return@StoreAction
                 }
                 finish()
-            }) { Text(ui.t(when { needed.isNotEmpty() -> "一键下载"; downloadParent != null -> "下载并安装"; else -> "关闭" })) }
+            }) { Text(ui.t(when { needed.isNotEmpty() -> "Download all"; downloadParent != null -> "Download and install"; else -> "Close" })) }
         },
         dismissButton = {
             if (needed.isNotEmpty()) StoreAction(onClick = { finish() }) {
-                Text(ui.t(if (downloadParent == null) "暂不下载" else "仅下载当前模组"))
+                Text(ui.t(if (downloadParent == null) "Not now" else "Download this mod only"))
             }
         },
     )

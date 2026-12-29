@@ -11,7 +11,7 @@ import org.json.JSONObject
 internal class DownloadedTextures(private val userData: File) {
     private fun directory(archived: Boolean): File {
         val dir = File(userData, if (archived) "ResourcePacks.inactive" else "ResourcePacks")
-        require(!Files.isSymbolicLink(dir.toPath())) { "材质目录是符号链接" }
+        require(!Files.isSymbolicLink(dir.toPath())) { "The resource pack folder is a symbolic link." }
         return dir
     }
 
@@ -72,11 +72,12 @@ internal class DownloadedTextures(private val userData: File) {
         for (archived in listOf(false, true)) {
             val directory = directory(archived)
             if (!directory.exists()) continue
-            val entries = checkNotNull(directory.listFiles()) { "无法读取材质目录" }
+            val entries = checkNotNull(directory.listFiles()) { "Could not read the resource pack folder." }
             for (file in entries.filter(::candidate).sortedBy { it.name.lowercase() }) {
                 val info = runCatching { metadata(file) }.getOrNull()
                 val version = info?.optJSONObject("Version")
                 result.put(JSONObject().put("file", file.name).put("archived", archived)
+                    .put("workshopId", WorkshopContentInstaller.installedResourceId(file).orEmpty())
                     .put("title", info?.optString("Name").orEmpty().ifBlank { file.name })
                     .put("author", info?.optString("Author").orEmpty())
                     .put("icon", runCatching { thumbnail(file) }.getOrNull().orEmpty())
@@ -91,25 +92,25 @@ internal class DownloadedTextures(private val userData: File) {
 
     fun importZip(input: File) {
         val info = ZipFile(input).use { zip ->
-            require(zip.size() in 1..100000) { "材质包条目数量无效" }
+            require(zip.size() in 1..100000) { "Invalid number of entries in the resource pack." }
             var total = 0L
             for (entry in zip.entries()) {
                 val path = entry.name.replace('\\', '/')
-                require(!path.startsWith('/') && path.split('/').none { it == ".." || it.contains(':') }) { "材质包内路径无效" }
-                require(entry.size in 0..(1024L * 1024 * 1024 - total)) { "材质包内容过大" }
+                require(!path.startsWith('/') && path.split('/').none { it == ".." || it.contains(':') }) { "Invalid path in the resource pack." }
+                require(entry.size in 0..(1024L * 1024 * 1024 - total)) { "The resource pack exceeds the size limit." }
                 total += entry.size
             }
-            val entry = requireNotNull(zip.getEntry("pack.json")) { "ZIP 根目录缺少 pack.json" }
-            require(entry.size in 1..131072L) { "材质包清单大小无效" }
+            val entry = requireNotNull(zip.getEntry("pack.json")) { "The ZIP is missing pack.json at its root." }
+            require(entry.size in 1..131072L) { "Invalid resource pack manifest size." }
             val data = ByteArray(entry.size.toInt())
             java.io.DataInputStream(zip.getInputStream(entry)).use { it.readFully(data) }
             JSONObject(data.toString(Charsets.UTF_8).removePrefix("\uFEFF"))
         }
-        val title = info.optString("Name").trim().filter { it.isLetterOrDigit() || it in " -_" }.take(64).ifBlank { "材质包" }
+        val title = info.optString("Name").trim().filter { it.isLetterOrDigit() || it in " -_" }.take(64).ifBlank { "Texture pack" }
         val dir = directory(false)
         Files.createDirectories(dir.toPath())
         val target = File(dir, "$title.zip")
-        require(!target.exists()) { "已有同名材质包" }
+        require(!target.exists()) { "A resource pack with this name already exists." }
         val temp = File.createTempFile(".import-", ".tmp", dir)
         try {
             input.copyTo(temp, overwrite = true)
@@ -118,17 +119,17 @@ internal class DownloadedTextures(private val userData: File) {
     }
 
     fun manage(name: String, archived: Boolean, action: String): Boolean {
-        require(name.isNotEmpty() && name.none { it == '/' || it == '\\' || it == '\u0000' } && !name.startsWith('.')) { "无效的材质文件名" }
+        require(name.isNotEmpty() && name.none { it == '/' || it == '\\' || it == '\u0000' } && !name.startsWith('.')) { "Invalid resource pack file name." }
         val root = directory(archived)
         val source = File(root, name)
-        require(source.canonicalFile.parentFile == root.canonicalFile && candidate(source)) { "未找到材质包，请刷新列表" }
+        require(source.canonicalFile.parentFile == root.canonicalFile && candidate(source)) { "Resource pack not found. Refresh the list." }
         when (action) {
             "archive", "restore" -> {
-                require((action == "restore") == archived) { "材质状态已改变" }
+                require((action == "restore") == archived) { "The resource pack status has changed." }
                 val destination = directory(!archived)
                 Files.createDirectories(destination.toPath())
                 val target = File(destination, name)
-                require(!Files.exists(target.toPath(), NOFOLLOW_LINKS)) { "目标目录已有同名材质包" }
+                require(!Files.exists(target.toPath(), NOFOLLOW_LINKS)) { "The destination folder already contains a resource pack with this name." }
                 Files.move(source.toPath(), target.toPath())
             }
             "delete" -> Files.walkFileTree(source.toPath(), object : java.nio.file.SimpleFileVisitor<java.nio.file.Path>() {
@@ -142,7 +143,7 @@ internal class DownloadedTextures(private val userData: File) {
                     return java.nio.file.FileVisitResult.CONTINUE
                 }
             })
-            else -> throw IllegalArgumentException("不支持的材质操作")
+            else -> throw IllegalArgumentException("Unsupported resource pack action.")
         }
         return true
     }

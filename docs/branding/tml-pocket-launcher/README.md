@@ -24,6 +24,6 @@
 - `concepts/*.svg`：方形底图版本；文件名以 `-mark.svg` 结尾的是透明图形版本。
 - `exports/`：六款 1024px PNG。主推款另含 512、192、96、48、32px 及透明 PNG。
 
-通过 `node scripts/design/generate-branding.cjs` 重新生成；需要已有的 UI Playwright 依赖及 Edge。SVG 为直接编写的原创像素矢量，PNG 通过浏览器确定性渲染，没有调用付费图像 API。
+重新生成历史图标提案需要安装 Microsoft Edge。在仓库根目录运行 `npm ci --prefix scripts/design` 安装图标工具专用的 `playwright-core`，再运行 `node scripts/design/generate-branding.cjs`。Android 构建无需安装此依赖。SVG 为直接编写的原创像素矢量，PNG 通过浏览器确定性渲染，没有调用付费图像 API。
 
 工作流程参考用户指定的 [logo-generator 技能](https://github.com/op7418/logo-generator-skill/blob/main/SKILL.md)及其设计模式和展示页模板；展示页针对像素图标重写为离线版本。图形不复制 Terraria 或 tModLoader 的现有标志。目前是设计提案，尚未替换应用桌面图标。

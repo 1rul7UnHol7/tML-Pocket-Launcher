@@ -13,7 +13,7 @@ public static partial class Library
     private static void NoLink(string path)
     {
         if (new FileInfo(path).LinkTarget != null || new DirectoryInfo(path).LinkTarget != null)
-            throw new IOException("存档目录或文件包含链接。");
+            throw new IOException("The save folder or file contains a link.");
     }
 
     private static string Stamp(string path)
@@ -69,7 +69,7 @@ public static partial class Library
             var path = Path.Combine(dir, file);
             NoLink(path);
             NoLink(Path.ChangeExtension(path, companion));
-            if (Stamp(path) != entry["stamp"]!.GetValue<string>()) throw new IOException("存档已更改，请刷新后再试。");
+            if (Stamp(path) != entry["stamp"]!.GetValue<string>()) throw new IOException("Save modified. Refresh and try again.");
             return path;
         }
         var migrated = new JsonArray();
@@ -101,7 +101,7 @@ public static partial class Library
             return detail;
         }
         if (favorites == null && action is "favorite" or "delete" or "rename")
-            throw new IOException("无法读取 favorites.json，存档暂时只读。修复文件后请刷新。");
+            throw new IOException("Cannot read favorites.json. Saves are read-only. Repair the file and refresh.");
         if (action == "favorite")
         {
             string file = Path.GetFileName(Checked(request["entry"]));
@@ -112,13 +112,13 @@ public static partial class Library
         else if (action == "rename")
         {
             string name = request["name"]!.GetValue<string>().Trim();
-            if (!SafeName(name) || name.Length > (player ? 20 : 40)) throw new ArgumentException("存档名称无效或过长。");
+            if (!SafeName(name) || name.Length > (player ? 20 : 40)) throw new ArgumentException("Invalid save name or name too long.");
             var path = Checked(request["entry"]);
             if (Inspect(path, player, false)["name"]!.ToString() != name)
             {
                 var bytes = player ? PlayerBytes(path, name) : RenameWorld(path, name);
                 AtomicWrite(path, bytes, temp => {
-                    if (Inspect(temp, player, false)["name"]!.ToString() != name) throw new InvalidDataException("重命名验证失败。");
+                    if (Inspect(temp, player, false)["name"]!.ToString() != name) throw new InvalidDataException("Rename verification failed.");
                     Checked(request["entry"]);
                 });
             }
@@ -129,7 +129,7 @@ public static partial class Library
             foreach (var entry in request["entries"]!.AsArray())
             {
                 var path = Checked(entry);
-                if (Starred(Path.GetFileName(path))) throw new IOException("请先取消收藏再删除存档。");
+                if (Starred(Path.GetFileName(path))) throw new IOException("Remove the save from favorites before deleting it.");
                 string stem = Path.GetFileNameWithoutExtension(path);
                 foreach (var file in Directory.EnumerateFiles(dir))
                     if (Suffixes(ext, companion).Any(s => Path.GetFileName(file).Equals(stem + s, StringComparison.Ordinal)))
@@ -150,7 +150,7 @@ public static partial class Library
             var stage = request["stage"]!.GetValue<string>();
             var files = ImportFiles(stage, ext, companion, player);
             var main = files.Where(p => p.EndsWith(ext, StringComparison.OrdinalIgnoreCase)).ToArray();
-            if (main.Length == 0) throw new IOException($"请选择 {ext} 存档及其配套文件。");
+            if (main.Length == 0) throw new IOException($"Select a {ext} save and its companion files.");
             Directory.CreateDirectory(dir);
             var plan = new List<(string, string)>();
             var taken = Directory.GetFileSystemEntries(dir).Select(p => Path.GetFileName(p).Normalize())
@@ -166,7 +166,7 @@ public static partial class Library
                 {
                     var stem = main.Select(Path.GetFileNameWithoutExtension).SingleOrDefault(n =>
                         string.Equals(n, file[..^suffix.Length], StringComparison.OrdinalIgnoreCase));
-                    if (stem == null || !SafeName(stem)) throw new IOException("缺少配套的主存档。");
+                    if (stem == null || !SafeName(stem)) throw new IOException("Missing primary save for a companion file.");
                     target = Path.Combine(dir, stem + suffix);
                 }
                 else if (player && Suffixes(".map", ".tmap").Any(s => file.EndsWith(s, StringComparison.OrdinalIgnoreCase)))
@@ -176,21 +176,21 @@ public static partial class Library
                         .SingleOrDefault(n => string.Equals(n, parent, StringComparison.OrdinalIgnoreCase));
                     if (owner == null && main.Length == 1 && Path.GetDirectoryName(source) == stage)
                         owner = Path.GetFileNameWithoutExtension(main[0]);
-                    if (owner == null) throw new IOException("缺少地图对应的角色存档。");
+                    if (owner == null) throw new IOException("Missing player save for the map.");
                     if (!SafeName(owner)) throw new InvalidDataException();
                     var maps = Path.Combine(dir, owner);
                     NoLink(maps);
-                    if (Directory.Exists(maps)) throw new IOException("角色地图目录已存在。");
+                    if (Directory.Exists(maps)) throw new IOException("Player map folder already exists.");
                     target = Path.Combine(maps, file);
                 }
-                else throw new IOException("请选择同类型存档及配套文件。");
-                if (!taken.Add(Path.GetRelativePath(dir, target).Normalize())) throw new IOException("已存在同名存档，未覆盖。");
+                else throw new IOException("Select saves of one type and their companion files.");
+                if (!taken.Add(Path.GetRelativePath(dir, target).Normalize())) throw new IOException("A save with this name already exists. Nothing was overwritten.");
                 if (main.Contains(source)) Inspect(source, player, false);
                 plan.Add((source, target));
             }
             Transact(root, plan, true);
         }
-        else if (action != "list") throw new ArgumentException("未知存档操作。");
+        else if (action != "list") throw new ArgumentException("Unknown save operation.");
 
         var entries = new JsonArray();
         var summaries = new Dictionary<string, PlayerSummary>();
@@ -256,7 +256,7 @@ public static partial class Library
         if (plan.Count is < 1 or > 100000) throw new InvalidDataException();
         string stage = Path.Combine(root, ".individual-save-transaction");
         string done = Path.Combine(root, ".individual-save-complete");
-        if (Directory.Exists(stage) || Directory.Exists(done)) throw new IOException("请刷新存档后重试。");
+        if (Directory.Exists(stage) || Directory.Exists(done)) throw new IOException("Refresh saves and try again.");
         Directory.CreateDirectory(stage);
         string Slot(int i) => Path.Combine(stage, i.ToString());
         for (int i = 0; i < plan.Count; i++)

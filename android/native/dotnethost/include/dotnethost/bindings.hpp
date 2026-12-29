@@ -2,9 +2,9 @@
 #define DOTNETHOST_BINDINGS_HPP
 
 /**
- * .NET Hosting API 原生绑定
- * 参照 dotnet/runtime hostfxr.h 定义
- * 仅保留项目实际使用的 API
+ * Native bindings for the .NET hosting API.
+ * The signatures follow dotnet/runtime hostfxr.h.
+ * Only the entry points used by this host are declared.
  */
 
 #include <cstdint>
@@ -25,7 +25,7 @@
 namespace dotnethost {
 namespace bindings {
 
-// 平台字符类型 (Windows: wchar_t / 其他: char)
+// Platform character type (wchar_t on Windows, char elsewhere).
 #ifdef _WINDOWS
     typedef wchar_t char_t;
 #else
@@ -34,15 +34,15 @@ namespace bindings {
 
 constexpr size_t MAX_PATH = 260;
 
-// ========== hostfxr 类型定义（对齐官方 hostfxr.h）==========
+// Types from hostfxr.h
 
 typedef void* hostfxr_handle;
 
-// 错误输出回调（用于捕获 hostfxr 内部错误消息）
+// Callback for internal hostfxr diagnostics.
 typedef void(DOTNETHOST_CALLTYPE *hostfxr_error_writer_fn)(const char_t *message);
 typedef hostfxr_error_writer_fn(DOTNETHOST_CALLTYPE *hostfxr_set_error_writer_fn)(hostfxr_error_writer_fn error_writer);
 
-// 状态码（对齐 dotnet/runtime error_codes.h）
+// Status codes from dotnet/runtime error_codes.h.
 enum class StatusCode : int32_t {
     Success = 0,
     Success_HostAlreadyInitialized = 0x00000001,
@@ -87,7 +87,7 @@ enum class StatusCode : int32_t {
     HostFeatureDisabled           = static_cast<int32_t>(0x800080a7),
 };
 
-// ========== nethost 结构体 ==========
+// nethost structures
 
 struct get_hostfxr_parameters {
     size_t size;
@@ -95,7 +95,7 @@ struct get_hostfxr_parameters {
     const char_t* dotnet_root;
 };
 
-// hostfxr 初始化参数（对齐官方 hostfxr_initialize_parameters）
+// Matches hostfxr_initialize_parameters in hostfxr.h.
 struct hostfxr_initialize_parameters {
     size_t size;
     const char_t* host_path;
@@ -106,14 +106,14 @@ struct hostfxr_initialize_parameters {
     }
 };
 
-// ========== 函数指针类型 ==========
+// Function pointer types
 
-// nethost: 定位 hostfxr 库路径
+// Locate the hostfxr library.
 typedef int32_t (DOTNETHOST_CALLTYPE *get_hostfxr_path_fn)(
     char_t* buffer, size_t* buffer_size,
     const get_hostfxr_parameters* parameters);
 
-// 自定义 nethost 实现（静态链接）
+// Statically linked nethost implementation.
 extern "C" {
     DOTNETHOST_API int32_t DOTNETHOST_CALLTYPE get_hostfxr_path(
         char_t* buffer, size_t* buffer_size,

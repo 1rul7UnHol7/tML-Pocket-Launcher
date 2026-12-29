@@ -6,6 +6,7 @@
 extern void *tml_ui_create(float density);
 extern void tml_ui_destroy(void *engine);
 extern int32_t tml_ui_set_window(void *engine, void *native_window);
+extern int32_t tml_ui_set_wallpaper(void *engine, uint32_t texture, float aspect, const float *transform);
 extern void tml_ui_resize(void *engine, int32_t width, int32_t height, float density);
 extern void tml_ui_upload_icon(void *engine, uint8_t icon_id, int32_t width, int32_t height, const uint8_t *rgba, int32_t len);
 extern void tml_ui_upload_thumb(void *engine, uint64_t thumb_id, int32_t width, int32_t height, const uint8_t *rgba, int32_t len);
@@ -54,6 +55,18 @@ TML_UI_JNI(jboolean, nativeSetSurface)(JNIEnv *env, jclass cls, jlong handle, jo
     }
     ANativeWindow *win = surface ? ANativeWindow_fromSurface(env, surface) : NULL;
     return tml_ui_set_window((void *)(uintptr_t)handle, (void *)win) != 0 ? JNI_TRUE : JNI_FALSE;
+}
+
+TML_UI_JNI(jboolean, nativeSetWallpaper)(JNIEnv *env, jclass cls, jlong handle, jint texture, jfloat aspect, jfloatArray matrix) {
+    (void)cls;
+    jfloat transform[16];
+    if (texture != 0) {
+        if (!matrix || (*env)->GetArrayLength(env, matrix) != 16) return JNI_FALSE;
+        (*env)->GetFloatArrayRegion(env, matrix, 0, 16, transform);
+        if ((*env)->ExceptionCheck(env)) return JNI_FALSE;
+    }
+    return tml_ui_set_wallpaper((void *)(uintptr_t)handle, (uint32_t)texture, aspect, texture ? transform : NULL)
+        ? JNI_TRUE : JNI_FALSE;
 }
 
 TML_UI_JNI(void, nativeResize)(JNIEnv *env, jclass cls, jlong handle, jint width, jint height, jfloat density) {

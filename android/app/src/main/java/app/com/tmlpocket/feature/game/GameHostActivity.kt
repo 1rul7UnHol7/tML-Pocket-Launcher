@@ -1,6 +1,7 @@
 package app.com.tmlpocket.feature.game
 
-import app.com.tmlpocket.feature.launcher.launcherThemeStyle
+import app.com.tmlpocket.core.localization.LauncherStrings
+import app.com.tmlpocket.feature.settings.launcherThemeStyle
 import android.app.Activity
 import android.content.BroadcastReceiver
 import android.hardware.input.InputManager
@@ -22,7 +23,9 @@ import android.view.KeyEvent
 import android.view.InputDevice
 import android.content.res.Configuration
 import android.view.MotionEvent
+import android.view.PointerIcon
 import android.view.View
+import android.view.ViewConfiguration
 import android.view.ViewGroup
 import android.view.WindowInsets
 import android.view.WindowInsetsController
@@ -43,12 +46,12 @@ import app.com.tmlpocket.core.platform.AndroidBridge
 import app.com.tmlpocket.core.platform.NativeCoreClr
 import app.com.tmlpocket.core.platform.loadNativeLibrary
 import app.com.tmlpocket.core.runtime.GameRuntime
-import app.com.tmlpocket.feature.launcher.ui.launcherColors
+import app.com.tmlpocket.core.ui.launcherColors
 import androidx.compose.ui.graphics.toArgb
 import app.com.tmlpocket.feature.launcher.LoadingArtwork
 import app.com.tmlpocket.feature.launcher.LoadingMusicPlayer
-import app.com.tmlpocket.feature.launcher.LauncherSettings
-import app.com.tmlpocket.feature.renderers.Fna3dVersion
+import app.com.tmlpocket.feature.settings.LauncherSettings
+import app.com.tmlpocket.feature.settings.hideSystemMousePointer
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.CompletableFuture
 import kotlin.math.roundToInt
@@ -57,25 +60,19 @@ import android.view.SurfaceView
 
 /** Owns the SDL process; installation and downloads stay in the launcher Activity. */
 abstract class GameHostActivity : Activity(), InputManager.InputDeviceListener {
-    private external fun nativeSetHardwareInput(active: Boolean)
+    private external fun nativeSetHardwareKeyboard(active: Boolean)
     private external fun nativeSurfaceMouse(x: Float, y: Float, buttons: Int)
-    private var hardwareDeviceId: Int? = null
+    private val inputDevices = GameInputDevices(::nativeSetHardwareKeyboard) {
+        nativeSurfaceMouse(0f, 0f, MOUSE_DISCONNECTED)
+    }
     private var ignoringEdgeTouch = false
     private var edgeTouchDownX = 0f
     private var edgeTouchDownY = 0f
 
-    private fun selectHardwareDevice(id: Int?) {
-        if (!bridgeAttached || id == hardwareDeviceId) return
-        hardwareDeviceId = id
-        nativeSetHardwareInput(id != null)
-    }
-
     override fun onInputDeviceAdded(id: Int) = Unit
-    override fun onInputDeviceRemoved(id: Int) {
-        if (hardwareDeviceId == id) selectHardwareDevice(null)
-    }
+    override fun onInputDeviceRemoved(id: Int) = inputDevices.remove(id)
     override fun onInputDeviceChanged(id: Int) {
-        if (hardwareDeviceId == id && InputDevice.getDevice(id) == null) selectHardwareDevice(null)
+        if (InputDevice.getDevice(id) == null) inputDevices.remove(id)
     }
 
     private fun isSystemEdgeGestureStart(event: MotionEvent): Boolean {
@@ -87,61 +84,39 @@ abstract class GameHostActivity : Activity(), InputManager.InputDeviceListener {
         return y < edgeSlopPx || y > height - edgeSlopPx || x < edgeSlopPx || x > width - edgeSlopPx
     }
 
-    private fun observePointer(event: MotionEvent) {
-        if (!activityResumed || !hasWindowFocus() || event.pointerCount == 0) {
-            if (event.actionMasked == MotionEvent.ACTION_UP || event.actionMasked == MotionEvent.ACTION_CANCEL) {
+    // Only the finger branch of SDLSurface can request the touch UI. Hover, wheel,
+    // pen and overlay events never reach this handoff.
+    fun recordSurfaceTouch(event: MotionEvent) {
+        if (!bridgeAttached || !activityResumed || !hasWindowFocus()) return
+        when (event.actionMasked) {
+            MotionEvent.ACTION_DOWN -> {
+                ignoringEdgeTouch = inputDevices.active && isSystemEdgeGestureStart(event)
+                if (ignoringEdgeTouch) {
+                    edgeTouchDownX = event.rawX
+                    edgeTouchDownY = event.rawY
+                } else inputDevices.reset()
+            }
+            MotionEvent.ACTION_UP -> {
+                if (ignoringEdgeTouch && shouldClearHardwareOnEdgeTapUp(
+                        edgeTouchDownX, edgeTouchDownY, event.rawX, event.rawY, 20f * resources.displayMetrics.density,
+                    )) inputDevices.reset()
                 ignoringEdgeTouch = false
             }
-            return
+            MotionEvent.ACTION_CANCEL -> ignoringEdgeTouch = false
         }
-        val tool = event.getToolType(0)
-        val isTouchOrStylus =
-            (tool == MotionEvent.TOOL_TYPE_FINGER && event.isFromSource(InputDevice.SOURCE_TOUCHSCREEN)) ||
-            ((tool == MotionEvent.TOOL_TYPE_STYLUS || tool == MotionEvent.TOOL_TYPE_ERASER) &&
-                (event.isFromSource(InputDevice.SOURCE_TOUCHSCREEN) || event.isFromSource(InputDevice.SOURCE_STYLUS)))
-        if (isTouchOrStylus) {
-            val rawX = event.rawX.takeIf { it > 0f || event.x == 0f } ?: event.x
-            val rawY = event.rawY.takeIf { it > 0f || event.y == 0f } ?: event.y
-            when (event.actionMasked) {
-                MotionEvent.ACTION_CANCEL -> {
-                    ignoringEdgeTouch = false
-                    return
-                }
-                MotionEvent.ACTION_DOWN -> {
-                    // Track system-edge gesture swipes (e.g. pulling down the notification shade or
-                    // edge-back swipes) across the gesture so Android-cancelled swipes don't drop KBM mode,
-                    // while non-cancelled taps near screen edges still exit KBM on ACTION_UP.
-                    if (hardwareDeviceId != null && isSystemEdgeGestureStart(event)) {
-                        ignoringEdgeTouch = true
-                        edgeTouchDownX = rawX
-                        edgeTouchDownY = rawY
-                        return
-                    }
-                    ignoringEdgeTouch = false
-                }
-                MotionEvent.ACTION_UP -> {
-                    if (ignoringEdgeTouch) {
-                        ignoringEdgeTouch = false
-                        val tapSlopPx = 20f * resources.displayMetrics.density
-                        if (!shouldClearHardwareOnEdgeTapUp(edgeTouchDownX, edgeTouchDownY, rawX, rawY, tapSlopPx)) {
-                            return
-                        }
-                    }
-                }
-                else -> {
-                    if (ignoringEdgeTouch) return
-                }
-            }
-            selectHardwareDevice(null)
-        }
+    }
+
+    private fun resetInputDevices() {
+        gameBack.cancel()
+        ignoringEdgeTouch = false
+        inputDevices.reset()
     }
 
     fun recordSurfaceMouse(view: View, event: MotionEvent, index: Int, relative: Boolean) {
         if (!bridgeAttached || !activityResumed || !hasWindowFocus() || view.width <= 0 || view.height <= 0) return
-        ignoringEdgeTouch = false
-        selectHardwareDevice(event.deviceId)
+        inputDevices.mouse(event.deviceId)
         if (relative) {
-            nativeSurfaceMouse(0f, 0f, -1)
+            nativeSurfaceMouse(0f, 0f, MOUSE_RELATIVE)
             return
         }
         val buttons = when (event.actionMasked) {
@@ -157,7 +132,6 @@ abstract class GameHostActivity : Activity(), InputManager.InputDeviceListener {
     }
 
     override fun dispatchGenericMotionEvent(event: MotionEvent): Boolean {
-        observePointer(event)
         // Hover and wheel events bypass dispatchTouchEvent. Send physical mouse
         // motion to SDL directly while Android overlays are not interactive.
         if (!startupVisible && !failed && overlay?.interactive != true && event.pointerCount > 0 &&
@@ -166,7 +140,6 @@ abstract class GameHostActivity : Activity(), InputManager.InputDeviceListener {
         }
         return super.dispatchGenericMotionEvent(event)
     }
-
 
     protected abstract fun sdlSurface(): SurfaceView?
     protected abstract fun sdlLoadFailed(): Boolean
@@ -204,12 +177,28 @@ abstract class GameHostActivity : Activity(), InputManager.InputDeviceListener {
 
     internal val inlineName = InlineControlName(this)
     internal fun openControlName(id: Int, options: org.json.JSONObject) {
-        if (!isFinishing && !isDestroyed) inlineName.open(id, options, sdlSurface() ?: return)
+        if (isFinishing || isDestroyed) return
+        val surface = sdlSurface() ?: return
+        gameBack.cancel()
+        inlineName.open(id, options, surface)
     }
     private var overlay: GameOverlay? = null
     private var modReloadOverlay: ModReloadOverlay? = null
     private var bootMusicPlayer: LoadingMusicPlayer? = null
     private var toolsOverlay: GameToolsOverlay? = null
+    protected fun setSteamAction(action: (() -> Unit)?) {
+        toolsOverlay?.steamAction = action
+    }
+
+    private val backHandler = Handler(Looper.getMainLooper())
+    private val gameBack = GameBackGesture(
+        schedule = { backHandler.postDelayed(it, ViewConfiguration.getDoubleTapTimeout().toLong()) },
+        remove = { backHandler.removeCallbacks(it) },
+        onSingle = {
+            if (canHandleGameBack() && toolsOverlay?.closeMenu() != true) AndroidBridge.postBack()
+        },
+        onDouble = { toolsOverlay?.toggleVisibility() },
+    )
     private var startupView: View? = null
     private var startupStatusText: TextView? = null
     private var startupProgressBar: ProgressBar? = null
@@ -233,6 +222,9 @@ abstract class GameHostActivity : Activity(), InputManager.InputDeviceListener {
     private var crashSession: String? = null
     @Volatile private var failed = false
     @Volatile private var userRequestedExit = false
+    private var hideSystemPointer = true
+    fun hideSystemMousePointer(): Boolean = hideSystemPointer
+
     @Volatile private var keepAspectRatio = false
     @Volatile private var decoupledWorldScaleActive = false
     @Volatile private var surfaceAspectWidth = 0
@@ -269,11 +261,7 @@ abstract class GameHostActivity : Activity(), InputManager.InputDeviceListener {
     @Suppress("DEPRECATION")
     private val launchProgress by lazy { intent.getParcelableExtra<ResultReceiver>("launchProgress") }
 
-    private val fna3d by lazy {
-        Fna3dVersion.find(intent.getStringExtra("fna3dVersion")) ?: Fna3dVersion.CURRENT
-    }
-
-    fun getLibraries() = arrayOf("SDL3", "SDL2_compat", "FAudio_sdl3", fna3d.library, "theorafile", "main")
+    fun getLibraries() = arrayOf("SDL3", "SDL2_compat", "FAudio_sdl3", "FNA3D_sdl3", "theorafile", "main")
 
     override fun onCreate(savedInstanceState: Bundle?) {
         crashSession = intent.getStringExtra("crashSession")
@@ -308,6 +296,11 @@ abstract class GameHostActivity : Activity(), InputManager.InputDeviceListener {
         gameSurface.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> updateGameWindowVisibility() }
         val launcherSettings = LauncherSettings(this)
         val preferences = launcherSettings.read()
+        hideSystemPointer = intent.getBooleanExtra(EXTRA_HIDE_SYSTEM_MOUSE_POINTER, preferences.hideSystemMousePointer)
+        if (hideSystemPointer) {
+            // The window also resolves the pointer over overlays and outside the SDL surface.
+            window.decorView.pointerIcon = PointerIcon.getSystemIcon(this, PointerIcon.TYPE_NULL)
+        }
         keepAspectRatio = preferences.optBoolean("keepAspectRatio", false)
         decoupledWorldScaleActive = preferences.optBoolean("decoupledWorldScale", false)
         GameSurfacePolicy.resolveAspectTarget(preferences)?.let { (w, h) ->
@@ -342,7 +335,9 @@ abstract class GameHostActivity : Activity(), InputManager.InputDeviceListener {
         }
         // Existing installations can still have the two retired switches.
         gameToolsPreferences.edit().remove("autoShowKeyboard").remove("hideFpsInInventory").apply()
-        toolsOverlay = GameToolsOverlay(this).also { addContentView(it, ViewGroup.LayoutParams(-1, -1)) }
+        toolsOverlay = GameToolsOverlay(
+            this, strings, preferences.optString("launcherFont", "system"), preferences.optBoolean("motion", true),
+        ).also { addContentView(it, ViewGroup.LayoutParams(-1, -1)) }
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) {
             val density = resources.displayMetrics.density
             val padH = (24 * density).roundToInt()
@@ -486,7 +481,7 @@ abstract class GameHostActivity : Activity(), InputManager.InputDeviceListener {
 
     fun loadLibraries() {
         for (library in getLibraries()) {
-            crashSession?.let { GameCrashReports.stage(this, it, "加载原生组件: $library") }
+            crashSession?.let { GameCrashReports.stage(this, it, "Loading native component: $library") }
             try {
                 Log.i(TAG, "Loading game library $library")
                 loadNativeLibrary(library) { SDL.loadLibrary(it, this) }
@@ -545,6 +540,7 @@ abstract class GameHostActivity : Activity(), InputManager.InputDeviceListener {
             return
         }
         // A fresh field click may reopen the keyboard after Back.
+        gameBack.cancel()
         gameIme = if (manual) GameIme.MANUAL else GameIme.REQUESTED
         Log.i(IME_TAG, "Game IME show requested ($request)")
         if (!showSdlIme()) gameIme = GameIme.IDLE
@@ -810,7 +806,9 @@ abstract class GameHostActivity : Activity(), InputManager.InputDeviceListener {
         val overlayInteractive = overlay?.interactive == true
         val reloadBusy = modReloadOverlay?.isReloadActive == true
         val visible = !startupVisible || failed || overlayInteractive
-        toolsOverlay?.visibility = if (!startupVisible && !coldBootRevealing && !reloadBusy && !failed && !overlayInteractive) View.VISIBLE else View.GONE
+        val showTools = !startupVisible && !coldBootRevealing && !reloadBusy && !failed && !overlayInteractive
+        if (!showTools) gameBack.cancel()
+        toolsOverlay?.visibility = if (showTools) View.VISIBLE else View.GONE
         startupView?.visibility = if (startupVisible && !failed && !overlayInteractive) View.VISIBLE else View.GONE
         sdlSurface()?.let { surface ->
             val offscreenX = ((surface.parent as? View)?.width?.takeIf { it > 0 } ?: surface.width).toFloat()
@@ -961,7 +959,7 @@ abstract class GameHostActivity : Activity(), InputManager.InputDeviceListener {
         modReloadOverlay?.pauseMusic()
         inlineName.close()
         activityResumed = false
-        selectHardwareDevice(null)
+        resetInputDevices()
         if (!sdlLoadFailed() && sdlHasFocus() && !hasWindowFocus()) {
             clearSdlFocus()
             if (bridgeAttached) AndroidBridge.postFocus(false)
@@ -993,7 +991,7 @@ abstract class GameHostActivity : Activity(), InputManager.InputDeviceListener {
     override fun onWindowFocusChanged(hasFocus: Boolean) {
         val keepFocusForIme = !hasFocus && shouldKeepFocusForTextInput()
         if (!hasFocus && !keepFocusForIme) {
-            selectHardwareDevice(null)
+            resetInputDevices()
         }
         sdlOnWindowFocusChanged(hasFocus)
         if (startupVisible) Log.i(TAG, "Startup window focus=$hasFocus alpha=${window.attributes.alpha} flags=0x${window.attributes.flags.toString(16)}")
@@ -1043,7 +1041,6 @@ abstract class GameHostActivity : Activity(), InputManager.InputDeviceListener {
     }
 
     override fun dispatchTouchEvent(event: MotionEvent): Boolean {
-        observePointer(event)
         if (startupVisible && !failed && overlay?.interactive != true) {
             if (bootModLoadActive) modReloadOverlay?.dispatchTouchEvent(event)
             return true
@@ -1057,13 +1054,6 @@ abstract class GameHostActivity : Activity(), InputManager.InputDeviceListener {
     }
 
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
-        if (activityResumed && hasWindowFocus() && event.action == KeyEvent.ACTION_DOWN &&
-            !isSdlJoystick(event.deviceId) &&
-            !isIgnoredHardwareKeyCode(event.keyCode) &&
-            event.isFromSource(InputDevice.SOURCE_KEYBOARD) && (event.flags and KeyEvent.FLAG_SOFT_KEYBOARD) == 0 &&
-            event.device?.let { !it.isVirtual && it.keyboardType == InputDevice.KEYBOARD_TYPE_ALPHABETIC } == true) {
-            selectHardwareDevice(event.deviceId)
-        }
         // Android synthesizes KEYCODE_BACK/FORWARD for physical mouse right/side clicks; never treat those as Android Back.
         val isMouseSource = (event.source and InputDevice.SOURCE_MOUSE) == InputDevice.SOURCE_MOUSE
         if (isMouseSource && (event.keyCode == KeyEvent.KEYCODE_BACK || event.keyCode == KeyEvent.KEYCODE_FORWARD)) {
@@ -1077,6 +1067,13 @@ abstract class GameHostActivity : Activity(), InputManager.InputDeviceListener {
         overlay?.takeIf { it.interactive }?.let { return it.dispatchKeyEvent(event) }
         if (startupVisible && !failed) return true
         if (inlineName.active) return window.superDispatchKeyEvent(event)
+        if (bridgeAttached && activityResumed && hasWindowFocus() && event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0 &&
+            !isSdlJoystick(event.deviceId) &&
+            !isIgnoredHardwareKeyCode(event.keyCode) &&
+            event.isFromSource(InputDevice.SOURCE_KEYBOARD) && (event.flags and KeyEvent.FLAG_SOFT_KEYBOARD) == 0 &&
+            event.device?.let { !it.isVirtual && it.keyboardType == InputDevice.KEYBOARD_TYPE_ALPHABETIC } == true) {
+            inputDevices.keyboard(event.deviceId)
+        }
         if (bridgeAttached) AndroidBridge.postKey(event)
         return sdlDispatchKeyEvent(event)
     }
@@ -1087,19 +1084,23 @@ abstract class GameHostActivity : Activity(), InputManager.InputDeviceListener {
     // SDL can ask Android to handle Back explicitly.
     fun superOnBackPressed() = handleGameBack()
 
+    private fun canHandleGameBack() =
+        bridgeAttached && activityResumed && hasWindowFocus() && !isFinishing && !isDestroyed &&
+            !startupVisible && !failed && !inlineName.active && !gameImeRequested &&
+            !bootModLoadActive && modReloadOverlay?.isReloadActive != true && overlay?.interactive != true
+
     private fun handleGameBack() {
-        if (inlineName.active) { inlineName.close(); return }
-        if (overlay?.handleBack() == true) return
-        if (bootModLoadActive || modReloadOverlay?.isReloadActive == true) {
-            cancelActiveModLoad()
-            return
+        when {
+            inlineName.active -> inlineName.close()
+            overlay?.handleBack() == true -> Unit
+            bootModLoadActive || modReloadOverlay?.isReloadActive == true -> cancelActiveModLoad()
+            gameImeRequested && bridgeAttached && !startupVisible && !failed -> observeGameIme(false, back = true)
+            canHandleGameBack() -> {
+                gameBack.press()
+                return
+            }
         }
-        if (!bridgeAttached || startupVisible || failed) return
-        if (gameImeRequested) {
-            observeGameIme(false, back = true)
-            return
-        }
-        toolsOverlay?.toggleVisibility()
+        gameBack.cancel()
     }
 
     override fun onTrimMemory(level: Int) {
@@ -1139,7 +1140,6 @@ abstract class GameHostActivity : Activity(), InputManager.InputDeviceListener {
                 (intent.getStringArrayExtra("launcherArguments") ?: emptyArray()),
                 diagnose,
                 renderer = intent.getStringExtra("rendererPlugin"),
-                engine = fna3d,
             )
             if (!userRequestedExit) {
                 check(!startupVisible) { LauncherSettings(this).localizedContext().getString(R.string.game_exit_before_first_frame, latestDetail) }
@@ -1186,6 +1186,7 @@ abstract class GameHostActivity : Activity(), InputManager.InputDeviceListener {
     }
 
     override fun onDestroy() {
+        resetInputDevices()
         if (bridgeAttached) getSystemService(InputManager::class.java).unregisterInputDeviceListener(this)
         documentSelection?.complete(null)
         documentSelection = null
@@ -1330,7 +1331,10 @@ abstract class GameHostActivity : Activity(), InputManager.InputDeviceListener {
         if (!isFinishing && !isDestroyed) ensureOverlay().askForText(title, password, result) else result(null)
     }
 
-    fun showNotice(message: String, long: Boolean) = showGameNotice(message, if (long) 1 else 0, -1, 0, 0)
+    fun showNotice(message: String, long: Boolean) {
+        val language = LauncherSettings(this).localizedContext().resources.configuration.locales[0].language
+        showGameNotice(LauncherStrings(resources).translate(language, message), if (long) 1 else 0, -1, 0, 0)
+    }
 
     fun showGameNotice(message: String, duration: Int, gravity: Int, xOffset: Int, yOffset: Int) {
         if (Looper.myLooper() != Looper.getMainLooper()) {
@@ -1388,8 +1392,11 @@ abstract class GameHostActivity : Activity(), InputManager.InputDeviceListener {
     }
 
     companion object {
+        private const val MOUSE_RELATIVE = -1
+        private const val MOUSE_DISCONNECTED = -2
         private const val CONTROL_PROPERTIES = 16042
         private const val SELECT_DOCUMENT = 16043
+        internal const val EXTRA_HIDE_SYSTEM_MOUSE_POINTER = "hideSystemMousePointer"
         internal const val EDITOR_REJOIN = "app.com.tmlpocket.REJOIN_LAYOUT_EDITOR"
         const val RESULT_FIRST_FRAME = 1
         const val RESULT_FADE_MUSIC = 2
@@ -1461,21 +1468,7 @@ abstract class GameHostActivity : Activity(), InputManager.InputDeviceListener {
          * minor 17 ms frames slip to 25 ms instead of 33.3 ms (30 FPS cliff), while still falling
          * back to 60 Hz on 90 Hz panels to avoid 90/60 judder.
          */
-        internal fun selectPreferredRefreshRate(rates: List<Float>, frameCap: Int): Float? {
-            if (rates.isEmpty()) return null
-            if (frameCap <= 0) return rates.maxOrNull()
-            val targetHz = frameCap.toFloat()
-            val exact = rates.filter { kotlin.math.abs(it - targetHz) <= 1.5f }
-                .minByOrNull { kotlin.math.abs(it - targetHz) }
-            val harmonic = rates.filter {
-                val ratio = it / targetHz
-                ratio >= 1.9f && kotlin.math.abs(ratio - ratio.roundToInt()) <= 0.05f
-            }.minByOrNull { it }
-            return if (frameCap == 60) {
-                harmonic ?: exact ?: rates.maxOrNull()
-            } else {
-                exact ?: harmonic ?: rates.maxOrNull()
-            }
-        }
+        internal fun selectPreferredRefreshRate(rates: List<Float>, frameCap: Int): Float? =
+            GameRuntime.selectPreferredRefreshRate(rates, frameCap)
     }
 }

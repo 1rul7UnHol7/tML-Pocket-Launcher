@@ -5,7 +5,6 @@ using System.Globalization;
 using Microsoft.Xna.Framework;
 using Microsoft.Xna.Framework.Graphics;
 using Microsoft.Xna.Framework.Input;
-using Microsoft.Xna.Framework.Input.Touch;
 using Terraria;
 using Terraria.Audio;
 using Terraria.GameContent;
@@ -57,7 +56,7 @@ public sealed class MobileChatSystem : MobileSystem
 		return l.Panel.Contains(point.ToPoint()) || instance.emotes && l.EmotesPanel.Contains(point.ToPoint());
 	}
 	internal static bool Enabled => UiTextureAssets.Available && !Main.dedServ && !Main.gameMenu && MobileJoystickConfig.Instance?.EnableMobileControls == true
-		&& !Terraria.GameInput.PlayerInput.UsingGamepad && !MobileJoystickInput.AutoHiddenForKeyboardMouse && Main.myPlayer >= 0 && Main.myPlayer < Main.maxPlayers;
+		&& !MobileJoystickInput.UseNativeInterface && Main.myPlayer >= 0 && Main.myPlayer < Main.maxPlayers;
 	private static double Now => Stopwatch.GetTimestamp() / (double)Stopwatch.Frequency;
 
 	private bool HasRecentHistory(double now)
@@ -212,17 +211,13 @@ public sealed class MobileChatSystem : MobileSystem
 	{
 		cancelled = false;
 		if (pointerId < 0 && InputDeviceHud.ReadPanelPointer(ref point, out bool panelDown)) return panelDown;
-		if (MobileTrackpad.Enabled) {
-			pointerId = -1;
-			return MobileTrackpad.ReadPointer(ref point);
-		}
 		foreach (MobileTouchContact contact in MobileJoystickInput.ActiveContacts) {
-			if (pointerId == -1 && (contact.State != TouchLocationState.Pressed || !BlocksControl(contact.Position)
+			if (pointerId == -1 && (contact.State != TouchPhase.Pressed || !BlocksControl(contact.Position)
 				|| MobileJoystickInput.ButtonOwnsContact(contact.Id) || MobileJoystickInput.NpcHudCovers(contact.Position))) continue;
 			if (pointerId != -1 && contact.Id != pointerId) continue;
 			pointerId = contactThisFrame = contact.Id;
 			point = contact.Position;
-			cancelled = contact.State == TouchLocationState.Invalid;
+			cancelled = contact.State == TouchPhase.Invalid;
 			if (contact.IsReleased) pointerId = -1;
 			return !contact.IsReleased;
 		}

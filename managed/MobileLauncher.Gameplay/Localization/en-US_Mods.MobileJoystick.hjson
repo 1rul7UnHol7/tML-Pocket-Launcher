@@ -19,16 +19,6 @@ Configs: {
 			Tooltip: Use mobile inventory, crafting, equipment, housing and PvP pages. Native special editors and the native extension view remain available.
 		}
 
-		EnableTouchInput: {
-			Label: Enable Touch Input
-			Tooltip: ""
-		}
-
-		EnableMouseFallback: {
-			Label: Enable Mouse Fallback
-			Tooltip: ""
-		}
-
 		EnablePinchZoom: {
 			Label: Pinch to zoom
 			Tooltip: Spread or pinch two fingers on the gameplay view to zoom in or out.
@@ -390,7 +380,7 @@ Configs: {
 
 		AimModeToggle: {
 			Label: Aim Mode Toggle
-			Tooltip: Tap to switch left/right click. Double-tap to aim only. Tap again to restore the previous click mode.
+			Tooltip: Tap to switch between “Aim and use” and “Aim only”. You can add “Right click” in Controls settings.
 		}
 
 		TargetLockToggle: {
@@ -573,15 +563,34 @@ Configs: {
 }
 
 UI: {
+	TextureEmptyManifest: "Texture pack manifest is empty or too large"
+	TextureUnsupportedVersion: "Unsupported texture pack version: {0}"
+	TextureInvalidId: "Invalid texture pack ID"
+	TextureLongAuthor: "Author name is too long"
+	TextureInvalidImages: "Invalid texture image list"
+	TextureInvalidName: "Invalid texture name: {0}"
+	TextureRelativePng: "Expected a relative PNG path: {0}"
+	TextureInvalidPath: "Invalid texture path: {0}"
+	TextureOutsidePack: "Texture path outside the pack: {0}"
+	TextureMissingFile: "Texture file not found: {0}"
+	TextureInvalidOffset: "Invalid texture offset: {0}"
+	TextureInvalidScale: "Texture offset or scale out of range: {0}"
+	TextureInvalidCrop: "Invalid texture crop: {0}"
+	TextureInvalidMapping: "Invalid texture mapping: {0}"
+	TextureDuplicateMapping: "Duplicate texture mapping: {0}"
+	TextureInvalidField: "Invalid texture pack field: {0}"
+	TextureMissingField: "Missing texture pack field: {0}"
 	FargoMode: Mode
 	FargoAttributes: Effects
 	FargoSkillMenu: Active Skills
 	ControlCircle: Circle
 	ControlRectangle: Rectangle
 	StickCapSize: Stick cap
-	DefaultLayoutName: Default layout
-	CalamityLayoutName: Compact Calamity layout
-	PlayerLayoutName: Player-made layout
+	PcLayoutName: PC layout
+	PeLayoutName: PE layout
+	ClassicCalamityLayoutName: Calamity layout
+	FargoLayoutName: Fargo layout
+	CompactLayoutName: Compact layout
 	FieldLabel: "{0}:"
 	LauncherControl: "Launcher control"
 	MapAlphaCycle: "Cycle map style"
@@ -635,6 +644,7 @@ UI: {
 	ControlTextureSource: Interface and control textures
 	DefaultTextures: PC textures
 	CalamityTextures: Calamity textures
+	FargoTextures: Fargo textures
 	MobileTextures: PE textures
 	MobileTexturesUnavailable: PE textures (import mobile assets first)
 	LauncherControlPacks: Launcher control packs
@@ -657,15 +667,15 @@ UI: {
 	Advanced: Advanced
 	Aim: Aim
 	AimAndUse: Aim and use
-	AimByCategory: By category (separate place button)
-	MouseLeftClick: Left click
+	AimByCategory: By item category
+	AimGlobal: Global
 	MouseRightClick: Right click
 	MouseMiddleClick: Middle mouse button
 	MouseLeftAndRightClick: Left + right mouse buttons
 	Dash: Dash
-	MouseAimOnly: Aim only
 	AimDistance: Aim distance
 	AimMode: Aim Mode
+	IncludeRightClickInAimCycle: Include right click in aim modes
 	AimOnly: Aim only
 	All: All
 	AllInputs: All inputs
@@ -808,6 +818,7 @@ UI: {
 	HairColor: Hair Color
 	Hardcore: Hardcore
 	HealthAndManaStyle: Health and mana style
+	FollowLayout: Follow layout pack
 	HeatDistortion: Heat distortion
 	HiddenSuffix: " (hidden)"
 	InfoPhoneEmpty: No active info displays
@@ -822,6 +833,8 @@ UI: {
 	HostLaunchFailedSeeTheLog: Host launch failed. See the log.
 	Hotbar: Hotbar
 	HotbarOrientation: Hotbar orientation
+	HotbarVertical: Vertical (2 columns)
+	HotbarHorizontal: Horizontal (1 row)
 	MobileMinimap: Mobile minimap
 	Horizontal: Horizontal
 	Housing: Housing
@@ -902,7 +915,7 @@ UI: {
 	MoreControlProperties: More properties
 	InterfaceLayoutEditor: Interface layout editor
 	InterfaceEditTitle: Edit UI
-	InterfaceHudScene: HUD
+	VanillaUI: Vanilla UI
 	InterfacePauseScene: Pause
 	InventoryCameraShift: Shift camera when bag or NPC opens
 	InvasionProgress: Invasion progress
@@ -913,6 +926,8 @@ UI: {
 	Invite: Invite
 	InviteFriends: Invite friends
 	InviteOnly: Invite only
+	SteamFriends: Steam friends
+	NoSteamLobbies: No friends with a visible tModLoader lobby
 	InviteOnlyRequiresSteamNetworking: Invite-only requires Steam networking.
 	ItemGrid: Item grid
 	ItemNames: Item names
@@ -961,14 +976,8 @@ UI: {
 	OverhaulQuestBook: Quest Book
 	CalamityDifficulty: Calamity · Difficulty
 	CalamityFlightBar: Calamity · Flight Time
-	CalamitySummon: Calamity · Exo Mech Summoning
 	CalamityEnchant: Calamity · Calamitas Enchantments
 	ModdedEquipmentExtensionsAreUnavailable: Modded equipment extensions are unavailable
-	MouseTouchSimulation: Mouse touch simulation
-	ShowMouseCursor: Show mouse cursor (trackpad mode)
-	TogglePointerMode: Switch between touch and mouse
-	DirectTouchMode: Touchscreen mode
-	TrackpadMode: Mouse mode
 	ShowKeyboard: Show keyboard
 	PreviousHotbarSlot: Scroll wheel up
 	NextHotbarSlot: Scroll wheel down
@@ -976,6 +985,7 @@ UI: {
 	KeyboardPanel: Keyboard panel
 	MousePanel: Mouse panel
 	EditCurrentPage: Edit current page
+	ToggleTouchpad: Toggle touchpad
 	MousePanelSize: Mouse size
 	MousePanelSensitivity: Mouse sensitivity
 	KeyboardPanelSize: Keyboard size
@@ -999,9 +1009,35 @@ UI: {
 	Multiplayer: Multiplayer
 	MultitouchLabel: Multitouch:
 	ShowInInventory: Show when inventory is open
+	ModUiLayer: Mod UI layer
+	ModLayerDefault: Use default
+	ModLayerAll: All mod UIs
+	ModLayerAbove: Above
+	ModLayerBelow: Below
+	ModLayerHint: The top layer gets the tap. Open a window in game once to list it here.
+	ModLayerGroup: Entire layer
+	ModLayerCrafting: Crafting window
+	ModLayerStorage: Storage window
+	ModLayerAllMods: All mods
+	ModLayerFilter: Filter by mod
+	ModLayerUnknown: Unknown mod
+	ModLayerEmpty: No mod windows found. Open one in game first.
+	PanelPriority: UI priority
+	PrioritySmart: Smart overlap
+	PriorityPanels: Panels first
+	PriorityControls: Controls first
+	PriorityHide: Hide in inventory
+	HideCoveredControls: Hide covered controls
+	RestoreCoveredControls: Restore when panel closes
+	ModLayerDefaultHint: Follow the UI priority setting
+	ModLayerSearch: Search mods, windows or IDs
+	ModLayerAllAbove: Above all mod UIs
+	ModLayerAllBelow: Below all mod UIs
+	ModLayerWindows: Windows and layers
+	ModLayerNoMatches: No matches. Try another name or ID.
 	Music: Music
 	Name: Name
-	NativeMinimapBorder: Native minimap border
+	NativeMinimapBorder: Minimap border
 	New: New
 	NewPlayer: New Player
 	NewWorld: New World
@@ -1237,7 +1273,6 @@ UI: {
 	TopShortcuts: Top shortcuts
 	Touch: Touch
 	TouchControls: Touch controls
-	TouchInput: Touch input
 	TryTheseControlsAndMoveThemWhereTheyFeelComfortableOrEditYourOwnCustomLayout:
 		'''
 		Try these controls and move them where they feel comfortable,

@@ -2,8 +2,8 @@
 #define DOTNETHOST_NETHOST_HPP
 
 /**
- * Nethost API - 定位和加载 hostfxr 库
- * 仅保留实际使用的 load_hostfxr()
+ * Discover and load hostfxr through nethost.
+ * Only load_hostfxr() is exposed.
  */
 
 #include <memory>
@@ -18,10 +18,10 @@ class Hostfxr;
 class Nethost {
 public:
     /**
-     * 定位并加载 hostfxr 库
-     * 通过 DOTNET_ROOT 环境变量定位
-     * @return 已加载的 Hostfxr 实例
-     * @throws HostingException 加载失败
+     * Find and load the hostfxr library.
+     * Resolve the location using DOTNET_ROOT.
+     * @return The loaded Hostfxr instance.
+     * @throws HostingException If loading fails.
      */
     static std::shared_ptr<Hostfxr> load_hostfxr();
 

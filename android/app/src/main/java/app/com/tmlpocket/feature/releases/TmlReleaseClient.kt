@@ -27,7 +27,7 @@ class TmlReleaseClient(
             val known = verifiedGiteeReleases().firstOrNull { it.tag == tag }
             known ?: TmlRelease(id, tag, tag, parts[2] == 2L, "$GITEE_RELEASES/download/$tag/tModLoader.zip", -1L, null)
         }.toList()
-        if (items.isEmpty()) throw IOException("Gitee 发行网页没有可用的 tModLoader ZIP")
+        if (items.isEmpty()) throw IOException("The Gitee releases page lists no downloadable tModLoader ZIPs.")
         return TmlReleasePage(items, false)
     }
 
@@ -35,7 +35,7 @@ class TmlReleaseClient(
         require(id > 0)
         val body = readCatalog("${source.catalog}/$id", cancelled)
         return parsePage(JSONArray().put(JSONObject(body)).toString()).releases
-            .firstOrNull { it.id == id } ?: throw IOException("此发行版未提供 tModLoader ZIP")
+            .firstOrNull { it.id == id } ?: throw IOException("This release has no tModLoader ZIP.")
     }
 
     private fun readCatalog(address: String, cancelled: () -> Boolean, accept: String = "application/json"): String {
@@ -50,7 +50,7 @@ class TmlReleaseClient(
                     checkCancelled(cancelled)
                     val count = input.read(buffer)
                     if (count < 0) break
-                    if (output.size() + count > 4 * 1024 * 1024) throw IOException("版本列表过大")
+                    if (output.size() + count > 4 * 1024 * 1024) throw IOException("The version list is too large.")
                     output.write(buffer, 0, count)
                 }
                 output.toString("UTF-8")
@@ -85,7 +85,7 @@ class TmlReleaseClient(
 
     internal fun connection(address: String): HttpURLConnection {
         val url = URL(address)
-        if (url.protocol != "https") throw IOException("发行下载必须使用 HTTPS")
+        if (url.protocol != "https") throw IOException("Release downloads require HTTPS.")
         return connect(url).apply {
             connectTimeout = 15_000
             readTimeout = 15_000
@@ -98,9 +98,9 @@ class TmlReleaseClient(
 
     private fun checkResponse(connection: HttpURLConnection) {
         val code = connection.responseCode
-        if (connection.url.protocol != "https") throw IOException("拒绝非 HTTPS 重定向")
-        if (code == 403 || code == 429) throw IOException("${source.label} 请求受限，请稍后重试；仍可导入本地 ZIP")
-        if (code !in 200..299) throw IOException("${source.label} 请求失败（HTTP $code），请重试")
+        if (connection.url.protocol != "https") throw IOException("Blocked a redirect to a non-HTTPS URL.")
+        if (code == 403 || code == 429) throw IOException("${source.label} is rate-limiting requests. Try again later or import a local ZIP.")
+        if (code !in 200..299) throw IOException("${source.label} request failed (HTTP $code). Try again.")
     }
 
     companion object {
@@ -146,7 +146,7 @@ class TmlReleaseClient(
         }
 
         private fun checkCancelled(cancelled: () -> Boolean) {
-            if (cancelled() || Thread.currentThread().isInterrupted) throw InterruptedIOException("已取消")
+            if (cancelled() || Thread.currentThread().isInterrupted) throw InterruptedIOException("Cancelled")
         }
     }
 }

@@ -1,6 +1,5 @@
 package app.com.tmlpocket.feature.mods
 
-import app.com.tmlpocket.feature.installation.SaveBackupRepository
 import app.com.tmlpocket.feature.launcher.ui.modUpdateTarget
 import java.io.ByteArrayOutputStream
 import java.io.DataOutputStream
@@ -20,7 +19,7 @@ class LocalModUpdateTest {
     private val sources by lazy { temp.newFolder("sources") }
     private val mods by lazy { ModRepository(instance, workshopSources = sources) }
     private val installer by lazy {
-        WorkshopContentInstaller(instance, { mods }, { SaveBackupRepository(instance, temp.newFolder("backups")) })
+        WorkshopContentInstaller(instance, { mods }) { _, _, _, _ -> error("Unexpected world import") }
     }
     private val installed get() = File(instance, "Mods/Example.tmod")
 
@@ -71,6 +70,25 @@ class LocalModUpdateTest {
         request.getString("expectedMod"), request.getString("expectedVersion"),
         localRevision = request.optJSONObject("localRevision"),
     )
+
+    @Test fun disablingDeletingAndReinstallingKeepModSettings() {
+        mods.importFile(file("1.0"))
+        mods.setEnabled(setOf("Example"), true)
+        val config = instance.resolve("ModConfigs/Example_Client.json")
+        config.parentFile!!.mkdirs()
+        val settings = """{"volume":0.25}"""
+        config.writeText(settings)
+        mods.setEnabled(setOf("Example"), false)
+        assertFalse(row().getBoolean("enabled"))
+        assertEquals(settings, config.readText())
+        mods.delete("Example")
+        assertFalse(installed.exists())
+        assertEquals(settings, config.readText())
+        mods.importFile(file("2.0"))
+        mods.setEnabled(setOf("Example"), true)
+        assertTrue(row().getBoolean("enabled"))
+        assertEquals(settings, config.readText())
+    }
 
     @Test fun firstUpdateAdoptsWorkshopSourceAndKeepsEnabledState() {
         mods.importFile(file("1.0"))

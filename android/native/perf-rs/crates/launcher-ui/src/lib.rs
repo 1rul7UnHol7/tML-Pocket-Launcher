@@ -7,12 +7,12 @@ mod ffi_gl;
 mod renderer;
 mod shaders;
 mod state;
+mod ui_gog;
 mod ui_home;
 mod ui_library;
 mod ui_saves;
 mod ui_settings;
 mod ui_store;
-mod ui_steam;
 mod ui_widgets;
 
 use core::ffi::c_void;
@@ -56,7 +56,10 @@ pub unsafe extern "C" fn tml_ui_destroy(engine: *mut RustUiEngine) {
 
 /// Transfers ownership of `native_window` (`ANativeWindow*`, or null to detach surface).
 #[no_mangle]
-pub unsafe extern "C" fn tml_ui_set_window(engine: *mut RustUiEngine, native_window: *mut c_void) -> i32 {
+pub unsafe extern "C" fn tml_ui_set_window(
+    engine: *mut RustUiEngine,
+    native_window: *mut c_void,
+) -> i32 {
     if engine.is_null() {
         return 0;
     }
@@ -69,7 +72,23 @@ pub unsafe extern "C" fn tml_ui_set_window(engine: *mut RustUiEngine, native_win
 }
 
 #[no_mangle]
-pub unsafe extern "C" fn tml_ui_resize(engine: *mut RustUiEngine, width: i32, height: i32, density: f32) {
+#[cfg(target_os = "android")]
+pub unsafe extern "C" fn tml_ui_set_wallpaper(
+    engine: *mut RustUiEngine,
+    texture: u32,
+    aspect: f32,
+    transform: *const f32,
+) -> i32 {
+    (!engine.is_null() && (*engine).renderer.set_wallpaper(texture, aspect, transform)) as i32
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn tml_ui_resize(
+    engine: *mut RustUiEngine,
+    width: i32,
+    height: i32,
+    density: f32,
+) {
     if engine.is_null() {
         return;
     }
@@ -112,7 +131,11 @@ pub unsafe extern "C" fn tml_ui_upload_thumb(
 }
 
 #[no_mangle]
-pub unsafe extern "C" fn tml_ui_set_state(engine: *mut RustUiEngine, data: *const u8, len: i32) -> i32 {
+pub unsafe extern "C" fn tml_ui_set_state(
+    engine: *mut RustUiEngine,
+    data: *const u8,
+    len: i32,
+) -> i32 {
     if engine.is_null() || data.is_null() || len <= 0 {
         return 0;
     }
@@ -149,7 +172,11 @@ pub unsafe extern "C" fn tml_ui_back(engine: *mut RustUiEngine) -> i32 {
     if engine.is_null() {
         return 0;
     }
-    if (*engine).controller.on_back() { 1 } else { 0 }
+    if (*engine).controller.on_back() {
+        1
+    } else {
+        0
+    }
 }
 
 /// Phase A of a frame: advance animations & build layout/draw list.
@@ -170,7 +197,11 @@ pub unsafe extern "C" fn tml_ui_prepare_frame(engine: *mut RustUiEngine, dt_secs
     let d = e.renderer.density;
     e.controller
         .build_frame(w, h, d, dt_secs, &mut e.atlas, &mut e.draw_list);
-    if e.atlas.has_pending_requests() { 1 } else { 0 }
+    if e.atlas.has_pending_requests() {
+        1
+    } else {
+        0
+    }
 }
 
 /// Returns `1` if the UI has active animations or pending work requiring another VSync frame,
@@ -377,11 +408,24 @@ mod tests {
     fn ui_batcher_merges_compatible_quads_and_splits_on_state_boundaries() {
         let mut atlas = TextureAtlas::new();
         atlas.text_tex = 42;
-        atlas.icons[0] = atlas::IconTex { tex: 7, width: 32, height: 32 };
-        atlas.icons[1] = atlas::IconTex { tex: 8, width: 32, height: 32 };
+        atlas.icons[0] = atlas::IconTex {
+            tex: 7,
+            width: 32,
+            height: 32,
+        };
+        atlas.icons[1] = atlas::IconTex {
+            tex: 8,
+            width: 32,
+            height: 32,
+        };
 
         let mut list = DrawList::new();
-        list.rect_rounded(renderer::Rect::new(0.0, 0.0, 100.0, 40.0), 8.0, 2.0, state::Rgba::WHITE);
+        list.rect_rounded(
+            renderer::Rect::new(0.0, 0.0, 100.0, 40.0),
+            8.0,
+            2.0,
+            state::Rgba::WHITE,
+        );
         list.ops.push(renderer::DrawOp::Text {
             rect: renderer::Rect::new(10.0, 10.0, 50.0, 16.0),
             u0: 0.0,
@@ -399,12 +443,29 @@ mod tests {
             color: state::Rgba::WHITE,
         });
         // Different texture forces a new batch.
-        list.icon(renderer::Rect::new(0.0, 50.0, 24.0, 24.0), 0, state::Rgba::WHITE);
-        list.icon(renderer::Rect::new(30.0, 50.0, 24.0, 24.0), 0, state::Rgba::WHITE);
-        list.icon(renderer::Rect::new(60.0, 50.0, 24.0, 24.0), 1, state::Rgba::WHITE);
+        list.icon(
+            renderer::Rect::new(0.0, 50.0, 24.0, 24.0),
+            0,
+            state::Rgba::WHITE,
+        );
+        list.icon(
+            renderer::Rect::new(30.0, 50.0, 24.0, 24.0),
+            0,
+            state::Rgba::WHITE,
+        );
+        list.icon(
+            renderer::Rect::new(60.0, 50.0, 24.0, 24.0),
+            1,
+            state::Rgba::WHITE,
+        );
         // Scissor splits batches.
         list.push_scissor(renderer::Rect::new(0.0, 0.0, 200.0, 200.0));
-        list.rect_rounded(renderer::Rect::new(5.0, 5.0, 20.0, 20.0), 4.0, 2.0, state::Rgba::WHITE);
+        list.rect_rounded(
+            renderer::Rect::new(5.0, 5.0, 20.0, 20.0),
+            4.0,
+            2.0,
+            state::Rgba::WHITE,
+        );
         list.pop_scissor();
 
         let mut verts = Vec::new();
@@ -437,105 +498,6 @@ mod tests {
                 assert_eq!(b.tex, 8);
             }
             _ => panic!("expected second icon UiBatch"),
-        }
-    }
-
-    #[test]
-    fn controls_screen_disables_textures_outside_mobile_and_hides_pc_nodes() {
-        let mut engine = RustUiEngine::new(3.0);
-        unsafe {
-            engine.renderer.resize(2400, 1080, 3.0);
-        }
-
-        let make_controls = |mode: u8| {
-            state::ControlsState {
-                busy: false,
-                loading: false,
-                error: String::new(),
-                show_bg: false,
-                bg_thumb_id: 0,
-                texture_source: 1,
-                can_pe: true,
-                selected_id: "pack-1".into(),
-                active_id: "pack-1".into(),
-                selected_title: "RAL layout".into(),
-                selected_meta: "Creator · tML Pocket Launcher".into(),
-                selected_desc: String::new(),
-                selected_notes_full: String::new(),
-                s_header: "Control layout packs".into(),
-                s_new: "New".into(),
-                s_import: "Import".into(),
-                s_apply: "Apply".into(),
-                s_applied: "Applied".into(),
-                s_export: "Export".into(),
-                s_copy: "Copy".into(),
-                s_delete: "Delete".into(),
-                s_tex_label: "Interface and control textures".into(),
-                s_tex_drawn: "PC textures".into(),
-                s_tex_calamity: "Calamity".into(),
-                s_tex_pe: "PE textures".into(),
-                s_bg_label: "Show game background".into(),
-                s_notes_label: "Description".into(),
-                s_hint: "Hint".into(),
-                s_empty: "Empty".into(),
-                s_refresh: "Refresh".into(),
-                s_apply_confirm: "Apply?".into(),
-                s_delete_confirm: "Delete?".into(),
-                control_mode: mode,
-                s_mode_label: "Control Mode".into(),
-                s_mode_mobile: "Mobile".into(),
-                s_mode_ral: "RAL".into(),
-                s_mode_pc: "PC".into(),
-                s_pc_canvas_hint: "No on-screen touch controls in PC mode".into(),
-                packs: vec![state::ControlPackItem {
-                    id: "pack-1".into(),
-                    name: "RAL layout".into(),
-                    active: true,
-                    selected: true,
-                }],
-                nodes: vec![state::ControlCanvasNode {
-                    x: 0.2,
-                    y: 0.7,
-                    w: 0.14,
-                    h: 0.24,
-                    kind: 0,
-                    is_rect: false,
-                    label: String::new(),
-                    bg_argb: 0xB8243648,
-                    stroke_argb: 0xAAD8E6FF,
-                    opacity: 0.85,
-                    knob_ratio: 0.42,
-                    thumb_id: 0,
-                }],
-            }
-        };
-
-        for mode in [0u8, 1u8, 2u8] {
-            engine.controller.state.screen_mode = state::ScreenMode::Controls;
-            engine.controller.state.library = state::LibraryPayload::Controls(make_controls(mode));
-            engine.controller.build_frame(
-                2400.0,
-                1080.0,
-                3.0,
-                0.016,
-                &mut engine.atlas,
-                &mut engine.draw_list,
-            );
-            assert!(!engine.draw_list.ops.is_empty());
-
-            let has_enabled = |action: &str| {
-                engine
-                    .controller
-                    .hits
-                    .iter()
-                    .any(|h| h.action == action && h.enabled)
-            };
-            assert!(has_enabled("input.mode:Mobile"));
-            assert!(has_enabled("input.mode:Ral"));
-            assert!(has_enabled("input.mode:Pc"));
-            assert_eq!(has_enabled("controls.texture:drawn"), mode == 0);
-            assert_eq!(has_enabled("controls.texture:calamity"), mode == 0);
-            assert_eq!(has_enabled("controls.texture:pe"), mode == 0);
         }
     }
 }

@@ -108,7 +108,7 @@ bool try_candidate(const fs::path& candidate, fs::path& result) {
 }
 
 bool locate_hostfxr(const fs::path& root, fs::path& out_path) {
-    // 直接在根目录查找
+    // Look directly under the root.
     if (try_candidate(root / kHostfxrFileName, out_path)) return true;
 
     // host/fxr/<latest_version>/
@@ -123,7 +123,7 @@ bool locate_hostfxr(const fs::path& root, fs::path& out_path) {
         if (try_candidate(shared_dir / kHostfxrFileName, out_path)) return true;
     }
 
-    // 如果 root 已经是 host/fxr/<version> 目录
+    // The root can already point to host/fxr/<version>.
     auto parent = root.parent_path();
     if (parent.filename() == "fxr") {
         if (try_candidate(root / kHostfxrFileName, out_path)) return true;
@@ -144,12 +144,12 @@ extern "C" DOTNETHOST_API int32_t DOTNETHOST_CALLTYPE get_hostfxr_path(
     }
 
     const fs::path::string_type dotnet_root_string = [&]() -> fs::path::string_type {
-        // 优先使用参数中的 dotnet_root
+        // Prefer the explicit dotnet_root.
         if (parameters != nullptr && parameters->dotnet_root != nullptr && parameters->dotnet_root[0] != 0) {
             return to_string_type(parameters->dotnet_root);
         }
 
-        // 然后尝试环境变量
+        // Try the environment next.
 #ifdef _WINDOWS
         auto env_value = get_env_value(L"DOTNET_ROOT");
 #else
@@ -157,7 +157,7 @@ extern "C" DOTNETHOST_API int32_t DOTNETHOST_CALLTYPE get_hostfxr_path(
 #endif
         if (!env_value.empty()) return env_value;
 
-        // 最后尝试从 assembly_path 推断
+        // Finally infer the root from assembly_path.
         if (parameters != nullptr && parameters->assembly_path != nullptr && parameters->assembly_path[0] != 0) {
             fs::path assembly_path(to_string_type(parameters->assembly_path));
             auto parent = assembly_path.parent_path();

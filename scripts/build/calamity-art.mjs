@@ -9,12 +9,14 @@ function gemPalette(g,r) {
 
 const trim=ramp('1c0d20 4f1a26 87302a af6022 df9730 f5cb54 ffe991 fff5c8');
 const garnet=ramp('260e20 410f22 621125 801529 a52030 c9353b e5544c f59667');
+// PC keeps a separate blue stick knob and purple item plate. A pressed
+// action and the radial selection use the same yellow feedback.
 const enamel={
-  teal:ramp('19213a 213249 285163 306a7b 438797 64a3ae 8ac0bf'),
-  green:ramp('19213a 213748 2e514d 376b57 498462 76a378 a4c396'),
-  purple:ramp('19213a 252749 35386b 454985 555c99 777fba 99a8cd'),
-  yellow:ramp('19213a 473042 724036 a75b32 c88c43 dfb562 f3d88b'),
-  pressed:ramp('19213a 254663 33758b 438c99 58a7ad 76bcbf b8dbce')
+  teal:ramp('101524 294351 336980 4590a3 4dadbc 79c5cf a7e0e8'),
+  green:ramp('132516 284b25 325630 326a2e 4e814a 589042 8bbb65'),
+  purple:ramp('121226 292963 38388d 454a9b 5b60af 7881ce 9faee6'),
+  stick:ramp('151957 2c3189 373c97 495eab 5974d5 7892e6 a7bcf6'),
+  yellow:ramp('1e1905 9d601a edbf49 f9e454 fff174 fffc92 fffed1')
 };
 
 export function imprint(tile,mark) {
@@ -71,7 +73,7 @@ export function roundButton(kind='teal') {
 
 function disc(n,ring=false,red=true) {
   const t=new Tile(n),r=n/2;
-  const m=red?garnet:ramp('c519213a 98313d59 92364969 81495a78 88657994 a88ea5c1 b8b9cdde');
+  const m=red?garnet:ramp('c5121226 98313d59 92596997 81a3afca 888598c5 a8b8cae8 b8e3e8f2');
   for(let y=0;y<n;y++)for(let x=0;x<n;x++){
     const dx=x+.5-r,dy=y+.5-r,d=Math.hypot(dx,dy),light=dx+dy<-r*.65;
     if(d>r-.12)continue;
@@ -96,7 +98,7 @@ export function joystick(k,red) {
     return disc(FACE*2,false,red);
   if(['JoystickFrame','PhoneRadialRing','EditorRadialRing'].includes(k))
     return disc(46,true,red);
-  const t=red?disc(FACE):roundButton('purple');
+  const t=red?disc(FACE):roundButton('stick');
   if(k==='JoystickKnob')return imprint(t,icon(red?'helm':'move',red));
   if(k==='AttackAimOnly')return imprint(t,icon('stickAim',red));
   return t;

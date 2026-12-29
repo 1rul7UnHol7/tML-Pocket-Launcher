@@ -1,5 +1,6 @@
 package dev.tmod.studio
 
+import app.com.tmlpocket.core.localization.localeFixture
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
@@ -82,7 +83,7 @@ class CSharpColorTest {
         val random = Random(173)
         val editor = editor()
         val chunks = listOf("Player", "class ", "x", "123", "\n", "\r\n", "/*", "*/",
-            "//", "/", "*", "\"", "\\\"", "'", "\\", "中", "🌱", " ", "\nreturn;\n")
+            "//", "/", "*", "\"", "\\\"", "'", "\\", localeFixture("colorSample"), "🌱", " ", "\nreturn;\n")
         var code = "class Example {\n    Player p;\n}"
         repeat(1500) {
             val at = random.nextInt(code.length + 1)

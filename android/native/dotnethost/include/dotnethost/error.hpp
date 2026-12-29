@@ -2,7 +2,7 @@
 #define DOTNETHOST_ERROR_HPP
 
 /**
- * .NET Hosting 错误处理
+ * .NET hosting errors.
  */
 
 #include <string>

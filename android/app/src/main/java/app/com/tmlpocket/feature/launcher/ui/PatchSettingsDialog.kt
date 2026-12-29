@@ -26,13 +26,17 @@ internal fun PatchArtwork(mod: String, data: String?, preview: String?) {
     }
 }
 
+internal fun JSONObject.hasLocalizedPatchText(): Boolean =
+    optBoolean("builtin") || optString("id").startsWith("code:pocket.bosseffects.")
+
 @Composable
 internal fun PatchSettingsDialog(ui: LauncherUi, patch: JSONObject, close: () -> Unit) {
     val id = patch.getString("id")
     val builtin = patch.optBoolean("builtin")
     val code = patch.optBoolean("codePatch")
+    val localize = patch.hasLocalizedPatchText()
     val legacy = !builtin && !code
-    val name = patch.getString("name").let { if (builtin) ui.t(it) else it }
+    val name = patch.getString("name").let { if (localize) ui.t(it) else it }
     val fields = patch.optJSONArray("settings").objects()
     val saved = patch.optJSONObject("values") ?: JSONObject()
     val defaults = JSONObject().apply { fields.forEach { put(it.getString("key"), it.get("default")) } }
@@ -52,29 +56,38 @@ internal fun PatchSettingsDialog(ui: LauncherUi, patch: JSONObject, close: () ->
     LauncherAlertDialog(onDismissRequest = close, title = { Text(name) }, text = {
         Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
             if (patch.optBoolean("required")) {
-                Text(ui.t(if (patch.optString("targetMod").isEmpty()) "必需" else "自动适配"))
+                Text(ui.t(if (patch.optString("targetMod").isEmpty()) "Required" else "Fit automatically"))
             } else if (code && !patch.optBoolean("enabled")) {
-                LibraryConfirm(ui,"启用",name,ui.t("此补丁将在游戏进程内运行，可访问游戏文件和存档。确认信任此来源？"),ready) {
+                LibraryConfirm(ui,"Enable",name,ui.t("This patch runs in the game process and can access game files and saves. Do you trust its source?"),ready) {
                     ui.action("patches.toggle",params("id" to id,"enabled" to true,"revision" to patch.getString("revision")))
                 }
             } else if (id != "mobile-perf") {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(ui.t("启用"), Modifier.weight(1f))
+                    Text(ui.t("Enable"), Modifier.weight(1f))
                     LauncherSwitch(patch.optBoolean("enabled"), enabled = ready, onCheckedChange = {
                         ui.action("patches.toggle", params("id" to id,"enabled" to it))
                     })
                 }
             }
             when (id) {
-                "mobile-framerate" -> Choice(ui,"游戏帧率上限",ui.preferences.optString("gameFrameRateCap","60"),
-                    linkedMapOf("60" to "60 FPS","120" to "120 FPS","0" to "无限制")) { ui.save("gameFrameRateCap", it.toInt()) }
+                "mobile-framerate" -> {
+                    val curCap = ui.preferences.optInt("gameFrameRateCap", 60)
+                    val choices = linkedMapOf<String, String>()
+                    for (preset in app.com.tmlpocket.feature.settings.LauncherSettings.FRAME_RATE_CAP_PRESETS) {
+                        choices[preset.toString()] = if (preset == 0) "Unlimited" else "$preset FPS"
+                    }
+                    if (curCap.toString() !in choices && app.com.tmlpocket.feature.settings.LauncherSettings.isValidFrameRateCap(curCap)) {
+                        choices[curCap.toString()] = "$curCap FPS"
+                    }
+                    Choice(ui, "Game frame rate cap", curCap.toString(), choices) { ui.save("gameFrameRateCap", it.toInt()) }
+                }
                 "mobile-perf" -> EngineEffectsSettings(ui)
                 "mobile-touch" -> InputSettings(ui)
-                else -> if (patch.optBoolean("required") && fields.isEmpty()) Text(ui.t("此补丁随游戏自动应用。"))
+                else -> if (patch.optBoolean("required") && fields.isEmpty()) Text(ui.t("This patch applies automatically."))
             }
             for (field in fields) {
                 val key = field.getString("key")
-                val label = field.getString("label").let { if (builtin) ui.t(it) else it }
+                val label = field.getString("label").let { if (localize) ui.t(it) else it }
                 when (field.getString("type")) {
                     "boolean" -> Row(verticalAlignment = Alignment.CenterVertically) {
                         Text(label, Modifier.weight(1f))
@@ -87,14 +100,14 @@ internal fun PatchSettingsDialog(ui: LauncherUi, patch: JSONObject, close: () ->
                     "choice" -> LibraryChoice(label, values.getString(key), field.getJSONArray("choices").libraryStrings().map { it to it }) { change(key,it) }
                 }
             }
-            if (legacy) OutlinedTextField(arguments, { arguments = it }, label = { Text(ui.t("启动参数（每行一项）")) },
+            if (legacy) OutlinedTextField(arguments, { arguments = it }, label = { Text(ui.t("Launch arguments (one per line)")) },
                 modifier = Modifier.fillMaxWidth(), enabled = ready, minLines = 2)
             if (fields.isNotEmpty() || legacy) TextButton(enabled = ready, onClick = {
                 draft = defaults.toString()
                 if (legacy) arguments = patch.optJSONArray("defaultArguments").libraryStrings().joinToString("\n")
-            }) { Text(ui.t("恢复默认")) }
-            Text(ui.t("更改在下次启动生效"))
-            if (!builtin) LibraryConfirm(ui,"移除",name,ui.t(if (code) "移除此实例的补丁功能？" else "删除此补丁的启动参数清单；游戏文件与存档保留。"),ready) {
+            }) { Text(ui.t("Restore defaults")) }
+            Text(ui.t("Changes take effect on the next launch."))
+            if (!builtin) LibraryConfirm(ui,"Remove",name,ui.t(if (code) "Remove this patch feature from this instance?" else "Remove this patch’s launch arguments. Your game files and saves are kept."),ready) {
                 ui.action("patches.delete",params("id" to id))
             }
         }
@@ -111,6 +124,6 @@ internal fun PatchSettingsDialog(ui: LauncherUi, patch: JSONObject, close: () ->
             }
             saving = true
             ui.run { try { ui.request("patches.configure", payload); close() } finally { saving = false } }
-        }) { Text(ui.t("保存")) }
-    }, dismissButton = { TextButton(onClick = close) { Text(ui.t("关闭")) } })
+        }) { Text(ui.t("Save")) }
+    }, dismissButton = { TextButton(onClick = close) { Text(ui.t("Close")) } })
 }

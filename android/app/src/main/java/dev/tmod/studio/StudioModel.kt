@@ -113,7 +113,7 @@ internal class StudioModel(app: Application, savedState: androidx.lifecycle.Save
         viewModelScope.launch {
             try { action() }
             catch (e: CancellationException) { throw e }
-            catch (e: Exception) { message = e.localizedMessage ?: "操作失败，请检查目录权限" }
+            catch (e: Exception) { message = e.localizedMessage ?: "Operation failed. Check folder permissions." }
             finally { busy = false }
         }
     }
@@ -216,7 +216,7 @@ internal class StudioModel(app: Application, savedState: androidx.lifecycle.Save
         building = true
         buildFailed = false
         buildIssues = emptyList()
-        buildTitle = "正在保存源码…"
+        buildTitle = "Saving source files…"
         buildDetail = ""
         viewModelScope.launch {
             var snapshot: File? = null
@@ -228,13 +228,13 @@ internal class StudioModel(app: Application, savedState: androidx.lifecycle.Save
                 busy = false
                 preparing = false
                 if (installPack && !development.installed) {
-                    buildTitle = "正在下载 .NET 10 开发包…"
+                    buildTitle = "Downloading the .NET 10 development pack…"
                     val owner = this
                     io { development.install(context.cacheDir, { !owner.isActive }) { label, percent ->
                         owner.launch { buildTitle = "$label · $percent%" }
                     } }
                 }
-                buildTitle = "正在编译 ${source.name}…"
+                buildTitle = "Building ${source.name}…"
                 val report = kotlinx.coroutines.coroutineScope {
                     val stream = launch {
                         val log = File(source.parentFile, ".build.log")
@@ -257,14 +257,14 @@ internal class StudioModel(app: Application, savedState: androidx.lifecycle.Save
                     try { runModBuild(context, source) } finally { stream.cancel() }
                 }
                 buildFailed = !report.success
-                buildTitle = if (report.success) "编译成功 · ${source.name}.tmod" else "编译失败"
+                buildTitle = if (report.success) "Build succeeded · ${source.name}.tmod" else "Build failed"
                 buildDetail = report.output
                 buildIssues = report.issues
             } catch (cancel: CancellationException) {
                 throw cancel
             } catch (failure: Exception) {
                 buildFailed = true
-                buildTitle = "编译失败"
+                buildTitle = "Build failed"
                 buildDetail = failure.localizedMessage ?: failure.toString()
             } finally {
                 withContext(NonCancellable + Dispatchers.IO) { snapshot?.parentFile?.deleteRecursively() }
@@ -294,6 +294,6 @@ internal class StudioModel(app: Application, savedState: androidx.lifecycle.Save
             val stream = session.startWrite()
             try { stream.write(snapshot.toString().toByteArray()); session.finishWrite(stream) }
             catch (e: Exception) { session.failWrite(stream); throw e }
-        }.onFailure { message = "无法保存编辑草稿，请手动保存文件" }
+        }.onFailure { message = "Could not save the draft. Save the file manually." }
     }
 }

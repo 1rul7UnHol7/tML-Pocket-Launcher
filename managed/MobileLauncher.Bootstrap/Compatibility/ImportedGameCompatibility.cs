@@ -53,11 +53,12 @@ public sealed class ImportedGameCompatibility : IDisposable
                     }
                 }));
             }
+            var online = ImportedSteamSession.Connect(game, _hooks);
             Patch("Terraria.ModLoader.Engine.InstallVerifier", "Startup", (_, _) =>
             {
                 var verifier = game.GetType("Terraria.ModLoader.Engine.InstallVerifier", true)!;
                 var distribution = verifier.GetField("DistributionPlatform", Flags)!;
-                distribution.SetValue(null, Enum.Parse(distribution.FieldType, "GoG"));
+                distribution.SetValue(null, Enum.Parse(distribution.FieldType, online ? "Steam" : "GoG"));
                 verifier.GetField("vanillaExePath", Flags)!.SetValue(null,
                     Path.Combine(Directory.GetParent(content)!.FullName, "Terraria.exe"));
                 Console.WriteLine($"[ImportedGame] Using validated Terraria resources: {content}");
@@ -92,22 +93,27 @@ public sealed class ImportedGameCompatibility : IDisposable
                 }));
             }
 
-            // SocialMode.None still calls SteamedWraps.Initialize in desktop tML.
-            // Preserve tag initialization while preventing its native SteamGameServer fallback.
-            Patch("Terraria.Social.Steam.SteamedWraps", "Initialize", (_, _) =>
+            if (!online)
             {
-                ImportedWorkshopCompatibility.Initialize(game.GetType("Terraria.Social.Steam.SteamedWraps", true)!);
-                return null;
-            });
+                // SocialMode.None still calls SteamedWraps.Initialize in desktop tML.
+                // Preserve tag initialization while preventing its native SteamGameServer fallback.
+                Patch("Terraria.Social.Steam.SteamedWraps", "Initialize", (_, _) =>
+                {
+                    ImportedWorkshopCompatibility.Initialize(game.GetType("Terraria.Social.Steam.SteamedWraps", true)!);
+                    return null;
+                });
+                ImportedWorkshopCompatibility.InstallModSync(game, _hooks);
+                ImportedWorkshopCompatibility.InstallSteamworksGuards(_hooks);
+            }
             Patch("Terraria.Social.Steam.SteamedWraps", "TryInitViaGameServer", (_, _) => false);
-            ImportedWorkshopCompatibility.InstallModSync(game, _hooks);
-            ImportedWorkshopCompatibility.InstallSteamworksGuards(_hooks);
             Patch("Terraria.Social.SocialAPI", "Initialize", (args, next) =>
             {
                 var method = Find(game, "Terraria.Social.SocialAPI", "Initialize")!;
                 var enumType = Nullable.GetUnderlyingType(method.GetParameters()[0].ParameterType)!;
-                args[0] = Enum.Parse(enumType, "None");
-                return next();
+                args[0] = Enum.Parse(enumType, online ? "Steam" : "None");
+                var result = next();
+                if (online) ImportedSteamSession.ReportModules(game);
+                return result;
             }, required: true);
             Patch("Terraria.ModLoader.Core.ModOrganizer", "DetectAbnormalSteamWorkshopDownloads", (args, _) =>
             {
@@ -121,9 +127,9 @@ public sealed class ImportedGameCompatibility : IDisposable
             {
                 var path = args[0] as string;
                 if (path?.Split(Path.DirectorySeparatorChar).Contains("ModSources") == true)
-                    bridge.ShowToast($"请用手机编辑器打开实例中的 {path[path.IndexOf("ModSources", StringComparison.Ordinal)..]}", true);
+                    bridge.ShowToast($"Open {path[path.IndexOf("ModSources", StringComparison.Ordinal)..]} in the mobile editor for this instance.", true);
                 else
-                    bridge.ShowToast("请使用启动器管理游戏文件");
+                    bridge.ShowToast("Use the launcher to manage game files.");
                 return null;
             });
 
@@ -605,7 +611,7 @@ public sealed class ImportedGameCompatibility : IDisposable
         {
             if (!Directory.Exists(directory))
             {
-                _bridge.ShowToast("请先在启动器「设置 → 游戏与运行」下载 模组开发环境", true);
+                _bridge.ShowToast("Download the mod development tools under Settings → Game and runtime first.", true);
                 return null;
             }
             if (!ready)
@@ -625,7 +631,7 @@ public sealed class ImportedGameCompatibility : IDisposable
                 catch (Exception error)
                 {
                     Console.Error.WriteLine($"[ImportedGame] Mod development unavailable: {error}");
-                    _bridge.ShowToast("此 tModLoader 版本无法使用手机模组编译器，请查看游戏日志", true);
+                    _bridge.ShowToast("This tModLoader version cannot use the mobile mod compiler. Check the game log.", true);
                     return null;
                 }
             }

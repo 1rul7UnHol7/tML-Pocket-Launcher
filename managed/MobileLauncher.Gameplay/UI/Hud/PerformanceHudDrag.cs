@@ -1,6 +1,5 @@
 using System;
 using Microsoft.Xna.Framework;
-using Microsoft.Xna.Framework.Input.Touch;
 
 namespace MobileJoystick;
 
@@ -42,7 +41,7 @@ internal sealed class PerformanceHudDrag
         return !circular || Vector2.DistanceSquared(p, new Vector2(bounds.Center.X, bounds.Center.Y)) <= radius * radius;
     }
 
-    internal bool Consume(int id, TouchLocationState state, Vector2 normalized, bool visible)
+    internal bool Consume(int id, TouchPhase state, Vector2 normalized, bool visible)
     {
         if (!visible) {
             End();
@@ -50,16 +49,16 @@ internal sealed class PerformanceHudDrag
         }
         Vector2 p = normalized * viewport;
         if (Finger != id) {
-            if (Finger.HasValue || state != TouchLocationState.Pressed || !Hit(normalized)) return false;
+            if (Finger.HasValue || state != TouchPhase.Pressed || !Hit(normalized)) return false;
             Finger = id;
             grabOffset = p - new Vector2(bounds.X, bounds.Y);
         }
-        if (state != TouchLocationState.Invalid) {
+        if (state != TouchPhase.Invalid) {
             Vector2 travel = AvailableTravel();
             Vector2 position = Vector2.Clamp(p - grabOffset - new Vector2(safeArea.X, safeArea.Y), Vector2.Zero, travel);
             anchor = position / Vector2.Max(Vector2.One, travel);
         }
-        if (state is TouchLocationState.Released or TouchLocationState.Invalid) End();
+        if (state is TouchPhase.Released or TouchPhase.Invalid) End();
         return true;
     }
 

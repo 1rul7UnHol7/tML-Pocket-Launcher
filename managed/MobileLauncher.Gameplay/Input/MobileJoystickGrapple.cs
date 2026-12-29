@@ -1,5 +1,4 @@
 using Microsoft.Xna.Framework;
-using Microsoft.Xna.Framework.Input.Touch;
 using Terraria;
 
 namespace MobileJoystick;
@@ -69,7 +68,7 @@ internal static partial class MobileJoystickInput
 		}
 		if (!Grapple.Active) {
 			foreach (MobileTouchContact contact in Contacts) {
-				if (contact.State != TouchLocationState.Pressed || IsGrappleContact(contact.Id) || IsRadialContact(contact.Id)
+				if (contact.State != TouchPhase.Pressed || IsGrappleContact(contact.Id) || IsRadialContact(contact.Id)
 					|| contact.Id == joystickFingerId || contact.Id == attackFingerId || MouseItemBlocksWorld
 					|| PanelBlocksHudContact(contact)) continue;
 				foreach (MobileControlButton button in Layout.Buttons) {

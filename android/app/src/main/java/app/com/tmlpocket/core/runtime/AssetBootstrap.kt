@@ -4,26 +4,26 @@ import android.content.Context
 import android.system.Os
 import android.system.OsConstants
 import app.com.tmlpocket.R
-import app.com.tmlpocket.feature.launcher.LauncherSettings
-import app.com.tmlpocket.feature.installation.GamePackageInstaller
-import app.com.tmlpocket.feature.installation.MobileTerrariaPackage
-import app.com.tmlpocket.feature.installation.MobileTerrariaConverter
-import app.com.tmlpocket.feature.installation.GameStorage
-import app.com.tmlpocket.feature.installation.deleteTree
+import app.com.tmlpocket.core.config.DotnetRuntime
+import app.com.tmlpocket.feature.installation.conversion.MobileTerrariaConversion
+import app.com.tmlpocket.feature.installation.platform.GameStorage
+import app.com.tmlpocket.feature.installation.platform.MobileTerrariaPackage
+import app.com.tmlpocket.feature.installation.domain.deleteTree
 import app.com.tmlpocket.feature.mods.LegacyTouchMod
+import app.com.tmlpocket.feature.releases.ResumableReleaseDownload
+import app.com.tmlpocket.feature.releases.TmlRelease
+import app.com.tmlpocket.feature.releases.TmlReleaseClient
+import app.com.tmlpocket.feature.settings.LauncherSettings
 import java.io.BufferedInputStream
 import java.io.BufferedOutputStream
 import java.io.File
 import java.io.FileOutputStream
+import java.io.InterruptedIOException
 import java.io.InputStream
 import java.nio.file.Files
 import java.nio.file.StandardCopyOption
 import java.security.MessageDigest
 import java.util.zip.ZipInputStream
-import java.io.InterruptedIOException
-import app.com.tmlpocket.feature.releases.ResumableReleaseDownload
-import app.com.tmlpocket.feature.releases.TmlRelease
-import app.com.tmlpocket.feature.releases.TmlReleaseClient
 import org.apache.commons.compress.archivers.tar.TarArchiveInputStream
 import org.json.JSONObject
 import org.tukaani.xz.XZInputStream
@@ -37,9 +37,9 @@ object AssetBootstrap {
     private val net10CryptoAsset = "${DotnetRuntime.NET10.assets}/${net10CryptoPath.substringAfterLast('/')}"
     internal val cryptoLibraryMode = OsConstants.S_IRUSR or OsConstants.S_IXUSR
 
-    private const val DOWNLOAD_REQUIRED_ANY = "请先下载 .NET 10 或 .NET 11 运行时"
-    private const val DOWNLOAD_REQUIRED_NET10 = "请在设置 → 游戏与运行中下载 .NET 10 运行时"
-    private const val DOWNLOAD_REQUIRED_NET11 = "请在设置 → 游戏与运行中下载 .NET 11 运行时"
+    private const val DOWNLOAD_REQUIRED_ANY = "Please download the .NET 10 or .NET 11 runtime first"
+    private const val DOWNLOAD_REQUIRED_NET10 = "Download .NET 10 in Settings → Game and runtime"
+    private const val DOWNLOAD_REQUIRED_NET11 = "Download .NET 11 in Settings → Game and runtime"
 
     private fun hasBundledArchive(context: Context, runtime: DotnetRuntime): Boolean =
         runCatching { context.assets.open(runtime.archive).close() }.isSuccess
@@ -111,7 +111,7 @@ object AssetBootstrap {
         val cache = File(context.cacheDir, id)
         val client = TmlReleaseClient()
         val report = { done: Long, total: Long ->
-            progress("正在下载 .NET ${runtime.major} 运行时", if (total > 0) (100 * done / total).toInt() else -1)
+            progress("Downloading .NET ${runtime.major} runtime", if (total > 0) (100 * done / total).toInt() else -1)
         }
         val archive = when (runtime) {
             DotnetRuntime.NET10 -> {
@@ -136,13 +136,13 @@ object AssetBootstrap {
             DotnetRuntime.NET11_ARM32 -> error("ARM32 uses the bundled runtime")
         }
         try {
-            progress("正在安装 .NET ${runtime.major} 运行时", 100)
+            progress("Installing .NET ${runtime.major} runtime", 100)
             withLauncherLock(context) {
                 val directory = AssetDirectory(File(context.filesDir, runtime.assets))
                 directory.recover()
                 val text = context.assets.open("${runtime.assets}/file-sha256.json").bufferedReader().use { it.readText() }
                 val manifest = JSONObject(text)
-                val staging = createStagingDirectory(context.filesDir, "net${runtime.major}.staging", "无法创建运行时暂存目录")
+                val staging = createStagingDirectory(context.filesDir, "net${runtime.major}.staging", "Could not create the runtime staging folder.")
                 try {
                     val required = manifest.keys().asSequence().associateBy { relative ->
                         val name = relative.substringAfterLast('/')
@@ -155,7 +155,7 @@ object AssetBootstrap {
                     // Ranged downloads contain local ZIP records without a central directory.
                     ZipInputStream(archive.inputStream().buffered()).use { zip ->
                         while (true) {
-                            if (cancelled()) throw InterruptedIOException("已取消")
+                            if (cancelled()) throw InterruptedIOException("Cancelled")
                             val entry = zip.nextEntry ?: break
                             val relative = required[entry.name] ?: continue
                             val file = File(staging, relative)
@@ -169,12 +169,12 @@ object AssetBootstrap {
                             }
                         }
                     }
-                    check(runtimeIsReady(staging, manifest)) { "解压后的 .NET 运行时校验失败" }
+                    check(runtimeIsReady(staging, manifest)) { "The extracted .NET runtime failed verification." }
                     val stagingCrypto = File(staging, runtime.cryptoLibrary)
                     if (runtime == DotnetRuntime.NET10) installAndroidCrypto(context, stagingCrypto)
                     writeVerifiedStamp(staging, manifest, currentApkStamp(context), sha256(text.toByteArray()), stagingCrypto)
                     check(File(staging, VERIFIED_STAMP_FILE).isFile)
-                    if (cancelled()) throw InterruptedIOException("已取消")
+                    if (cancelled()) throw InterruptedIOException("Cancelled")
                     directory.publish(staging)
                 } finally {
                     deleteTreeBestEffort(staging)
@@ -231,11 +231,11 @@ object AssetBootstrap {
                         else -> DOWNLOAD_REQUIRED_ANY
                     }
                 }
-                val staging = createStagingDirectory(context.filesDir, "runtime.staging", "无法创建运行时暂存目录")
+                val staging = createStagingDirectory(context.filesDir, "runtime.staging", "Could not create the runtime staging folder.")
                 try {
                     val extractedDigests = extractRuntime(context, staging, runtime)
                     check(runtimeManifestMatchesDigests(runtimeManifest, extractedDigests)) {
-                        "解压后的 .NET 运行时校验失败"
+                        "The extracted .NET runtime failed verification."
                     }
                     runtimeDirectory.publish(staging)
                 } catch (failure: Throwable) {
@@ -256,18 +256,18 @@ object AssetBootstrap {
         val launcherFiles = packagedManifest.optJSONObject("files")
         if (launcherFiles == null || !launcherMatchesStamp(launcherRoot, packagedManifest, launcherFiles, apkStamp, launcherManifestDigest)) {
             if (!launcherAssetsAreReady(launcherRoot, packagedManifest)) {
-                val staging = createStagingDirectory(context.filesDir, "launcher.staging", "无法创建启动器暂存目录")
+                val staging = createStagingDirectory(context.filesDir, "launcher.staging", "Could not create the launcher staging folder.")
                 try {
                     val payloadStream = runCatching { context.assets.open("$LAUNCHER_ASSET/payload.tar.xz") }.getOrNull()
                     if (payloadStream != null && launcherFiles != null) {
                         val extractedDigests = extractTarXz(payloadStream, staging, stripPrefix = "", cryptoLibrary = null, markExecutables = false)
                         check(packagedManifest.optInt("formatVersion") == 3 && runtimeManifestMatchesDigests(launcherFiles, extractedDigests)) {
-                            "启动器文件校验失败"
+                            "Launcher file verification failed."
                         }
                     } else {
                         payloadStream?.close()
                         copyAssetTree(context, LAUNCHER_ASSET, staging)
-                        check(launcherAssetsAreReady(staging, packagedManifest)) { "启动器文件校验失败" }
+                        check(launcherAssetsAreReady(staging, packagedManifest)) { "Launcher file verification failed." }
                     }
                     launcherDirectory.publish(staging)
                 } catch (failure: Throwable) {
@@ -281,7 +281,7 @@ object AssetBootstrap {
         }
         val assembly = File(launcherRoot, packagedManifest.getString("assembly"))
         check(assembly.canonicalFile.parentFile == launcherRoot.canonicalFile && assembly.isFile) {
-            "启动器程序集不存在或路径无效"
+            "The launcher assembly is missing or its path is invalid."
         }
         return runtimeRoot to launcherRoot
     }
@@ -289,15 +289,15 @@ object AssetBootstrap {
     fun prepare(context: Context, arguments: Array<String>, runtime: DotnetRuntime,
                 textureProgress: (String, Int, Int) -> Boolean = { _, _, _ -> true }): PreparedGame {
         val storage = GameStorage(context)
-        val installer = GamePackageInstaller(storage.packageRoot)
+        val installer = storage.installer()
         val installed =
             installer.installation(storage.instances().versionId())
-                ?: error("请先导入 Terraria 资源包和 tModLoader 发行包")
+                ?: error("Import the Terraria assets and a tModLoader release first.")
         val controlArt = MobileTerrariaPackage.requireLaunchArt(
             context, installed, installer
         )
         val textureCache = controlArt?.let {
-            MobileTerrariaConverter.prepareTextureCache(context, installed.terrariaRoot, textureProgress)
+            MobileTerrariaConversion.prepareTextureCache(context, installed.terrariaRoot, textureProgress)
         }
         val (runtimeRoot, launcherRoot) = prepareLauncher(context, runtime)
         val assembly = File(launcherRoot, "MobileLauncher.Host.dll")
@@ -521,7 +521,7 @@ object AssetBootstrap {
         val digest = MessageDigest.getInstance("SHA-256")
         TarArchiveInputStream(XZInputStream(BufferedInputStream(input))).use { tar ->
             while (true) {
-                if (cancelled()) throw InterruptedIOException("已取消")
+                if (cancelled()) throw InterruptedIOException("Cancelled")
                 val entry = tar.nextEntry ?: break
                 val name = entry.name.removePrefix(stripPrefix).removePrefix("./")
                 if (name.isEmpty()) continue
@@ -539,7 +539,7 @@ object AssetBootstrap {
                         if (cryptoLibrary != null && name == cryptoLibrary) Os.fchmod(stream.fd, cryptoLibraryMode)
                         BufferedOutputStream(stream).use { buffered ->
                             while (true) {
-                                if (cancelled()) throw InterruptedIOException("已取消")
+                                if (cancelled()) throw InterruptedIOException("Cancelled")
                                 val count = tar.read(buffer)
                                 if (count < 0) break
                                 digest.update(buffer, 0, count)
@@ -577,7 +577,7 @@ object AssetBootstrap {
     private fun createStagingDirectory(parent: File, prefix: String, errorLabel: String): File {
         if (!parent.isDirectory && !parent.mkdirs()) {
             val freeMiB = parent.usableSpace / (1024L * 1024L)
-            error("$errorLabel（可用空间 ${freeMiB} MiB）")
+            error("$errorLabel (${freeMiB} MiB free)")
         }
         // Best-effort cleanup of leftover staging dirs from interrupted runs without blocking fresh staging.
         parent.listFiles()?.forEach { child ->
@@ -589,7 +589,7 @@ object AssetBootstrap {
             Files.createTempDirectory(parent.toPath(), "$prefix.").toFile()
         } catch (failure: Exception) {
             val freeMiB = parent.usableSpace / (1024L * 1024L)
-            throw IllegalStateException("$errorLabel（可用空间 ${freeMiB} MiB）：${failure.message}", failure)
+            throw IllegalStateException("$errorLabel (${freeMiB} MiB free): ${failure.message}", failure)
         }
     }
 
