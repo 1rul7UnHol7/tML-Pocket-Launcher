@@ -84,6 +84,11 @@ internal fun handleRenderingAction(action: String, ui: LauncherUi, rustCfg: Rust
                 ui.save("uiResolutionPercent", it.coerceIn(LauncherSettings.MIN_UI_RESOLUTION_PERCENT, LauncherSettings.MAX_UI_RESOLUTION_PERCENT))
             }
         }
+        action.startsWith("slider:fpsCap:") -> {
+            action.substringAfterLast(':').toIntOrNull()?.let {
+                ui.save("gameFrameRateCap", it.coerceIn(LauncherSettings.MIN_FRAME_RATE_CAP, LauncherSettings.MAX_FRAME_RATE_CAP))
+            }
+        }
         action == "res.1600" -> ui.action(
             "settings.save",
             params(

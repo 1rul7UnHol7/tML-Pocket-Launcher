@@ -34,7 +34,6 @@ internal object SettingsTransfer {
     private val customProfiles = listOf(
         PerfCustomConfig.KEY_CPU, PerfCustomConfig.KEY_ADPF, PerfCustomConfig.KEY_THERMAL, PerfCustomConfig.KEY_GC,
     )
-    private val FRAME_RATE_CAPS = setOf(60, 120, 0)
     private val UPSCALE_FILTERS = setOf("smooth", "crisp", "cas")
     private val MEMORY_MODES = setOf("default", "balanced", "aggressive")
 
@@ -544,7 +543,7 @@ internal object SettingsTransfer {
 
         if (renderIn.has("gameFrameRateCap") && renderIn.opt("gameFrameRateCap") is Number) {
             val cap = (renderIn.opt("gameFrameRateCap") as Number).toInt()
-            if (cap in FRAME_RATE_CAPS) prefPatch.put("gameFrameRateCap", cap)
+            if (LauncherSettings.isValidFrameRateCap(cap)) prefPatch.put("gameFrameRateCap", cap)
         }
 
         var pendingRenderer: String? = null

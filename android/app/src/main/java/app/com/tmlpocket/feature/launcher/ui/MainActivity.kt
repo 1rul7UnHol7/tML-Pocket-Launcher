@@ -1411,6 +1411,28 @@ class MainActivity : ComponentActivity() {
                     }
                 }
             }
+            action.startsWith("prompt:settings.fpsCap:") -> {
+                val parts = action.removePrefix("prompt:settings.fpsCap:").split('|')
+                val cur = parts.getOrNull(0)?.toIntOrNull()?.takeIf { it > 0 }?.toString().orEmpty()
+                val min = parts.getOrNull(1)?.toIntOrNull() ?: LauncherSettings.MIN_FRAME_RATE_CAP
+                val max = parts.getOrNull(2)?.toIntOrNull() ?: LauncherSettings.MAX_FRAME_RATE_CAP
+                showNativeTextPrompt(
+                    title = ui.t("Game frame rate cap"),
+                    initial = cur,
+                    hint = "$min – $max FPS (0 = ${ui.t("Unlimited")})",
+                    allowClear = true,
+                    numeric = true,
+                ) { raw ->
+                    val trimmed = raw.trim()
+                    if (trimmed.isEmpty() || trimmed == "0") {
+                        ui.save("gameFrameRateCap", LauncherSettings.UNLIMITED_FRAME_RATE_CAP)
+                    } else {
+                        trimmed.toIntOrNull()?.let {
+                            ui.save("gameFrameRateCap", it.coerceIn(min, max))
+                        }
+                    }
+                }
+            }
             action == "settings.exportPreset" -> exportSettingsPresetFromRust()
             action == "settings.importPreset" -> launchSettingsImportPickerFromRust()
             action == "settings.downloadModDev" -> ui.action("modDevelopment.download")
