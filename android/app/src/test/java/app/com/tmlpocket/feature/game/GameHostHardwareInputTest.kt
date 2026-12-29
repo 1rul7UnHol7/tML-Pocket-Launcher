@@ -121,5 +121,10 @@ class GameHostHardwareInputTest {
         assertEquals(60f, GameHostActivity.selectPreferredRefreshRate(listOf(60f, 90f), 60))
         assertEquals(120f, GameHostActivity.selectPreferredRefreshRate(listOf(60f, 120f, 144f), 120))
         assertEquals(144f, GameHostActivity.selectPreferredRefreshRate(listOf(60f, 120f, 144f), 0))
+        assertEquals(90f, GameHostActivity.selectPreferredRefreshRate(listOf(60f, 90f, 120f), 90))
+        assertEquals(90f, GameHostActivity.selectPreferredRefreshRate(listOf(60f, 90f, 120f), 45))
+        assertEquals(120f, GameHostActivity.selectPreferredRefreshRate(listOf(60f, 120f), 90))
+        assertEquals(144f, GameHostActivity.selectPreferredRefreshRate(listOf(60f, 120f, 144f), 72))
+        assertEquals(60f, GameHostActivity.selectPreferredRefreshRate(listOf(60f, 120f), 30))
     }
 }

@@ -110,7 +110,8 @@ class LauncherSettings(private val context: Context) {
                 if (!result.has("glesDiscardTargets")) {
                     result.put("glesDiscardTargets", true)
                 }
-                if (result.opt("gameFrameRateCap") !in FRAME_RATE_CAPS) {
+                val savedCap = result.opt("gameFrameRateCap")
+                if (savedCap !is Number || !isValidFrameRateCap(savedCap.toInt())) {
                     result.put("gameFrameRateCap", PatchRepository(context).legacyFrameRateCap())
                 }
                 result.put("fna3dSdl", "sdl3")
@@ -155,7 +156,7 @@ class LauncherSettings(private val context: Context) {
                 PerfCustomConfig.KEY_ADPF,
                 PerfCustomConfig.KEY_THERMAL,
                 PerfCustomConfig.KEY_GC -> require(PerfCustomConfig.isValidPref(key, value))
-                "gameFrameRateCap" -> require(value in FRAME_RATE_CAPS)
+                "gameFrameRateCap" -> require(value is Number && isValidFrameRateCap(value.toInt()))
                 "language" -> require(value in launcherLanguages)
                 "theme" -> require(value in listOf("dark", "light", "system", "tml"))
                 "themeStyle" -> require(value in listOf("default", "tml", "liquid"))
@@ -256,7 +257,7 @@ class LauncherSettings(private val context: Context) {
             }
             val normalized = when (key) {
                 "fna3dSdl" -> "sdl3"
-                "renderResolutionPercent", "uiResolutionPercent", "customResolutionWidth", "customResolutionHeight", "managedHeapLimitMiB" -> (value as Number).toInt()
+                "gameFrameRateCap", "renderResolutionPercent", "uiResolutionPercent", "customResolutionWidth", "customResolutionHeight", "managedHeapLimitMiB" -> (value as Number).toInt()
                 else -> value
             }
             result.put(key, normalized)
@@ -349,7 +350,13 @@ class LauncherSettings(private val context: Context) {
         const val MIN_MANAGED_HEAP_LIMIT_MIB = 512
         const val MAX_MANAGED_HEAP_LIMIT_MIB = 12288
         val PERFORMANCE_PROFILES = listOf("power-saving", "balanced", "high", "max", "ultra", "custom")
-        private val FRAME_RATE_CAPS = setOf(60, 120, 0)
+        const val UNLIMITED_FRAME_RATE_CAP = 0
+        const val MIN_FRAME_RATE_CAP = 30
+        const val MAX_FRAME_RATE_CAP = 240
+        val FRAME_RATE_CAP_PRESETS = listOf(30, 45, 60, 90, 120, 144, UNLIMITED_FRAME_RATE_CAP)
+
+        fun isValidFrameRateCap(value: Int): Boolean =
+            value == UNLIMITED_FRAME_RATE_CAP || value in MIN_FRAME_RATE_CAP..MAX_FRAME_RATE_CAP
 
         private fun legacyPerformanceProfile(preferences: JSONObject) =
             if (preferences.optString("cpuScheduling") == "performance") "high" else "balanced"

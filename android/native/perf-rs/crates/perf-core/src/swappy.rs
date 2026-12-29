@@ -49,11 +49,7 @@ extern "C" {
         required_extension_count: *mut u32,
         required_extensions: *mut *mut c_char,
     );
-    fn SwappyVk_setQueueFamilyIndex(
-        device: *mut c_void,
-        queue: *mut c_void,
-        queue_family_index: u32,
-    );
+    fn SwappyVk_setQueueFamilyIndex(device: *mut c_void, queue: *mut c_void, queue_family_index: u32);
     fn SwappyVk_initAndGetRefreshCycleDuration(
         env: *mut c_void,
         jactivity: *mut c_void,
@@ -83,76 +79,121 @@ extern "C" {
 #[allow(non_snake_case)]
 mod stubs {
     use super::*;
-    pub unsafe fn rs_bridge_get_jni_env() -> *mut c_void {
-        ptr::null_mut()
+    #[cfg(test)]
+    use std::cell::RefCell;
+
+    #[cfg(test)]
+    #[derive(Default)]
+    pub struct StubCallLog {
+        pub gl_auto_swap: Vec<bool>,
+        pub gl_auto_pipeline: Vec<bool>,
+        pub gl_max_auto_swap_ns: Vec<u64>,
+        pub gl_swap_ns: Vec<u64>,
+        pub vk_auto_swap: Vec<bool>,
+        pub vk_auto_pipeline: Vec<bool>,
+        pub vk_max_auto_swap_ns: Vec<u64>,
+        pub vk_swap_ns: Vec<u64>,
+        pub events: Vec<&'static str>,
+        pub gl_swap_results: std::collections::VecDeque<bool>,
+        pub vk_present_results: std::collections::VecDeque<c_int>,
     }
+
+    #[cfg(test)]
+    thread_local! {
+        pub static STUB_CALLS: RefCell<StubCallLog> = RefCell::new(StubCallLog::default());
+    }
+
+    pub unsafe fn rs_bridge_get_jni_env() -> *mut c_void { ptr::null_mut() }
     pub unsafe fn rs_bridge_detach_current_thread() {}
-    pub unsafe fn rs_bridge_get_activity_local_ref(_env: *mut c_void) -> *mut c_void {
-        ptr::null_mut()
-    }
+    pub unsafe fn rs_bridge_get_activity_local_ref(_env: *mut c_void) -> *mut c_void { ptr::null_mut() }
     pub unsafe fn rs_bridge_delete_local_ref(_env: *mut c_void, _obj: *mut c_void) {}
-    pub unsafe fn Swappy_versionString() -> *const c_char {
-        b"stub\0".as_ptr() as *const c_char
-    }
-    pub unsafe fn SwappyGL_init(_env: *mut c_void, _act: *mut c_void) -> bool {
-        false
-    }
-    pub unsafe fn SwappyGL_isEnabled() -> bool {
-        false
-    }
+    pub unsafe fn Swappy_versionString() -> *const c_char { b"stub\0".as_ptr() as *const c_char }
+    pub unsafe fn SwappyGL_init(_env: *mut c_void, _act: *mut c_void) -> bool { false }
+    pub unsafe fn SwappyGL_isEnabled() -> bool { false }
     pub unsafe fn SwappyGL_destroy() {}
-    pub unsafe fn SwappyGL_setWindow(_w: *mut c_void) -> bool {
-        false
-    }
+    pub unsafe fn SwappyGL_setWindow(_w: *mut c_void) -> bool { false }
     pub unsafe fn SwappyGL_swap(_d: *mut c_void, _s: *mut c_void) -> bool {
+        #[cfg(test)]
+        {
+            return STUB_CALLS.with(|c| {
+                let mut log = c.borrow_mut();
+                let ok = log.gl_swap_results.pop_front().unwrap_or(false);
+                log.events.push(if ok { "gl_swap_ok" } else { "gl_swap_fail" });
+                ok
+            });
+        }
+        #[cfg(not(test))]
         false
     }
-    pub unsafe fn SwappyGL_setSwapIntervalNS(_ns: u64) {}
-    pub unsafe fn SwappyGL_getRefreshPeriodNanos() -> u64 {
-        0
+    pub unsafe fn SwappyGL_setSwapIntervalNS(_ns: u64) {
+        #[cfg(test)]
+        STUB_CALLS.with(|c| {
+            let mut log = c.borrow_mut();
+            log.gl_swap_ns.push(_ns);
+            log.events.push("gl_set_swap_ns");
+        });
     }
-    pub unsafe fn SwappyGL_getSupportedRefreshPeriodsNS(_o: *mut u64, _n: c_int) -> c_int {
-        0
+    pub unsafe fn SwappyGL_getRefreshPeriodNanos() -> u64 { 0 }
+    pub unsafe fn SwappyGL_getSupportedRefreshPeriodsNS(_o: *mut u64, _n: c_int) -> c_int { 0 }
+    pub unsafe fn SwappyGL_setAutoSwapInterval(_e: bool) {
+        #[cfg(test)]
+        STUB_CALLS.with(|c| c.borrow_mut().gl_auto_swap.push(_e));
     }
-    pub unsafe fn SwappyGL_setAutoSwapInterval(_e: bool) {}
-    pub unsafe fn SwappyGL_setAutoPipelineMode(_e: bool) {}
-    pub unsafe fn SwappyGL_setMaxAutoSwapIntervalNS(_ns: u64) {}
-    pub unsafe fn SwappyGL_resetFramePacing() {}
-    pub unsafe fn SwappyVk_determineDeviceExtensions(
-        _p: *mut c_void,
-        _c: u32,
-        _a: *mut c_void,
-        rc: *mut u32,
-        _r: *mut *mut c_char,
-    ) {
-        if !rc.is_null() {
-            *rc = 0;
-        }
+    pub unsafe fn SwappyGL_setAutoPipelineMode(_e: bool) {
+        #[cfg(test)]
+        STUB_CALLS.with(|c| c.borrow_mut().gl_auto_pipeline.push(_e));
+    }
+    pub unsafe fn SwappyGL_setMaxAutoSwapIntervalNS(_ns: u64) {
+        #[cfg(test)]
+        STUB_CALLS.with(|c| c.borrow_mut().gl_max_auto_swap_ns.push(_ns));
+    }
+    pub unsafe fn SwappyGL_resetFramePacing() {
+        #[cfg(test)]
+        STUB_CALLS.with(|c| c.borrow_mut().events.push("gl_reset"));
+    }
+    pub unsafe fn SwappyVk_determineDeviceExtensions(_p: *mut c_void, _c: u32, _a: *mut c_void, rc: *mut u32, _r: *mut *mut c_char) {
+        if !rc.is_null() { *rc = 0; }
     }
     pub unsafe fn SwappyVk_setQueueFamilyIndex(_d: *mut c_void, _q: *mut c_void, _i: u32) {}
-    pub unsafe fn SwappyVk_initAndGetRefreshCycleDuration(
-        _e: *mut c_void,
-        _a: *mut c_void,
-        _p: *mut c_void,
-        _d: *mut c_void,
-        _s: u64,
-        _r: *mut u64,
-    ) -> bool {
-        false
+    pub unsafe fn SwappyVk_initAndGetRefreshCycleDuration(_e: *mut c_void, _a: *mut c_void, _p: *mut c_void, _d: *mut c_void, _s: u64, _r: *mut u64) -> bool { false }
+    pub unsafe fn SwappyVk_isEnabled(_s: u64, _e: *mut bool) -> bool { false }
+    pub unsafe fn SwappyVk_setAutoSwapInterval(_e: bool) {
+        #[cfg(test)]
+        STUB_CALLS.with(|c| c.borrow_mut().vk_auto_swap.push(_e));
     }
-    pub unsafe fn SwappyVk_isEnabled(_s: u64, _e: *mut bool) -> bool {
-        false
+    pub unsafe fn SwappyVk_setAutoPipelineMode(_e: bool) {
+        #[cfg(test)]
+        STUB_CALLS.with(|c| c.borrow_mut().vk_auto_pipeline.push(_e));
     }
-    pub unsafe fn SwappyVk_setAutoSwapInterval(_e: bool) {}
-    pub unsafe fn SwappyVk_setAutoPipelineMode(_e: bool) {}
-    pub unsafe fn SwappyVk_setMaxAutoSwapIntervalNS(_ns: u64) {}
+    pub unsafe fn SwappyVk_setMaxAutoSwapIntervalNS(_ns: u64) {
+        #[cfg(test)]
+        STUB_CALLS.with(|c| c.borrow_mut().vk_max_auto_swap_ns.push(_ns));
+    }
     pub unsafe fn SwappyVk_setWindow(_d: *mut c_void, _s: u64, _w: *mut c_void) {}
-    pub unsafe fn SwappyVk_getSupportedRefreshPeriodsNS(_o: *mut u64, _n: c_int, _s: u64) -> c_int {
-        0
+    pub unsafe fn SwappyVk_getSupportedRefreshPeriodsNS(_o: *mut u64, _n: c_int, _s: u64) -> c_int { 0 }
+    pub unsafe fn SwappyVk_setSwapIntervalNS(_d: *mut c_void, _s: u64, _ns: u64) {
+        #[cfg(test)]
+        STUB_CALLS.with(|c| {
+            let mut log = c.borrow_mut();
+            log.vk_swap_ns.push(_ns);
+            log.events.push("vk_set_swap_ns");
+        });
     }
-    pub unsafe fn SwappyVk_setSwapIntervalNS(_d: *mut c_void, _s: u64, _ns: u64) {}
-    pub unsafe fn SwappyVk_resetFramePacing(_s: u64) {}
+    pub unsafe fn SwappyVk_resetFramePacing(_s: u64) {
+        #[cfg(test)]
+        STUB_CALLS.with(|c| c.borrow_mut().events.push("vk_reset"));
+    }
     pub unsafe fn SwappyVk_queuePresent(_q: *mut c_void, _p: *const c_void) -> c_int {
+        #[cfg(test)]
+        {
+            return STUB_CALLS.with(|c| {
+                let mut log = c.borrow_mut();
+                let rc = log.vk_present_results.pop_front().unwrap_or(VK_ERROR_INITIALIZATION_FAILED);
+                log.events.push(if rc == 0 || rc == 1000001003 { "vk_present_ok" } else { "vk_present_err" });
+                rc
+            });
+        }
+        #[cfg(not(test))]
         VK_ERROR_INITIALIZATION_FAILED
     }
     pub unsafe fn SwappyVk_destroySwapchain(_d: *mut c_void, _s: u64) {}
@@ -193,6 +234,12 @@ pub const fn should_enable_gl_auto_pipeline_mode(target_fps: i32) -> bool {
     clamp_target_fps(target_fps) < 90
 }
 
+/// High-FPS Vulkan caps (>= 90 FPS) hit the same 22-27 ms Adreno stalls under
+/// SwappyVk auto pipeline switching; match SwappyGL and keep it for < 90 FPS only.
+pub const fn should_enable_vk_auto_pipeline_mode(target_fps: i32) -> bool {
+    clamp_target_fps(target_fps) < 90
+}
+
 pub fn is_disabled_env_value(value: Option<&str>) -> bool {
     match value {
         None | Some("") => false,
@@ -201,8 +248,24 @@ pub fn is_disabled_env_value(value: Option<&str>) -> bool {
     }
 }
 
-/// Snap a requested FPS onto a clean integer display interval (e.g. 120/90/60/45/40/30 Hz)
-/// given the active refresh period and optional device-supported refresh periods.
+/// Returns true when `target_fps` matches an integer divisor of `active_refresh_ns`
+/// (`active_refresh / k`, `k >= 1`) within +/-5%. Non-divisor caps (e.g. 90 on 120 Hz or
+/// 120 on 144 Hz) and caps above panel refresh return false so Swappy yields to the RTSS pacer.
+pub fn can_swappy_pace_cleanly(target_fps: i32, active_refresh_ns: u64) -> bool {
+    if !is_valid_refresh_period_ns(active_refresh_ns) {
+        return true;
+    }
+    let clamped_fps = clamp_target_fps(target_fps) as u64;
+    let desired_ns = (1_000_000_000u64 + clamped_fps / 2) / clamped_fps;
+    let round_mult = ((desired_ns + active_refresh_ns / 2) / active_refresh_ns).max(1);
+    let candidate_ns = round_mult.saturating_mul(active_refresh_ns);
+    candidate_ns.abs_diff(desired_ns).saturating_mul(20) <= desired_ns
+}
+
+/// Snap a requested FPS onto a clean integer multiple of the active display refresh period.
+/// Never return an interval between 1x and 2x the active refresh (e.g. 8.33 ms on a 144 Hz /
+/// 6.94 ms panel), because Swappy rounds up to the next integer VSync multiple and halves FPS
+/// (120 -> 72 FPS, 90 -> 60 FPS).
 pub fn compute_clean_swap_interval_ns(
     target_fps: i32,
     active_refresh_ns: u64,
@@ -211,14 +274,29 @@ pub fn compute_clean_swap_interval_ns(
     let clamped_fps = clamp_target_fps(target_fps) as u64;
     let desired_ns = (1_000_000_000u64 + clamped_fps / 2) / clamped_fps;
 
+    if is_valid_refresh_period_ns(active_refresh_ns) {
+        if desired_ns <= active_refresh_ns {
+            return active_refresh_ns;
+        }
+        // Accept exact/near-integer multiples of the active refresh within 5% (59.94/119.88 Hz).
+        let round_mult = ((desired_ns + active_refresh_ns / 2) / active_refresh_ns).max(1);
+        let candidate_ns = round_mult.saturating_mul(active_refresh_ns);
+        if candidate_ns.abs_diff(desired_ns).saturating_mul(20) <= desired_ns {
+            return candidate_ns;
+        }
+        // Non-divisor cap on the active display: floor so Swappy never rounds up and halves FPS.
+        let floor_mult = (desired_ns / active_refresh_ns).max(1);
+        return floor_mult.saturating_mul(active_refresh_ns);
+    }
+
     let mut min_period_ns = 0u64;
     let mut best_candidate_ns = 0u64;
     let mut best_diff_ns = u64::MAX;
     let mut best_multiplier = u64::MAX;
 
-    let mut consider_period = |period_ns: u64| {
+    for &period_ns in supported_refresh_ns {
         if !is_valid_refresh_period_ns(period_ns) {
-            return;
+            continue;
         }
         if min_period_ns == 0 || period_ns < min_period_ns {
             min_period_ns = period_ns;
@@ -231,24 +309,18 @@ pub fn compute_clean_swap_interval_ns(
             best_candidate_ns = candidate_ns;
             best_multiplier = multiplier;
         }
-    };
-
-    for &p in supported_refresh_ns {
-        consider_period(p);
     }
-    consider_period(active_refresh_ns);
 
     if min_period_ns == 0 {
         return desired_ns;
     }
-    if desired_ns < min_period_ns {
+    if desired_ns <= min_period_ns {
         return min_period_ns;
     }
-    // Accept exact/near-integer display multiples within 5% tolerance (handles 59.94/119.88 Hz).
     if best_candidate_ns > 0 && best_diff_ns.saturating_mul(20) <= desired_ns {
         return best_candidate_ns;
     }
-    desired_ns
+    (desired_ns / min_period_ns).max(1).saturating_mul(min_period_ns)
 }
 
 fn is_enabled_by_env() -> bool {
@@ -280,10 +352,12 @@ struct SwappyState {
     vk_refresh_ns: u64,
     vk_supported_refresh_ns: Vec<u64>,
     vk_applied_swap_ns: u64,
+    vk_auto_pipeline_mode: Option<bool>,
 
     gl_active: bool,
     gl_swap_failed: bool,
     gl_unavailable: bool,
+    gl_non_divisor_bypass: bool,
     gl_window: *mut c_void,
     gl_refresh_ns: u64,
     gl_supported_refresh_ns: Vec<u64>,
@@ -302,9 +376,11 @@ impl SwappyState {
             vk_refresh_ns: 0,
             vk_supported_refresh_ns: Vec::new(),
             vk_applied_swap_ns: 0,
+            vk_auto_pipeline_mode: None,
             gl_active: false,
             gl_swap_failed: false,
             gl_unavailable: false,
+            gl_non_divisor_bypass: false,
             gl_window: ptr::null_mut(),
             gl_refresh_ns: 0,
             gl_supported_refresh_ns: Vec::new(),
@@ -314,10 +390,16 @@ impl SwappyState {
     }
 
     fn update_any_active(&self) {
-        let gl_effective =
-            self.gl_active && !self.gl_swap_failed && !GL_BYPASSED.load(Ordering::Relaxed);
+        let gl_effective = self.gl_active
+            && !self.gl_swap_failed
+            && !self.gl_non_divisor_bypass
+            && !GL_BYPASSED.load(Ordering::Relaxed);
         GL_WINDOW_FAST.store(self.gl_window, Ordering::Release);
-        GL_READY_FAST.store(self.gl_active && !self.gl_swap_failed, Ordering::Release);
+        GL_READY_FAST.store(
+            self.gl_active && !self.gl_swap_failed && !self.gl_non_divisor_bypass,
+            Ordering::Release,
+        );
+        GL_NON_DIVISOR_BYPASS.store(self.gl_non_divisor_bypass, Ordering::Release);
         ANY_SWAPPY_ACTIVE.store(
             !SHUTTING_DOWN.load(Ordering::Acquire) && (self.vk_active || gl_effective),
             Ordering::Release,
@@ -329,28 +411,39 @@ impl SwappyState {
             return;
         }
         let fps = TARGET_FPS.load(Ordering::Acquire);
-        let swap_ns =
-            compute_clean_swap_interval_ns(fps, self.vk_refresh_ns, &self.vk_supported_refresh_ns);
+        let want_auto_pipeline = should_enable_vk_auto_pipeline_mode(fps);
         if force_nudge {
+            // SwappyCommon::resetFramePacing() wipes mAutoSwapInterval=1 and mSwapDuration=0
+            // onPostSwap; re-assert fixed swap interval and pipeline mode so Swappy never
+            // auto-steps down to 30 FPS after loading/resume resets.
+            unsafe {
+                SwappyVk_setAutoSwapInterval(false);
+                SwappyVk_setMaxAutoSwapIntervalNS(SWAPPY_MAX_AUTO_SWAP_INTERVAL_NS);
+            }
+            self.vk_auto_pipeline_mode = None;
             self.vk_applied_swap_ns = 0;
         }
+        if self.vk_auto_pipeline_mode != Some(want_auto_pipeline) {
+            unsafe { SwappyVk_setAutoPipelineMode(want_auto_pipeline) };
+            self.vk_auto_pipeline_mode = Some(want_auto_pipeline);
+        }
+        let swap_ns = compute_clean_swap_interval_ns(
+            fps,
+            self.vk_refresh_ns,
+            &self.vk_supported_refresh_ns,
+        );
         if swap_ns != self.vk_applied_swap_ns {
             unsafe {
-                // SwappyCommon::resetFramePacing() wipes mAutoSwapInterval=1 and mSwapDuration=0
-                // onPostSwap without changing mNextTimingSettings, so re-passing the same swap_ns
-                // is ignored by onSettingsChanged() unless we nudge by 1 ns first.
+                // Re-passing the same swap_ns after resetFramePacing() is ignored by
+                // onSettingsChanged() unless we nudge by 1 ns first.
                 if force_nudge {
-                    SwappyVk_setSwapIntervalNS(
-                        self.vk_device,
-                        self.vk_swapchain,
-                        nudge_swap_interval_ns(swap_ns),
-                    );
+                    SwappyVk_setSwapIntervalNS(self.vk_device, self.vk_swapchain, nudge_swap_interval_ns(swap_ns));
                 }
                 SwappyVk_setSwapIntervalNS(self.vk_device, self.vk_swapchain, swap_ns);
             }
             self.vk_applied_swap_ns = swap_ns;
             log::info(&format!(
-                "SwappyVk swap interval set: target={fps} fps, swap={swap_ns} ns (refresh={} ns, force={force_nudge})",
+                "SwappyVk swap interval set: target={fps} fps, swap={swap_ns} ns (refresh={} ns, autoPipeline={want_auto_pipeline}, force={force_nudge})",
                 self.vk_refresh_ns
             ));
         }
@@ -379,16 +472,44 @@ impl SwappyState {
         }
         self.refresh_gl_display_periods();
         let fps = TARGET_FPS.load(Ordering::Acquire);
+        let non_divisor = !can_swappy_pace_cleanly(fps, self.gl_refresh_ns);
+        if non_divisor != self.gl_non_divisor_bypass {
+            self.gl_non_divisor_bypass = non_divisor;
+            self.update_any_active();
+            if non_divisor {
+                log::info(&format!(
+                    "SwappyGL auto-bypassing non-divisor cap {fps} fps on active refresh {} ns; yielding to RTSS pacer",
+                    self.gl_refresh_ns
+                ));
+            } else {
+                log::info(&format!(
+                    "SwappyGL resumed for clean divisor cap {fps} fps on active refresh {} ns",
+                    self.gl_refresh_ns
+                ));
+            }
+        }
+        if non_divisor {
+            return;
+        }
         let want_auto_pipeline = should_enable_gl_auto_pipeline_mode(fps);
+        if force_nudge {
+            // Re-assert fixed swap interval and pipeline mode wiped by SwappyGL_resetFramePacing().
+            unsafe {
+                SwappyGL_setAutoSwapInterval(false);
+                SwappyGL_setMaxAutoSwapIntervalNS(SWAPPY_MAX_AUTO_SWAP_INTERVAL_NS);
+            }
+            self.gl_auto_pipeline_mode = None;
+            self.gl_applied_swap_ns = 0;
+        }
         if self.gl_auto_pipeline_mode != Some(want_auto_pipeline) {
             unsafe { SwappyGL_setAutoPipelineMode(want_auto_pipeline) };
             self.gl_auto_pipeline_mode = Some(want_auto_pipeline);
         }
-        let swap_ns =
-            compute_clean_swap_interval_ns(fps, self.gl_refresh_ns, &self.gl_supported_refresh_ns);
-        if force_nudge {
-            self.gl_applied_swap_ns = 0;
-        }
+        let swap_ns = compute_clean_swap_interval_ns(
+            fps,
+            self.gl_refresh_ns,
+            &self.gl_supported_refresh_ns,
+        );
         if swap_ns != self.gl_applied_swap_ns {
             unsafe {
                 if force_nudge {
@@ -417,6 +538,7 @@ impl SwappyState {
             return !self.gl_swap_failed;
         }
         if self.gl_unavailable || SHUTTING_DOWN.load(Ordering::Acquire) || !is_enabled_by_env() {
+            GL_UNAVAILABLE_FAST.store(true, Ordering::Release);
             return false;
         }
 
@@ -438,6 +560,7 @@ impl SwappyState {
 
         if !ok || !unsafe { SwappyGL_isEnabled() } {
             self.gl_unavailable = true;
+            GL_UNAVAILABLE_FAST.store(true, Ordering::Release);
             log::info(
                 "SwappyGL unavailable on this device/context; falling back to standard EGL swap",
             );
@@ -466,6 +589,7 @@ impl SwappyState {
         self.gl_applied_swap_ns = 0;
         GL_INTERVAL_DIRTY.store(false, Ordering::Release);
         GL_RESET_REQUESTED.store(false, Ordering::Release);
+        GL_POST_RESET_REAPPLY.store(false, Ordering::Release);
         self.apply_gl_swap_interval(false);
         self.update_any_active();
         log::info(&format!(
@@ -487,9 +611,13 @@ static VK_INTERVAL_DIRTY: AtomicBool = AtomicBool::new(false);
 static GL_INTERVAL_DIRTY: AtomicBool = AtomicBool::new(false);
 static VK_RESET_REQUESTED: AtomicBool = AtomicBool::new(false);
 static GL_RESET_REQUESTED: AtomicBool = AtomicBool::new(false);
+static VK_POST_RESET_REAPPLY: AtomicBool = AtomicBool::new(false);
+static GL_POST_RESET_REAPPLY: AtomicBool = AtomicBool::new(false);
 static GL_CONSECUTIVE_FAILURES: AtomicI32 = AtomicI32::new(0);
 static GL_BYPASSED: AtomicBool = AtomicBool::new(false);
+static GL_NON_DIVISOR_BYPASS: AtomicBool = AtomicBool::new(false);
 static GL_READY_FAST: AtomicBool = AtomicBool::new(false);
+static GL_UNAVAILABLE_FAST: AtomicBool = AtomicBool::new(false);
 static GL_WINDOW_FAST: AtomicPtr<c_void> = AtomicPtr::new(ptr::null_mut());
 
 #[no_mangle]
@@ -540,8 +668,13 @@ pub extern "C" fn rs_perf_swappy_reset_for_activity() {
     PAUSED.store(false, Ordering::Release);
     state.gl_unavailable = false;
     state.gl_swap_failed = false;
+    state.gl_non_divisor_bypass = false;
+    GL_UNAVAILABLE_FAST.store(false, Ordering::Release);
     GL_CONSECUTIVE_FAILURES.store(0, Ordering::Release);
     GL_BYPASSED.store(false, Ordering::Release);
+    GL_NON_DIVISOR_BYPASS.store(false, Ordering::Release);
+    VK_POST_RESET_REAPPLY.store(false, Ordering::Release);
+    GL_POST_RESET_REAPPLY.store(false, Ordering::Release);
     state.update_any_active();
 }
 
@@ -561,11 +694,7 @@ pub extern "C" fn tml_swappy_is_enabled_config() -> c_int {
     if SHUTTING_DOWN.load(Ordering::Acquire) {
         return 0;
     }
-    if is_vk_enabled_by_env() {
-        1
-    } else {
-        0
-    }
+    if is_vk_enabled_by_env() { 1 } else { 0 }
 }
 
 #[no_mangle]
@@ -660,9 +789,19 @@ pub extern "C" fn tml_swappy_vk_init_swapchain(
         return 0;
     }
 
+    let target_fps = TARGET_FPS.load(Ordering::Acquire);
+    if !can_swappy_pace_cleanly(target_fps, refresh_ns) {
+        unsafe { SwappyVk_destroySwapchain(device, swapchain_raw) };
+        log::info(&format!(
+            "SwappyVk auto-bypassing non-divisor cap {target_fps} fps on active refresh {refresh_ns} ns; yielding to RTSS pacer"
+        ));
+        return 0;
+    }
+
+    let initial_auto_pipeline = should_enable_vk_auto_pipeline_mode(target_fps);
     unsafe {
         SwappyVk_setAutoSwapInterval(false);
-        SwappyVk_setAutoPipelineMode(true);
+        SwappyVk_setAutoPipelineMode(initial_auto_pipeline);
         SwappyVk_setMaxAutoSwapIntervalNS(SWAPPY_MAX_AUTO_SWAP_INTERVAL_NS);
         if !native_window.is_null() {
             SwappyVk_setWindow(device, swapchain_raw, native_window);
@@ -670,7 +809,8 @@ pub extern "C" fn tml_swappy_vk_init_swapchain(
     }
 
     let mut supported_periods = Vec::new();
-    let count = unsafe { SwappyVk_getSupportedRefreshPeriodsNS(ptr::null_mut(), 0, swapchain_raw) };
+    let count =
+        unsafe { SwappyVk_getSupportedRefreshPeriodsNS(ptr::null_mut(), 0, swapchain_raw) };
     if count > 0 && count <= 64 {
         let mut periods = vec![0u64; count as usize];
         let filled = unsafe {
@@ -692,8 +832,10 @@ pub extern "C" fn tml_swappy_vk_init_swapchain(
     state.vk_supported_refresh_ns = supported_periods;
     state.vk_active = true;
     state.vk_applied_swap_ns = 0;
+    state.vk_auto_pipeline_mode = Some(initial_auto_pipeline);
     VK_INTERVAL_DIRTY.store(false, Ordering::Release);
     VK_RESET_REQUESTED.store(false, Ordering::Release);
+    VK_POST_RESET_REAPPLY.store(false, Ordering::Release);
     state.apply_vk_swap_interval(false);
     state.update_any_active();
     log::info(&format!(
@@ -719,11 +861,7 @@ pub extern "C" fn tml_swappy_vk_queue_present(
                 Ok(g) => g,
                 Err(e) => e.into_inner(),
             };
-            if state.vk_active {
-                state.vk_swapchain
-            } else {
-                0
-            }
+            if state.vk_active { state.vk_swapchain } else { 0 }
         };
         if swapchain != 0 {
             unsafe { SwappyVk_resetFramePacing(swapchain) };
@@ -735,7 +873,10 @@ pub extern "C" fn tml_swappy_vk_queue_present(
         false
     };
 
-    if !did_reset && VK_INTERVAL_DIRTY.swap(false, Ordering::AcqRel) {
+    if !did_reset
+        && !VK_POST_RESET_REAPPLY.load(Ordering::Acquire)
+        && VK_INTERVAL_DIRTY.swap(false, Ordering::AcqRel)
+    {
         let mut state = match SWAPPY_STATE.lock() {
             Ok(g) => g,
             Err(e) => e.into_inner(),
@@ -744,13 +885,19 @@ pub extern "C" fn tml_swappy_vk_queue_present(
     }
 
     let rc = unsafe { SwappyVk_queuePresent(queue, present_info) };
-    if did_reset {
-        VK_INTERVAL_DIRTY.store(false, Ordering::Release);
-        let mut state = match SWAPPY_STATE.lock() {
-            Ok(g) => g,
-            Err(e) => e.into_inner(),
-        };
-        state.apply_vk_swap_interval(true);
+    // VK_SUCCESS (0) or VK_SUBOPTIMAL_KHR (1000001003): Swappy ran onPostSwap(), so re-apply now.
+    let present_ok = rc == 0 || rc == 1000001003;
+    if present_ok {
+        if VK_POST_RESET_REAPPLY.swap(false, Ordering::AcqRel) || did_reset {
+            VK_INTERVAL_DIRTY.store(false, Ordering::Release);
+            let mut state = match SWAPPY_STATE.lock() {
+                Ok(g) => g,
+                Err(e) => e.into_inner(),
+            };
+            state.apply_vk_swap_interval(true);
+        }
+    } else if did_reset {
+        VK_POST_RESET_REAPPLY.store(true, Ordering::Release);
     }
     rc
 }
@@ -768,6 +915,8 @@ pub extern "C" fn tml_swappy_vk_destroy_swapchain(device: *mut c_void, swapchain
         state.vk_swapchain = 0;
         state.vk_active = false;
         state.vk_applied_swap_ns = 0;
+        state.vk_auto_pipeline_mode = None;
+        VK_POST_RESET_REAPPLY.store(false, Ordering::Release);
         state.update_any_active();
     }
     unsafe { SwappyVk_destroySwapchain(device, swapchain_raw) };
@@ -787,6 +936,8 @@ pub extern "C" fn tml_swappy_vk_destroy_device(device: *mut c_void) {
         state.vk_swapchain = 0;
         state.vk_active = false;
         state.vk_applied_swap_ns = 0;
+        state.vk_auto_pipeline_mode = None;
+        VK_POST_RESET_REAPPLY.store(false, Ordering::Release);
         state.update_any_active();
     }
     unsafe { SwappyVk_destroyDevice(device) };
@@ -799,15 +950,12 @@ pub extern "C" fn tml_swappy_gl_init(native_window: *mut c_void) -> c_int {
         Err(e) => e.into_inner(),
     };
     GL_BYPASSED.store(false, Ordering::Release);
+    GL_UNAVAILABLE_FAST.store(false, Ordering::Release);
     state.gl_swap_failed = false;
     GL_CONSECUTIVE_FAILURES.store(0, Ordering::Release);
     let ok = state.ensure_gl_initialized(native_window);
     state.update_any_active();
-    if ok {
-        1
-    } else {
-        0
-    }
+    if ok { 1 } else { 0 }
 }
 
 #[no_mangle]
@@ -836,7 +984,16 @@ pub extern "C" fn tml_swappy_gl_swap(
     if egl_display.is_null() || egl_surface.is_null() {
         return 0;
     }
-    if SHUTTING_DOWN.load(Ordering::Acquire) || PAUSED.load(Ordering::Acquire) {
+    if SHUTTING_DOWN.load(Ordering::Acquire)
+        || PAUSED.load(Ordering::Acquire)
+        || GL_UNAVAILABLE_FAST.load(Ordering::Acquire)
+    {
+        return 0;
+    }
+    if GL_NON_DIVISOR_BYPASS.load(Ordering::Acquire)
+        && !GL_INTERVAL_DIRTY.load(Ordering::Acquire)
+        && !GL_RESET_REQUESTED.load(Ordering::Acquire)
+    {
         return 0;
     }
 
@@ -855,17 +1012,29 @@ pub extern "C" fn tml_swappy_gl_swap(
             return 0;
         }
         if GL_RESET_REQUESTED.swap(false, Ordering::AcqRel) {
+            state.refresh_gl_display_periods();
+            let fps = TARGET_FPS.load(Ordering::Acquire);
+            if !can_swappy_pace_cleanly(fps, state.gl_refresh_ns) {
+                state.apply_gl_swap_interval(false);
+                return 0;
+            }
             unsafe { SwappyGL_resetFramePacing() };
             did_reset = true;
-        } else if GL_INTERVAL_DIRTY.swap(false, Ordering::AcqRel) {
+        } else if !GL_POST_RESET_REAPPLY.load(Ordering::Acquire)
+            && GL_INTERVAL_DIRTY.swap(false, Ordering::AcqRel)
+        {
             state.apply_gl_swap_interval(false);
+        }
+        if state.gl_non_divisor_bypass {
+            return 0;
         }
     }
 
     let ok = unsafe { SwappyGL_swap(egl_display, egl_surface) };
     if !ok {
         if did_reset {
-            GL_INTERVAL_DIRTY.store(true, Ordering::Release);
+            // Defer force re-apply until after a successful SwappyGL_swap runs onPostSwap().
+            GL_POST_RESET_REAPPLY.store(true, Ordering::Release);
         }
         if PAUSED.load(Ordering::Acquire) || SHUTTING_DOWN.load(Ordering::Acquire) {
             return 0;
@@ -884,7 +1053,7 @@ pub extern "C" fn tml_swappy_gl_swap(
         }
         return 0;
     }
-    if did_reset {
+    if GL_POST_RESET_REAPPLY.swap(false, Ordering::AcqRel) || did_reset {
         GL_INTERVAL_DIRTY.store(false, Ordering::Release);
         let mut state = match SWAPPY_STATE.lock() {
             Ok(g) => g,
@@ -905,13 +1074,17 @@ pub extern "C" fn tml_swappy_gl_destroy() {
         Err(e) => e.into_inner(),
     };
     GL_BYPASSED.store(false, Ordering::Release);
+    GL_NON_DIVISOR_BYPASS.store(false, Ordering::Release);
+    GL_POST_RESET_REAPPLY.store(false, Ordering::Release);
     GL_CONSECUTIVE_FAILURES.store(0, Ordering::Release);
     if !state.gl_active {
+        state.gl_non_divisor_bypass = false;
         state.update_any_active();
         return;
     }
     state.gl_active = false;
     state.gl_swap_failed = false;
+    state.gl_non_divisor_bypass = false;
     state.gl_window = ptr::null_mut();
     state.gl_applied_swap_ns = 0;
     state.gl_auto_pipeline_mode = None;
@@ -922,6 +1095,8 @@ pub extern "C" fn tml_swappy_gl_destroy() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    static GLOBAL_TEST_LOCK: Mutex<()> = Mutex::new(());
 
     #[test]
     fn clamps_fps_and_validates_env() {
@@ -942,18 +1117,25 @@ mod tests {
 
     #[test]
     fn computes_clean_display_swap_intervals() {
+        let hz144 = 6_944_444u64;
         let hz120 = 8_333_333u64;
+        let hz90 = 11_111_111u64;
         let hz60 = 16_666_667u64;
         let hz59_94 = 16_683_350u64;
         // 60 FPS on a 120 Hz display snaps to 2 * 8.333ms = 16.666ms.
-        assert_eq!(
-            compute_clean_swap_interval_ns(60, hz120, &[hz120]),
-            2 * hz120
-        );
+        assert_eq!(compute_clean_swap_interval_ns(60, hz120, &[hz120]), 2 * hz120);
         // 120 FPS on a 60 Hz display clamps to min display period (60 Hz).
         assert_eq!(compute_clean_swap_interval_ns(120, hz60, &[hz60]), hz60);
         // 60 FPS on 59.94 Hz snaps within 5% tolerance.
         assert_eq!(compute_clean_swap_interval_ns(60, hz59_94, &[]), hz59_94);
+        // 120 FPS on an active 144 Hz display must floor to 1x 144 Hz (never 8.33ms -> Swappy 72 FPS),
+        // even when 120 Hz is listed in supported_refresh_ns.
+        assert_eq!(compute_clean_swap_interval_ns(120, hz144, &[hz144, hz120, hz60]), hz144);
+        assert_eq!(compute_clean_swap_interval_ns(120, hz144, &[hz144, hz60]), hz144);
+        // Non-divisor caps must floor to active refresh multiples (never halve to 60/45/48 FPS).
+        assert_eq!(compute_clean_swap_interval_ns(90, hz120, &[hz120, hz60]), hz120);
+        assert_eq!(compute_clean_swap_interval_ns(60, hz90, &[hz90]), hz90);
+        assert_eq!(compute_clean_swap_interval_ns(60, hz144, &[hz144]), 2 * hz144);
         // No valid refresh period falls back to desired_ns.
         assert_eq!(compute_clean_swap_interval_ns(60, 0, &[]), 16_666_667);
     }
@@ -969,11 +1151,237 @@ mod tests {
     }
 
     #[test]
+    fn disables_vk_auto_pipeline_for_high_fps_caps() {
+        assert!(should_enable_vk_auto_pipeline_mode(30));
+        assert!(should_enable_vk_auto_pipeline_mode(60));
+        assert!(should_enable_vk_auto_pipeline_mode(0));
+        assert!(!should_enable_vk_auto_pipeline_mode(90));
+        assert!(!should_enable_vk_auto_pipeline_mode(120));
+        assert!(!should_enable_vk_auto_pipeline_mode(240));
+    }
+
+    #[test]
     fn nudge_swap_interval_always_differs_by_one_ns() {
         assert_eq!(nudge_swap_interval_ns(16_666_666), 16_666_667);
         assert_eq!(nudge_swap_interval_ns(16_666_667), 16_666_666);
         assert_eq!(nudge_swap_interval_ns(8_333_333), 8_333_332);
         assert_eq!(nudge_swap_interval_ns(0), 2);
         assert_eq!(nudge_swap_interval_ns(1), 2);
+    }
+
+    #[test]
+    fn post_reset_force_nudge_reapplies_gl_and_vk_auto_swap_and_pipeline() {
+        let _guard = GLOBAL_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let hz120 = 8_333_333u64;
+        let expected_60_ns = 2 * hz120;
+        TARGET_FPS.store(60, Ordering::Release);
+
+        // GL post-reset must re-disable auto swap interval, set max auto swap,
+        // re-apply auto pipeline mode even when previously cached, and nudge + apply swap_ns.
+        stubs::STUB_CALLS.with(|c| *c.borrow_mut() = stubs::StubCallLog::default());
+        let mut gl_state = SwappyState::new();
+        gl_state.gl_active = true;
+        gl_state.gl_refresh_ns = hz120;
+        gl_state.gl_supported_refresh_ns = vec![hz120];
+        gl_state.gl_applied_swap_ns = expected_60_ns;
+        gl_state.gl_auto_pipeline_mode = Some(true);
+        gl_state.apply_gl_swap_interval(true);
+
+        stubs::STUB_CALLS.with(|c| {
+            let log = c.borrow();
+            assert_eq!(log.gl_auto_swap, vec![false]);
+            assert_eq!(log.gl_max_auto_swap_ns, vec![SWAPPY_MAX_AUTO_SWAP_INTERVAL_NS]);
+            assert_eq!(log.gl_auto_pipeline, vec![true]);
+            assert_eq!(log.gl_swap_ns, vec![nudge_swap_interval_ns(expected_60_ns), expected_60_ns]);
+        });
+        assert_eq!(gl_state.gl_applied_swap_ns, expected_60_ns);
+        assert_eq!(gl_state.gl_auto_pipeline_mode, Some(true));
+
+        // Vk post-reset must perform the same full re-application.
+        stubs::STUB_CALLS.with(|c| *c.borrow_mut() = stubs::StubCallLog::default());
+        let mut vk_state = SwappyState::new();
+        vk_state.vk_active = true;
+        vk_state.vk_device = 0x1234usize as *mut c_void;
+        vk_state.vk_swapchain = 42;
+        vk_state.vk_refresh_ns = hz120;
+        vk_state.vk_supported_refresh_ns = vec![hz120];
+        vk_state.vk_applied_swap_ns = expected_60_ns;
+        vk_state.vk_auto_pipeline_mode = Some(true);
+        vk_state.apply_vk_swap_interval(true);
+
+        stubs::STUB_CALLS.with(|c| {
+            let log = c.borrow();
+            assert_eq!(log.vk_auto_swap, vec![false]);
+            assert_eq!(log.vk_max_auto_swap_ns, vec![SWAPPY_MAX_AUTO_SWAP_INTERVAL_NS]);
+            assert_eq!(log.vk_auto_pipeline, vec![true]);
+            assert_eq!(log.vk_swap_ns, vec![nudge_swap_interval_ns(expected_60_ns), expected_60_ns]);
+        });
+        assert_eq!(vk_state.vk_applied_swap_ns, expected_60_ns);
+        assert_eq!(vk_state.vk_auto_pipeline_mode, Some(true));
+    }
+
+    #[test]
+    fn deferred_post_reset_reapply_runs_only_after_successful_swap_or_present() {
+        let _guard = GLOBAL_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+
+        let hz120 = 8_333_333u64;
+        let expected_60_ns = 2 * hz120;
+        TARGET_FPS.store(60, Ordering::Release);
+        SHUTTING_DOWN.store(false, Ordering::Release);
+        PAUSED.store(false, Ordering::Release);
+        GL_UNAVAILABLE_FAST.store(false, Ordering::Release);
+        GL_NON_DIVISOR_BYPASS.store(false, Ordering::Release);
+
+        // --- GL path: reset -> failed swap -> successful swap -> reapply AFTER swap_ok ---
+        {
+            let mut state = SWAPPY_STATE.lock().unwrap();
+            *state = SwappyState::new();
+            state.gl_active = true;
+            state.gl_window = 0x100usize as *mut c_void;
+            state.gl_refresh_ns = hz120;
+            state.gl_supported_refresh_ns = vec![hz120];
+            state.gl_applied_swap_ns = expected_60_ns;
+            state.gl_auto_pipeline_mode = Some(true);
+            state.update_any_active();
+        }
+        GL_RESET_REQUESTED.store(true, Ordering::Release);
+        GL_INTERVAL_DIRTY.store(false, Ordering::Release);
+        GL_POST_RESET_REAPPLY.store(false, Ordering::Release);
+        GL_CONSECUTIVE_FAILURES.store(0, Ordering::Release);
+
+        stubs::STUB_CALLS.with(|c| {
+            let mut log = c.borrow_mut();
+            *log = stubs::StubCallLog::default();
+            log.gl_swap_results.push_back(false);
+            log.gl_swap_results.push_back(true);
+        });
+
+        let dummy = 0x100usize as *mut c_void;
+        assert_eq!(tml_swappy_gl_swap(dummy, dummy, dummy), 0);
+        assert!(GL_POST_RESET_REAPPLY.load(Ordering::Acquire));
+        stubs::STUB_CALLS.with(|c| {
+            let log = c.borrow();
+            assert_eq!(log.events, vec!["gl_reset", "gl_swap_fail"]);
+            assert!(log.gl_swap_ns.is_empty());
+        });
+
+        assert_eq!(tml_swappy_gl_swap(dummy, dummy, dummy), 1);
+        assert!(!GL_POST_RESET_REAPPLY.load(Ordering::Acquire));
+        stubs::STUB_CALLS.with(|c| {
+            let log = c.borrow();
+            assert_eq!(
+                log.events,
+                vec!["gl_reset", "gl_swap_fail", "gl_swap_ok", "gl_set_swap_ns", "gl_set_swap_ns"]
+            );
+            assert_eq!(log.gl_auto_swap, vec![false]);
+        });
+
+        // Resume must NOT override SDL's GL_BYPASSED signal before the next swap re-evaluates it.
+        GL_BYPASSED.store(true, Ordering::Release);
+        rs_perf_swappy_set_paused(false);
+        assert!(GL_BYPASSED.load(Ordering::Acquire));
+        GL_BYPASSED.store(false, Ordering::Release);
+
+        // --- Vk path: reset -> OUT_OF_DATE -> VK_SUCCESS -> reapply AFTER present_ok ---
+        {
+            let mut state = SWAPPY_STATE.lock().unwrap();
+            *state = SwappyState::new();
+            state.vk_active = true;
+            state.vk_device = 0x200usize as *mut c_void;
+            state.vk_swapchain = 77;
+            state.vk_refresh_ns = hz120;
+            state.vk_supported_refresh_ns = vec![hz120];
+            state.vk_applied_swap_ns = expected_60_ns;
+            state.vk_auto_pipeline_mode = Some(true);
+            state.update_any_active();
+        }
+        VK_RESET_REQUESTED.store(true, Ordering::Release);
+        VK_INTERVAL_DIRTY.store(false, Ordering::Release);
+        VK_POST_RESET_REAPPLY.store(false, Ordering::Release);
+
+        stubs::STUB_CALLS.with(|c| {
+            let mut log = c.borrow_mut();
+            *log = stubs::StubCallLog::default();
+            log.vk_present_results.push_back(-1000001004); // VK_ERROR_OUT_OF_DATE_KHR
+            log.vk_present_results.push_back(0); // VK_SUCCESS
+        });
+
+        assert_eq!(tml_swappy_vk_queue_present(dummy, dummy), -1000001004);
+        assert!(VK_POST_RESET_REAPPLY.load(Ordering::Acquire));
+        stubs::STUB_CALLS.with(|c| {
+            let log = c.borrow();
+            assert_eq!(log.events, vec!["vk_reset", "vk_present_err"]);
+            assert!(log.vk_swap_ns.is_empty());
+        });
+
+        assert_eq!(tml_swappy_vk_queue_present(dummy, dummy), 0);
+        assert!(!VK_POST_RESET_REAPPLY.load(Ordering::Acquire));
+        stubs::STUB_CALLS.with(|c| {
+            let log = c.borrow();
+            assert_eq!(
+                log.events,
+                vec!["vk_reset", "vk_present_err", "vk_present_ok", "vk_set_swap_ns", "vk_set_swap_ns"]
+            );
+            assert_eq!(log.vk_auto_swap, vec![false]);
+        });
+
+        // Clean up global state.
+        *SWAPPY_STATE.lock().unwrap() = SwappyState::new();
+        GL_RESET_REQUESTED.store(false, Ordering::Release);
+        VK_RESET_REQUESTED.store(false, Ordering::Release);
+    }
+
+    #[test]
+    fn detects_clean_swappy_divisors_and_bypasses_non_divisors() {
+        let hz144 = 6_944_444u64;
+        let hz120 = 8_333_333u64;
+        let hz90 = 11_111_111u64;
+        let hz60 = 16_666_667u64;
+        let hz119_88 = 8_341_675u64;
+
+        // Clean integer divisors (+/-5%) stay on Swappy.
+        assert!(can_swappy_pace_cleanly(120, hz120));
+        assert!(can_swappy_pace_cleanly(60, hz120));
+        assert!(can_swappy_pace_cleanly(40, hz120));
+        assert!(can_swappy_pace_cleanly(30, hz120));
+        assert!(can_swappy_pace_cleanly(60, hz119_88));
+        assert!(can_swappy_pace_cleanly(144, hz144));
+        assert!(can_swappy_pace_cleanly(72, hz144));
+        assert!(can_swappy_pace_cleanly(90, hz90));
+        assert!(can_swappy_pace_cleanly(45, hz90));
+        assert!(can_swappy_pace_cleanly(60, hz60));
+        assert!(can_swappy_pace_cleanly(30, hz60));
+        assert!(can_swappy_pace_cleanly(90, 0)); // unknown refresh -> do not bypass yet
+
+        // Non-divisors and caps above panel refresh must yield to RTSS pacer.
+        assert!(!can_swappy_pace_cleanly(90, hz120));
+        assert!(!can_swappy_pace_cleanly(75, hz120));
+        assert!(!can_swappy_pace_cleanly(45, hz120));
+        assert!(!can_swappy_pace_cleanly(144, hz120));
+        assert!(!can_swappy_pace_cleanly(120, hz144));
+        assert!(!can_swappy_pace_cleanly(90, hz144));
+        assert!(!can_swappy_pace_cleanly(60, hz144));
+        assert!(!can_swappy_pace_cleanly(60, hz90));
+        assert!(!can_swappy_pace_cleanly(120, hz60));
+
+        // SwappyState transitions cleanly into/out of GL non-divisor bypass.
+        let _guard = GLOBAL_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let mut gl_state = SwappyState::new();
+        gl_state.gl_active = true;
+        gl_state.gl_refresh_ns = hz120;
+        TARGET_FPS.store(90, Ordering::Release);
+        gl_state.apply_gl_swap_interval(false);
+        assert!(gl_state.gl_non_divisor_bypass);
+        assert!(GL_NON_DIVISOR_BYPASS.load(Ordering::Acquire));
+        assert!(!ANY_SWAPPY_ACTIVE.load(Ordering::Acquire));
+
+        TARGET_FPS.store(60, Ordering::Release);
+        gl_state.apply_gl_swap_interval(false);
+        assert!(!gl_state.gl_non_divisor_bypass);
+        assert!(!GL_NON_DIVISOR_BYPASS.load(Ordering::Acquire));
+        assert!(ANY_SWAPPY_ACTIVE.load(Ordering::Acquire));
+
+        GL_NON_DIVISOR_BYPASS.store(false, Ordering::Release);
+        ANY_SWAPPY_ACTIVE.store(false, Ordering::Release);
     }
 }

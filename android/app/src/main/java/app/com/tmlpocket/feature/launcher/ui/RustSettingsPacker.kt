@@ -416,13 +416,26 @@ internal object RustSettingsPacker {
         dispPanel.blocks.add(BlockOut.ChipsRow(ui.t("Display Upscale Filter"), chips = filters.map { (id, label) ->
             ChipOut(ui.t(label), "pref.set:worldUpscaleFilter=$id", filter == id)
         }))
-        val fpsCap = p.optString("gameFrameRateCap", "60")
+        val fpsCap = p.optInt("gameFrameRateCap", 60)
+            .let { if (LauncherSettings.isValidFrameRateCap(it)) it else 60 }
+        val isUnlimitedCap = fpsCap == LauncherSettings.UNLIMITED_FRAME_RATE_CAP
+        val fpsPresets = LauncherSettings.FRAME_RATE_CAP_PRESETS.map { preset ->
+            val label = if (preset == LauncherSettings.UNLIMITED_FRAME_RATE_CAP) ui.t("Unlimited") else "$preset FPS"
+            ChipOut(label, "pref.int:gameFrameRateCap=$preset", fpsCap == preset)
+        }
         dispPanel.blocks.add(
-            BlockOut.ChipsRow(
+            BlockOut.SliderBlock(
+                id = 108,
                 title = ui.t("Game frame rate cap"),
-                chips = listOf("60" to "60 FPS", "120" to "120 FPS", "0" to ui.t("Unlimited")).map { (id, lbl) ->
-                    ChipOut(lbl, "pref.int:gameFrameRateCap=$id", fpsCap == id)
-                },
+                value = if (isUnlimitedCap) LauncherSettings.MAX_FRAME_RATE_CAP else fpsCap,
+                min = LauncherSettings.MIN_FRAME_RATE_CAP,
+                max = LauncherSettings.MAX_FRAME_RATE_CAP,
+                step = 5,
+                valueText = if (isUnlimitedCap) ui.t("Unlimited") else "$fpsCap FPS",
+                unit = " FPS",
+                actionPrefix = "slider:fpsCap",
+                editAction = "prompt:settings.fpsCap:$fpsCap|${LauncherSettings.MIN_FRAME_RATE_CAP}|${LauncherSettings.MAX_FRAME_RATE_CAP}",
+                presets = fpsPresets,
             ),
         )
         val highHz = p.optBoolean("highRefreshRate", true)

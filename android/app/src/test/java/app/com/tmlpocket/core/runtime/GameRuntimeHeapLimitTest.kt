@@ -126,6 +126,29 @@ class GameRuntimeHeapLimitTest {
     }
 
     @Test
+    fun swappyDivisorAutoHybridYieldsNonDivisorsToRtss() {
+        // Exact integer divisors (+/-5%) stay on Swappy.
+        assertTrue(GameRuntime.shouldEnableSwappyForCap(true, 60, 120f))
+        assertTrue(GameRuntime.shouldEnableSwappyForCap(true, 120, 120f))
+        assertTrue(GameRuntime.shouldEnableSwappyForCap(true, 30, 120f))
+        assertTrue(GameRuntime.shouldEnableSwappyForCap(true, 40, 120f))
+        assertTrue(GameRuntime.shouldEnableSwappyForCap(true, 90, 90f))
+        assertTrue(GameRuntime.shouldEnableSwappyForCap(true, 45, 90f))
+        assertTrue(GameRuntime.shouldEnableSwappyForCap(true, 144, 144f))
+        assertTrue(GameRuntime.shouldEnableSwappyForCap(true, 72, 144f))
+        assertTrue(GameRuntime.shouldEnableSwappyForCap(true, 60, 119.88f))
+        // Non-divisors and caps above panel refresh bypass Swappy for exact RTSS pacing.
+        assertFalse(GameRuntime.shouldEnableSwappyForCap(true, 90, 120f))
+        assertFalse(GameRuntime.shouldEnableSwappyForCap(true, 75, 120f))
+        assertFalse(GameRuntime.shouldEnableSwappyForCap(true, 45, 120f))
+        assertFalse(GameRuntime.shouldEnableSwappyForCap(true, 120, 144f))
+        assertFalse(GameRuntime.shouldEnableSwappyForCap(true, 60, 144f))
+        assertFalse(GameRuntime.shouldEnableSwappyForCap(true, 144, 120f))
+        assertFalse(GameRuntime.shouldEnableSwappyForCap(true, 0, 120f))
+        assertFalse(GameRuntime.shouldEnableSwappyForCap(false, 60, 120f))
+    }
+
+    @Test
     fun ultraGcKeepsIndependentGen0Floors() {
         val gib = 1024L * 1024L * 1024L
         assertEquals("2000000", GameRuntime.resolveGcGen0SizeHex(12 * gib, "0", "ultra"))

@@ -70,8 +70,17 @@ internal fun PatchSettingsDialog(ui: LauncherUi, patch: JSONObject, close: () ->
                 }
             }
             when (id) {
-                "mobile-framerate" -> Choice(ui,"Game frame rate cap",ui.preferences.optString("gameFrameRateCap","60"),
-                    linkedMapOf("60" to "60 FPS","120" to "120 FPS","0" to "Unlimited")) { ui.save("gameFrameRateCap", it.toInt()) }
+                "mobile-framerate" -> {
+                    val curCap = ui.preferences.optInt("gameFrameRateCap", 60)
+                    val choices = linkedMapOf<String, String>()
+                    for (preset in app.com.tmlpocket.feature.settings.LauncherSettings.FRAME_RATE_CAP_PRESETS) {
+                        choices[preset.toString()] = if (preset == 0) "Unlimited" else "$preset FPS"
+                    }
+                    if (curCap.toString() !in choices && app.com.tmlpocket.feature.settings.LauncherSettings.isValidFrameRateCap(curCap)) {
+                        choices[curCap.toString()] = "$curCap FPS"
+                    }
+                    Choice(ui, "Game frame rate cap", curCap.toString(), choices) { ui.save("gameFrameRateCap", it.toInt()) }
+                }
                 "mobile-perf" -> EngineEffectsSettings(ui)
                 "mobile-touch" -> InputSettings(ui)
                 else -> if (patch.optBoolean("required") && fields.isEmpty()) Text(ui.t("This patch applies automatically."))

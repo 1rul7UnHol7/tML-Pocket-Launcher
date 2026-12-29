@@ -176,7 +176,21 @@ object GameRuntime {
             performanceProfile,
             preferences.optBoolean("adpfEnabled", true),
         )
+        val frameRateCap = preferences.getInt("gameFrameRateCap")
         val swappyEnabled = preferences.optBoolean("swappyEnabled", true)
+        val expectedRefreshHz = resolveExpectedRefreshRateHz(
+            context = context,
+            frameCap = frameRateCap,
+            highRefreshRate = preferences.optBoolean("highRefreshRate", true),
+        )
+        val effectiveSwappyEnabled = shouldEnableSwappyForCap(
+            swappyRequested = swappyEnabled,
+            frameCap = frameRateCap,
+            expectedRefreshHz = expectedRefreshHz,
+        )
+        if (swappyEnabled && !effectiveSwappyEnabled && frameRateCap > 0) {
+            Log.i(TAG, "Auto-bypassing Swappy for non-divisor frame cap ${frameRateCap} FPS on ${expectedRefreshHz} Hz display (using RTSS pacer)")
+        }
         val extremePerf = PerfCustomConfig.isExtremePerformance(preferences, performanceProfile)
         setEnvironment("TML_PERFORMANCE_PROFILE", effectiveNativeProfile)
         // Keep CPU scheduling independent from ADPF in custom performance mode.
@@ -186,7 +200,7 @@ object GameRuntime {
         setEnvironment("TML_STEADY_CORES", if (preferences.optBoolean("steadyCores") && !extremePerf) "1" else "0")
         setEnvironment("TML_GPU_HIGH_CLOCK", if (preferences.optBoolean("gpuHighClock") || extremePerf) "1" else "0")
         setEnvironment("TML_PERF_ADPF", if (adpfEnabled) "1" else "0")
-        setEnvironment("TML_PERF_SWAPPY", if (swappyEnabled) "1" else "0")
+        setEnvironment("TML_PERF_SWAPPY", if (effectiveSwappyEnabled) "1" else "0")
         setEnvironment("TML_PERF_SWAPPY_VK", "1")
         val fasterModLoading = preferences.optBoolean("modLoadFastPath", true)
         setEnvironment("TML_FAST_MOD_LOAD", "0")
@@ -219,12 +233,13 @@ object GameRuntime {
         // compile straight to optimized Tier 1 (PrepareMethod ignores QuickJit anyway).
         setEnvironment("DOTNET_TC_QuickJitForLoops", "0")
         setEnvironment("DOTNET_TieredPGO", tiering)
-        val frameRateCap = preferences.getInt("gameFrameRateCap")
         val hyperOs = isHyperOs()
-        val useVulkanMailbox = frameRateCap == 0 || hyperOs || extremePerf || !swappyEnabled
+        // TML_VULKAN_MAILBOX only affects FNA3D_PRESENTINTERVAL_IMMEDIATE fallback so runtime Swappy
+        // auto-bypass on non-divisor displays still gets tear-free MAILBOX instead of blocking FIFO.
+        val useVulkanMailbox = true
         val forceVulkanMailboxVsync = shouldForceVulkanMailboxVsync(
             frameRateCap = frameRateCap,
-            swappyEnabled = swappyEnabled,
+            swappyEnabled = effectiveSwappyEnabled,
             hyperOs = hyperOs,
             customVulkanDriver = false,
         )
@@ -232,7 +247,7 @@ object GameRuntime {
         setEnvironment("TML_VULKAN_MAILBOX", if (useVulkanMailbox) "1" else "0")
         setEnvironment("FNA3D_VULKAN_FORCE_MAILBOX_VSYNC", if (forceVulkanMailboxVsync) "1" else "0")
         if (useVulkanMailbox || forceVulkanMailboxVsync) {
-            Log.i(TAG, "Vulkan MAILBOX enabled (frameRateCap=$frameRateCap, swappy=$swappyEnabled, vsyncMailbox=$forceVulkanMailboxVsync, hyperOs=$hyperOs, model=${Build.MODEL}, SDK=${Build.VERSION.SDK_INT})")
+            Log.i(TAG, "Vulkan MAILBOX enabled (frameRateCap=$frameRateCap, swappy=$effectiveSwappyEnabled, vsyncMailbox=$forceVulkanMailboxVsync, hyperOs=$hyperOs, model=${Build.MODEL}, SDK=${Build.VERSION.SDK_INT})")
         }
         setEnvironment("TML_RENDER_RESOLUTION_PATH", GameInstances.renderResolutionFile(File(prepared.userDataDirectory)).absolutePath)
         val renderResolution = preferences.optInt("renderResolutionPercent", 100)
@@ -623,6 +638,58 @@ object GameRuntime {
             unsetEnvironment(name)
         }
     }
+
+    internal fun selectPreferredRefreshRate(rates: List<Float>, frameCap: Int): Float? {
+        if (rates.isEmpty()) return null
+        if (frameCap <= 0) return rates.maxOrNull()
+        val targetHz = frameCap.toFloat()
+        val exact = rates.filter { kotlin.math.abs(it - targetHz) <= 1.5f }
+            .minByOrNull { kotlin.math.abs(it - targetHz) }
+        val harmonic = rates.filter {
+            val ratio = it / targetHz
+            ratio >= 1.9f && kotlin.math.abs(ratio - ratio.roundToInt()) <= 0.05f
+        }.minByOrNull { it }
+        return if (frameCap == 60) {
+            harmonic ?: exact ?: rates.maxOrNull()
+        } else {
+            exact ?: harmonic ?: rates.maxOrNull()
+        }
+    }
+
+    internal fun isCleanSwappyDivisor(frameCap: Int, refreshRateHz: Float): Boolean {
+        if (frameCap <= 0 || refreshRateHz < 24f || refreshRateHz > 360f) return false
+        val desiredNs = (1_000_000_000L + frameCap / 2L) / frameCap.toLong()
+        val refreshNs = kotlin.math.round(1_000_000_000.0 / refreshRateHz.toDouble()).toLong()
+        if (refreshNs <= 0L) return false
+        val mult = ((desiredNs + refreshNs / 2L) / refreshNs).coerceAtLeast(1L)
+        val candidateNs = mult * refreshNs
+        return kotlin.math.abs(candidateNs - desiredNs) * 20L <= desiredNs
+    }
+
+    internal fun shouldEnableSwappyForCap(
+        swappyRequested: Boolean,
+        frameCap: Int,
+        expectedRefreshHz: Float,
+    ): Boolean {
+        if (!swappyRequested || frameCap <= 0) return false
+        if (expectedRefreshHz < 24f || expectedRefreshHz > 360f) return true
+        return isCleanSwappyDivisor(frameCap, expectedRefreshHz)
+    }
+
+    private fun resolveExpectedRefreshRateHz(
+        context: Context,
+        frameCap: Int,
+        highRefreshRate: Boolean,
+    ): Float = runCatching {
+        val display = context.getSystemService(DisplayManager::class.java)?.getDisplay(Display.DEFAULT_DISPLAY)
+            ?: return@runCatching 0f
+        if (!highRefreshRate) return@runCatching display.refreshRate
+        val current = display.mode
+        val sameResRates = display.supportedModes
+            .filter { it.physicalWidth == current.physicalWidth && it.physicalHeight == current.physicalHeight }
+            .map { it.refreshRate }
+        selectPreferredRefreshRate(sameResRates, frameCap) ?: display.refreshRate
+    }.getOrDefault(0f)
 
     internal fun shouldForceVulkanMailboxVsync(
         frameRateCap: Int,

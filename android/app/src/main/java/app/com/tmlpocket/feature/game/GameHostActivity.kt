@@ -1462,21 +1462,7 @@ abstract class GameHostActivity : Activity(), InputManager.InputDeviceListener {
          * minor 17 ms frames slip to 25 ms instead of 33.3 ms (30 FPS cliff), while still falling
          * back to 60 Hz on 90 Hz panels to avoid 90/60 judder.
          */
-        internal fun selectPreferredRefreshRate(rates: List<Float>, frameCap: Int): Float? {
-            if (rates.isEmpty()) return null
-            if (frameCap <= 0) return rates.maxOrNull()
-            val targetHz = frameCap.toFloat()
-            val exact = rates.filter { kotlin.math.abs(it - targetHz) <= 1.5f }
-                .minByOrNull { kotlin.math.abs(it - targetHz) }
-            val harmonic = rates.filter {
-                val ratio = it / targetHz
-                ratio >= 1.9f && kotlin.math.abs(ratio - ratio.roundToInt()) <= 0.05f
-            }.minByOrNull { it }
-            return if (frameCap == 60) {
-                harmonic ?: exact ?: rates.maxOrNull()
-            } else {
-                exact ?: harmonic ?: rates.maxOrNull()
-            }
-        }
+        internal fun selectPreferredRefreshRate(rates: List<Float>, frameCap: Int): Float? =
+            GameRuntime.selectPreferredRefreshRate(rates, frameCap)
     }
 }
