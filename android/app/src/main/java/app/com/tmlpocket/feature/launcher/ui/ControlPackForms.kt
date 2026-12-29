@@ -78,10 +78,9 @@ internal fun NewControlPack(ui: LauncherUi, enabled: Boolean, close: () -> Unit,
     var author by rememberSaveable { mutableStateOf("") }
     var version by rememberSaveable { mutableStateOf("1.0") }
     var description by rememberSaveable { mutableStateOf("") }
-    val wide = LocalConfiguration.current.screenWidthDp > 820
-    Column(if(wide) Modifier.fillMaxSize() else Modifier.fillMaxWidth(),verticalArrangement=Arrangement.spacedBy(6.dp)) {
+    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
         PackHeading(ui.t("Save current layout as a pack"))
-        Column(if(wide) Modifier.weight(1f).verticalScroll(rememberScrollState()) else Modifier.fillMaxWidth(),verticalArrangement=Arrangement.spacedBy(4.dp)) {
+        Column(Modifier.fillMaxWidth().weight(1f, fill = false).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             PackTextField(ui.t("Pack name"), name, enabled) { name=it.take(80) }
             Row(horizontalArrangement=Arrangement.spacedBy(8.dp)) {
                 PackTextField(ui.t("Creator"),author,enabled,Modifier.weight(1f)) { author=it.take(128) }
@@ -115,8 +114,7 @@ internal fun PackFilePane(ui: LauncherUi, exporting: Boolean, packName: String, 
         } catch(e:CancellationException) { throw e }
         catch(e:Exception) { error=e.localizedMessage.orEmpty() }
     }
-    val bounded = !exporting || LocalConfiguration.current.screenWidthDp > 820
-    Column(if(bounded) Modifier.fillMaxSize() else Modifier.fillMaxWidth(),verticalArrangement=Arrangement.spacedBy(4.dp)) {
+    Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
         Row(verticalAlignment=Alignment.CenterVertically) {
             PackHeading(ui.t(if(exporting) "Export layout pack" else "Import layout pack"),Modifier.weight(1f))
             PackButton(ui.t("Cancel"),enabled=!busy,primary=true,click=close)
@@ -126,32 +124,36 @@ internal fun PackFilePane(ui: LauncherUi, exporting: Boolean, packName: String, 
             page=0
         }
         if(exporting) PackTextField(ui.t("File name"),filename,!busy) { filename=it.take(80) }
-        Column(if(bounded) Modifier.weight(1f).verticalScroll(rememberScrollState()) else Modifier.fillMaxWidth()) {
-            if(error.isNotEmpty()) PackButton(ui.t(error) + " · " + ui.t("Refresh")) { retry++ }
-            val items = listing?.optJSONArray(if(root.isEmpty()) "roots" else "entries").objects()
-            if(listing!=null && items.isEmpty()) Text(ui.t("No matches in this folder"),fontSize=12.sp)
-            items.forEach { item ->
-                val folder=root.isEmpty() || item.optBoolean("directory")
-                val label=if(root.isEmpty()) ui.t(item.optString("label")) else item.optString("name")
-                Row(Modifier.fillMaxWidth().height(38.dp).clickable(enabled=!busy) {
-                    if(root.isEmpty()) { root=item.getString("id"); path=""; page=0 }
-                    else if(folder) { path=item.getString("path"); page=0 }
-                    else choose(params("root" to root,"path" to item.getString("path")))
-                }.padding(horizontal=8.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(5.dp)) {
-                    Icon(painterResource(if(folder) R.drawable.launcher_folder else R.drawable.launcher_file),null,Modifier.size(16.dp))
-                    Text(label,fontSize=13.sp)
+        key(root, path, page) {
+            Column(Modifier.fillMaxWidth().weight(1f).verticalScroll(rememberScrollState())) {
+                if(error.isNotEmpty()) PackButton(ui.t(error) + " · " + ui.t("Refresh")) { retry++ }
+                val items = listing?.optJSONArray(if(root.isEmpty()) "roots" else "entries").objects()
+                if(listing!=null && items.isEmpty()) Text(ui.t("No matches in this folder"),fontSize=12.sp)
+                items.forEach { item ->
+                    val folder=root.isEmpty() || item.optBoolean("directory")
+                    val label=if(root.isEmpty()) ui.t(item.optString("label")) else item.optString("name")
+                    Row(Modifier.fillMaxWidth().height(38.dp).clickable(enabled=!busy) {
+                        if(root.isEmpty()) { root=item.getString("id"); path=""; page=0 }
+                        else if(folder) { path=item.getString("path"); page=0 }
+                        else choose(params("root" to root,"path" to item.getString("path")))
+                    }.padding(horizontal=8.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(5.dp)) {
+                        Icon(painterResource(if(folder) R.drawable.launcher_folder else R.drawable.launcher_file),null,Modifier.size(16.dp))
+                        Text(label,fontSize=13.sp)
+                    }
                 }
             }
         }
         val total=listing?.optInt("total") ?: 0
-        Row(horizontalArrangement=Arrangement.spacedBy(8.dp)) {
-            if(total>100) {
-                PackButton("‹",enabled=page>0 && !busy) { page-- }
-                Text("${page+1}/${(total+99)/100}")
-                PackButton("›",enabled=(page+1)*100<total && !busy) { page++ }
-            }
-            if(exporting) PackButton(ui.t("Export"),enabled=root.isNotEmpty() && filename.isNotBlank() && listing!=null && !busy,primary=true) {
-                choose(params("root" to root,"path" to path,"name" to filename.trim()))
+        if (total > 100 || exporting) {
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                if(total>100) {
+                    PackButton("‹",enabled=page>0 && !busy) { page-- }
+                    Text("${page+1}/${(total+99)/100}")
+                    PackButton("›",enabled=(page+1)*100<total && !busy) { page++ }
+                }
+                if(exporting) PackButton(ui.t("Export"),enabled=root.isNotEmpty() && filename.isNotBlank() && listing!=null && !busy,primary=true) {
+                    choose(params("root" to root,"path" to path,"name" to filename.trim()))
+                }
             }
         }
     }
