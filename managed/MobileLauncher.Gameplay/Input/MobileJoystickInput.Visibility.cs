@@ -51,6 +51,7 @@ internal static partial class MobileJoystickInput
 		if (TouchpadHidden && button.Launcher?.Type == "touchpad") return false;
 		if (MobileKeyboardButton.IsDedicated(button) || button.Launcher?.Flag("isVisible", true) == false) return false;
 		// The restore button must survive both the hidden hotbar and the panel's normal visibility rules.
+		if (SuppressControls) return false;
 		if (ControlsHidden) return IsControlVisibilityToggle(button);
 		return (!button.PartOfHotbar || HotbarVisible || Main.playerInventory && !MobileInventorySystem.Active && button.Action == MobileControlAction.Inventory)
 			&& (button.ShowInInventory ?? DefaultInventoryButtonVisibility(button.Id, button.Action, MobileInventorySystem.Active,
@@ -62,7 +63,7 @@ internal static partial class MobileJoystickInput
 		if (InventoryGameplayControls || ShowNpcControls) return ShowOnInventoryOverlay(button);
 		if (TouchpadHidden && button.Launcher?.Type == "touchpad") return false;
 		if (MobileKeyboardButton.IsDedicated(button)) return false; // Drawn and captured above menus as well as gameplay.
-		if (ControlsHidden && !IsControlVisibilityToggle(button)) return false;
+		if (SuppressControls || ControlsHidden && !IsControlVisibilityToggle(button)) return false;
 		if (button.PartOfHotbar && !HotbarVisible && !hotbarScheduled && !MobileMenuSystem.DrawingEditorHud) return false;
 		if (MobileChatSystem.BlocksControl(button.Center) && button.Action != MobileControlAction.Chat) return false;
 		if (button.Launcher != null) return button.Launcher.Flag("isVisible", true) && !Main.mapFullscreen && !MobileInventorySystem.BlocksControl(button.Center);
@@ -124,7 +125,7 @@ internal static partial class MobileJoystickInput
 	{
 		MobileControlLayout layout = Main.mapFullscreen ? CreateMapLayout(config)
 			: MobileJoystickLayout.CreateControlsLayout(config, PlayerInput.RealScreenWidth, PlayerInput.RealScreenHeight);
-		if (!ControlsHidden || layout.Buttons.Any(IsControlVisibilityToggle)) return layout;
+		if (SuppressControls || !ControlsHidden || layout.Buttons.Any(IsControlVisibilityToggle)) return layout;
 		MobileHotbarLayout hotbar = MobileJoystickLayout.CreateHotbarLayout(config);
 		Rectangle restoreBounds = hotbar.SettingsButton;
 		if (restoreBounds.IsEmpty) restoreBounds = hotbar.GetSlot(0);

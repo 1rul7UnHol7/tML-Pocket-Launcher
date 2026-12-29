@@ -47,7 +47,7 @@ namespace Fargowiltas.Common.Systems
 
 static class FargoReforgeChecks
 {
-    internal static void Run(MobileInventorySystem bag, Player player, Action<Vector2> drop,
+    internal static void Run(MobileInventorySystem bag, Player player, Action<Vector2, Action> drop,
         Func<UIState, UserInterface> attach, Action<bool, string> check)
     {
         var state = new Fargowiltas.Common.Systems.AutoReforgeUI();
@@ -66,17 +66,17 @@ static class FargoReforgeChecks
         check(Math.Abs((panel.X + panel.Width) * Game.UIScale - anchor.Right) < 1 && panel.Y >= 70
             && panel.Y < original.Y && point == panel.Position() + new Vector2(32),
             "Mutant panel and sibling slot share the upper right anchor and reserve savings space");
-        check(MobileExternalUiSystem.StorageSlotAt(point)?.Slot == state.ItemSlotPanel
-            && MobileExternalUiSystem.StorageSlotAt(original) == null, "Mutant moves the slot hit area");
-        drop(point);
+        check(MobileExternalUiSystem.ReceiverAt(point)?.Element == state.ItemSlotPanel
+            && MobileExternalUiSystem.ReceiverAt(original) == null, "Mutant moves the slot hit area");
+        drop(point, state.ItemSlotPanel.HandleItem);
         check(state.ItemSlotPanel.Presses == 1 && state.ItemSlotPanel.Item.type == ItemID.GPS
             && player.inventory[0].IsAir && Game.mouseItem.IsAir, "Mutant receives one native item drop");
         player.inventory[0] = new Item { type = ItemID.Wood, netID = ItemID.Wood, stack = 12, maxStack = 999 };
-        drop(point);
+        drop(point, state.ItemSlotPanel.HandleItem);
         check(state.ItemSlotPanel.Presses == 2 && state.ItemSlotPanel.Item.type == ItemID.GPS
             && player.inventory[0].stack == 12 && Game.mouseItem.IsAir, "Mutant rejection restores the source");
         player.inventory[0] = new Item { type = ItemID.Radar, netID = ItemID.Radar, stack = 1, maxStack = 1, accessory = true };
-        drop(point);
+        drop(point, state.ItemSlotPanel.HandleItem);
         check(state.ItemSlotPanel.Presses == 3 && state.ItemSlotPanel.Item.type == ItemID.Radar
             && player.inventory[0].type == ItemID.GPS && Game.mouseItem.IsAir, "Mutant returns the displaced item");
         ui.SetState(null);

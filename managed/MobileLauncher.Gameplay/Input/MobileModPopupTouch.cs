@@ -5,15 +5,12 @@ using Terraria.GameInput;
 
 namespace MobileJoystick;
 
-// Scoped overrides for explicit item transfers, dialogue and editor previews.
-// Ordinary panel input is the engine mouse and never enters a replay queue.
+// Scoped mouse snapshots for inventory placement, dialogue and editor previews.
+// Ordinary panel input uses the engine mouse directly.
 internal static class MobileModPopupTouch
 {
     internal enum Phase { Hover, Down, Hold, Up }
-    internal readonly record struct Route(string Layer, string Mod, Terraria.UI.UIElement Root, string HandleId = null)
-    {
-        internal LegacyUiButton Button { get; init; }
-    }
+    internal readonly record struct Route(string Layer, string Mod, Terraria.UI.UIElement Root, string HandleId = null);
     internal readonly record struct Sample(Vector2 Point, Phase Phase, Terraria.UI.UIState Target,
         object SilkyUi = null, Route Custom = default);
 
@@ -121,10 +118,9 @@ internal static class MobileModPopupTouch
         internal PointerScope(Sample? input, float scale, Terraria.UI.UIState state, bool customPanel = false, bool silky = false, Route receiver = default, bool syntheticClick = false)
         {
             if (!Program.IsMainThread || input is not { } sample || !float.IsFinite(scale) || scale <= 0f) return;
-            // A directly dispatched button must not also click via the layer's Mouse.GetState poll.
-            bool Receives(Sample value) => value.Custom.Button == null && (syntheticClick || (customPanel
+            bool Receives(Sample value) => syntheticClick || (customPanel
                 ? value.Target == null && silky == (value.SilkyUi != null) && Matches(value.Custom, receiver)
-                : state != null && ReferenceEquals(state, value.Target)));
+                : state != null && ReferenceEquals(state, value.Target));
             bool receivesTouch = Receives(sample);
             bool down = receivesTouch && sample.Phase is (Phase.Down or Phase.Hold);
             var offscreen = new Vector2(-10000f);

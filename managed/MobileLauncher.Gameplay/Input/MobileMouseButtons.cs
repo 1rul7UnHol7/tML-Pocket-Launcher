@@ -251,14 +251,14 @@ internal static class MobileMouseButtons
 		bool skill = eligible && MobileModKeybinds.OverhaulWorldInput
 			&& !MobileJoystickInput.HasExternalUiTouch && !MobileTouchInput.UsingKeyboardMouse
 			&& !Main.drawingPlayerChat && !Main.editChest && !Main.editSign && !Main.blockInput
-			&& !Main.gamePaused && !MobileCalamityUiSystem.Dragging;
+			&& !Main.gamePaused;
 		bool padRelease = previousPadRight && MobileTouchInput.UsingTouch && !MobileDirectPointer.HasContact
 			&& active == Buttons.None && !down && !right && !Main.mouseRight;
-		bool maskPad = MobileJoystickInput.TouchpadRight || padRelease;
-		if (maskPad || MobileDirectPointer.InterfaceActive || eligible && MobileWorldInteraction.MaskAimTouchMouse && !down && !right) {
+		bool maskRight = MobileJoystickInput.TouchpadRight || padRelease || MobileTouchInput.InventoryRightDown;
+		if (maskRight || MobileDirectPointer.InterfaceActive || eligible && MobileWorldInteraction.MaskAimTouchMouse && !down && !right) {
 			// Weapon mods can poll the raw mouse during world simulation.
 			// Restore the existing UI press unchanged when that callback exits.
-			using var quiet = new WorldMouseScope(false, wasDown, false, wasRight, maskTriggers: true, maskRight: maskPad);
+			using var quiet = new WorldMouseScope(false, wasDown, false, wasRight, maskTriggers: true, maskRight: maskRight);
 			next(main, timer);
 			return;
 		}

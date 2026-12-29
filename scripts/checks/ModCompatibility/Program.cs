@@ -186,6 +186,7 @@ void TestDialogueLayers()
 }
 
 TestNativePointer();
+MagicStorageSearch.CheckClicks(Check);
 TestFargoSkillDragAndHitbox();
 TestInnoVaultUniversalLayout();
 

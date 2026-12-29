@@ -10,7 +10,7 @@ using Terraria.ModLoader;
 
 static class PrefixWindowChecks
 {
-    internal static void Run(string layer, Player player, Action<Vector2> drop, Action<bool, string> check)
+    internal static void Run(string layer, Player player, Action<Vector2, Action> drop, Action<bool, string> check)
     {
         const BindingFlags flags = BindingFlags.Static | BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic;
         var external = typeof(MobileExternalUiSystem);
@@ -35,14 +35,14 @@ static class PrefixWindowChecks
             "HERO toolbar opens on the PE reforge anchor without an NPC");
         RecordPrefix();
         var point = (prefix.itemSlot.DrawPosition + new Vector2(20)) * Game.UIScale;
-        check(MobileExternalUiSystem.LegacyItemSlotAt(point) != null &&
-            MobileExternalUiSystem.LegacyItemSlotAt(new Vector2(165, 305) * Game.UIScale) == null,
+        check(MobileExternalUiSystem.ReceiverAt(point) != null &&
+            MobileExternalUiSystem.ReceiverAt(new Vector2(165, 305) * Game.UIScale) == null,
             "HERO slot moves with the window and releases the old hit area");
-        drop(point);
+        drop(point, prefix.itemSlot.PollMouse);
         check(prefix.itemSlot.Item.type == ItemID.GPS && player.inventory[0].IsAir && Game.mouseItem.IsAir &&
             prefix.itemSlot.Presses == 1, "HERO prefix slot accepts one PE drop");
         player.inventory[0] = new Item { type = ItemID.Radar, netID = ItemID.Radar, stack = 1, maxStack = 1, accessory = true };
-        drop(point);
+        drop(point, prefix.itemSlot.PollMouse);
         check(prefix.itemSlot.Item.type == ItemID.Radar && player.inventory[0].type == ItemID.GPS &&
             Game.mouseItem.IsAir && prefix.itemSlot.Presses == 2, "HERO returns the displaced item to the bag");
         var previous = MobileJoystickConfig.Instance.InterfaceLayout;
@@ -51,17 +51,17 @@ static class PrefixWindowChecks
         MobileJoystickConfig.Instance.InterfaceLayout = profile;
         RecordPrefix();
         var edited = new Vector2(800, 360) + (new Vector2(35) - new Vector2(prefix.Width, prefix.Height) / 2) * (.8f * Game.UIScale);
-        check(MobileExternalUiSystem.LegacyItemSlotAt(edited) != null && MobileExternalUiSystem.LegacyItemSlotAt(point) == null,
+        check(MobileExternalUiSystem.ReceiverAt(edited) != null && MobileExternalUiSystem.ReceiverAt(point) == null,
             "HERO saved position and scale override the reforge anchor");
         MobileJoystickConfig.Instance.InterfaceLayout = previous;
         prefix.Position = new Vector2(810, 105);
         prefix.Update();
         RecordPrefix();
-        check(prefix.Position == new Vector2(810, 105) && MobileExternalUiSystem.LegacyItemSlotAt(point) == null,
+        check(prefix.Position == new Vector2(810, 105) && MobileExternalUiSystem.ReceiverAt(point) == null,
             "HERO keeps a manual window drag");
         point = (prefix.itemSlot.DrawPosition + new Vector2(20)) * Game.UIScale;
         prefix.Visible = false;
-        check(!MobileExternalUiSystem.HeroPrefixVisible && MobileExternalUiSystem.LegacyItemSlotAt(point) == null,
+        check(!MobileExternalUiSystem.HeroPrefixVisible && MobileExternalUiSystem.ReceiverAt(point) == null,
             "closing HERO immediately restores the regular inventory");
         var system = new MobileExternalUiSystem();
         system.OnWorldUnload();
@@ -116,6 +116,12 @@ sealed class PrefixSlotFixture : PrefixViewFixture
     public bool functionalSlot = true;
     public Item Item = new();
     public int Presses;
+    public void PollMouse()
+    {
+        var local = Main.MouseScreen - DrawPosition;
+        if (Main.mouseLeft && Main.mouseLeftRelease && local.X >= 0 && local.Y >= 0 && local.X < Width && local.Y < Height)
+            onLeftClick(this, EventArgs.Empty);
+    }
     public PrefixSlotFixture()
     {
         onLeftClick = (_, _) => {

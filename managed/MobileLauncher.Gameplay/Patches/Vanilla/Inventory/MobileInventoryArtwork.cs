@@ -141,7 +141,7 @@ public partial class MobileInventorySystem
 	private void DrawPhoneSlot(Item item, int context, int index, InventoryElement element, bool locked = false, bool dragHighlight = false, bool dim = false, Texture2D selection = null)
 	{
 		Rectangle bounds = element;
-		bool selected = dragHighlight || context == ItemSlot.Context.InventoryItem && index == selectedSlot && !dragging && !magicDragging && !ContainerSelectionValid && !HasSelectedMagicSlot
+		bool selected = dragHighlight || context == ItemSlot.Context.InventoryItem && index == selectedSlot && !dragging && !ContainerSelectionValid
 			|| context == ItemSlot.Context.ShopItem && index == selectedShopSlot;
 		string material = SlotMaterial(item, context, selected);
 		Color tint = locked ? Color.White * .22f : dim ? Color.White * .32f : selected ? Color.White : Color.White * (UiTextureAssets.UseMobileTextures ? .8f : .86f);

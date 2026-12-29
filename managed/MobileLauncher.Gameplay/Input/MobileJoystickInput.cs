@@ -16,13 +16,6 @@ internal static partial class MobileJoystickInput
 	private const int HotbarInspectMilliseconds = 400;
 	private static (int Finger, int Slot, Item Item, Vector2 Start, long Time)? hotbarPress;
 
-	internal static event Action InputReset;
-	internal static void ConsumeModTouch()
-	{
-		HasAnyControlTouch = true;
-		MobileMouseButtons.SuppressWorldLeft();
-	}
-
 	private static readonly List<MobileTouchContact> Contacts = new();
 	private static readonly HashSet<int> touchFingerIds = new();
 	private static readonly HashSet<int> currentTouchFingerIds = new();
@@ -124,7 +117,10 @@ internal static partial class MobileJoystickInput
 	internal static bool ShowTouchCrosshair => MainAimActive || DirectionalCursor || ReturningSmartCursor;
 
 	public static bool HasAnyControlTouch { get; private set; }
-	internal static bool ControlsHidden => MobileJoystickConfig.Instance?.HideGameControls == true;
+	internal static bool TemporarilyHidden { get; set; }
+	internal static bool SuppressControls => !MobileMenuSystem.DrawingEditorHud && (TemporarilyHidden
+		|| Main.playerInventory && MobileJoystickConfig.Instance?.PanelPriority == MobilePanelPriority.HideInInventory);
+	internal static bool ControlsHidden => SuppressControls || MobileJoystickConfig.Instance?.HideGameControls == true;
 	// UI visibility is independent of which input source is allowed to synthesize actions.
 	internal static bool AutoHiddenForKeyboardMouse => MobileTouchInput.UsingKeyboardMouse
 		&& MobileJoystickConfig.Instance?.AutoHideControlsForKeyboardMouse == true
@@ -218,7 +214,6 @@ internal static partial class MobileJoystickInput
 		SmartCursorEnabled = false;
 		aimStickMode = AimStickMode.AimAndUse;
 		UseInteractSwapped = false;
-		InputReset?.Invoke();
 		StatusText = string.Empty;
 		AimStatus = false;
 		statusTextTime = 0;
@@ -264,7 +259,6 @@ internal static partial class MobileJoystickInput
 			heldWheelDirection = 0;
 			hotbarPress = null;
 			npcHudContacts.Clear();
-			InputReset?.Invoke();
 			ResetLauncherControls();
 			ResetMapInteraction();
 			ResetInteractAim();

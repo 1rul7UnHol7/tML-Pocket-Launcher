@@ -33,6 +33,8 @@ public partial class MobileMenuSystem : MobileSystem
 	private bool hasEditorArtwork;
 	[DllImport("main", EntryPoint = "tml_pocket_bridge_poll_control_editor")]
 	private static extern int PollControlEditor(int available);
+	[DllImport("main", EntryPoint = "tml_pocket_bridge_controls_hidden")]
+	private static extern int TemporaryControlsHidden(int reset);
 	private int category;
 	private bool session, returningFromFancy, forceClose, modDirty, settingsDirty;
 	private bool wasDown, down, pressed, released, consumed, waitForRelease;
@@ -284,6 +286,8 @@ public partial class MobileMenuSystem : MobileSystem
 
 	public override void OnWorldUnload()
 	{
+		TemporaryControlsHidden(1);
+		MobileJoystickInput.TemporarilyHidden = false;
 		DismissLayerPicker();
 		FinishModName(false);
 		PollControlEditor(0);
@@ -297,6 +301,7 @@ public partial class MobileMenuSystem : MobileSystem
 
 	public override void PostUpdateInput()
 	{
+		MobileJoystickInput.TemporarilyHidden = TemporaryControlsHidden(0) != 0;
 		if (MobileJoystickInput.UseNativeInterface && !DrawingEditorScene) {
 			PollControlEditor(0);
 			if (session && Save()) {
@@ -603,7 +608,6 @@ public partial class MobileMenuSystem : MobileSystem
 	private void Quit()
 	{
 		if (!Save()) return;
-		MobileInventorySystem.CancelCellDrop();
 		SteamedWraps.StopPlaytimeTracking();
 		SystemLoader.PreSaveAndQuit();
 		forceClose = true;

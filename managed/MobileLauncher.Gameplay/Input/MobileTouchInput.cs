@@ -68,6 +68,7 @@ internal static class MobileTouchInput
 
     private static void ResetState()
     {
+        InventoryRightDown = false;
         tapMouseEnabled = suppressMouseUntilRelease = HasRawContacts = false;
         tapMouse.Reset();
         MobileDirectPointer.Reset();
@@ -123,6 +124,18 @@ internal static class MobileTouchInput
     }
 
     internal static bool SelectHardware(bool hardware, bool hasContacts) => hardware && !hasContacts;
+
+    internal static bool InventoryRightDown { get; private set; }
+
+    internal static Vector2? ConsumeRightClick()
+    {
+        var map = MobileJoystickInput.ConsumeMapRightClick();
+        var inventory = MobileControlsSession.TryGet<MobileInventorySystem>(out var bag)
+            ? bag.ConsumeDoubleTapRight() : null;
+        var right = MobileDirectPointer.RightPointer ?? inventory;
+        InventoryRightDown = !map.HasValue && right.HasValue;
+        return map ?? right;
+    }
 
     private static (Vector2 Position, bool Pressed)? SampleTouch(int count)
     {

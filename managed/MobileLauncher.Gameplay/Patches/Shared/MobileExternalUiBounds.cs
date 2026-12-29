@@ -9,11 +9,7 @@ using Terraria.UI;
 
 namespace MobileJoystick;
 
-internal readonly record struct ExternalUiBounds(string Name, Rectangle Bounds, string AdapterId = null, string ModName = null)
-{
-	internal LegacyUiButton Button { get; init; }
-	internal LegacyUiButton ItemSlot { get; init; }
-}
+internal readonly record struct ExternalUiBounds(string Name, Rectangle Bounds, string AdapterId = null, string ModName = null);
 
 public sealed partial class MobileExternalUiSystem
 {
@@ -66,6 +62,42 @@ public sealed partial class MobileExternalUiSystem
 		new[] { nameof(UIElement.OnLeftMouseDown), nameof(UIElement.OnLeftMouseUp), nameof(UIElement.OnLeftClick),
 			nameof(UIElement.OnLeftDoubleClick), nameof(UIElement.OnScrollWheel) },
 		name => CompileFieldGetter<Delegate>(typeof(UIElement).GetField(name, Flags)));
+
+	private static readonly Func<object, Delegate> doubleClickHandler =
+		CompileFieldGetter<Delegate>(typeof(UIElement).GetField(nameof(UIElement.OnLeftDoubleClick), Flags));
+	private static readonly Func<object, Delegate>[] rightHandlers = Array.ConvertAll(
+		new[] { nameof(UIElement.OnRightClick), nameof(UIElement.OnRightMouseDown), nameof(UIElement.OnRightMouseUp) },
+		name => CompileFieldGetter<Delegate>(typeof(UIElement).GetField(name, Flags)));
+	private static readonly Func<object, Delegate> leftClickHandler =
+		CompileFieldGetter<Delegate>(typeof(UIElement).GetField(nameof(UIElement.OnLeftClick), Flags));
+	private sealed class ClickOverrides(Type type)
+	{
+		private static bool Overrides(Type type, string name) =>
+			type.GetMethod(name, [typeof(UIMouseEvent)]) is { IsVirtual: true } method
+			&& method.DeclaringType != typeof(UIElement) && method.GetBaseDefinition().DeclaringType == typeof(UIElement);
+		internal readonly bool Double = Overrides(type, nameof(UIElement.LeftDoubleClick));
+		internal readonly bool Left = Overrides(type, nameof(UIElement.LeftClick));
+		internal readonly bool Right = Overrides(type, nameof(UIElement.RightClick)) || Overrides(type, nameof(UIElement.RightMouseDown))
+			|| Overrides(type, nameof(UIElement.RightMouseUp));
+	}
+	private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<Type, ClickOverrides> clickOverrides = new();
+
+	internal static ItemReceiver? RightClickTarget(Vector2 point)
+	{
+		if (ReceiverAt(point) is not { } receiver) return null;
+		// A drawn cell or a custom panel may poll the mouse without subscribing to events.
+		var hit = receiver.Element;
+		if (receiver.Owner is DrawnCell) FrontmostPanel(point, out hit, out _);
+		bool handlesLeft = false, handlesRight = false;
+		for (var element = hit; element != null; element = element.Parent) {
+			var methods = clickOverrides.GetValue(element.GetType(), static type => new ClickOverrides(type));
+			if (doubleClickHandler?.Invoke(element) != null || methods.Double) return null;
+			handlesLeft |= leftClickHandler?.Invoke(element) != null || methods.Left;
+			foreach (var handler in rightHandlers) handlesRight |= handler?.Invoke(element) != null;
+			handlesRight |= methods.Right;
+		}
+		return handlesLeft && !handlesRight && receiver.Owner is not DrawnCell ? null : receiver;
+	}
 
 	private static bool IsPaddedCanvas(UIElement element, Rectangle bounds, Rectangle screen, float scale)
 	{

@@ -18,7 +18,7 @@ public partial class MobileInventorySystem
 
 	private bool CanUseContainerAction => Active && rightPage == 2 && !editorRendering && !MobileShop
 		&& display.Owner == null && !ReforgePageOpen && Main.mouseItem.IsAir
-		&& !dragSource.HasValue && !magicDragging
+		&& !dragSource.HasValue
 		&& Main.LocalPlayer.itemAnimation == 0 && Main.LocalPlayer.ItemTimeIsZero && !Main.LocalPlayer.HasLockedInventory();
 
 	private static int BagContext(int slot) => slot < 50 ? ItemSlot.Context.InventoryItem
@@ -27,7 +27,7 @@ public partial class MobileInventorySystem
 	private int SelectedBagContext => BagContext(selectedSlot);
 
 	private bool CanDepositSelected => CanUseContainerAction && !splitSource.HasValue && leftPage == 0 && (uint)selectedSlot < 58
-		&& !selectedContainerSlot.HasValue && !HasSelectedMagicSlot && TryGetOpenContainer(out var items)
+		&& !selectedContainerSlot.HasValue && TryGetOpenContainer(out var items)
 		&& Main.LocalPlayer.inventory[selectedSlot] is { IsAir: false, favorited: false } item
 		&& CanFitSelectedStack(item, items) && ChestUI.TryPlacingInChest(item, true, SelectedBagContext);
 

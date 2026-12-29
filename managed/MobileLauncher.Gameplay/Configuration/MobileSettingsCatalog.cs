@@ -199,6 +199,11 @@ internal static class MobileSettingsCatalog
 				Action("LauncherControlPacks", MobileMenuSystem.OpenLauncherControlPacks);
 				Toggle("PinchZoom", () => c.EnablePinchZoom, v => c.EnablePinchZoom = v, true);
 				Toggle("HideGameControls", () => c.HideGameControls, v => c.HideGameControls = v, true);
+				Choice("PanelPriority", () => new[] { Text("PrioritySmart"), Text("PriorityPanels"), Text("PriorityControls"), Text("PriorityHide") },
+					() => (int)c.PanelPriority, v => c.PanelPriority = (MobilePanelPriority)v);
+				items[^1].ModSetting = true;
+				Toggle("HideCoveredControls", () => c.HideCoveredControls, v => c.HideCoveredControls = v, true);
+				Toggle("RestoreCoveredControls", () => c.RestoreCoveredControls, v => c.RestoreCoveredControls = v, true);
 				Toggle("AutoHideControlsForKeyboardMouse", () => c.AutoHideControlsForKeyboardMouse, v => c.AutoHideControlsForKeyboardMouse = v, true);
 				ControlSizeSlider();
 				Slider("ControlOpacity", () => c.Opacity, v => c.Opacity = v, .35f, 1, true);

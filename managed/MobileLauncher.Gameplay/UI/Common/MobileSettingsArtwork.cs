@@ -91,7 +91,7 @@ internal static partial class MobileMenuFrame
 		"CursorLightness" or "BorderLightness" or "BorderOpacity" => "MenuChrome/Mana",
 		"TargetLockMode" or "LimitCursorRange" or "LockCalamityMeters" => "MobileControls/PhoneTargetLockedGlyph",
 		"TouchControls" or "PackTarget" => "MobileMenu/EditorCustom",
-		"HideGameControls" => "MobileInventory/VisibilityOff",
+		"PanelPriority" or "HideCoveredControls" or "RestoreCoveredControls" or "HideGameControls" => "MobileInventory/VisibilityOff",
 		"StickDeadzone" or "MoveStickAim" => "MobileMenu/EditorJoystick",
 		"CrosshairSensitivity" or "CrosshairSize" or "ReticleSize" or "AimDistance" => "MobileControls/PhoneAimCross",
 		"ModHotkeyWheel" => "MobileMenu/EditorRadial",

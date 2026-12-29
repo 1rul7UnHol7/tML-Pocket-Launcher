@@ -161,7 +161,10 @@ public partial class MobileJoystickSystem : MobileSystem
 	private static void DrawTitleCursor(On_Main.orig_Draw orig, Main main, GameTime time)
 	{
 		ControlsDrawnInLayer = false;
-		if (Main.gameMenu || Main.hideUI) MobileExternalUiSystem.ResetControlLayers();
+		if (Main.gameMenu || Main.hideUI) {
+			MobileExternalUiSystem.ResetControlLayers();
+			MobileExternalUiSystem.ClearControlCoverage();
+		}
 		MobileKeyboardButton.BeginFrame();
 		MobileJoystickInput.DrawnCursor = null;
 		MobilePrecisionMagnifier.BeginCursorFrame();
@@ -314,7 +317,7 @@ public partial class MobileJoystickSystem : MobileSystem
 	{
 		var gaps = MobileExternalUiSystem.PlanControlLayers(layers, ShowInventoryControls || !drawControlsBeforePanel && DrawWorldControlsLast);
 		hotbarScheduled = gaps.Count > 0 && mobileHotbarLayer?.Active == true && layers.Contains(mobileHotbarLayer);
-		MobileSpriteLayerLayout.SetControlTracking(gaps.Count != 0);
+		MobileSpriteLayerLayout.SetControlTracking(gaps.Count != 0 || MobileJoystickInput.InventoryGameplayControls);
 		for (int i = 0; i < gaps.Count; i++) {
 			if (i == controlPasses.Count) controlPasses.Add(new ControlPass(this, i));
 			var pass = controlPasses[i];
@@ -355,7 +358,9 @@ public partial class MobileJoystickSystem : MobileSystem
 			if (gap != ControlLayerPlan.Default) MobileExternalUiSystem.RecordLowered(stick);
 			bool active = telescope ? StargazingTouch.MoveStick == stick : (moving ? MobileJoystickInput.IsMoveStickActive(stick) : MobileJoystickInput.IsAimStickActive(stick));
 			Vector2 offset = !active ? Vector2.Zero : telescope ? StargazingTouch.Movement : moving ? MobileJoystickInput.MoveKnobOffset : MobileJoystickInput.AttackKnobOffset;
-			MobileControlRenderer.Stick(spriteBatch, stick, offset, color, active,
+			float opacity = MobileExternalUiSystem.ControlOpacity(stick.Id, stick.Center, new Vector2(stick.Radius), active);
+			if (opacity == 0) continue;
+			MobileControlRenderer.Stick(spriteBatch, stick, offset, color * opacity, active,
 				jumpHintSize: !telescope && config.JoystickUpJumps ? 25f * layout.Scale : 0);
 		}
 
@@ -383,7 +388,9 @@ public partial class MobileJoystickSystem : MobileSystem
 			};
 			if (MobileJoystickInput.AttackHeld && MobileJoystickInput.AimStickHeld)
 				active |= button.Action == (MobileJoystickInput.AimRightClickMode ? MobileJoystickInput.SecondaryButton : MobileJoystickInput.PrimaryButton);
-			MobileControlRenderer.Button(spriteBatch, button, color, active,
+			float opacity = MobileExternalUiSystem.ControlOpacity(button);
+			if (opacity == 0) continue;
+			MobileControlRenderer.Button(spriteBatch, button, color * opacity, active,
 				aimingHook ? grapple.KnobOffset : aimingInteract ? MobileJoystickInput.InteractKnobOffset : null);
 			if (button.Launcher?.Type == "radialmenu") {
 				var gesture = MobileJoystickInput.LauncherState(button.Id);

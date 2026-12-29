@@ -976,7 +976,6 @@ UI: {
 	OverhaulQuestBook: Quest Book
 	CalamityDifficulty: Calamity · Difficulty
 	CalamityFlightBar: Calamity · Flight Time
-	CalamitySummon: Calamity · Exo Mech Summoning
 	CalamityEnchant: Calamity · Calamitas Enchantments
 	ModdedEquipmentExtensionsAreUnavailable: Modded equipment extensions are unavailable
 	ShowKeyboard: Show keyboard
@@ -1023,7 +1022,14 @@ UI: {
 	ModLayerFilter: Filter by mod
 	ModLayerUnknown: Unknown mod
 	ModLayerEmpty: No mod windows found. Open one in game first.
-	ModLayerDefaultHint: Keep the original control order
+	PanelPriority: UI priority
+	PrioritySmart: Smart overlap
+	PriorityPanels: Panels first
+	PriorityControls: Controls first
+	PriorityHide: Hide in inventory
+	HideCoveredControls: Hide covered controls
+	RestoreCoveredControls: Restore when panel closes
+	ModLayerDefaultHint: Follow the UI priority setting
 	ModLayerSearch: Search mods, windows or IDs
 	ModLayerAllAbove: Above all mod UIs
 	ModLayerAllBelow: Below all mod UIs

@@ -305,6 +305,16 @@ void CheckReforge()
     var visible = (HashSet<Rectangle>)Get("visibleHitAreas");
     visible.Add(layout.Inventory(0).Bounds);
     visible.Add(layout.ReforgeSlot.Bounds);
+    Set("touchInput", true);
+    Gesture(source, source);
+    Gesture(source, source);
+    Check(MobileTouchInput.ConsumeRightClick() == Center(source) && MobileTouchInput.ConsumeRightClick() == null
+        && Game.mouseItem.IsAir && player.inventory[0] == sword, "weapon double tap publishes exactly one SDL Mouse2 sample");
+    Gesture(source, source);
+    Gesture(source, source);
+    player.inventory[0] = new Item();
+    Check(MobileTouchInput.ConsumeRightClick() == null, "a replaced weapon cannot receive a stale right click");
+    player.inventory[0] = sword;
     var touches = MobileTouchInput.GetState();
     typeof(MobileTouchInput).GetProperty("HasRawContacts", flags).SetValue(null, true);
     typeof(MobileControlsSession).GetField("ready", flags).SetValue(session, true);
@@ -342,12 +352,14 @@ void CheckReforge()
     updateUi(_ => Game.blockMouse = true, new GameTime());
     Game.blockMouse = false;
     Sample(TouchPhase.Moved, Center(target), TouchPhase.Pressed);
+    Check(MobileDirectPointer.ScreenPosition == Center(target), "inventory hover tracks the owner, not the pad");
     Check(!(bool)Get("pointerCancelled") && (bool)Get("pointerDown") && !MobileJoystickInput.TouchpadActive
         && (Vector2)Get("pointer") == Center(target), "late UI claim and a pad finger keep the PE drag");
     Sample(TouchPhase.Released, Center(target), TouchPhase.Released);
     Check((bool)Get("pointerReleased") && (Vector2)Get("pointerReleasePosition") == Center(target)
         && !MobileJoystickInput.TouchpadLeft, "release keeps the finger position without an extra pad click");
     Call("DrawInventoryGesture", true);
+    Set("pointerReleased", false);
     Check(buffer[0].type == sword.type && player.inventory[0].type == ItemID.Radar && Game.mouseItem.IsAir, "PE release reaches reforge");
     visible.Clear();
     touches.Clear();
@@ -355,11 +367,25 @@ void CheckReforge()
     Check(MobileDirectPointer.Sample() == (Center(source), true), "hidden PE slots release the native pointer");
     MobileDirectPointer.Reset();
     touches.Clear();
-    CheckModDrop(source, updateUi);
+    visible.Add(layout.Inventory(0).Bounds);
+    CheckModDrop(source, updateUi, point => {
+        StartDrag();
+        Sample(TouchPhase.Moved, point);
+        Check(MobileDirectPointer.ScreenPosition == point && Game.mouseItem.IsAir, "drag hover follows the finger with no pickup");
+        Sample(TouchPhase.Released, point);
+        Check((bool)Get("pointerReleased") && (Vector2)Get("pointerReleasePosition") == point, "release uses the mod's screen coordinate");
+        Call("DrawInventoryGesture", true);
+        Set("pointerReleased", false);
+        touches.Clear();
+    });
 }
 
-void CheckModDrop(object source, Action<Action<GameTime>, GameTime> updateUi)
+void CheckModDrop(object source, Action<Action<GameTime>, GameTime> updateUi, Action<Vector2> drag)
 {
+    typeof(Terraria.Program).GetProperty("MainThread").SetValue(null, Thread.CurrentThread);
+    MobileMouseButtons.ScopedUiMouse = new Microsoft.Xna.Framework.Input.MouseState();
+    Game.mouseLeft = false;
+    Game.mouseLeftRelease = true;
     const string layer = "Fixture: Reforge";
     var external = typeof(MobileExternalUiSystem);
     var roots = (IList)external.GetField("visibleRoots", flags).GetValue(null);
@@ -379,23 +405,85 @@ void CheckModDrop(object source, Action<Action<GameTime>, GameTime> updateUi)
     layers.Add(layer, 1);
     roots.Add(Activator.CreateInstance(root, state, ui, true, layer));
     var point = new Vector2(780, 160);
-    void Drop()
+    var elapsed = TimeSpan.FromMilliseconds(100);
+    var clock = new GameTime(elapsed, elapsed);
+    ui.Update(clock);
+    void Release(int amount = 0)
     {
+        Set("touchInput", true);
         Set("pointer", Center(source));
-        Call("BeginInventoryDrag", source, 0);
+        Call("BeginInventoryDrag", source, amount);
         Set("pointerReleased", true);
         Set("pointerReleasePosition", point);
         Call("DrawInventoryGesture", true);
         Set("pointerReleased", false);
     }
-    try {
-        bag.PostSetupContent();
-        int count = ((IList)Get("dropAdapters")).Count;
-        bag.PostSetupContent();
-        Check(count >= 2 && ((IList)Get("dropAdapters")).Count == count, "register item drops once per content load");
-        Check(MobileExternalUiSystem.StorageSlotAt(point)?.Slot == cell, "hit the visible mod slot");
+    void Drop(Action<GameTime> update = null, Action draw = null, int amount = 0)
+    {
+        Release(amount);
+        var receiver = new LegacyGameInterfaceLayer(layer, () => true, InterfaceScaleType.None);
+        for (int frame = 0; frame < 2; ++frame) {
+            updateUi(update ?? ui.Update, clock);
+            if (draw != null) {
+                using var pointer = bag.ExternalDrawPointer(receiver, 1f);
+                draw();
+            }
+            bag.DrawInventoryForeground();
+        }
+    }
+    void CheckControlCoverage()
+    {
+        var plan = (ControlLayerPlan)external.GetField("controlLayers", flags).GetValue(null);
+        var advance = external.GetMethod("BeginControlCoverage", flags).CreateDelegate<Action>();
+        plan.SetPriority(MobilePanelPriority.Smart, true, 0);
+        var config = MobileJoystickConfig.Instance;
+        const string key = "stick";
+        float Draw(bool held = false) => MobileExternalUiSystem.ControlOpacity(key, point, new Vector2(21), held);
+        try {
+            Check(Draw(true) == 1f && !MobileExternalUiSystem.YieldsToPanel(key, point), "A held stick keeps its finger");
+            for (int i = 1; i <= 4; ++i) {
+                advance();
+                Check(Draw() == 1f - i * .25f && MobileExternalUiSystem.YieldsToPanel(key, point),
+                    "A large overlap blocks new contacts throughout the fade");
+            }
+            var edge = point + new Vector2(28, 0);
+            Check(MobileExternalUiSystem.ControlOpacity("edge", edge, new Vector2(20), false) == 1f
+                && MobileExternalUiSystem.CoversControl(point, 0) && !MobileExternalUiSystem.CoversControl(edge, 0),
+                "A partial overlap leaves the exposed area usable");
+            config.RestoreCoveredControls = false;
+            cell.Remove();
+            advance();
+            Check(Draw() == 0, "Manual restore keeps the control hidden for the inventory session");
+            config.RestoreCoveredControls = true;
+            advance();
+            Check(Draw() == 1 && !MobileExternalUiSystem.YieldsToPanel(key, point), "Closing the panel restores the control");
+            config.PanelPriority = MobilePanelPriority.HideInInventory;
+            Check(MobileJoystickInput.ControlsHidden, "Inventory-only suppression hides touch controls");
+            config.PanelPriority = MobilePanelPriority.Smart;
+            MobileJoystickInput.TemporarilyHidden = true;
+            Check(MobileJoystickInput.ControlsHidden && !config.HideGameControls, "Temporary suppression never changes the profile");
+        }
+        finally {
+            MobileJoystickInput.TemporarilyHidden = false;
+            config.PanelPriority = MobilePanelPriority.Smart;
+            config.RestoreCoveredControls = true;
+            if (cell.Parent == null) state.Append(cell);
+            ui.Recalculate();
+            MobileExternalUiSystem.ClearControlCoverage();
+            plan.Clear();
+        }
+    }
+    void CheckSwaps()
+    {
+        CheckControlCoverage();
+        Check(MobileExternalUiSystem.ReceiverAt(point)?.Element == cell, "hit the visible mod slot");
         var item = player.inventory[0] = Accessory(ItemID.Radar);
-        Drop();
+        drag(point);
+        Check(bag.HasExternalDrop && cell.Presses == 0 && Game.mouseItem.IsAir, "release schedules one placement without invoking the mod");
+        updateUi(ui.Update, clock);
+        bag.DrawInventoryForeground();
+        updateUi(ui.Update, clock);
+        bag.DrawInventoryForeground();
         Check(cell.Item.type == ItemID.Radar && player.inventory[0].IsAir && Game.mouseItem.IsAir && cell.Presses == 1,
             "dispatch PE drop to native UIElement once");
         player.inventory[0] = Accessory(ItemID.GPS);
@@ -407,19 +495,201 @@ void CheckModDrop(object source, Action<Action<GameTime>, GameTime> updateUi)
         Check(cell.Item.type == ItemID.GPS && player.inventory[0].type == item.type && Game.mouseItem.IsAir && cell.Presses == 3,
             "mod slot rejection preserves the source and cursor");
         cell.Reject = false;
+    }
+    void CheckSplitAndCancellation()
+    {
+        var plain = new UIElement();
+        plain.Left.Set(860, 0);
+        plain.Top.Set(135, 0);
+        plain.Width.Set(50, 0);
+        plain.Height.Set(50, 0);
+        state.Append(plain);
+        ui.Recalculate();
+        point = new Vector2(880, 160);
+        int clicks = 0;
+        plain.OnLeftClick += (_, _) => {
+            Check(!Game.mouseLeft && PlayerInput.Triggers.JustReleased.MouseLeft && Game.mouseItem.stack == 4,
+                "plain control sees the real split stack on native release");
+            Game.mouseItem.stack -= 3;
+            clicks++;
+        };
+        player.inventory[0] = Stack(ItemID.Wood, 12);
+        Set("splitSource", source);
+        var splitPoint = ((MobileInventoryLayout)Get("layout")).SplitOutput.Bounds.Center.ToVector2();
+        Check(MobileJoystickInput.PointerRoute(new MobileTouchContact(23, splitPoint, TouchPhase.Pressed)) == TouchPointerRoute.Control,
+            "split output reserves its finger without sending a second native press");
+        Set("splitSource", null);
+        Drop(amount: 4);
+        Check(clicks == 1 && player.inventory[0].stack == 9 && Game.mouseItem.IsAir,
+            "unregistered UIElement accepts part of a split and returns the remainder");
+        Release();
+        plain.Remove();
+        updateUi(ui.Update, clock);
+        Check(!bag.HasExternalDrop && Game.mouseItem.IsAir && player.inventory[0].stack == 9 && clicks == 1,
+            "detached target cancels before pickup");
+        point = new Vector2(780, 160);
+        Release();
+        player.inventory[0] = Accessory(ItemID.Radar);
+        updateUi(ui.Update, clock);
+        Check(!bag.HasExternalDrop && Game.mouseItem.IsAir && cell.Presses == 3 && player.inventory[0].type == ItemID.Radar,
+            "replacement source cannot be picked up by an earlier gesture");
+        Release();
+        var failure = new InvalidOperationException("Test mod callback failure");
+        try { updateUi(_ => throw failure, clock); }
+        catch (InvalidOperationException error) when (ReferenceEquals(error, failure)) { }
+        Check(!bag.HasExternalDrop && Game.mouseItem.IsAir && !Game.mouseLeft && !PlayerInput.Triggers.Current.MouseLeft
+            && player.inventory[0].type == ItemID.Radar, "failed mod update releases the mouse and restores the stack");
+        Release();
+        updateUi(_ => { }, clock);
+        Game.hasFocus = false;
+        updateUi(_ => { }, clock);
+        Game.hasFocus = true;
+        Check(!bag.HasExternalDrop && Game.mouseItem.IsAir && player.inventory[0].type == ItemID.Radar,
+            "losing focus returns the carried item without another click");
+    }
+    void CheckMouseEdges()
+    {
+        Release();
+        updateUi(_ => Check(Game.mouseLeft && Game.mouseLeftRelease && PlayerInput.Triggers.JustPressed.MouseLeft,
+            "one destination down edge"), clock);
+        updateUi(_ => Check(Game.mouseLeft && !Game.mouseLeftRelease && !PlayerInput.Triggers.JustPressed.MouseLeft,
+            "catch-up updates hold without re-arming the press"), clock);
+        var pollLayer = new LegacyGameInterfaceLayer(layer, () => true, InterfaceScaleType.None);
+        using (bag.ExternalDrawPointer(pollLayer, 1.25f))
+            Check(Game.mouseLeft && Game.mouseLeftRelease && Game.MouseScreen == MobileModPopupTouch.LocalPoint(point, 1.25f)
+                && MobileMouseButtons.ScopedUiMouse?.LeftButton == Microsoft.Xna.Framework.Input.ButtonState.Pressed,
+                "first draw still sees a down edge in the receiver's coordinates");
+        using (bag.ExternalDrawPointer(pollLayer, 1.25f))
+            Check(!Game.mouseLeft, "drawing the same layer twice cannot repeat the press");
+        updateUi(_ => Check(!Game.mouseLeft && PlayerInput.Triggers.JustReleased.MouseLeft,
+            "one destination release edge"), clock);
+        bag.DrawInventoryForeground();
+        Check(Game.mouseItem.IsAir && player.inventory[0].type == ItemID.Radar, "ignored drop restores the real item");
+    }
+    void CheckCustomLayer()
+    {
+        // No UIState or ItemSlot.Draw metadata. Only the mod's hover claim is available.
+        var savedMouse = PlayerInput.MouseInfo;
+        point = new Vector2(800, 360);
+        PlayerInput.MouseInfo = MobileMouseButtons.WithUiPointer(default, point, false);
+        Release();
+        Check(Get("worldDrop") != null && !bag.HasExternalDrop, "world discard waits for later draw layers");
+        var drawLayer = external.GetMethod("DrawInterfaceLayer", flags)
+            .CreateDelegate<Func<On_GameInterfaceLayer.orig_Draw, GameInterfaceLayer, bool>>();
+        var customLayer = new LegacyGameInterfaceLayer("Anonymous", () => true, InterfaceScaleType.None);
+        MobileExternalUiSystem.IdentifyModLayers([customLayer]);
+        layers.Add(customLayer.Name, 2);
+        Game.blockMouse = false;
+        drawLayer(_ => { Game.blockMouse = true; return true; }, customLayer);
+        Game.blockMouse = false;
+        bag.DrawInventoryForeground();
+        Check(bag.HasExternalDrop && player.inventory[0].type == ItemID.Radar, "custom layer claims the release before world discard");
+        updateUi(_ => Check(!Game.mouseLeft, "draw-only drop stays out of unrelated UI updates"), clock);
+        drawLayer(_ => {
+            Check(Game.mouseLeft && Game.mouseLeftRelease && Game.mouseItem.type == ItemID.Radar
+                && Game.MouseScreen == point, "custom draw receives a native placement without registration");
+            return true;
+        }, customLayer);
+        bag.DrawInventoryForeground();
+        updateUi(_ => { }, clock);
+        drawLayer(_ => {
+            Check(!Game.mouseLeft && PlayerInput.Triggers.JustReleased.MouseLeft, "custom draw receives the paired release");
+            return true;
+        }, customLayer);
+        bag.DrawInventoryForeground();
+        MobileExternalUiSystem.IdentifyModLayers([]);
+        layers.Remove(customLayer.Name);
+        Check(!bag.HasExternalDrop && Game.mouseItem.IsAir && player.inventory[0].type == ItemID.Radar,
+            "unaccepted custom drop returns to the bag");
+        PlayerInput.MouseInfo = savedMouse;
+    }
+    void CheckRecipeRightClick()
+    {
+        var ingredient = new UIElement();
+        ingredient.Left.Set(860, 0);
+        ingredient.Top.Set(135, 0);
+        ingredient.Width.Set(50, 0);
+        ingredient.Height.Set(50, 0);
+        state.Append(ingredient);
+        ui.Recalculate();
+        int clicks = 0, left = 0;
+        ingredient.OnRightClick += (_, _) => clicks++;
+        ingredient.OnLeftClick += (_, _) => left++;
         var touches = MobileTouchInput.GetState();
-        var visible = (HashSet<Rectangle>)Get("visibleHitAreas");
-        visible.Add(((MobileInventoryLayout)Get("layout")).Inventory(0).Bounds);
+        var pos = new Vector2(880, 160);
+        void Input(TouchPhase phase, bool expectLeft, bool expectRight)
+        {
+            touches.Clear();
+            touches.Add(new MobileTouchContact(24, pos, phase));
+            var sample = MobileDirectPointer.Sample();
+            var right = MobileTouchInput.ConsumeRightClick();
+            Check(sample == (pos, expectLeft) && right == (expectRight ? pos : (Vector2?)null),
+                $"recipe slot {phase} left={expectLeft} right={expectRight}");
+            if (right.HasValue) {
+                player.controlUseTile = player.controlUseItem = true;
+                MobileWorldInteraction.SetControls(player);
+                Check(!player.controlUseTile && !player.controlUseItem, "UI right click cannot interact with the world");
+            }
+            Game.mouseX = (int)pos.X;
+            Game.mouseY = (int)pos.Y;
+            Game.mouseLeft = sample.Value.Pressed;
+            Game.mouseRight = right.HasValue;
+            ui.Update(clock);
+        }
+        Input(TouchPhase.Pressed, true, false);
+        Input(TouchPhase.Released, false, false);
+        Input(TouchPhase.Pressed, false, true);
+        Input(TouchPhase.Moved, false, true);
+        Input(TouchPhase.Released, false, false);
+        Check(clicks == 1 && left == 1, "native UIElement receives one recipe right click on release");
+        ingredient.OnLeftDoubleClick += (_, _) => { };
+        for (int i = 0; i < 2; i++) {
+            Input(TouchPhase.Pressed, true, false);
+            Input(TouchPhase.Released, false, false);
+        }
+        Check(clicks == 1, "a native left double-click handler takes precedence");
+        ingredient.Remove();
+        var custom = new CustomRightSlot();
+        custom.Left.Set(860, 0);
+        custom.Top.Set(135, 0);
+        custom.Width.Set(50, 0);
+        custom.Height.Set(50, 0);
+        state.Append(custom);
+        ui.Recalculate();
+        Input(TouchPhase.Pressed, true, false);
+        Input(TouchPhase.Released, false, false);
+        Input(TouchPhase.Pressed, false, true);
+        Input(TouchPhase.Released, false, false);
+        Check(custom.Clicks == 1, "overridden right click works without an event subscription");
+        custom.Remove();
+        var drawn = (IList)external.GetField("previousCells", flags).GetValue(null);
+        drawn.Add(new MobileExternalUiSystem.DrawnCell(layer, null, new Rectangle(860, 135, 50, 50), 0, 4));
+        try {
+            Input(TouchPhase.Pressed, true, false);
+            Input(TouchPhase.Released, false, false);
+            Input(TouchPhase.Pressed, false, true);
+            Input(TouchPhase.Released, false, false);
+            Check(!MobileTouchInput.InventoryRightDown, "drawn slot without a UIElement releases Mouse2");
+        } finally { drawn.Clear(); }
+        touches.Clear();
+        MobileDirectPointer.Reset();
+    }
+    void CheckWithdrawals()
+    {
+        point = new Vector2(780, 160);
+        var touches = MobileTouchInput.GetState();
         void Withdraw(TouchPhase end)
         {
             touches.Clear();
             touches.Add(new MobileTouchContact(21, point, TouchPhase.Pressed));
             Check(MobileDirectPointer.Sample() == (point, true) && MobileDirectPointer.InterfaceActive, "mod owns the real mouse press");
-            updateUi(_ => cell.LeftMouseDown(new UIMouseEvent(cell, point)), new GameTime());
+            using (new MobileModPopupTouch.PointerScope(new MobileModPopupTouch.Sample(point, MobileModPopupTouch.Phase.Down, state),
+                1f, state, syntheticClick: true))
+                updateUi(ui.Update, clock);
             touches.Clear();
             touches.Add(new MobileTouchContact(21, Center(source), end));
             MobileDirectPointer.Sample();
-            updateUi(_ => { }, new GameTime());
+            updateUi(ui.Update, clock);
             touches.Clear();
             MobileDirectPointer.Reset();
         }
@@ -433,6 +703,29 @@ void CheckModDrop(object source, Action<Action<GameTime>, GameTime> updateUi)
         Withdraw(TouchPhase.Released);
         Check(cell.Item.IsAir && Game.mouseItem.IsAir && player.inventory[0].type == ItemID.GPS && cell.Presses == 6,
             "native mod pickup returns to a visible PE slot with one press");
+        // A draw-only UI can move the real item before the first UpdateUI.
+        var earlyItem = player.inventory[0];
+        player.inventory[0] = new Item();
+        touches.Add(new MobileTouchContact(25, point, TouchPhase.Pressed));
+        MobileDirectPointer.Sample();
+        Game.mouseItem = earlyItem;
+        updateUi(_ => { }, clock);
+        touches.Clear();
+        touches.Add(new MobileTouchContact(25, Center(source), TouchPhase.Released));
+        MobileDirectPointer.Sample();
+        updateUi(_ => { }, clock);
+        Check(Game.mouseItem.IsAir && player.inventory[0].type == ItemID.GPS,
+            "An early draw pickup returns on release without a second tap");
+        touches.Clear();
+        MobileDirectPointer.Reset();
+    }
+    try {
+        CheckSwaps();
+        CheckSplitAndCancellation();
+        CheckMouseEdges();
+        CheckCustomLayer();
+        CheckWithdrawals();
+        CheckRecipeRightClick();
         bag.RegisterReforgePanel(typeof(UIState), typeof(ReforgeTestSlot));
         bag.PlaceReforgePanel(ui, 1f);
         Check(cell.GetOuterDimensions().X > 800 && cell.GetOuterDimensions().Y < 50, "mod panel moves before hit testing");
@@ -440,7 +733,7 @@ void CheckModDrop(object source, Action<Action<GameTime>, GameTime> updateUi)
         ui.SetState(null);
         Check(!(bool)type.GetProperty("ExternalReforgeVisible", flags).GetValue(bag), "inactive mod restores PE reforge");
         roots.Clear();
-        FargoReforgeChecks.Run(bag, player, target => { point = target; Drop(); }, state => {
+        FargoReforgeChecks.Run(bag, player, (target, draw) => { point = target; Drop(_ => { }, draw); }, state => {
             roots.Clear();
             ui.SetState(state);
             ui.Recalculate();
@@ -448,8 +741,9 @@ void CheckModDrop(object source, Action<Action<GameTime>, GameTime> updateUi)
             return ui;
         }, Check);
         roots.Clear();
-        PrefixWindowChecks.Run(layer, player, target => { point = target; Drop(); }, Check);
+        PrefixWindowChecks.Run(layer, player, (target, poll) => { point = target; Drop(_ => poll()); }, Check);
     } finally {
+        MobileMouseButtons.ScopedUiMouse = null;
         roots.Clear();
         layers.Remove(layer);
     }
@@ -510,6 +804,13 @@ sealed class RestrictedSlot : ModAccessorySlot
 {
     public override bool CanAcceptItem(Item item, AccessorySlotType context) =>
         context != AccessorySlotType.FunctionalSlot || item.type != ItemID.WeatherRadio;
+}
+
+sealed class CustomRightSlot : UIElement
+{
+    internal int Clicks;
+    public override void RightClick(UIMouseEvent evt) => Clicks++;
+    public override void LeftClick(UIMouseEvent evt) { }
 }
 
 sealed class ReforgeTestSlot : UIElement

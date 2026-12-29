@@ -16,7 +16,8 @@ internal static partial class MobileJoystickInput
 		(MobileControlButton? Button, MobileControlStick? Stick) best = default;
 		for (int i = layout.Buttons.Length - 1; i >= 0; i--) {
 			var button = layout.Buttons[i];
-			if (!button.Contains(point) || !IsButtonAvailable(button)) continue;
+			if (!button.Contains(point) || !IsButtonAvailable(button)
+				|| MobileExternalUiSystem.YieldsToPanel(button.Id, button.Center)) continue;
 			int order = MobileExternalUiSystem.ControlOrder(button.Id);
 			if (order == int.MaxValue) return (button, null);
 			if (order <= highest) continue;
@@ -26,7 +27,8 @@ internal static partial class MobileJoystickInput
 		for (int i = layout.Sticks.Count - 1; i >= 0; i--) {
 			var stick = layout.Sticks[i];
 			if (stick.Role is not (MobileJoystickRole.Move or MobileJoystickRole.Aim) || !IsStickAvailable(stick)
-				|| Vector2.DistanceSquared(point, stick.Center) > stick.Radius * stick.Radius) continue;
+				|| Vector2.DistanceSquared(point, stick.Center) > stick.Radius * stick.Radius
+				|| MobileExternalUiSystem.YieldsToPanel(stick.Id, stick.Center)) continue;
 			int order = MobileExternalUiSystem.ControlOrder(stick.Id);
 			if (order <= highest) continue;
 			best = (null, stick);
@@ -48,6 +50,13 @@ internal static partial class MobileJoystickInput
 		var layout = CreateLayout(config);
 		return ForegroundControlAt(point, layout)
 			|| MobileExternalUiSystem.HotbarAbovePanels(point);
+	}
+
+	internal static bool Captured(MobileControlButton button)
+	{
+		foreach (var held in buttonOwners.Values)
+			if (held.Id == button.Id && held.Action == button.Action && held.Center == button.Center) return true;
+		return false;
 	}
 
 	internal static bool ButtonOwnsContact(int id) => buttonOwners.ContainsKey(id);
@@ -72,7 +81,6 @@ internal static partial class MobileJoystickInput
 		if (MobileInventorySystem.OwnsContact(contact.Id) || MobileNpcDialogSystem.OwnsContact(contact.Id)) return false;
 		if (ButtonOwnsContact(contact.Id) || npcHudContacts.Contains(contact.Id)) return true;
 		if (MobileChatSystem.OwnsContact(contact.Id)) return true;
-		if (MobileCalamityUiSystem.OwnsContact(contact.Id)) return true;
 		if (EnabledThisFrame && (IsGrappleContact(contact.Id) || IsInteractContact(contact.Id))) return true;
 		if (EnabledThisFrame && IsRadialContact(contact.Id)) return true;
 		if (!EnabledThisFrame) return false;
@@ -99,8 +107,7 @@ internal static partial class MobileJoystickInput
 			return TouchPointerRoute.Control;
 		if (MobileInventorySystem.OwnsContact(contact.Id) || MobileNpcDialogSystem.OwnsContact(contact.Id)
 			|| MobileChatSystem.OwnsContact(contact.Id)) return TouchPointerRoute.Direct;
-		if (MobileNativeInventorySlots.Contains(point) || MobileExternalUiSystem.BlocksInventory(point)
-			&& !(MobileInventorySystem.Active && MobileCalamityUiSystem.IsMachineSlot(point)))
+		if (MobileNativeInventorySlots.Contains(point) || MobileExternalUiSystem.BlocksInventory(point))
 			return TouchPointerRoute.Interface;
 		// A PE drag commits native slot clicks on release. Publishing a second
 		// mouse press lets a late UpdateUI claim steal the finger mid-drag.
@@ -120,7 +127,7 @@ internal static partial class MobileJoystickInput
 
 	private static bool HitsHudControl(Vector2 point, MobileControlLayout layout)
 	{
-		if (MobileCalamityUiSystem.HitsInteractivePanel(point)) return false;
+		if (MobileCalamityUiSystem.HitsEnchantPanel(point)) return false;
 		return ForegroundControlAt(point, layout);
 	}
 

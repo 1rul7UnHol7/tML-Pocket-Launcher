@@ -59,13 +59,13 @@ public sealed partial class MobileExternalUiSystem
         loweredSticks.Clear();
     }
 
-    // A sprite-only mod has no UIElement to query. Only measure layers after
-    // a custom pass, and only let their sprites claim the overlapping pixels.
+    // Inventory drop targets stay interactive even when the overlay is hidden.
+    // Outside the inventory only inspect layers above explicitly lowered controls.
     internal static void RecordLowered(MobileControlButton button) => loweredButtons.Add(button);
     internal static void RecordLowered(MobileControlStick stick) => loweredSticks.Add(stick);
 
     internal static bool NeedsSpriteHits(GameInterfaceLayer layer) =>
-        (loweredButtons.Count != 0 || loweredSticks.Count != 0) && IsModUiLayer(layer)
+        (Main.playerInventory || loweredButtons.Count != 0 || loweredSticks.Count != 0) && IsModUiLayer(layer)
         && silkyLayerType?.IsInstanceOfType(layer) != true && !drawnWindowLayers.Contains(layer.Name);
 
     internal static bool CoversLoweredControl(Vector2 point, int order)
@@ -98,11 +98,15 @@ public sealed partial class MobileExternalUiSystem
     internal static IReadOnlyList<int> PlanControlLayers(List<GameInterfaceLayer> layers, bool defaultAboveAll)
     {
         ResetControlLayers();
-        var controls = MobileJoystickLayout.GetCustomPreset(MobileJoystickConfig.Instance)?.Controls;
+        BeginControlCoverage();
+        var config = MobileJoystickConfig.Instance;
+        var controls = MobileJoystickLayout.GetCustomPreset(config)?.Controls;
+        var priority = config?.PanelPriority ?? MobilePanelPriority.Smart;
         bool place = !Main.gameMenu && !Main.hideUI && !Main.mapFullscreen && !Main.ingameOptionsWindow
             && !Main.inFancyUI && !StargazingTouch.Active && Main.hasFocus
             && (MobileJoystickInput.EnabledThisFrame || MobileJoystickInput.InventoryGameplayControls || MobileJoystickInput.ShowNpcControls)
-            && controls?.Exists(c => c.ModUiLayer != null) == true;
+            && (priority == MobilePanelPriority.Panels || Main.playerInventory && priority == MobilePanelPriority.Smart
+                || controls?.Exists(c => c.ModUiLayer != null) == true);
 
         // The interface lists have just been swapped. These are the last
         // completed window draws, before pause or an editor can obscure them.
@@ -157,8 +161,10 @@ public sealed partial class MobileExternalUiSystem
                 || modLayerIndices.TryGetValue(new(null, panel.LayerName), out index))
                 controlLayers.Observe(index, new ModUiTarget(owner, panel.LayerName, panel.Root.GetType().FullName));
         }
-        foreach (var control in controls)
-            controlLayers.Place(control.Id, control.ModUiLayer, defaultAboveAll);
+        controlLayers.SetPriority(priority, Main.playerInventory, inventory);
+        if (controls != null)
+            foreach (var control in controls)
+                controlLayers.Place(control.Id, control.ModUiLayer, defaultAboveAll);
         return controlLayers.Gaps;
     }
 

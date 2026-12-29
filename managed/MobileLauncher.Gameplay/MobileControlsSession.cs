@@ -49,7 +49,7 @@ public sealed class MobileControlsSession : IDisposable
     internal static ILog Logger => logger ??= LogManager.GetLogger("MobileControls");
 
     internal static T Get<T>() where T : MobileSystem => (T)current.instances[typeof(T)];
-    private static bool TryGet<T>(out T system) where T : MobileSystem
+    internal static bool TryGet<T>(out T system) where T : MobileSystem
     {
         if (current != null && current.instances.TryGetValue(typeof(T), out var found)) {
             system = (T)found;
@@ -87,7 +87,7 @@ public sealed class MobileControlsSession : IDisposable
         // The touch patch asks for this sample even before mod content finishes loading.
         AppContext.SetData(SdlInputKey, (Func<bool, (bool UseHardware, (Vector2 Position, bool Pressed)? Touch)>)MobileTouchInput.SamplePointer);
         AppContext.SetData("MobileLauncher.PointerDeviceActive", (Func<bool>)(() => MobileTouchInput.UsingKeyboardMouse || InputDeviceHud.MouseVisible));
-        AppContext.SetData("MobileLauncher.MapRightClick", (Func<Vector2?>)MobileJoystickInput.ConsumeMapRightClick);
+        AppContext.SetData("MobileLauncher.TouchRightClick", (Func<Vector2?>)MobileTouchInput.ConsumeRightClick);
         hooks.Add(MobileItemDrawing.HookBatchBegin());
         // Install before the first LoadSettings, ahead of mod and mobile UI initialization.
         hooks.Add(new ILHook(typeof(Main).GetMethod("TryPickingDefaultUIScale", BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static), MobileUiScale.PickDefault));
@@ -191,17 +191,24 @@ public sealed class MobileControlsSession : IDisposable
     {
         if (!ready) { next(time); return; }
         using var input = new MobileUiScale.ModScope(true);
-        bool wasBlocked = Main.blockMouse;
-        bool observe = MobileDirectPointer.HasContact && !Main.gameMenu && !MobileDirectPointer.InterfaceActive;
-        bool wasOverUi = observe && Main.LocalPlayer.mouseInterface;
         TryGet<MobileInventorySystem>(out var bag);
+        if (bag?.HasExternalDrop == true) {
+            bag.UpdateExternalDrop(next, time);
+            return;
+        }
+        bool wasBlocked = Main.blockMouse;
+        bool observe = !Main.gameMenu && !MobileDirectPointer.InterfaceActive
+            && (MobileDirectPointer.HasContact || bag?.WatchingDrag == true);
+        bool wasOverUi = observe && Main.LocalPlayer.mouseInterface;
         bag?.BeginExternalPickup();
         using (new MobileMenuSystem.EditorSceneScope(Main.ingameOptionsWindow && MobileMenuSystem.EditingInterfaceLayout))
             next(time);
         // An unregistered widget may claim the ordinary pointer during UpdateUI.
         // Keep its drag out of subsequent world updates without reissuing the press.
-        if (observe && !Main.gameMenu && ((!wasBlocked && Main.blockMouse) || (!wasOverUi && Main.LocalPlayer.mouseInterface)))
-            MobileDirectPointer.ClaimInterface();
+        if (observe && !Main.gameMenu && ((!wasBlocked && Main.blockMouse) || (!wasOverUi && Main.LocalPlayer.mouseInterface))) {
+            if (MobileDirectPointer.HasContact) MobileDirectPointer.ClaimInterface();
+            else bag.ObserveDragClaim(null);
+        }
         bag?.FinishExternalPickup();
     }
 
@@ -301,7 +308,7 @@ public sealed class MobileControlsSession : IDisposable
     {
         AppContext.SetData(SdlInputKey, null);
         AppContext.SetData("MobileLauncher.PointerDeviceActive", null);
-        AppContext.SetData("MobileLauncher.MapRightClick", null);
+        AppContext.SetData("MobileLauncher.TouchRightClick", null);
         Stop();
         for (int index = hooks.Count - 1; index >= 0; index--) hooks[index].Dispose();
         hooks.Clear();

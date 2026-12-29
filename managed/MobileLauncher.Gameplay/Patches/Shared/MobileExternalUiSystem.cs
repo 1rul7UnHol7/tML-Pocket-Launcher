@@ -11,19 +11,12 @@ public sealed partial class MobileExternalUiSystem : MobileSystem
 {
 	private const BindingFlags Flags = BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance | BindingFlags.Static;
 
-	// The pinned Magic Storage adapter registers its own scroll handler here.
-	// Standard scrollbars use Terraria's native mouse dispatch.
-	private static readonly System.Collections.Generic.List<Predicate<UIState>> HandlesPanelScroll = new();
-
 	internal static bool BlocksWorldClickThrough => MobileModPopupTouch.Captured;
 
 	internal static bool HasDedicatedKeyboardClick(UIElement field) =>
 		field.GetType().FullName == MagicStorageSearchBarName || browserTextBox?.IsInstanceOfType(field) == true;
 
-	internal static bool BlocksInventory(Vector2 point) => MobileCalamityUiSystem.HitsSummonPanel(point) || BlocksMachineSlot(point);
-
-	// The codebreaker's own item slots still receive taps over its panel background.
-	internal static bool BlocksMachineSlot(Vector2 point) => MobileCalamityUiSystem.HitsEnchantPanel(point)
+	internal static bool BlocksInventory(Vector2 point) => MobileCalamityUiSystem.HitsEnchantPanel(point)
 		|| MobileCalamityUiSystem.HitsDifficulty(point) || MobileInventorySystem.FargoNativeHit(point) || BrowserElement(point) != null || HitsModPopup(point);
 
 	public override void Load()
@@ -39,6 +32,7 @@ public sealed partial class MobileExternalUiSystem : MobileSystem
 		if (Main.dedServ) return;
 		FindForeignPanelTypes();
 		LoadRecipeBrowser();
+		LoadMagicStorageSearch();
 	}
 
 	// All optional mods have created their UI by this stage, regardless of
@@ -65,6 +59,9 @@ public sealed partial class MobileExternalUiSystem : MobileSystem
 		var previous = updatingSystem;
 		updatingSystem = system;
 		try {
+			using var mask = Main.playerInventory && MobileControlsSession.TryGet<MobileInventorySystem>(out var bag)
+				&& bag.DropState is { } target && inputSystems.TryGetValue(target, out var owner) && owner != system
+				? MobileModPopupTouch.PointerScope.Preview() : default;
 			// Plain UIState instances need a mod owner for layout classification.
 			// The mod reads Terraria's mouse directly.
 			system.UpdateUI(time);
@@ -101,6 +98,10 @@ public sealed partial class MobileExternalUiSystem : MobileSystem
 			return;
 		}
 		var state = self.CurrentState;
+		// One system may update multiple overlapping windows in the same tick.
+		using var mask = Main.playerInventory && MobileControlsSession.TryGet<MobileInventorySystem>(out var bag)
+			&& bag.DropState is { } target && target != state
+			? MobileModPopupTouch.PointerScope.Preview() : default;
 		using var menu = new MobileModMenuLayout(self);
 		bool fullScreen = menu.Active || IsFullScreenModPage(self);
 		bool overlay = !fullScreen && !Main.gameMenu && IsForeignState(state);
@@ -114,8 +115,7 @@ public sealed partial class MobileExternalUiSystem : MobileSystem
 			MobileControlsSession.Get<MobileInventorySystem>().PlaceReforgePanel(self, MobileUiScale.CurrentScale);
 		if (statSign != null && state == statSign.Root) statSign.Apply();
 		ApplyObservedBeforeInput(self.CurrentState);
-		if (!overlay || !MobileInventorySystem.TryUpdateFargoMode(orig, self, time))
-			MobileSpriteLayerLayout.UpdateInterface(orig, self, time);
+		MobileSpriteLayerLayout.UpdateInterface(orig, self, time);
 	}
 
 	private sealed class LayoutSize { internal Vector2 Value; }

@@ -6,6 +6,7 @@ using Newtonsoft.Json;
 
 namespace MobileJoystick;
 
+public enum MobilePanelPriority { Smart, Panels, Controls, HideInInventory }
 public enum MobileControlLayoutMode { Simple, Advanced, Custom }
 public enum MobileHotbarOrientation { Vertical, Horizontal }
 public enum MobileHotbarStyle { FollowLayout, Vertical, Horizontal }
@@ -38,6 +39,7 @@ public class MobileJoystickConfig
 	private void DiscardRetiredSettings(System.Runtime.Serialization.StreamingContext context)
 	{
 		// Older profiles can contain these keys. Do not write them back as extension data.
+		if (!Enum.IsDefined(PanelPriority)) PanelPriority = MobilePanelPriority.Smart;
 		Extra?.Remove("CursorThickness");
 		Extra?.Remove("ModUiScale");
 		Extra?.Remove("ModUIScale");
@@ -116,6 +118,10 @@ public class MobileJoystickConfig
 	public bool UseMobileInventory { get; set; } = true;
 
 	public bool EnablePinchZoom { get; set; } = true;
+
+	public MobilePanelPriority PanelPriority { get; set; } = MobilePanelPriority.Smart;
+	public bool HideCoveredControls { get; set; } = true;
+	public bool RestoreCoveredControls { get; set; } = true;
 
 	public bool HideGameControls { get; set; } = false;
 

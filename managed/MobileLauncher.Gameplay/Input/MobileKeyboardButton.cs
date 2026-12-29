@@ -19,7 +19,7 @@ internal static class MobileKeyboardButton
     internal static bool Hit(Vector2 normalized) {
         Vector2 point = normalized * new Vector2(PlayerInput.RealScreenWidth, PlayerInput.RealScreenHeight);
         foreach (var button in buttons)
-            if (IsVisible(button) && button.Contains(point)
+            if (IsVisible(button) && button.Contains(point) && !MobileExternalUiSystem.YieldsToPanel(button.Id, button.Center)
                 && !MobileExternalUiSystem.CoversControl(point, MobileExternalUiSystem.ControlOrder(button.Id, keyboard: true))) return true;
         return false;
     }
@@ -34,7 +34,7 @@ internal static class MobileKeyboardButton
         prepared = true;
         buttons.Clear();
         var config = MobileJoystickConfig.Instance;
-        if (config?.EnableMobileControls != true || config.HideGameControls ||
+        if (config?.EnableMobileControls != true || MobileJoystickInput.ControlsHidden ||
             MobileJoystickInput.UseNativeInterface || !Main.hasFocus || MobileMenuSystem.UsesDirectEditorTouch) return;
         var preset = MobileJoystickLayout.GetCustomPreset(config);
         if (preset?.Controls == null) return;
@@ -66,10 +66,12 @@ internal static class MobileKeyboardButton
     internal static void DrawGroup(SpriteBatch batch, int gap) {
         Prepare();
         if (buttons.Count == 0) return;
-        Color color = Color.White * MobileJoystickConfig.Instance.Opacity;
         foreach (var button in buttons) {
             if (MobileExternalUiSystem.ControlGap(button.Id) != gap) continue;
             if (gap != ControlLayerPlan.Default) MobileExternalUiSystem.RecordLowered(button);
+            float opacity = MobileExternalUiSystem.ControlOpacity(button);
+            if (opacity == 0) continue;
+            Color color = Color.White * (MobileJoystickConfig.Instance.Opacity * opacity);
             if (button.Launcher != null) LauncherControlArtwork.Draw(batch, button, color);
             else if (!LauncherControlArtwork.DrawGameButton(batch, button, color, false) && !CustomControlTextures.Draw(batch, button.CustomTexture, button.Center, new Vector2(button.Radius * 2), LauncherControlArtwork.TextureTint(button.Appearance, color)))
                 MobileControlArtwork.DrawButton(batch, button.Action, button.Center, button.Radius, color, textureName: button.TextureName);

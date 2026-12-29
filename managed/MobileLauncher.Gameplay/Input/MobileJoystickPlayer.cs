@@ -119,8 +119,6 @@ public class MobileJoystickPlayer
 
 		// QuickBuff/QuickHeal/QuickMana/QuickMount are injected via PlayerInput.Triggers in PostUpdateInput.
 		MobileWorldInteraction.SetControls(player);
-		if (MobileCalamityUiSystem.Dragging && !MobileJoystickInput.AttackHeld && !MobileJoystickInput.IsActionDown(MobileJoystickInput.PrimaryButton))
-			player.controlUseItem = player.controlUseTile = false;
 		// A direct world finger owns the final aim; movement, jumping and hook input have already been applied.
 		if (mobileBag) CursorUseApplied = MobileInventorySystem.ApplyCursorUse(player);
 		if (canUseWorldItem && MobileJoystickInput.IsActionDown(MobileControlAction.MouseLeftAndRight)) {

@@ -104,6 +104,32 @@ plan.Clear();
 plan.Place("stick", new(false), true);
 Check(plan.GapFor("stick") == -1, "Missing mods leave the HUD usable");
 
+plan.Clear();
+plan.Observe(9, craft);
+plan.SetPriority(MobilePanelPriority.Smart, true, 6);
+plan.Place("pinned", new(true), true);
+plan.Place("manual", new(false, craft), true);
+plan.Place("missing", new(false, store), true);
+Check(plan.GapFor(null) == 6 && plan.GapFor("default") == 6, "Smart controls precede the bag and panels");
+Check(plan.GapFor("pinned") == -1 && plan.OrderFor("pinned", 123) == 123, "Explicit foreground wins");
+Check(plan.OrderFor("manual", 99) == 10 && !plan.FollowsPriority("manual"), "Manual window placement remains independent");
+Check(plan.GapFor("missing") == 6 && plan.FollowsPriority("missing"), "A closed target follows global priority");
+plan.Clear();
+plan.Observe(3, raw);
+plan.SetPriority(MobilePanelPriority.Smart, false, -1);
+Check(plan.Gaps.Count == 0, "Smart mode leaves combat alone");
+plan.SetPriority(MobilePanelPriority.Panels, false, -1);
+Check(plan.GapFor(null) == 3, "Panel priority also applies outside the inventory");
+plan.Clear();
+plan.Observe(3, raw);
+plan.SetPriority(MobilePanelPriority.Controls, true, 6);
+Check(plan.Gaps.Count == 0, "Controls first keeps the existing top pass");
+var defaults = JsonConvert.DeserializeObject<MobileJoystickConfig>("{}");
+Check(defaults.PanelPriority == MobilePanelPriority.Smart && defaults.HideCoveredControls && defaults.RestoreCoveredControls,
+    "Existing profiles opt into smart coverage without layout changes");
+Check(JsonConvert.DeserializeObject<MobileJoystickConfig>("{\"PanelPriority\":999}").PanelPriority == MobilePanelPriority.Smart,
+    "Unknown priorities fall back safely");
+
 var original = new MobileCustomPreset { Name = "Test", Controls = [
     new() { Id = "a", Kind = MobileCustomControlKind.Button, Action = MobileControlAction.Heal, ShowInInventory = true },
     new() { Id = "b", Kind = MobileCustomControlKind.Joystick, ShowInInventory = false, ModUiLayer = new(true) }
@@ -174,6 +200,12 @@ layer.Submit(quads, Matrix.CreateScale(2), new Rectangle(0, 0, 120, 80));
 Check(layer.HitSprite(new Vector2(30, 30)) && layer.HitSprite(new Vector2(90, 30)), "Scaled mod sprites receive the press");
 Check(!layer.HitSprite(new Vector2(60, 30)), "The gap between two sprites stays touchable");
 Check(quads[0].Position.X == 10 && !layer.DrewPlaced, "Hit observation does not move the mod");
+Check(!layer.HasPanel, "Isolated icons do not create inventory panels");
+layer.Submit([Vertex(5, 5), Vertex(90, 5), Vertex(5, 50), Vertex(90, 50)], Matrix.Identity, new Rectangle(0, 0, 120, 80));
+Check(layer.HasPanel, "A painted panel can receive a drop away from a joystick");
+layer.Start(null, InterfaceScaleType.UI, controlsOnly: true);
+layer.Submit([Vertex(0, 0), Vertex(120, 0), Vertex(0, 80), Vertex(120, 80)], Matrix.Identity, new Rectangle(0, 0, 120, 80));
+Check(!layer.HasPanel, "A full-screen effect does not become a panel");
 layer.Skip();
 Check(!layer.HitSprite(new Vector2(30, 30)), "Native panel hit testing supersedes sprite measurement");
 
@@ -647,6 +679,7 @@ foreach (var name in assembly.GetManifestResourceNames().Where(n => n.EndsWith("
     Check(!string.IsNullOrWhiteSpace((string)catalog.SelectToken("Configs.MobileControlAction.AimModeToggle.Tooltip")),
         $"Aim toggle instructions in {name}");
     string[] required = ["VanillaUI", "ModUiLayer", "ModLayerBelow", "ModLayerFilter", "ModLayerSearch", "ModLayerDefaultHint",
+        "PanelPriority", "PrioritySmart", "PriorityPanels", "PriorityControls", "PriorityHide", "HideCoveredControls", "RestoreCoveredControls",
         "ModLayerWindows", "ModLayerNoMatches", "ModLayerAllAbove", "ModLayerAllBelow", "Apply", "Cancel", "Close",
         "HealthAndManaStyle", "HotbarOrientation", "HotbarVertical", "HotbarHorizontal", "NativeMinimapBorder", "FollowLayout",
         "IncludeRightClickInAimCycle", "AimByCategory", "AimGlobal", "AimAndUse", "AimOnly", "MouseRightClick"];

@@ -12,7 +12,7 @@ public readonly record struct ModUiTarget(string Mod, string Layer, string Windo
         && (Window == null || !string.IsNullOrWhiteSpace(Window) && Window.Length <= 1024);
 }
 
-// A missing preference keeps the original HUD pass. A missing target means all mods.
+// A missing preference follows the shared priority. A missing target means all mods.
 public sealed record ModUiLayerPreference(bool Above, ModUiTarget? Target = null);
 
 internal sealed class ControlLayerPlan
@@ -21,7 +21,7 @@ internal sealed class ControlLayerPlan
     private readonly Dictionary<ModUiTarget, (int First, int Last)> targets = new();
     private readonly Dictionary<string, int> placements = new(StringComparer.Ordinal);
     private readonly List<int> gaps = new();
-    private int first, last;
+    private int first, last, automatic;
 
     internal ControlLayerPlan() => Clear();
     internal IReadOnlyList<int> Gaps => gaps;
@@ -31,6 +31,7 @@ internal sealed class ControlLayerPlan
         targets.Clear();
         placements.Clear();
         gaps.Clear();
+        automatic = Default;
         first = int.MaxValue;
         last = -1;
     }
@@ -46,6 +47,23 @@ internal sealed class ControlLayerPlan
             ? (Math.Min(span.First, index), Math.Max(span.Last, index)) : (index, index);
     }
 
+    internal void SetPriority(MobilePanelPriority priority, bool inInventory, int inventoryIndex)
+    {
+        // Outside the inventory, smart mode preserves the combat HUD.
+        if (priority != MobilePanelPriority.Panels && !(inInventory && priority == MobilePanelPriority.Smart)) return;
+        int gap = inInventory && inventoryIndex >= 0 ? Math.Min(first, inventoryIndex) : first;
+        if (gap != int.MaxValue) automatic = AddGap(gap);
+    }
+
+    private int AddGap(int gap)
+    {
+        int position = gaps.BinarySearch(gap);
+        if (position < 0) gaps.Insert(~position, gap);
+        return gap;
+    }
+
+    internal bool FollowsPriority(string id) => id == null || !placements.ContainsKey(id);
+
     internal void Place(string id, ModUiLayerPreference preference, bool defaultAboveAll)
     {
         if (preference == null || string.IsNullOrEmpty(id)) return;
@@ -54,16 +72,19 @@ internal sealed class ControlLayerPlan
         {
             if (!targets.TryGetValue(target, out span)) return;
         }
-        else if (last < 0 || preference.Above && defaultAboveAll) return;
+        else if (preference.Above && defaultAboveAll)
+        {
+            placements[id] = Default;
+            return;
+        }
+        else if (last < 0) return;
 
         // The same gap may be both above one window and below the next.
         int gap = preference.Above ? span.Last + 1 : span.First;
-        int position = gaps.BinarySearch(gap);
-        if (position < 0) gaps.Insert(~position, gap);
-        placements[id] = gap;
+        placements[id] = AddGap(gap);
     }
 
-    internal int GapFor(string id) => id != null && placements.TryGetValue(id, out int gap) ? gap : Default;
+    internal int GapFor(string id) => id != null && placements.TryGetValue(id, out int gap) ? gap : automatic;
 
     internal int OrderFor(string id, int defaultOrder)
     {

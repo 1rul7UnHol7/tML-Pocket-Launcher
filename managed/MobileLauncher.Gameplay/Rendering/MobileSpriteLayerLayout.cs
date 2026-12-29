@@ -221,8 +221,8 @@ internal static class MobileSpriteLayerLayout
 
 	internal static Rectangle ScreenBounds(UIElement root, Rectangle native) => PlacedLayer(root)?.Forward(native) ?? native;
 
-	// For an unedited layer, only the part covering a lowered control is new
-	// input territory. The rest of the screen retains its original routing.
+	// When the bag is open a sprite-only panel can also receive an item away
+	// from the controls. Never extend a hit across empty space between sprites.
 	internal static MobileModPopupTouch.Route? SpriteAt(Vector2 screen, Dictionary<string, int> order, HashSet<string> finished)
 	{
 		if ((!hasLayouts && !trackControls) || MobileJoystickInput.UseNativeInterface || Main.gameMenu || Main.hideUI || Main.mapFullscreen || MobileMenuSystem.DrawingEditorScene) return null;
@@ -231,7 +231,8 @@ internal static class MobileSpriteLayerLayout
 		foreach (var (key, layer) in layers) {
 			if (layer.LastVisible != frame && (layer.LastVisible != frame - 1 || finished.Contains(key.Layer))
 				|| !order.TryGetValue(key.Layer, out int z) || z <= highest || !layer.HitSprite(screen)) continue;
-			if (layer.ControlsOnly ? !trackControls || !MobileExternalUiSystem.CoversLoweredControl(screen, z)
+			if (layer.ControlsOnly ? !trackControls || !(Main.playerInventory && layer.HasPanel
+					|| MobileExternalUiSystem.CoversLoweredControl(screen, z))
 				: ExternalUiLayoutRegistry.Layout(layer.Id) == null) continue;
 			found = new(key.Layer, key.Mod, null);
 			highest = z;
@@ -324,6 +325,7 @@ internal static class MobileSpriteLayerLayout
 		private readonly string owner, name;
 		internal bool Ambiguous, Skipped;
 		internal bool ControlsOnly { get; private set; }
+		internal bool HasPanel { get; private set; }
 		internal int LastVisible = -1, Seen = -1;
 		private Rectangle native, measured;
 		private bool registered, pointerMapped, placed;
@@ -353,6 +355,7 @@ internal static class MobileSpriteLayerLayout
 		internal void Start(MobileInterfaceRegionLayout layout, InterfaceScaleType scaleType, bool controlsOnly)
 		{
 			ControlsOnly = controlsOnly;
+			HasPanel = false;
 			Seen = frame;
 			PanelIds.Clear();
 			hasState = false; quads.Clear();
@@ -415,7 +418,13 @@ internal static class MobileSpriteLayerLayout
 				// viewport can become visible when the user moves or shrinks the layer.
 				if ((placed || ControlsOnly) && !hasState && quads.Count < 2048) {
 					var visible = Rectangle.Intersect(placement.Bounds(min, max - min), screen);
-					if (!visible.IsEmpty) quads.Add(visible);
+					if (!visible.IsEmpty) {
+						quads.Add(visible);
+						// Ignore isolated icons, thin bars and full-screen effects.
+						int unit = Math.Max(10, Math.Min(screen.Width, screen.Height) / 24);
+						if (visible.Width >= unit * 3 && visible.Height >= unit * 2
+							&& (visible.Width < screen.Width - 2 || visible.Height < screen.Height - 2)) HasPanel = true;
+					}
 				}
 				// Measure the native layout independently so editing cannot feed back
 				// into the next frame's anchor.

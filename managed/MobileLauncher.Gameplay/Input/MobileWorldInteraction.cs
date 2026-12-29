@@ -36,7 +36,7 @@ internal static partial class MobileWorldInteraction
 	internal static void BeforeItemCheck(Player player)
 	{
 		if (player.whoAmI != Main.myPlayer) return;
-		if (MobileJoystickInput.HasExternalUiTouch) {
+		if (MobileJoystickInput.HasExternalUiTouch || MobileTouchInput.InventoryRightDown) {
 			player.controlUseItem = player.controlUseTile = false;
 			return;
 		}
@@ -565,7 +565,7 @@ internal static partial class MobileWorldInteraction
 		// The bag hit-tests each finger. Vanilla's hover flags can still refer to a slot
 		// even when the next finger starts on an uncovered tile.
 		if (Main.playerInventory) {
-			if (MobileCalamityUiSystem.HitsInteractivePanel(point)) return true;
+			if (MobileCalamityUiSystem.HitsEnchantPanel(point)) return true;
 		}
 		else if (Main.blockMouse || Main.LocalPlayer.lastMouseInterface && !MobileJoystickInput.HasAnyControlTouch) return true;
 		return MobileMinimapSystem.TouchBounds().Contains(point.ToPoint());

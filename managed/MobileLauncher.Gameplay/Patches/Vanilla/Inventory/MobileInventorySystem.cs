@@ -1,7 +1,6 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
-using System.Reflection;
 using Microsoft.Xna.Framework;
 using Microsoft.Xna.Framework.Graphics;
 using Microsoft.Xna.Framework.Input;
@@ -56,8 +55,7 @@ public partial class MobileInventorySystem : MobileSystem
 
 	internal static Item HighlightedQueryItem {
 		get {
-			if (!Active || Instance.dragging || Instance.magicDragging) return null;
-			if (Instance.GetSelectedMagicItem() is { IsAir: false } magicItem) return magicItem;
+			if (!Active || Instance.dragging) return null;
 			if (Instance.ContainerSelectionValid) return Instance.selectedContainerItem;
 			return Instance.leftPage == 0 && (uint)Instance.selectedSlot < 50 ? Main.LocalPlayer.inventory[Instance.selectedSlot] : null;
 		}
@@ -65,21 +63,21 @@ public partial class MobileInventorySystem : MobileSystem
 	internal static bool BlocksControl(Vector2 point) => Active && Instance.HitArea(point);
 	internal static bool LoadoutPickerOpen => Active && Instance.loadoutOpen;
 	internal static bool AllowsWorldItem => !Active || !Instance.HousingCursorActive && !Instance.inventoryToolsOpen && !Instance.infoPanelOpen && !Instance.loadoutOpen
-		&& !Instance.craftingCategoryOpen && !Instance.splitSource.HasValue && !Instance.dragSource.HasValue;
+		&& !Instance.craftingCategoryOpen && !Instance.splitSource.HasValue && !Instance.dragSource.HasValue && !Instance.HasExternalDrop;
 	internal static bool MinimapVisible => Instance.rightPage < 0 && Instance.display.Owner == null && !MobileShop && !Instance.ReforgePageOpen;
 	private static readonly string[] LeftTabIcons = { "Bag", "House", "Pvp" };
 	internal static bool OwnsContact(int id) => id >= 0 && Active
-		&& (Instance.touchId == id || Instance.worldUseFinger == id || Instance.magicScrollFinger == id || Instance.magicDragFinger == id);
+		&& (Instance.touchId == id || Instance.worldUseFinger == id);
 	internal static void OpenedFromControl()
 	{
 		// The newly visible bag tab must not receive the press that opened it.
 		Instance.suppressOpeningPointer = true;
 		Instance.pointerNeedsRelease = true;
 	}
-	internal static bool BlocksWorldUse => Active && (Instance.dragSource.HasValue || Instance.touchId >= 0
+	internal static bool BlocksWorldUse => Active && (Instance.HasExternalDrop || Instance.dragSource.HasValue || Instance.touchId >= 0
 		|| (Instance.pointerDown && Instance.HitArea(Instance.pointer))
 		|| Instance.HitArea(new Vector2(Main.mouseX, Main.mouseY)));
-	private bool HitArea(Vector2 p) => MobileCalamityUiSystem.IsMachineSlot(p) || HitsInventoryUi(p);
+	private bool HitArea(Vector2 p) => HitsInventoryUi(p);
 	internal static bool HitsInventoryUi(Vector2 p) => Active && Instance.ContainsInventoryUi(p);
 	private bool ContainsInventoryUi(Vector2 p)
 	{
@@ -103,31 +101,6 @@ public partial class MobileInventorySystem : MobileSystem
 		if (recordingHitAreas && area.Width > 0 && area.Height > 0) drawingHitAreas.Add(area);
 	}
 
-	[AttributeUsage(AttributeTargets.Method)]
-	private sealed class DropTargetAttribute(string mod, int priority, bool clearSplit = true) : Attribute
-	{
-		internal string Mod => mod;
-		internal int Priority => priority;
-		internal bool ClearSplit => clearSplit;
-	}
-
-	private readonly List<(string Mod, Func<Vector2, bool> Handle, bool ClearSplit)> dropAdapters = new();
-
-	public override void PostSetupContent()
-	{
-		// Resolve optional handlers only after the mod list is available.
-		// Every PE inventory also needs the shared search and UIElement targets.
-		dropAdapters.Clear();
-		var targets = GetType().GetMethods(BindingFlags.Instance | BindingFlags.NonPublic)
-			.Select(method => (method, target: method.GetCustomAttribute<DropTargetAttribute>()))
-			.Where(pair => pair.target != null && ModLoader.HasMod(pair.target.Mod))
-			.OrderBy(pair => pair.target.Priority);
-		dropAdapters.Add((null, point => MobileExternalUiSystem.DropItemOnSearch(point, dragSource.Value.Item), false));
-		foreach (var (method, target) in targets)
-			dropAdapters.Add((target.Mod, method.CreateDelegate<Func<Vector2, bool>>(this), target.ClearSplit));
-		dropAdapters.Add((null, DropOnStorageSlot, true));
-	}
-
 	public override void Load()
 	{
 		if (!Main.dedServ) On_Main.DoDraw_UpdateCameraPosition += UpdateInventoryCamera;
@@ -139,7 +112,8 @@ public partial class MobileInventorySystem : MobileSystem
 	}
 	public override void Unload()
 	{
-		dropAdapters.Clear();
+		FinishExternalDrop();
+		ClearExternalPickup();
 		RegisterReforgePanel(null, null);
 		DisposeHotbarDetails();
 		repeatingOutput = null;
@@ -175,7 +149,6 @@ public partial class MobileInventorySystem : MobileSystem
 		selectedSlot = -1;
 		selectedContainerSlot = null;
 		selectedContainerItem = null;
-		ClearSelectedMagicItem();
 		selectedEquipment = null;
 		selectedEquipmentItem = null;
 		touchId = -1;
@@ -203,7 +176,7 @@ public partial class MobileInventorySystem : MobileSystem
 
 	internal void DrawInventoryForeground()
 	{
-		DrawSelectedMagicSlot();
+		EndExternalDropFrame();
 		DrawInventoryDragPreview();
 	}
 
@@ -211,6 +184,11 @@ public partial class MobileInventorySystem : MobileSystem
 	internal void ReadPointer()
 	{
 		inputVersion++;
+		// A skipped foreground pass must not discard an item on a later frame.
+		worldDrop = null;
+		hoverClaim = null;
+		if (externalDrop != null && (!CanPlaceExternal || externalDrop.Phase == MobileModPopupTouch.Phase.Up))
+			FinishExternalDrop();
 		if (!MobileShop) pendingOffer = null;
 		pendingRightItem = null;
 		pendingRightSlot = null;
@@ -222,6 +200,7 @@ public partial class MobileInventorySystem : MobileSystem
 		}
 		if (Main.ingameOptionsWindow || MobileMenuSystem.EditingInterfaceLayout
 			|| MobileJoystickInput.UseNativeInterface && renameChest == null) {
+			ClearExternalPickup();
 			pendingOffer = null;
 			pendingPointerPress = null;
 			ClearWorldUse();
@@ -634,7 +613,7 @@ public partial class MobileInventorySystem : MobileSystem
 						}
 						if (slot.IsEquipment) SelectEquipment(slot);
 						BeginInventoryDrag(slot);
-						if (!items[index].IsAir && !MobileExternalUiSystem.HasBagStoragePanel) OpenItemDetails(slot);
+						if (!items[index].IsAir) OpenItemDetails(slot);
 					}
 				}
 				used = true;
@@ -646,12 +625,12 @@ public partial class MobileInventorySystem : MobileSystem
 		Item displayed = dragging && dragSource is { } source && source.SameSlot(slot) && ReferenceEquals(slot.Item, dragItem)
 			? dragRemainder : slot.Item;
 		bool selectedCoinOrAmmo = rightPage == 2 && context is (ItemSlot.Context.InventoryCoin or ItemSlot.Context.InventoryAmmo)
-			&& index == selectedSlot && !dragging && !magicDragging && !HasSelectedMagicSlot;
+			&& index == selectedSlot && !dragging;
 		bool dim = dragging && dragFromTouch && dragSource is { IsAccessory: true } && !slot.IsAccessory
 			&& (slot.IsEquipment || context is ItemSlot.Context.InventoryAmmo or ItemSlot.Context.InventoryCoin);
-		bool selectedStorage = !dragging && !magicDragging && selectedContainerSlot is { } selected && selected.Index == index
+		bool selectedStorage = !dragging && selectedContainerSlot is { } selected && selected.Index == index
 			&& ReferenceEquals(selected.Items, items) && ContainerSelectionValid;
-		bool selectedGear = !dragging && !magicDragging && slot.IsEquipment && IsSelectedEquipment(slot);
+		bool selectedGear = !dragging && slot.IsEquipment && IsSelectedEquipment(slot);
 		Texture2D selection = null;
 		if (UiTextureAssets.UseMobileTextures && (selectedStorage || selectedGear)
 			&& TextureProfile?.InventoryElementTextures?.ContainsKey(element.Id) != true
