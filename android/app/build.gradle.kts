@@ -172,8 +172,8 @@ android {
         buildConfigField("boolean", "DECK_RESTORE_CLIENT", fullClient.toString())
         minSdk = if (arm32) 25 else 28
         targetSdk = 37
-        versionCode = 1040437
-        versionName = "0.2.2"
+        versionCode = 1040438
+        versionName = "0.2.2.1"
 
         externalNativeBuild {
             cmake {
