@@ -11,6 +11,7 @@ extern void tml_ui_upload_icon(void *engine, uint8_t icon_id, int32_t width, int
 extern void tml_ui_upload_thumb(void *engine, uint64_t thumb_id, int32_t width, int32_t height, const uint8_t *rgba, int32_t len);
 extern int32_t tml_ui_set_state(void *engine, const uint8_t *data, int32_t len);
 extern void tml_ui_touch(void *engine, int32_t action, float x, float y);
+extern void tml_ui_scroll(void *engine, float x, float y, float delta_y);
 extern int32_t tml_ui_back(void *engine);
 extern int32_t tml_ui_prepare_frame(void *engine, float dt_secs);
 extern int32_t tml_ui_needs_redraw(void *engine);
@@ -119,6 +120,14 @@ TML_UI_JNI(void, nativeTouch)(JNIEnv *env, jclass cls, jlong handle, jint action
     (void)cls;
     if (handle != 0) {
         tml_ui_touch((void *)(uintptr_t)handle, action, x, y);
+    }
+}
+
+TML_UI_JNI(void, nativeScroll)(JNIEnv *env, jclass cls, jlong handle, jfloat x, jfloat y, jfloat delta_y) {
+    (void)env;
+    (void)cls;
+    if (handle != 0) {
+        tml_ui_scroll((void *)(uintptr_t)handle, x, y, delta_y);
     }
 }
 

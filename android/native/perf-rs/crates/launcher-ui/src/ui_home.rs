@@ -460,6 +460,25 @@ impl UiController {
         }
     }
 
+    pub fn on_scroll(&mut self, x: f32, y: f32, delta_y: f32, density: f32) {
+        let save_panel = matches!(&self.state.library, LibraryPayload::Saves(s) if !s.expanded.is_empty());
+        let modal_open = save_panel || self.state.modal_kind != ModalKind::None || self.local_confirm.is_some();
+        let overlay_open = modal_open || self.open_dropdown_id.is_some();
+        if self.state.screen_mode == ScreenMode::DotnetDownload
+            || overlay_open
+            || self.max_scroll <= 0.5
+            || !delta_y.is_finite()
+            || delta_y.abs() <= f32::EPSILON
+            || !self.scroll_viewport.contains(x, y)
+        {
+            return;
+        }
+        let step = 64.0 * density.max(1.0);
+        // Android reports positive AXIS_VSCROLL for scrolling up and negative for scrolling down.
+        self.scroll_vel = 0.0;
+        self.scroll_y = (self.scroll_y - delta_y * step).clamp(0.0, self.max_scroll);
+    }
+
     pub fn on_back(&mut self) -> bool {
         if self.state.screen_mode == ScreenMode::DotnetDownload {
             self.actions.push_back("cancel".into());
@@ -2330,5 +2349,26 @@ mod tests {
             assert_eq!(row.w + 12.0, 320.0);
             assert_eq!(row.right() + 6.0, width - 24.0);
         }
+    }
+
+    #[test]
+    fn mouse_wheel_scrolls_within_the_viewport_unless_an_overlay_is_open() {
+        let mut ctrl = UiController::new();
+        ctrl.max_scroll = 240.0;
+        ctrl.scroll_viewport = Rect::new(0.0, 0.0, 390.0, 800.0);
+
+        ctrl.on_scroll(195.0, 400.0, -1.0, 2.5);
+        assert_eq!(ctrl.scroll_y, 160.0);
+        ctrl.on_scroll(195.0, 400.0, -5.0, 2.5);
+        assert_eq!(ctrl.scroll_y, 240.0);
+        ctrl.on_scroll(195.0, 400.0, 5.0, 2.5);
+        assert_eq!(ctrl.scroll_y, 0.0);
+
+        ctrl.on_scroll(195.0, 400.0, -1.0, 2.5);
+        ctrl.on_scroll(10.0, 900.0, 1.0, 2.5);
+        assert_eq!(ctrl.scroll_y, 160.0);
+        ctrl.open_dropdown_id = Some(1);
+        ctrl.on_scroll(195.0, 400.0, -1.0, 2.5);
+        assert_eq!(ctrl.scroll_y, 160.0);
     }
 }
