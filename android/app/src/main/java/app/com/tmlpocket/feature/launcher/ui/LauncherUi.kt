@@ -215,7 +215,7 @@ internal class LauncherUi(
                     startGuidedAndroidSetup(detected)
                 } else {
                     guidedSetupStage = GuidedSetupStage.ManualAssets
-                    if (compatible.isEmpty()) notify("No compatible Terraria PE detected. Choose Steam, GOG, or local import to add game assets.")
+                    if (compatible.isEmpty()) notify("No compatible Terraria PE detected. Launch the Steam client or use the GOG edition.")
                 }
             } catch (cancelled: CancellationException) {
                 throw cancelled
@@ -262,8 +262,12 @@ internal class LauncherUi(
     var handoff by mutableStateOf(false)
     var launchError by mutableStateOf("")
     var lastLaunch = JSONObject()
+    private val transition = GameLaunchTransition()
+    val launching get() = transition.active
+    val showingGameLoading get() = launching && launchError.isEmpty()
+
     fun finishLaunch() {
-        launching = false
+        transition.finish()
         launchProgressPercent = 0
         modLoad = null
         launchModsDir = ""
@@ -272,7 +276,6 @@ internal class LauncherUi(
         launchError = ""
     }
 
-    var launching by mutableStateOf(false)
     var missingPe by mutableStateOf(false)
     var returnToGame by mutableStateOf<(() -> Unit)?>(null)
     val pages = mutableStateListOf("home")
@@ -388,50 +391,76 @@ internal class LauncherUi(
             perfFixesConflictDismissed = false
         }
         if (method == "launch") {
-            if (launching || state.optBoolean("launchBlocked", state.optBoolean("busy"))) return@run
-            if (state.has("runtimeAvailability") && !state.optBoolean("runtime") && canDownloadDotnetRuntime) {
-                openRuntimeSetup()
-                return@run
-            }
-            if (!perfFixesConflictDismissed && !params.has("editor")) {
-                perfFixesConflict = evaluatePerfFixesConflict(state, params)
-                if (perfFixesConflict != null) return@run
-            }
-            if (!lowRamDismissed && !params.has("editor")) {
-                lowRamWarning = evaluateLowRam(activity, state, params)
-                if (lowRamWarning != null) return@run
-            }
-            perfFixesConflictDismissed = false
-            lastLaunch = JSONObject(params.toString())
-            launchHistory.clear()
-            launchError = ""
-            launchStage = 0
-            launchProgressPercent = 5
-            handoff = false
-            missingPe = false
-            launchDetail = "Checking game assets…"
-            launching = true
-            try {
-                val result = request(method, params) as? JSONObject
-                if (!launching) return@run
-                missingPe = result?.optBoolean("missingTerrariaPe") == true
-                if (missingPe) {
-                    launchError = "No supported Terraria mobile edition was found on this device."
-                    launchDetail = launchError
-                    launching = false
-                } else {
-                    launchStage = 2
-                    launchProgressPercent = maxOf(launchProgressPercent, 22)
-                    launchDetail = "Opening the game…"
-                    handoff = true
-                }
-            } catch (cancelled: CancellationException) { throw cancelled }
-            catch (failure: Exception) {
-                launchError = failure.localizedMessage ?: failure.javaClass.simpleName
-                launchDetail = launchError
-                launching = false
-            }
+            if (!launching) launchGame(params)
         } else request(method, params)
+    }
+
+    fun launchFromSteam(check: suspend () -> JSONObject?) = run {
+        transition.prepareSteam {
+            resetLoadingProgress()
+            check()?.let { launchGame(it) }
+        }
+    }
+
+    fun cancelLaunch() {
+        if (handoff) return
+        if (transition.cancelSteamCheck()) {
+            if (operationRunning("store.deck.check")) action("cancel", params("operation" to "store.deck.check"))
+        } else action("cancel", params("operation" to "launch.check"))
+    }
+
+    private fun resetLoadingProgress() {
+        launchHistory.clear()
+        launchError = ""
+        launchStage = 0
+        launchProgressPercent = 5
+        modLoad = null
+        launchModsDir = ""
+        handoff = false
+        missingPe = false
+        launchDetail = "Checking game assets…"
+    }
+
+    private suspend fun launchGame(params: JSONObject) {
+        if (state.optBoolean("launchBlocked", state.optBoolean("busy"))) return
+        if (state.has("runtimeAvailability") && !state.optBoolean("runtime") && canDownloadDotnetRuntime) {
+            openRuntimeSetup()
+            return
+        }
+        if (!perfFixesConflictDismissed && !params.has("editor")) {
+            perfFixesConflict = evaluatePerfFixesConflict(state, params)
+            if (perfFixesConflict != null) return
+        }
+        if (!lowRamDismissed && !params.has("editor")) {
+            lowRamWarning = evaluateLowRam(activity, state, params)
+            if (lowRamWarning != null) return
+        }
+        perfFixesConflictDismissed = false
+        lastLaunch = JSONObject(params.toString())
+        if (!launching) resetLoadingProgress()
+        transition.beginLaunch()
+        try {
+            val result = request("launch", params) as? JSONObject
+            if (!launching) return
+            missingPe = result?.optBoolean("missingTerrariaPe") == true
+            if (missingPe) {
+                launchError = "No supported Terraria mobile edition was found on this device."
+                launchDetail = launchError
+                transition.finish()
+            } else {
+                launchStage = 2
+                launchProgressPercent = maxOf(launchProgressPercent, 22)
+                launchDetail = "Opening the game…"
+                handoff = true
+            }
+        } catch (cancelled: CancellationException) {
+            transition.finish()
+            throw cancelled
+        } catch (failure: Exception) {
+            launchError = failure.localizedMessage ?: failure.javaClass.simpleName
+            launchDetail = launchError
+            transition.finish()
+        }
     }
     override fun run(block: suspend () -> Unit) {
         activity.lifecycleScope.launch {

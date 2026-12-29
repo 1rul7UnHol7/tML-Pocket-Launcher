@@ -4,6 +4,8 @@ import java.net.HttpURLConnection
 import java.net.URL
 import java.security.MessageDigest
 import app.com.tmlpocket.feature.releases.TmlReleaseClient.DownloadException
+import app.com.tmlpocket.feature.releases.TmlReleaseSource
+import java.io.IOException
 import org.junit.Assert.*
 import org.junit.Rule
 import org.junit.Test
@@ -43,6 +45,56 @@ class SteamTransfersTest {
             assertArrayEquals(body, file.readBytes())
         }
         assertEquals(2, requests)
+    }
+
+    @Test fun packageRoutesFollowTheLinuxRuntimeRegionAndKeepTheOriginalFallbacks() {
+        val global = listOf("https://client-update.steamstatic.com/", "https://client-update.akamai.steamstatic.com/",
+            "https://client-update.fastly.steamstatic.com/")
+        val mainland = listOf("https://client-update.queniuqe.com/", "https://media.st.dl.eccdnx.com/client/") + global
+        fun checkRoute(network: String?, system: String, expected: List<String>) {
+            val requested = mutableListOf<String>()
+            val transfers = SteamTransfers(TmlReleaseSource.forCountry(network, system)) { url ->
+                requested.add(url)
+                throw IOException("Unavailable mirror")
+            }
+            assertThrows(IOException::class.java) { transfers.fetch(tmp.root, part) { _, _ -> } }
+            assertEquals(expected.map { it + part.file }, requested)
+            requested.clear()
+            assertThrows(IOException::class.java) { transfers.manifest("steamdeck_publicbeta") }
+            assertEquals(global.map { it + "steam_client_steamdeck_publicbeta_linuxarm64" }, requested)
+        }
+        checkRoute("cn", "US", mainland)
+        checkRoute(null, "CN", mainland)
+        checkRoute("US", "CN", global)
+        checkRoute("HK", "CN", global)
+        checkRoute("", "", global)
+    }
+
+    @Test fun switchRegionsWithoutLosingVerifiedRangesOrDownloadingTwice() {
+        val global = SteamTransfers(TmlReleaseSource.GITHUB) { url ->
+            response(url, body.copyOf(3))
+        }
+        assertThrows(IOException::class.java) { global.fetch(tmp.root, part) { _, _ -> } }
+        var attempts = 0
+        val local = SteamTransfers(TmlReleaseSource.GITEE) { url ->
+            if (++attempts == 1) throw IOException("First mirror unavailable")
+            assertEquals("https://media.st.dl.eccdnx.com/client/bins.zip", url)
+            response(url, body.copyOfRange(3, 7), 3) { assertEquals("bytes=3-", it) }
+        }
+        val file = local.fetch(tmp.root, part) { _, _ -> }
+        assertArrayEquals(body, file.readBytes())
+        assertEquals(2, attempts)
+        assertEquals(file, global.fetch(tmp.root, part) { _, _ -> fail("Already cached") })
+    }
+
+    @Test fun rejectBadRegionalBytesBeforeFallingBackToTheOrigin() {
+        val requested = mutableListOf<String>()
+        val transfers = SteamTransfers(TmlReleaseSource.GITEE) { url ->
+            requested.add(url)
+            response(url, if (requested.size == 3) body else "invalid".toByteArray())
+        }
+        assertArrayEquals(body, transfers.fetch(tmp.root, part) { _, _ -> }.readBytes())
+        assertEquals("https://client-update.steamstatic.com/bins.zip", requested.last())
     }
 
     @Test fun corruptedPackagesNeverReachTheCache() {

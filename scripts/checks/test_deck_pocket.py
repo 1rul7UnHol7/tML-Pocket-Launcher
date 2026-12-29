@@ -1,6 +1,9 @@
 """Exercise the Deck compatibility tool without starting Steam or a game."""
 import io
+import os
 from pathlib import Path, PurePosixPath
+import shutil
+import subprocess
 import sys
 import tarfile
 import tempfile
@@ -9,10 +12,46 @@ from unittest.mock import mock_open, patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "build"))
 import deck_play
+import build_deck_bridge as bridge
 import prepare_deck_pocket as pack
 
 
 class DeckPocketTest(unittest.TestCase):
+    def test_bridge_patch_leaves_checkout_untouched_and_rejects_drift(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            original = root / "server/server_memory.c"
+            original.parent.mkdir()
+            original.write_bytes(b"unrelated version\n")
+            work = root / "work"
+            work.mkdir()
+            with self.assertRaisesRegex(RuntimeError, "Cannot apply the Steam AHB patch"):
+                bridge.steam_memory_source(root, work)
+            self.assertEqual(original.read_bytes(), b"unrelated version\n")
+
+    def test_only_main_webhelper_gets_graphics_arguments(self):
+        bash = shutil.which("bash")
+        if os.name == "nt":
+            bash = Path(shutil.which("git")).parents[1] / "bin/bash.exe"
+        if not bash or not Path(bash).is_file():
+            self.skipTest("Bash unavailable")
+        wrapper = Path(pack.__file__).with_name("deck_taskset.sh")
+        helper = "/usr/bin/bash" if os.name == "nt" else str(bash)
+        env = dict(os.environ, DD_STEAM_WEBHELPER=helper, VKBRIDGE_HIDE_EXTS="VK_OTHER")
+
+        def invoke(*args):
+            cmd = [bash, wrapper, "1", helper, "-c", 'printf "%s\\n" "$VKBRIDGE_HIDE_EXTS" "$@"', "helper", *args]
+            return subprocess.check_output(cmd, text=True, env=env).splitlines()
+
+        main = invoke("argument with spaces")
+        self.assertEqual(main[0].split(","), [
+            "VK_OTHER", "VK_KHR_imageless_framebuffer", "VK_EXT_extended_dynamic_state",
+            "VK_EXT_extended_dynamic_state2", "VK_EXT_vertex_input_dynamic_state",
+        ])
+        self.assertEqual(main[1], "argument with spaces")
+        self.assertEqual(main.count("--use-angle=vulkan"), 1)
+        self.assertEqual(invoke("--type=renderer", "arg"), ["VK_OTHER", "--type=renderer", "arg"])
+
     def test_tool_accepts_only_tml_and_forwards_no_arguments(self):
         with (
             patch("builtins.open", mock_open(read_data="session")),
@@ -82,9 +121,12 @@ class DeckPocketTest(unittest.TestCase):
                                      "steam/taskset", "steam/Deck-Pocket-LICENSE.txt", "steam/tool/launch",
                                      "steam/tool/compatibilitytool.vdf", "steam/tool/toolmanifest.vdf"})
             wrapper = (output / "steam/taskset").read_bytes()
-            self.assertIn(b"unset LIBGL_KOPPER_DISABLE", wrapper)
-            self.assertIn(b"--use-angle=gl ", wrapper)
-            for retired in (b"\r", b"kgsl", b"libdeck_drm", b"turnip", b"--use-angle=vulkan"):
+            self.assertIn(b"--use-gl=angle --use-angle=vulkan", wrapper)
+            self.assertIn(b"--disable-gl-extensions=GL_EXT_multisampled_render_to_texture", wrapper)
+            self.assertIn(b"VK_KHR_imageless_framebuffer", wrapper)
+            self.assertIn(b"--disable-angle-features=supportsImagelessFramebuffer", wrapper)
+            for retired in (b"\r", b"kgsl", b"libdeck_drm", b"turnip", b"--use-angle=gl",
+                            b"KOPPER", b"--disable-gpu-compositing", b"--disable-gpu-rasterization", b"--enable-logging"):
                 self.assertNotIn(retired, wrapper)
             self.assertFalse((Path(tmp) / "build/deck-delivery").exists())
 

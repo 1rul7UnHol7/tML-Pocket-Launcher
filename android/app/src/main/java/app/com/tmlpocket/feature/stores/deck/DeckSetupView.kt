@@ -18,10 +18,11 @@ import app.com.tmlpocket.R
 internal class DeckSetupView(
     context: Context,
     private val style: DeckStyle,
+    online: Boolean,
     onBack: () -> Unit,
     onAction: () -> Unit,
 ) : ScrollView(context) {
-    private val labels = listOf(R.string.deck_runtime, R.string.deck_unpack, R.string.deck_client, R.string.deck_open)
+    private val stages = DeckStep.forBuild(online)
     private val steps = mutableListOf<Pair<TextView, TextView>>()
     private val elapsed = style.label(12).apply { setTextColor(style.muted) }
     private val title = style.label(21, true).apply { accessibilityLiveRegion = ACCESSIBILITY_LIVE_REGION_POLITE }
@@ -105,7 +106,14 @@ internal class DeckSetupView(
         orientation = LinearLayout.VERTICAL
         background = style.panel()
         setPadding(dp(12), dp(16), dp(12), dp(16))
-        for ((index, label) in labels.withIndex()) {
+        for ((index, step) in stages.withIndex()) {
+            val label = when (step) {
+                DeckStep.RUNTIME -> R.string.deck_runtime
+                DeckStep.EXTRACT -> R.string.deck_unpack
+                DeckStep.ONLINE -> R.string.deck_online
+                DeckStep.CLIENT -> R.string.deck_client
+                DeckStep.OPEN -> R.string.deck_open
+            }
             val number = style.label(13, true).apply { gravity = Gravity.CENTER }
             val caption = style.label(14, true).apply { setText(label) }
             steps.add(number to caption)
@@ -132,6 +140,7 @@ internal class DeckSetupView(
         title.setText(when {
             next.error != null -> R.string.deck_failed
             paused -> R.string.deck_paused
+            next.step == DeckStep.ONLINE -> if (next.downloading) R.string.deck_online_download else R.string.deck_online
             next.packageCount > 0 -> R.string.deck_download
             next.downloading -> if (next.step == DeckStep.RUNTIME) R.string.deck_runtime_download else R.string.deck_client_download
             next.step == DeckStep.RUNTIME -> if (next.sample == null) R.string.deck_checking else R.string.deck_verify
@@ -144,9 +153,10 @@ internal class DeckSetupView(
 
     private fun showStep(step: DeckStep) {
         displayedStep = step
+        val position = stages.indexOf(step)
         steps.forEachIndexed { index, (number, caption) ->
-            val current = index == step.ordinal
-            val past = index < step.ordinal
+            val current = index == position
+            val past = index < position
             number.text = if (past) "✓" else (index + 1).toString()
             number.background = style.shape(if (current) style.accent else style.selected, dp(14).toFloat())
             number.setTextColor(if (current) style.background else if (past) style.accent else style.muted)

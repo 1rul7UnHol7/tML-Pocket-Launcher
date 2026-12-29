@@ -81,7 +81,7 @@
       "corePolicy": "APK runtime extract",
       "versionPath": "Independent tModLoader releases keyed by canonical UUID or legacy key.",
       "versionPolicy": "Journaled atomic swap",
-      "assetsPath": "Shared desktop Terraria Content/ assets imported from Steam, GOG, or PE.",
+      "assetsPath": "Shared Terraria Content/ assets from Steam, GOG, or PE.",
       "assetsPolicy": "Shared · never wiped",
       "savePath": "Worlds, Players, Mods, enabled.json, MobileControls.json, and SHA-1 load cache.",
       "savePolicy": "Persistent · isolated",
@@ -523,8 +523,8 @@
         "zh": "feature/installation · 事务日志"
       },
       "summary": {
-        "en": "Validates Steam/GOG/tML ZIP archives, stages files outside live directories, and commits multi-version catalogs using a recoverable transaction journal.",
-        "zh": "校验 Steam/GOG/tML 压缩包，在独立暂存区解包并通过可恢复事务日志原子提交多版本目录。"
+        "en": "Detects games installed by the Steam client. Validates and stages GOG and tML packages and commits them with a recoverable transaction journal.",
+        "zh": "识别 Steam 客户端已安装的游戏。校验 GOG 和 tML 安装包，在独立暂存区解包并通过可恢复的事务日志提交。"
       },
       "paths": [
         "android/app/src/main/java/app/com/tmlpocket/feature/installation"
@@ -2459,8 +2459,8 @@
         "zh": "商店、资源导入与模组加速管线"
       },
       "subtitle": {
-        "en": "How Steam, GOG, and Terraria PE assets are imported transactionally, and how Workshop downloads & ModLoadAccelerator cut load times.",
-        "zh": "Steam、GOG 与 Terraria PE 资源如何以事务方式安全导入，以及工坊连接池与 ModLoadAccelerator 如何显著提速模组加载。"
+        "en": "How the launcher finds Steam games, installs GOG and Terraria PE assets, and speeds up mod loading with Workshop downloads and ModLoadAccelerator.",
+        "zh": "启动器如何识别 Steam 游戏、安装 GOG 和 Terraria PE 资源，以及工坊连接池与 ModLoadAccelerator 如何加快模组加载。"
       },
       "width": 1380,
       "height": 660,
@@ -2642,8 +2642,8 @@
         "zh": "3. 事务型多版本安装器"
       },
       "body": {
-        "en": "Steam ZIPs, GOG installers, and Terraria PE conversions are staged and committed through a durable journal into UUID-isolated tML directories.",
-        "zh": "Steam 压缩包、GOG 安装包与 Terraria PE 转换资源均经过暂存与事务日志，安全提交到按 UUID 隔离的多版本目录。"
+        "en": "Steam games stay in the client library. GOG installs and Terraria PE conversions use staging directories and a transaction journal for recovery.",
+        "zh": "Steam 游戏保留在客户端的库中。安装 GOG 版和转换 Terraria PE 资源时，启动器使用暂存目录和事务日志，以便在中断后恢复。"
       }
     },
     {

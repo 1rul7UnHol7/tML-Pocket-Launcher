@@ -26,7 +26,7 @@ internal class GamePackageInstallerTest(private val reader: PackageZipReader) {
     private val installer get() = GamePackageInstaller(root, reader)
     private val journal get() = File(root, ".package-install-transaction.json")
     private val games get() = File(root, "games")
-    private val installedImage get() = File(games, "terraria-steam/Content/Images/Player.xnb")
+    private val installedImage get() = File(games, "terraria-gog/Content/Images/Player.xnb")
 
     private fun zip(vararg entries: Pair<String, String>): File {
         val file = temporary.newFile()
@@ -45,11 +45,38 @@ internal class GamePackageInstallerTest(private val reader: PackageZipReader) {
         "launcher-package.json" to """{"format":1,"appId":105600,"version":"1.4.4.9"}""",
     )
 
+    @Test fun steamAndLegacyArchiveTypesCannotReplaceAnInstallation() {
+        installer.importPackage(PackageKind.TERRARIA_GOG, desktop("original"))
+        val archive = desktop("replacement")
+        for (kind in listOf(PackageKind.TERRARIA, PackageKind.TERRARIA_STEAM, PackageKind.MOBILE_TERRARIA)) {
+            assertThrows(IllegalArgumentException::class.java) { installer.importPackage(kind, archive) }
+        }
+        assertEquals(TerrariaSource.GOG, installer.terrariaSource())
+        assertEquals("original", installedImage.readText())
+        assertEquals(listOf("terraria-gog"), games.list()!!.toList())
+        assertFalse(journal.exists())
+    }
+
+    @Test fun gogInstallationLeavesUnmarkedLegacySteamFilesAlone() {
+        val legacy = File(games, "terraria/Content/Images/Player.xnb")
+        legacy.parentFile!!.mkdirs()
+        legacy.writeText("legacy")
+        File(root, "installed-packages.json").writeText(
+            """{"TERRARIA":{"root":"","content":"Content","version":"1.4.4"}}"""
+        )
+        installer.importPackage(PackageKind.TERRARIA_GOG, desktop("gog"))
+        assertEquals("legacy", legacy.readText())
+        assertEquals("gog", installedImage.readText())
+        assertEquals(TerrariaSource.GOG, installer.terrariaSource())
+        installer.selectTerraria(TerrariaSource.STEAM)
+        assertEquals(TerrariaSource.STEAM, installer.terrariaSource())
+    }
+
     @Test fun rejectsUnsafeAndConflictingPathsWithoutReplacingExistingData() {
-        installer.importPackage(PackageKind.TERRARIA, desktop("original"))
+        installer.importPackage(PackageKind.TERRARIA_GOG, desktop("original"))
         for (path in listOf("../outside", "/absolute", "C:/escape", "Content/Images/PLAYER.xnb")) {
             val archive = zip("Content/Images/Player.xnb" to "replacement", path to "invalid")
-            assertThrows(IOException::class.java) { installer.importPackage(PackageKind.TERRARIA, archive) }
+            assertThrows(IOException::class.java) { installer.importPackage(PackageKind.TERRARIA_GOG, archive) }
             assertEquals("original", installedImage.readText())
             assertFalse(File(games, "outside").exists())
             assertFalse(journal.exists())
@@ -58,31 +85,31 @@ internal class GamePackageInstallerTest(private val reader: PackageZipReader) {
 
     @Test fun damagedArchiveLeavesNoStagingDirectory() {
         val archive = temporary.newFile().apply { writeText("this is not a complete zip archive") }
-        assertThrows(IOException::class.java) { installer.importPackage(PackageKind.TERRARIA, archive) }
+        assertThrows(IOException::class.java) { installer.importPackage(PackageKind.TERRARIA_GOG, archive) }
         assertTrue(games.listFiles()!!.isEmpty())
         assertFalse(journal.exists())
     }
 
     @Test fun cancellationAfterBackupRestoresFilesAndManifest() {
-        installer.importPackage(PackageKind.TERRARIA, desktop("original"))
+        installer.importPackage(PackageKind.TERRARIA_GOG, desktop("original"))
         assertThrows(CancellationException::class.java) {
-            installer.importPackage(PackageKind.TERRARIA, desktop("next"), cancelled = {
+            installer.importPackage(PackageKind.TERRARIA_GOG, desktop("next"), cancelled = {
                 journal.exists() && !installedImage.exists()
             })
         }
         assertEquals("original", installedImage.readText())
-        assertEquals("1.4.4.9", installer.packageStatus(PackageKind.TERRARIA_STEAM))
+        assertEquals("1.4.4.9", installer.packageStatus(PackageKind.TERRARIA_GOG))
         assertFalse(journal.exists())
-        assertEquals(listOf("terraria-steam"), games.list()!!.toList())
+        assertEquals(listOf("terraria-gog"), games.list()!!.toList())
     }
 
     private class SimulatedProcessExit : Error()
 
     @Test fun restartRollsBackUncommittedReplacementAndKeepsUserData() {
         val save = File(root, "userdata/Worlds/a.wld").apply { parentFile!!.mkdirs(); writeText("saved") }
-        installer.importPackage(PackageKind.TERRARIA, desktop("original"))
+        installer.importPackage(PackageKind.TERRARIA_GOG, desktop("original"))
         assertThrows(SimulatedProcessExit::class.java) {
-            installer.importPackage(PackageKind.TERRARIA, desktop("next"), cancelled = {
+            installer.importPackage(PackageKind.TERRARIA_GOG, desktop("next"), cancelled = {
                 if (journal.exists() && installedImage.isFile && installedImage.readText() == "next") {
                     throw SimulatedProcessExit()
                 }
@@ -98,16 +125,16 @@ internal class GamePackageInstallerTest(private val reader: PackageZipReader) {
     }
 
     @Test fun restartAfterManifestCommitKeepsReplacementAndRetiresBackup() {
-        installer.importPackage(PackageKind.TERRARIA, desktop("original"))
+        installer.importPackage(PackageKind.TERRARIA_GOG, desktop("original"))
         val previous = JSONObject(File(root, "installed-packages.json").readText())
-        installer.importPackage(PackageKind.TERRARIA, desktop("replacement"))
+        installer.importPackage(PackageKind.TERRARIA_GOG, desktop("replacement"))
         val committed = JSONObject(File(root, "installed-packages.json").readText())
         val id = committed.getString("_transaction")
         val backup = File(games, ".backup-$id").apply { mkdir() }
         File(backup, "old").writeText("old files")
         // Recreate a process exit after the atomic manifest rename and before journal cleanup.
         journal.writeText(JSONObject().put("format", 1).put("id", id)
-            .put("kind", PackageKind.TERRARIA_STEAM.name).put("operation", "install")
+            .put("kind", PackageKind.TERRARIA_GOG.name).put("operation", "install")
             .put("phase", "prepared").put("hadDestination", true).put("hadStateFile", true)
             .put("oldState", previous).put("newState", committed).toString())
         installer.recoverBeforeRelocation()

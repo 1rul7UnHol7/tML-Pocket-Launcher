@@ -133,7 +133,9 @@ class MainActivity : ComponentActivity() {
     private val wallpaperWorker = java.util.concurrent.Executors.newSingleThreadExecutor()
     private val gameStorage by lazy { GameStorage(applicationContext) }
     private var hadFileAccess = false
-    private val deck = DeckLauncher(this)
+    private val deck = DeckLauncher(this) {
+        if (::ui.isInitialized && noticeAccepted) ui.action("refresh")
+    }
     private var launchPending = false
     private var returningFromGame = false
     private var launchMusicPlayer: LoadingMusicPlayer? = null
@@ -476,6 +478,8 @@ class MainActivity : ComponentActivity() {
         InstalledModTranslator.get(this).setForeground(true)
         super.onResume()
         enterImmersiveMode()
+        // A Steam result can arrive before the snapshot collector processes the new screen.
+        if (ui.showingGameLoading) setRustOwnership(false)
         rustView?.renderState?.resumed = true
         if (noticeAccepted) {
             resumeLauncher()
@@ -582,7 +586,7 @@ class MainActivity : ComponentActivity() {
                 rustCfg.updateDownloadStatus
                 rustCfg.updateDownloadDetail
                 rustCfg.pendingInstallApk
-                val owns = !(ui.launching && ui.launchError.isEmpty()) &&
+                val owns = !ui.showingGameLoading &&
                     !ui.rustOverlayCustomize &&
                     !rustLib.hasComposeOverlay &&
                     !rustCfg.hasComposeOverlay &&
@@ -607,16 +611,20 @@ class MainActivity : ComponentActivity() {
                 }
                 owns to bytes
             }.collect { (owns, bytes) ->
-                rustOwnsScreen = owns
-                rustBackCallback.isEnabled = owns
-                composeView?.visibility = if (owns) View.GONE else View.VISIBLE
                 if (owns && bytes != null) {
                     rustView?.updateState(bytes, ui.preferences.optString("launcherFont", "system"),
                         ui.launcherFontVersion, ui.launcherIconVersion)
                 }
-                rustView?.renderState?.ownsScreen = owns
+                setRustOwnership(owns)
             }
         }
+    }
+
+    private fun setRustOwnership(owns: Boolean) {
+        rustOwnsScreen = owns
+        rustBackCallback.isEnabled = owns
+        composeView?.visibility = if (owns) View.GONE else View.VISIBLE
+        rustView?.renderState?.ownsScreen = owns
     }
 
     private fun releaseGogBrowser() {
@@ -1992,6 +2000,9 @@ class MainActivity : ComponentActivity() {
                     val translator = InstalledModTranslator.get(this)
                     translator.setPlaying(true)
                     try {
+                        val enter = if (params.has("deckVersion") && ui.preferences.optBoolean("motion", true)) {
+                            R.anim.game_loading_enter
+                        } else 0
                         startActivity(
                             Intent(this, GameActivity::class.java)
                                 .putExtra(SteamOnlineInstall.EXTRA, params.has("deckVersion") &&
@@ -2008,7 +2019,7 @@ class MainActivity : ComponentActivity() {
                                 .putExtra("modsDir", modsDir)
                                 .putExtra("tmlVersion", it.optString("version"))
                                 .putExtra("musicStartMs", musicStartMs),
-                            ActivityOptions.makeCustomAnimation(this, 0, 0).toBundle(),
+                            ActivityOptions.makeCustomAnimation(this, enter, 0).toBundle(),
                         )
                     } catch (failure: RuntimeException) {
                         translator.setPlaying(false)

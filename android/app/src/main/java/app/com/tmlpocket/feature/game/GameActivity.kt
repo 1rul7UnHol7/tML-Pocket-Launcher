@@ -6,6 +6,7 @@ import android.content.Intent
 import android.content.ServiceConnection
 import android.os.IBinder
 import android.system.Os
+import app.com.tmlpocket.feature.stores.deck.DeckActivity
 import app.com.tmlpocket.feature.stores.deck.DeckOnlineService
 import java.io.File
 import app.com.tmlpocket.BuildConfig
@@ -14,8 +15,17 @@ import app.com.tmlpocket.feature.stores.deck.SteamOnlineInstall
 class GameActivity : org.libsdl.app.SDLActivity() {
     private var bound = false
     private val steam = object : ServiceConnection {
-        override fun onServiceConnected(name: ComponentName, service: IBinder) = Unit
+        override fun onServiceConnected(name: ComponentName, service: IBinder) {
+            setSteamAction {
+                if (service.isBinderAlive) startActivity(DeckActivity.fromGame(this@GameActivity))
+            }
+        }
+
+        override fun onNullBinding(name: ComponentName) = setSteamAction(null)
+        override fun onBindingDied(name: ComponentName) = setSteamAction(null)
+
         override fun onServiceDisconnected(name: ComponentName) {
+            setSteamAction(null)
             android.util.Log.w("DeckSession", "Steam session ended")
         }
     }

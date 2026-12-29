@@ -1,6 +1,12 @@
 package app.com.tmlpocket.feature.stores.deck
 
-internal enum class DeckStep { RUNTIME, EXTRACT, CLIENT, OPEN }
+internal enum class DeckStep {
+    RUNTIME, EXTRACT, ONLINE, CLIENT, OPEN;
+
+    companion object {
+        fun forBuild(online: Boolean) = entries.filter { online || it != ONLINE }
+    }
+}
 
 internal data class DeckSetupState(
     val step: DeckStep = DeckStep.RUNTIME,

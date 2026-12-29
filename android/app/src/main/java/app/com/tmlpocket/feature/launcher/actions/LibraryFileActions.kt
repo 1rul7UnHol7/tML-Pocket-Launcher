@@ -2,9 +2,16 @@ package app.com.tmlpocket.feature.launcher.actions
 
 import app.com.tmlpocket.feature.launcher.ui.LauncherUi
 import app.com.tmlpocket.feature.launcher.ui.RustLibraryState
+import app.com.tmlpocket.feature.launcher.ui.importKinds
 import app.com.tmlpocket.feature.launcher.ui.libraryCall
 import app.com.tmlpocket.feature.launcher.ui.libraryString
 import app.com.tmlpocket.feature.launcher.ui.params
+
+internal fun libraryImportKind(action: String): String? {
+    if (!action.startsWith("import:")) return null
+    val kind = action.removePrefix("import:")
+    return kind.takeIf { it == "vulkan-driver" || importKinds.any { (id, _) -> id == kind } }
+}
 
 internal fun handleLibraryFileAction(action: String, ui: LauncherUi, rustLib: RustLibraryState): Boolean {
     when {
@@ -61,7 +68,7 @@ internal fun handleLibraryFileAction(action: String, ui: LauncherUi, rustLib: Ru
         }
 
         // File Imports & Patches
-        action.startsWith("import:") -> rustLib.overlayImportKind = action.removePrefix("import:")
+        action.startsWith("import:") -> rustLib.overlayImportKind = libraryImportKind(action) ?: return false
         action.startsWith("patches.scope:") -> ui.patchScope = action.removePrefix("patches.scope:")
         action.startsWith("patches.settings:") -> rustLib.overlayPatchId = action.removePrefix("patches.settings:")
         action.startsWith("patches.toggle:") -> {

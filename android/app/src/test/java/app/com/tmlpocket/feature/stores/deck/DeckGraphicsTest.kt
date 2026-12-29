@@ -1,23 +1,36 @@
 package app.com.tmlpocket.feature.stores.deck
 
 import java.io.DataInputStream
+import java.nio.file.FileSystemException
 import java.nio.file.Files
 import org.json.JSONObject
 import org.junit.Assert.*
+import org.junit.Assume.assumeNoException
 import org.junit.Test
 
 class DeckGraphicsTest {
     @Test fun systemBridgeIsTheOnlyGuestDriver() {
-        val env = mutableMapOf("VK_DRIVER_FILES" to "old", "VK_ICD_FILENAMES" to "old")
+        val env = mutableMapOf(
+            "VK_DRIVER_FILES" to "old", "VK_ICD_FILENAMES" to "old",
+            "GALLIUM_DRIVER" to "zink", "MESA_LOADER_DRIVER_OVERRIDE" to "zink", "LIBGL_KOPPER_DRI2" to "true",
+        )
         DeckGraphics.configure(env)
         assertEquals("/run/ral/vulkan.json", env["VK_ICD_FILENAMES"])
         assertEquals(env["VK_ICD_FILENAMES"], env["VK_DRIVER_FILES"])
         assertEquals("/run/ral/vulkan.sock", env["VKBRIDGE_SOCKET"])
-        assertEquals("zink", env["GALLIUM_DRIVER"])
-        assertEquals("zink", env["MESA_LOADER_DRIVER_OVERRIDE"])
-        assertEquals("true", env["LIBGL_KOPPER_DRI2"])
+        assertNull(env["GALLIUM_DRIVER"])
+        assertNull(env["MESA_LOADER_DRIVER_OVERRIDE"])
+        assertNull(env["LIBGL_KOPPER_DRI2"])
         val driver = JSONObject(DeckGraphics.manifest).getJSONObject("ICD")
         assertEquals("/ral-code/libvulkan_droidbridge.so", driver.getString("library_path"))
+    }
+
+    @Test fun steamAndItsBrowserUseVulkan() {
+        val args = DeckGraphics.clientArguments
+        assertTrue("-vulkan" in args)
+        assertTrue("-cef-force-gpu" in args)
+        assertEquals(listOf("-cef-use-angle=vulkan"), args.filter { it.startsWith("-cef-use-angle=") })
+        assertFalse("-cef-disable-gpu-compositing" in args)
     }
 
     @Test fun displayNeedsACompleteNumberAndSharedMemory() {
@@ -37,9 +50,14 @@ class DeckGraphicsTest {
             manifest.parentFile!!.mkdirs()
             manifest.createNewFile()
             val dri = library.resolve("dri").apply { mkdirs() }
-            val dril = dri.resolve("libdril_dri.so").apply { createNewFile() }
+            val loaderEntry = dri.resolve("libdril_dri.so").apply { createNewFile() }
+            try {
+                Files.createSymbolicLink(dri.resolve("probe").toPath(), loaderEntry.toPath().fileName)
+            } catch (error: FileSystemException) {
+                assumeNoException(error)
+            }
             repeat(2) { DeckGraphics.prepareDrivers(root) }
-            assertEquals(dril.canonicalFile, dri.resolve("swrast_dri.so").canonicalFile)
+            assertEquals(loaderEntry.canonicalFile, dri.resolve("swrast_dri.so").canonicalFile)
             assertTrue(loader.isFile)
             assertFalse(driver.exists() || manifest.exists())
             val file = root.resolve("Xauthority")
@@ -56,6 +74,20 @@ class DeckGraphicsTest {
             assertFalse(cookie().contentEquals(cookie()))
         } finally {
             root.deleteRecursively()
+        }
+    }
+
+    @Test fun refusesAnUnrelatedGlxAlias() {
+        val root = Files.createTempDirectory("deck-dri")
+        try {
+            val dri = Files.createDirectories(root.resolve("usr/lib/aarch64-linux-gnu/dri"))
+            val alias = dri.resolve("swrast_dri.so")
+            Files.createFile(dri.resolve("libdril_dri.so"))
+            Files.createFile(alias)
+            assertThrows(DeckGraphicsFailure::class.java) { DeckGraphics.prepareDrivers(root.toFile()) }
+            assertTrue(Files.isRegularFile(alias))
+        } finally {
+            root.toFile().deleteRecursively()
         }
     }
 }

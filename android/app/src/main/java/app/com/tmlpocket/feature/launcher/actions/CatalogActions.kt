@@ -38,10 +38,8 @@ internal fun handleCatalogAction(action: String, ui: LauncherUi, rustLib: RustLi
             }
             else -> rustLib.overlayEditionManage = src
         }
-        action.startsWith("edition.secondary:") -> when (val src = action.removePrefix("edition.secondary:")) {
-            "steam", "gog" -> rustLib.overlayImportKind = "terraria-$src"
-            else -> rustLib.overlayEditionManage = src
-        }
+        action == "edition.secondary:gog" -> rustLib.overlayImportKind = "terraria-gog"
+        action == "edition.secondary:android" -> rustLib.overlayEditionManage = "android"
 
         // tModLoader Release Catalog & Installed Versions
         action == "catalog.expand" -> {

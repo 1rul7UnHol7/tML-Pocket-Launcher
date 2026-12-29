@@ -84,6 +84,41 @@ class SteamGameLibraryTest {
         assertNull(GamePackageInstaller(packages, PackageZipReader.COMMONS).installation())
     }
 
+    @Test fun launcherReleaseNeedsOnlyTheFinishedTerrariaDownloadAfterSteamExits() {
+        val local = File(packages, "games/tmodloader")
+        local.parentFile!!.mkdirs()
+        Files.move(tml.toPath(), local.toPath())
+        assertTrue(manifest.delete())
+        File(local, "start-tModLoader.sh").writeText("start")
+        state.writeText("""{"TMODLOADER":{"root":"","content":"Content","version":"v2026.10.3.1"}}""")
+        SteamTmlInstall(temporary.root).install(packages, null) { false }
+        assertTrue(manifest.isFile)
+        val download = File(apps, "downloading/105600")
+        assertTrue(download.mkdirs())
+        installer.discoverSteamGames { false }
+        assertFalse(installer.launcherStatus(null, emptyList()).getBoolean("ready"))
+        assertNull(installer.installation())
+
+        assertTrue(download.delete())
+        installer.discoverSteamGames { false }
+        val status = installer.launcherStatus(null, emptyList())
+        assertTrue(status.getBoolean("ready"))
+        assertEquals("steam", status.getString("terrariaSource"))
+        assertEquals("v2026.10.3.1", status.getString("tml"))
+        // A client reconciliation of the same version must keep the launcher's selection.
+        writeManifest(tml, 1281930, 1281933, 4)
+        installer.discoverSteamGames { false }
+        assertEquals(1, installer.installedVersions().size)
+        assertTrue(manifest.delete())
+        val offline = requireNotNull(installer.installation())
+        assertEquals(local, offline.tmlRoot)
+        assertEquals(terraria, offline.terrariaRoot)
+        assertFalse(offline.requiresSteamVerification)
+        assertNull(offline.legacySteamTransaction)
+        assertTrue(File(terraria, "Terraria.exe").delete())
+        assertNull(installer.installation())
+    }
+
     @Test fun rejectsUnfinishedWrongOrAmbiguousManifests() {
         val original = manifest.readText()
         for (invalid in listOf(

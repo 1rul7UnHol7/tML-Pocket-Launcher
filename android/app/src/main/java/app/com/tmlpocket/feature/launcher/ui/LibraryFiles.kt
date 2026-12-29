@@ -34,15 +34,15 @@ import kotlinx.coroutines.launch
 import org.json.JSONArray
 import org.json.JSONObject
 
-private val importKinds = listOf(
-    "terraria-steam" to "Steam ZIP", "terraria-gog" to "GOG Linux .sh", "tml" to "tModLoader ZIP",
+internal val importKinds = listOf(
+    "terraria-gog" to "GOG Linux .sh", "tml" to "tModLoader ZIP",
     "mod" to "Game mods", "texture" to "Resource pack · ZIP", "pack" to "Mod pack · JSON", "patch" to "Patch · JSON / CS / TMLPATCH",
     "backup-import" to "Import backup",
 )
 
-private fun isTerrariaImport(kind: String) = kind == "terraria" || kind == "terraria-steam" || kind == "terraria-gog"
+private fun isTerrariaImport(kind: String) = kind == "terraria-gog"
 
-private fun LauncherUi.fileOperationReady(kind: String) =
+internal fun LauncherUi.fileOperationReady(kind: String) =
     if (isTerrariaImport(kind)) terrariaResourceReady else !state.optBoolean("busy")
 
 @Composable
@@ -138,17 +138,9 @@ internal fun LibraryImportMenu(ui: LauncherUi) {
 
 @Composable
 internal fun LibraryImportButton(ui: LauncherUi, kind: String, label: String = "Import", onComplete: () -> Unit = {}) {
-    val t = ui::t
     var show by rememberSaveable { mutableStateOf(false) }
-    LibraryButton(t(label), ui.fileOperationReady(kind)) { show = true }
-    var showSteam by rememberSaveable { mutableStateOf(false) }
-    if (show) LibraryImportPicker(ui,kind,{ show = false }) {
-        if (kind == "terraria-steam") showSteam = true
-        onComplete()
-    }
-    if (showSteam) LauncherAlertDialog(onDismissRequest = { showSteam = false }, title = { Text(t("Steam assets imported")) },
-        text = { Text(ui.steamVerificationMessage) },
-        confirmButton = { TextButton(onClick = { showSteam = false }) { Text(t("Close")) } })
+    LibraryButton(ui.t(label), ui.fileOperationReady(kind)) { show = true }
+    if (show) LibraryImportPicker(ui, kind, { show = false }, onComplete)
 }
 
 @Composable
@@ -169,7 +161,7 @@ internal fun LibraryImportPicker(ui: LauncherUi, kind: String, dismiss: () -> Un
                 }
             }
         }
-        if (kind != "terraria-steam") ui.notify(t(when (kind) {
+        ui.notify(t(when (kind) {
             "backup-import" -> "Backup imported."
             "terraria-gog" -> "GOG assets were imported and verified. You can launch the game without signing in."
             "vulkan-driver" -> "Vulkan driver imported and selected."
@@ -279,7 +271,6 @@ internal fun SharedFilePicker(
     val dismissPicker = { if (!pending) onDismiss() }
     val picker: @Composable () -> Unit = {
         val label = t(when (kind) {
-            "terraria-steam" -> "Steam files · ZIP"
             "terraria-gog" -> "GOG installer · .sh"
             "translation" -> "Translation package · ZIP"
             "translation-corrections" -> "Correction file · JSONL"

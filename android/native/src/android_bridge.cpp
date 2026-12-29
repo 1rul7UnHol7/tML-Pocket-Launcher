@@ -71,6 +71,7 @@ std::atomic<std::size_t> g_editor_command_count{0};
 std::atomic_bool g_inventory_open{false};
 std::atomic_bool g_back_requested{false};
 std::atomic_bool g_keyboard_requested{false};
+std::atomic_bool g_controls_hidden{false};
 // Requests made by the launcher survive the title and player/world selection screens.
 constexpr int title_editor = 4;
 std::atomic<int> g_editor_request{0};
@@ -950,6 +951,21 @@ extern "C" int tml_pocket_bridge_pick_inventory_png(unsigned char* buffer, int c
     }
     mobile_launcher_detach_current_thread();
     return size;
+}
+
+extern "C" JNIEXPORT jboolean JNICALL
+Java_app_com_tmlpocket_core_platform_NativeCoreClr_nativeTemporaryControlsHidden(JNIEnv*, jclass, jboolean toggle) {
+    bool hidden = g_controls_hidden.load();
+    if (toggle) {
+        while (!g_controls_hidden.compare_exchange_weak(hidden, !hidden)) {}
+        hidden = !hidden;
+    }
+    return hidden ? JNI_TRUE : JNI_FALSE;
+}
+
+extern "C" int tml_pocket_bridge_controls_hidden(int reset) {
+    if (reset) g_controls_hidden.store(false);
+    return g_controls_hidden.load() ? 1 : 0;
 }
 
 extern "C" int tml_pocket_bridge_take_keyboard_request() {

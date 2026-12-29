@@ -48,6 +48,24 @@ class LauncherStringsLocaleTest {
     }
 
     @Test
+    fun steamActionsAreLocalizedWithoutOfferingZipImport() {
+        val strings = LauncherCatalog(catalog)
+        val action = "Launch Steam client"
+        val hint = "No compatible Terraria PE detected. Launch the Steam client or use the GOG edition."
+        assertEquals(localeFixture("launchSteamClient"), strings.translate("zh-CN", action))
+        for (key in listOf(action, hint)) {
+            assertEquals(key, strings.translate("en", key))
+            for (locale in listOf("zh-CN", "ru", "es", "pt")) {
+                val text = strings.translate(locale, key)
+                assertTrue("$locale: $key", text != key && "Steam" in text)
+            }
+        }
+        val source = catalog.getJSONArray("k")
+        val keys = (0 until source.length()).map(source::getString)
+        assertTrue(keys.intersect(setOf("Steam files · ZIP", "Steam assets imported", "Steam ZIP")).isEmpty())
+    }
+
+    @Test
     fun englishFallbackAndLegacyMessagesPreserveArgumentOrder() {
         val strings = LauncherCatalog(catalog)
         val settings = localeFixture("settings").trim('"')
@@ -242,15 +260,24 @@ class LauncherStringsLocaleTest {
         assertTrue(defaults.keys.containsAll(listOf("deck_unavailable", "deck_runtime_download", "deck_extract",
             "deck_download", "deck_progress", "deck_start", "deck_wait", "deck_closing",
             "deck_error", "deck_graphics_failed", "deck_missing", "deck_missing_tml", "deck_missing_terraria",
-            "deck_missing_runtime", "deck_verification", "deck_online_failed",
+            "deck_missing_runtime", "deck_verification", "deck_online_failed", "deck_online", "deck_online_download",
             "deck_setup", "deck_usage", "deck_check", "deck_repair", "deck_pause", "deck_storage", "deck_transfer",
-            "deck_wait_frame", "deck_failed", "deck_resume", "deck_rollback")))
+            "deck_wait_frame", "deck_failed", "deck_resume", "deck_rollback",
+            "game_tools_steam", "game_tools_steam_name", "deck_return_game", "game_tools_hide_hint", "game_tools_show_hint")))
+        val toolLabels = listOf("game_tools_button", "game_tools_quick", "game_tools_layout", "game_tools_steam_connected",
+            "game_tools_hide_tools", "game_tools_hide_controls", "game_tools_restore_controls",
+            "game_tools_edit_controls", "game_tools_edit_inventory", "game_tools_edit_hud", "game_tools_edit_title")
+        assertTrue(defaults.keys.containsAll(toolLabels))
+        val toolHints = listOf("game_tools_hide_hint", "game_tools_show_hint")
+        assertEquals(2, toolHints.map(defaults::getValue).distinct().size)
         val languageKeys = listOf("settings_language", "settings_system_language")
         assertEquals(listOf("Language", "System language"), languageKeys.map(defaults::getValue))
         for (locale in listOf("zh-rCN", "ru", "es", "pt")) {
             val local = strings("values-$locale")
             assertEquals(locale, defaults.keys, local.keys)
-            for (key in languageKeys) {
+            assertEquals(locale, "Steam", local.getValue("game_tools_steam_name"))
+            assertEquals(locale, 2, toolHints.map(local::getValue).distinct().size)
+            for (key in languageKeys + toolHints + toolLabels) {
                 assertTrue("$locale untranslated $key", local.getValue(key) != defaults.getValue(key))
             }
             assertTrue(

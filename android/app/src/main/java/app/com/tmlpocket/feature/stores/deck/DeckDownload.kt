@@ -15,11 +15,11 @@ internal class DeckDownload(
     storage: File,
     private val compact: Boolean = BuildConfig.DECK_COMPACT_CLIENT,
     private val restore: Boolean = BuildConfig.DECK_RESTORE_CLIENT,
+    private val source: SteamTransfers = SteamTransfers(),
     private val installing: ((Int, Int) -> Unit)? = null,
     private val progress: (Long, Long) -> Unit,
 ) {
     val client = File(storage, "steam-online/Steam")
-    private val source = SteamTransfers()
     private val transaction = SteamClientTransaction(client)
     private val channels = listOf("steamdeck_publicbeta", "steamdeck_stable")
 

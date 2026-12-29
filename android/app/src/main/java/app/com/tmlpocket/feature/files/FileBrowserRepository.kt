@@ -179,8 +179,6 @@ internal class FileBrowserRepository(private val roots: List<BrowserRoot>) {
     companion object {
         fun extensions(kind: String): Set<String> =
             when (kind) {
-                "terraria",
-                "terraria-steam",
                 "texture",
                 "translation",
                 "vulkan-driver",

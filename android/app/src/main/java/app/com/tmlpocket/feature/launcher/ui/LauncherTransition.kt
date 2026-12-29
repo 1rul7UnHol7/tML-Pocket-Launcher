@@ -79,9 +79,7 @@ internal fun LoadingAnimation(
 
 @Composable
 internal fun GameLoadingScreen(ui: LauncherUi) {
-    BackHandler {
-        if (!ui.handoff) ui.action("cancel", params("operation" to "launch.check"))
-    }
+    BackHandler(onBack = ui::cancelLaunch)
     val context = androidx.compose.ui.platform.LocalContext.current
     val modLoad = ui.modLoad?.localized(ui::t)
     val description = if (modLoad?.active == true) modLoad.readableDetail() else ui.t(ui.launchDetail)

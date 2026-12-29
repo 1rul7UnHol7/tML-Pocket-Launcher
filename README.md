@@ -32,7 +32,7 @@ The iPhone and iPad port is experimental. [Check device requirements and setup i
 ## Features
 
 - **Mods** — Install Workshop mods, fetch missing dependencies, and share modpacks with a share code or QR code.
-- **Game sources** — Download Terraria from Steam or GOG, import local files, or use an installed copy of Terraria PE.
+- **Game sources** — Install Terraria through the Steam client, download or import the GOG edition, or use an installed copy of Terraria PE.
 - **Profiles** — Keep multiple tModLoader versions installed. Each instance has its own characters, worlds, mods, and optional automatic backups.
 - **Controls** — Move joysticks and buttons in-game, bind mod hotkeys, or use a keyboard and mouse.
 - **Performance** — Switch between OpenGL ES and Vulkan. Adjust resolution, memory, and frame rate.
@@ -51,7 +51,7 @@ You need **Android 9 or later (ARM64)** and a copy of Terraria from [Steam](http
 <details>
 <summary>Offline play, PE conversion, and compatibility</summary>
 
-- Terraria downloaded through the launcher from Steam and imported GOG copies work offline. Steam ZIP imports require an online ownership check at every launch. GOG imports require a single-file installer.
+- For Steam, choose **Games → Launch Steam client** and install Terraria in your Steam library. GOG imports require a single-file Linux installer and work offline.
 - For Terraria PE, install the international or Japanese Android edition and leave at least 2 GiB free for initial conversion.
 - Hosting supports tModLoader `2026.09.3.1` and `2026.10.3.1`. Mod compatibility and performance depend on the device and GPU driver.
 - ARM64 ships with .NET 10 and can download .NET 11. [Experimental ARMv7 builds](docs/development.md#building-the-armv7-test-apk) use .NET 11 only.

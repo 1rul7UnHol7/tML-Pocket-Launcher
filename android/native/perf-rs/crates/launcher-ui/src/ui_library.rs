@@ -260,30 +260,32 @@ fn build_games(
 
         // Version pill + Manage/Install pill button
         let row2_y = header_r.bottom() - 36.0 * dp;
-        let mg_w =
-            measure_pill_w(atlas, &ed.manage_label, 11.5 * dp, false, dp).min(header_r.w * 0.48);
-        let mg_r = Rect::new(header_r.right() - 10.0 * dp - mg_w, row2_y, mg_w, 28.0 * dp);
-        let p_mg = ctrl.push_hit(
-            1000 + i as u32 * 4,
-            mg_r,
-            format!("edition.manage:{}", ed.source_id),
-            ed.manage_enabled,
-        );
-        draw_pill_button(
-            state,
-            palette,
-            mg_r,
-            &ed.manage_label,
-            None,
-            PillStyle::Normal,
-            ed.manage_enabled,
-            p_mg,
-            dp,
-            atlas,
-            list,
-        );
-
-        let ver_max_w = (mg_r.x - header_r.x - 18.0 * dp).max(44.0 * dp);
+        let mut ver_max_w = header_r.w - 20.0 * dp;
+        if !ed.manage_label.is_empty() {
+            let mg_w = measure_pill_w(atlas, &ed.manage_label, 11.5 * dp, false, dp)
+                .min(header_r.w * 0.48);
+            let mg_r = Rect::new(header_r.right() - 10.0 * dp - mg_w, row2_y, mg_w, 28.0 * dp);
+            let p_mg = ctrl.push_hit(
+                1000 + i as u32 * 4,
+                mg_r,
+                format!("edition.manage:{}", ed.source_id),
+                ed.manage_enabled,
+            );
+            draw_pill_button(
+                state,
+                palette,
+                mg_r,
+                &ed.manage_label,
+                None,
+                PillStyle::Normal,
+                ed.manage_enabled,
+                p_mg,
+                dp,
+                atlas,
+                list,
+            );
+            ver_max_w = (mg_r.x - header_r.x - 18.0 * dp).max(44.0 * dp);
+        }
         let (vw, _) = measure_text_w(
             atlas,
             &ed.version_pill,
@@ -311,9 +313,14 @@ fn build_games(
         // Primary action button + Secondary action button
         let btn_top = header_r.bottom() + 9.0 * dp;
         let btn_gap = 8.0 * dp;
-        let btn_h = ((cr.bottom() - pad - btn_top - btn_gap) * 0.5).max(38.0 * dp);
+        let single_action = ed.secondary_label.is_empty();
+        let available_h = cr.bottom() - pad - btn_top;
+        let btn_h = if single_action {
+            available_h
+        } else {
+            ((available_h - btn_gap) * 0.5).max(38.0 * dp)
+        };
         let r1 = Rect::new(cr.x + pad, btn_top, cr.w - pad * 2.0, btn_h);
-        let r2 = Rect::new(cr.x + pad, r1.bottom() + btn_gap, cr.w - pad * 2.0, btn_h);
 
         let p1 = ctrl.push_hit(
             1001 + i as u32 * 4,
@@ -327,6 +334,8 @@ fn build_games(
             } else {
                 icon_id::LOCK
             }
+        } else if ed.source_id == "steam" {
+            icon_id::PLAY
         } else {
             icon_id::USER
         };
@@ -361,7 +370,10 @@ fn build_games(
             pri_icon,
             r1_ink,
         );
-        let (_, t1h) = measure_text_w(atlas, &ed.primary_label, 13.5 * dp, true, r1.w - 46.0 * dp);
+        let lines = if single_action { 2 } else { 1 };
+        let text_w = r1.w - 48.0 * dp;
+        let (_, t1h) =
+            measure_text_multiline(atlas, &ed.primary_label, 13.5 * dp, true, text_w, lines);
         list.text(
             atlas,
             &ed.primary_label,
@@ -369,12 +381,16 @@ fn build_games(
             r1.y + (btn_h - t1h) * 0.5,
             13.5 * dp,
             true,
-            r1.w - 48.0 * dp,
-            1,
+            text_w,
+            lines,
             0,
             r1_ink,
         );
 
+        if single_action {
+            continue;
+        }
+        let r2 = Rect::new(cr.x + pad, r1.bottom() + btn_gap, cr.w - pad * 2.0, btn_h);
         let p2 = ctrl.push_hit(
             1002 + i as u32 * 4,
             r2,
@@ -3538,4 +3554,59 @@ pub(crate) fn build_patches(
     }
 
     y - start_y + 12.0 * dp
+}
+
+#[cfg(test)]
+mod edition_tests {
+    use super::*;
+
+    #[test]
+    fn steam_launch_fills_the_action_area_without_an_import_target() {
+        for (width, portrait) in [(320., true), (620., false), (1024., false)] {
+            let games = GamesState {
+                editions: vec![
+                    EditionCard {
+                        source_id: "steam".into(),
+                        primary_label: "Launch Steam client".into(),
+                        primary_enabled: true,
+                        ..Default::default()
+                    },
+                    EditionCard {
+                        source_id: "gog".into(),
+                        manage_label: "Install game".into(),
+                        primary_label: "Sign in to GOG".into(),
+                        secondary_label: "Local import".into(),
+                        secondary_enabled: true,
+                        ..Default::default()
+                    },
+                ],
+                ..Default::default()
+            };
+            let mut ctrl = UiController::new();
+            build_games(
+                &mut ctrl,
+                &UiState::default(),
+                &games,
+                &ThemePalette::for_skin(Skin::Tml, true),
+                Rect::new(0., 0., width, 640.),
+                portrait,
+                1.,
+                &mut TextureAtlas::new(),
+                &mut DrawList::new(),
+            );
+            let mut steam = ctrl
+                .hits
+                .iter()
+                .filter(|hit| hit.action.ends_with(":steam"));
+            let launch = steam.next().unwrap();
+            assert_eq!(launch.action, "edition.primary:steam");
+            assert!(launch.enabled && steam.next().is_none());
+            let import = ctrl
+                .hits
+                .iter()
+                .find(|hit| hit.action == "edition.secondary:gog")
+                .unwrap();
+            assert!(import.enabled && launch.rect.h > 2. * import.rect.h);
+        }
+    }
 }

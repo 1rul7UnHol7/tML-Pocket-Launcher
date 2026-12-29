@@ -109,7 +109,6 @@ internal class RustLibraryState(
     var overlayPatchId by mutableStateOf<String?>(null)
     var overlayEditionManage by mutableStateOf<String?>(null)
     var overlayMissingDeps by mutableStateOf<JSONObject?>(null)
-    var overlaySteamImported by mutableStateOf(false)
     var overlayConfirmModUpdates by mutableStateOf(false)
 
     val hasComposeOverlay: Boolean
@@ -123,7 +122,6 @@ internal class RustLibraryState(
             overlayPatchId != null ||
             overlayEditionManage != null ||
             overlayMissingDeps != null ||
-            overlaySteamImported ||
             overlayConfirmModUpdates
 
     /** Bumped whenever any decoded thumbnail finishes uploading so Rust redraws immediately. */

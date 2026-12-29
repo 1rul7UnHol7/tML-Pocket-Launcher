@@ -19,7 +19,7 @@ internal class GamePackageInstaller(
         val library = steam ?: return@synchronized
         checkCancelled(cancelled)
         val state = transactions.readState()
-        if (library.discover(state, cancelled)) {
+        if (library.discover(state, inventory, cancelled)) {
             checkCancelled(cancelled)
             requireDirectory(paths.filesDir)
             state.put("_transaction", UUID.randomUUID().toString())
@@ -33,10 +33,7 @@ internal class GamePackageInstaller(
         version: String? = null,
         cancelled: () -> Boolean = { false },
         progress: (String, Int) -> Unit = { _, _ -> },
-        source: TerrariaSource = TerrariaSource.STEAM,
-        verifiedSteamDownload: Boolean = false,
-    ) = installPackage(kind, version, cancelled, progress, source, verifiedSteamDownload = verifiedSteamDownload) { staging ->
-        require(kind != PackageKind.MOBILE_TERRARIA)
+    ) = installPackage(kind, version, cancelled, progress) { staging ->
         progress("Extracting package", 0)
         try {
             zipReader.extract(archive, staging, cancelled, progress)
@@ -64,7 +61,7 @@ internal class GamePackageInstaller(
         progress: (String, Int) -> Unit,
         convert: (File) -> Unit,
     ) = installPackage(
-        PackageKind.MOBILE_TERRARIA, version, cancelled, progress, TerrariaSource.ANDROID,
+        PackageKind.MOBILE_TERRARIA, version, cancelled, progress,
         JSONObject().put("apk", fingerprint).put("targetTml", targetTml).put("packageName", packageName), populate = convert,
     )
 
@@ -73,26 +70,27 @@ internal class GamePackageInstaller(
         version: String?,
         cancelled: () -> Boolean,
         progress: (String, Int) -> Unit,
-        source: TerrariaSource,
         mobile: JSONObject? = null,
-        verifiedSteamDownload: Boolean = false,
         populate: (File) -> Unit,
     ) =
         synchronized(installLock) {
+            // Steam installations are registered only by SteamGameLibrary.discover.
+            val source = when (requestedKind) {
+                PackageKind.TMODLOADER -> null
+                PackageKind.TERRARIA_GOG -> TerrariaSource.GOG
+                PackageKind.MOBILE_TERRARIA -> {
+                    require(mobile != null)
+                    TerrariaSource.ANDROID
+                }
+                else -> throw IllegalArgumentException("Unsupported package import type.")
+            }
             checkCancelled(cancelled)
             requireDirectory(paths.filesDir)
             requireDirectory(paths.gamesDir)
             val state = transactions.readState()
             // Continue using the old slot for its existing edition. Other editions
             // get their own slot so installing one cannot replace another.
-            val kind = if (requestedKind == PackageKind.TERRARIA) {
-                require(source != TerrariaSource.ANDROID)
-                terrariaPackage(state, source) ?: when (source) {
-                    TerrariaSource.STEAM -> PackageKind.TERRARIA_STEAM
-                    TerrariaSource.GOG -> PackageKind.TERRARIA_GOG
-                    TerrariaSource.ANDROID -> error("Convert the Android assets to install them.")
-                }
-            } else requestedKind
+            val kind = source?.let { terrariaPackage(state, it) } ?: requestedKind
             val oldState = JSONObject(state.toString())
             val transaction = UUID.randomUUID().toString()
             val staging = File(paths.gamesDir, ".import-$transaction")
@@ -115,7 +113,8 @@ internal class GamePackageInstaller(
                         .put("content", relative(staging, layout.content))
                         .put("version", resolvedVersion)
                 val versionId =
-                    if (kind == PackageKind.TMODLOADER) {
+                    if (source == null) {
+                        if (version != null) record.put("release", true)
                         val catalog = TmlVersionCatalog(state)
                         catalog.installId(resolvedVersion).also { id ->
                             catalog.records[id] = record
@@ -124,7 +123,6 @@ internal class GamePackageInstaller(
                         }
                     } else {
                         record.put("source", source.id)
-                        if (source == TerrariaSource.STEAM) record.put("steamAcquisition", if (verifiedSteamDownload) "download" else "import")
                         if (mobile != null) {
                             record.put("mobile", mobile)
                             state.put("_mobilePackageName", mobile.getString("packageName"))

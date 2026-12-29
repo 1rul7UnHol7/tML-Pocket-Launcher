@@ -3,6 +3,7 @@ package app.com.tmlpocket.feature.stores.deck
 import android.content.Context
 import android.net.ConnectivityManager
 import app.com.tmlpocket.R
+import app.com.tmlpocket.core.platform.regionalReleaseSource
 import app.com.tmlpocket.feature.settings.LauncherSettings
 import app.com.tmlpocket.feature.releases.TmlReleaseClient.DownloadError
 import app.com.tmlpocket.feature.releases.TmlReleaseClient.DownloadException
@@ -24,7 +25,9 @@ internal class DeckMaintenance(private val context: Context) {
             context.getSystemService(ConnectivityManager::class.java)?.isActiveNetworkMetered != false) {
             throw MeteredDeckNetwork()
         }
-        val download = DeckDownload(storage, progress = report)
+        val download by lazy {
+            DeckDownload(storage, source = SteamTransfers(context.regionalReleaseSource()), progress = report)
+        }
         var available: SteamManifest? = null
         when (task) {
             Task.INSPECT -> Unit

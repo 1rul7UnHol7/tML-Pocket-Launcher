@@ -14,7 +14,7 @@ The Android launcher uses Rust and Jetpack Compose. See [Android launcher](andro
 | Destination | Primary responsibility | Main actions |
 | --- | --- | --- |
 | Home | Current game version, resource readiness, enabled mod count and recent activity | Prepare or launch; open the relevant failed readiness check |
-| Games | Terraria resources, tML versions and linked store accounts | Steam/GOG login and download, ZIP import, version selection |
+| Games | Terraria resources, tML versions and linked store accounts | Launch Steam client, GOG download or import, tML ZIP import, version selection |
 | Mods | Installed `.tmod` files, mod downloads and enabled-list packs | Search/filter, download/update with dependencies, import, batch enable/disable, inspect/delete, manage packs |
 | Patches | Android compatibility and optional extensions | Inspect required adapters; import, validate, enable and restore optional patches |
 | Settings | Launcher appearance, runtime preferences, input, storage and diagnostics | Change preferences, customize backgrounds, inspect data and logs |
@@ -29,9 +29,9 @@ Show readiness for Terraria resources, tModLoader and the runtime. Link failures
 
 ### Games and accounts
 
-Use three tabs: Installed, Get resources, Accounts. Terraria acquisition offers Steam, GOG and local ZIP import. tML acquisition offers the official GitHub version list and local ZIP import. Present stable/preview channel, exact release version, size, source and compatibility before replacement.
+Terraria acquisition offers the Steam client, GOG download or installer import, and installed Android editions. tML acquisition offers the official GitHub version list and local ZIP import. Present stable/preview channel, exact release version, size, source and compatibility before replacement.
 
-Steam flow: login or recover a saved session, complete Steam Guard/email verification when requested, verify Terraria ownership, select the compatible resource version, download and validate. Model cancellation, expired session, missing ownership, transport failure, disk-full and recovery explicitly.
+The Steam card offers **Launch Steam client**. Sign-in and installation happen in the client. On return, scan for completed installations. Show **Manage** when an edition is installed.
 
 GOG flow: open official web authorization, return to the launcher, verify ownership, choose a supported installer/resource version, download, extract and validate. Authorization cancellation, expired sessions, unavailable installers and extraction failures each have a distinct recovery path.
 

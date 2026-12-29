@@ -186,6 +186,10 @@ abstract class GameHostActivity : Activity(), InputManager.InputDeviceListener {
     private var modReloadOverlay: ModReloadOverlay? = null
     private var bootMusicPlayer: LoadingMusicPlayer? = null
     private var toolsOverlay: GameToolsOverlay? = null
+    protected fun setSteamAction(action: (() -> Unit)?) {
+        toolsOverlay?.steamAction = action
+    }
+
     private val backHandler = Handler(Looper.getMainLooper())
     private val gameBack = GameBackGesture(
         schedule = { backHandler.postDelayed(it, ViewConfiguration.getDoubleTapTimeout().toLong()) },
@@ -331,7 +335,9 @@ abstract class GameHostActivity : Activity(), InputManager.InputDeviceListener {
         }
         // Existing installations can still have the two retired switches.
         gameToolsPreferences.edit().remove("autoShowKeyboard").remove("hideFpsInInventory").apply()
-        toolsOverlay = GameToolsOverlay(this).also { addContentView(it, ViewGroup.LayoutParams(-1, -1)) }
+        toolsOverlay = GameToolsOverlay(
+            this, strings, preferences.optString("launcherFont", "system"), preferences.optBoolean("motion", true),
+        ).also { addContentView(it, ViewGroup.LayoutParams(-1, -1)) }
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) {
             val density = resources.displayMetrics.density
             val padH = (24 * density).roundToInt()

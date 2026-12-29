@@ -70,13 +70,12 @@ internal class DeckPlayServer(
                         }
                     }
                 }
-                if (accepted) {
-                    play()
-                    break
-                }
+                if (accepted) play()
             }
         }
     }
+
+    fun allowNextLaunch() = gate.retry()
 
     override fun close() {
         server.close()

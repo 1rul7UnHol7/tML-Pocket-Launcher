@@ -825,13 +825,22 @@ internal object RustUiBridge {
             val version = if (isAndroid) detected?.libraryString("version") else local?.libraryString("version")
             val versionPill = version?.takeIf { it.isNotBlank() }
                 ?: ui.t(if (isAndroid && inspection == null) "unknown version" else "Not installed")
-            val manageLabel = ui.t(if (isAndroid || local != null) "Manage" else "Install game")
+            val manageLabel = when {
+                isAndroid || local != null -> ui.t("Manage")
+                id == "steam" -> ""
+                else -> ui.t("Install game")
+            }
             val priLabel: String
             val priEnabled: Boolean
             val secLabel: String
             val secEnabled: Boolean
-            if (!isAndroid) {
-                priLabel = if (id == "steam") "Deck Pocket" else ui.t("Sign in to") + " " + label
+            if (id == "steam") {
+                priLabel = ui.t(LAUNCH_STEAM_CLIENT)
+                priEnabled = ready
+                secLabel = ""
+                secEnabled = false
+            } else if (!isAndroid) {
+                priLabel = ui.t("Sign in to") + " " + label
                 priEnabled = ready
                 secLabel = ui.t("Local import")
                 secEnabled = resourceReady
@@ -857,7 +866,7 @@ internal object RustUiBridge {
             w.str(label)
             w.str(versionPill)
             w.str(manageLabel)
-            w.bool(ready || resourceReady)
+            w.bool(manageLabel.isNotEmpty() && (ready || resourceReady))
             w.str(priLabel)
             w.bool(priEnabled)
             w.str(secLabel)
@@ -1382,23 +1391,11 @@ internal object RustUiBridge {
     }
 
     private fun packFiles(w: LauncherStateWriter, ui: LauncherUi) {
-        val kinds = listOf(
-            "terraria-steam" to "Steam ZIP",
-            "terraria-gog" to "GOG Linux .sh",
-            "tml" to "tModLoader ZIP",
-            "mod" to "Game mods",
-            "texture" to "Resource pack · ZIP",
-            "pack" to "Mod pack · JSON",
-            "patch" to "Patch · JSON / CS / TMLPATCH",
-            "backup-import" to "Import backup",
-        )
-        val notBusy = !ui.state.optBoolean("busy")
-        val resReady = ui.terrariaResourceReady
-        w.i32(kinds.size)
-        for ((k, lbl) in kinds) {
-            w.str(k)
-            w.str(ui.t(lbl))
-            w.bool(if (k.startsWith("terraria-")) resReady else notBusy)
+        w.i32(importKinds.size)
+        for ((kind, label) in importKinds) {
+            w.str(kind)
+            w.str(ui.t(label))
+            w.bool(ui.fileOperationReady(kind))
         }
     }
 

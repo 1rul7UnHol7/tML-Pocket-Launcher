@@ -1,81 +1,83 @@
 package app.com.tmlpocket.feature.game
 
-import android.annotation.SuppressLint
-import android.graphics.Canvas
-import android.graphics.Paint
-import android.graphics.Path
-import android.graphics.drawable.GradientDrawable
+import android.content.Context
 import android.os.Build
-import android.view.MotionEvent
-import android.view.ViewConfiguration
 import android.widget.FrameLayout
-import android.widget.ImageButton
+import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.input.pointer.PointerInputScope
+import androidx.compose.ui.input.pointer.pointerInput
 import app.com.tmlpocket.R
 import app.com.tmlpocket.core.platform.AndroidBridge
 import app.com.tmlpocket.core.platform.NativeCoreClr
-import app.com.tmlpocket.feature.settings.LauncherSettings
-import kotlin.math.hypot
 import kotlin.math.roundToInt
 
-/** Only the ball and its open panel receive touches. The surrounding game stays interactive. */
-internal class GameToolsOverlay(private val activity: GameHostActivity) : FrameLayout(activity) {
-    private val strings = LauncherSettings(activity).localizedContext()
+/** Only the tools button and the open panel receive touches. The surrounding game stays interactive. */
+internal class GameToolsOverlay(
+    private val activity: GameHostActivity,
+    private val strings: Context,
+    font: String,
+    motion: Boolean,
+) : FrameLayout(activity) {
     private val preferences = activity.gameToolsPreferences
     private var horizontal = preferences.getFloat("x", 1f).coerceIn(0f, 1f)
     private var vertical = preferences.getFloat("y", .25f).coerceIn(0f, 1f)
     private var sharing = false
-    private val control = ImageButton(context)
-    private val panel = GameToolsPanel(strings, { closeMenu() }, ::runAction)
-    private val openPanel get() = panel.takeIf { it.visibility == VISIBLE }
-    private val pointer = Path()
-    private val pointerPaint = Paint(Paint.ANTI_ALIAS_FLAG)
+    private var expanded by mutableStateOf(false)
+    private var controlsHidden by mutableStateOf(false)
+    var steamAction by mutableStateOf<(() -> Unit)?>(null)
+    private val panel = GameToolsView(activity, font) {
+        GameToolsPanel(strings, motion, { closeMenu() }, ::runAction, steamAction, controlsHidden)
+    }
+    private val control = GameToolsView(activity, font) {
+        GameToolsHandle(
+            strings.getString(R.string.game_tools_button), expanded, motion,
+            Modifier.pointerInput(Unit) { dragControl() },
+        ) {
+            if (!closeMenu()) {
+                controlsHidden = NativeCoreClr.nativeTemporaryControlsHidden(toggle = false)
+                expanded = true
+                panel.visibility = VISIBLE
+                if (motion) {
+                    panel.alpha = 0f
+                    panel.animate().alpha(1f).setDuration(140L).start()
+                }
+            }
+        }
+    }
+    private val openPanel get() = panel.takeIf { expanded }
 
     private fun dp(value: Int) = (value * resources.displayMetrics.density).roundToInt()
 
     init {
         descendantFocusability = FOCUS_BLOCK_DESCENDANTS
         visibility = GONE
-        control.apply {
-            contentDescription = strings.getString(R.string.game_tools)
-            background = GradientDrawable().apply {
-                shape = GradientDrawable.OVAL
-                setColor(0xcf142137.toInt())
-                setStroke(dp(1), 0x669bb7df)
-            }
-            val customIcon = app.com.tmlpocket.feature.settings.LauncherAppIcon.loadCustomBitmap(context)
-            if (customIcon != null) {
-                setImageBitmap(customIcon)
-                scaleType = android.widget.ImageView.ScaleType.CENTER_CROP
-                setPadding(dp(2), dp(2), dp(2), dp(2))
-                clipToOutline = true
-            } else {
-                val preset = app.com.tmlpocket.feature.settings.LauncherAppIcon.readSavedPreset(context)
-                setImageResource(app.com.tmlpocket.feature.settings.LauncherAppIcon.foregroundDrawableRes(preset))
-                scaleType = android.widget.ImageView.ScaleType.FIT_CENTER
-                setPadding(dp(4), dp(4), dp(4), dp(4))
-            }
-            visibility = GONE
-            setOnClickListener { if (!closeMenu()) showTools() }
-        }
-        installDragGesture()
-        addView(control, LayoutParams(dp(44), dp(44)))
+        control.visibility = VISIBLE
         panel.visibility = GONE
+        addView(control, LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT))
         addView(panel, LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT))
-    }
-
-    private fun showTools() {
-        panel.visibility = VISIBLE
     }
 
     fun toggleVisibility() {
         closeMenu()
-        control.visibility = if (control.visibility == VISIBLE) GONE else VISIBLE
+        setToolsVisible(control.visibility != VISIBLE)
+    }
+
+    private fun setToolsVisible(showing: Boolean) {
+        control.visibility = if (showing) VISIBLE else GONE
+        val hint = if (showing) R.string.game_tools_hide_hint else R.string.game_tools_show_hint
+        activity.showGameNotice(strings.getString(hint), 0, -1, 0, 0)
     }
 
     fun closeMenu(): Boolean {
-        val wasOpen = openPanel != null
+        if (openPanel == null) return false
+        panel.animate().cancel()
         panel.visibility = GONE
-        return wasOpen
+        expanded = false
+        return true
     }
 
     override fun onVisibilityAggregated(isVisible: Boolean) {
@@ -83,46 +85,19 @@ internal class GameToolsOverlay(private val activity: GameHostActivity) : FrameL
         if (!isVisible) closeMenu()
     }
 
-    @SuppressLint("ClickableViewAccessibility") // Taps call performClick, which also supports accessibility actions.
-    private fun installDragGesture() {
-        val slop = ViewConfiguration.get(context).scaledTouchSlop
-        var downX = 0f
-        var downY = 0f
-        var originX = 0
-        var originY = 0
-        var dragging = false
-        control.setOnTouchListener { view, event ->
-            when (event.actionMasked) {
-                MotionEvent.ACTION_DOWN -> {
-                    downX = event.rawX
-                    downY = event.rawY
-                    originX = view.left
-                    originY = view.top
-                    dragging = false
-                }
-                MotionEvent.ACTION_MOVE, MotionEvent.ACTION_UP -> {
-                    val dx = event.rawX - downX
-                    val dy = event.rawY - downY
-                    if (hypot(dx, dy) > slop) dragging = true
-                    if (dragging) {
-                        closeMenu()
-                        horizontal = ((originX + dx - leftLimit) / travelX.coerceAtLeast(1)).coerceIn(0f, 1f)
-                        vertical = ((originY + dy - topLimit) / travelY.coerceAtLeast(1)).coerceIn(0f, 1f)
-                        requestLayout()
-                    }
-                    if (event.actionMasked == MotionEvent.ACTION_UP) {
-                        if (dragging) {
-                            preferences.edit().putFloat("x", horizontal).putFloat("y", vertical).apply()
-                        } else view.performClick()
-                    }
-                }
-                MotionEvent.ACTION_CANCEL -> if (dragging) {
-                    horizontal = preferences.getFloat("x", 1f)
-                    vertical = preferences.getFloat("y", .25f)
-                    requestLayout()
-                }
-            }
-            true
+    private suspend fun PointerInputScope.dragControl() {
+        detectDragGestures(
+            onDragStart = { closeMenu() },
+            onDragEnd = { preferences.edit().putFloat("x", horizontal).putFloat("y", vertical).apply() },
+            onDragCancel = {
+                horizontal = preferences.getFloat("x", 1f)
+                vertical = preferences.getFloat("y", .25f)
+                requestLayout()
+            },
+        ) { _, delta ->
+            horizontal = (horizontal + delta.x / travelX.coerceAtLeast(1)).coerceIn(0f, 1f)
+            vertical = (vertical + delta.y / travelY.coerceAtLeast(1)).coerceIn(0f, 1f)
+            requestLayout()
         }
     }
 
@@ -154,7 +129,7 @@ internal class GameToolsOverlay(private val activity: GameHostActivity) : FrameL
         val panel = openPanel ?: return
         val w = panel.measuredWidth
         val h = panel.measuredHeight
-        val gap = dp(7)
+        val gap = dp(6)
         val rightLimit = width - rightInset
         val bottomLimit = height - bottomInset
         val roomLeft = x - leftLimit
@@ -166,46 +141,24 @@ internal class GameToolsOverlay(private val activity: GameHostActivity) : FrameL
             else -> control.right + gap
         }.coerceIn(leftLimit, (rightLimit - w).coerceAtLeast(leftLimit))
         val panelY = when {
-            beside -> y - dp(3)
+            beside -> y
             bottomLimit - control.bottom >= y - topLimit -> control.bottom + gap
             else -> y - gap - h
         }.coerceIn(topLimit, (bottomLimit - h).coerceAtLeast(topLimit))
         panel.layout(panelX, panelY, panelX + w, panelY + h)
     }
 
-    override fun dispatchDraw(canvas: Canvas) {
-        super.dispatchDraw(canvas)
-        val panel = openPanel ?: return
-        if (panel.height < dp(28)) return
-        val direction = when {
-            panel.right <= control.left -> 1
-            panel.left >= control.right -> -1
-            else -> return
-        }
-        val tipY = (control.top + control.height / 2).coerceIn(panel.top + dp(14), panel.bottom - dp(14)).toFloat()
-        val edgeX = (if (direction == 1) panel.right else panel.left).toFloat() - direction * dp(1)
-        pointer.reset()
-        pointer.moveTo(edgeX, tipY - dp(5))
-        pointer.lineTo(edgeX + direction * dp(6), tipY)
-        pointer.lineTo(edgeX, tipY + dp(5))
-        pointerPaint.color = 0xff192735.toInt()
-        pointerPaint.style = Paint.Style.FILL
-        canvas.drawPath(pointer, pointerPaint)
-        pointerPaint.color = 0xff8496a3.toInt()
-        pointerPaint.style = Paint.Style.STROKE
-        pointerPaint.strokeWidth = dp(1).toFloat()
-        canvas.drawPath(pointer, pointerPaint)
-    }
-
-    private fun runAction(action: GameToolsPanel.Action) {
+    private fun runAction(action: GameTool) {
         closeMenu()
         when (action) {
-            GameToolsPanel.Action.CONTROLS -> editLayout(GameLayoutEditor.CONTROLS)
-            GameToolsPanel.Action.INVENTORY -> editLayout(GameLayoutEditor.INVENTORY)
-            GameToolsPanel.Action.HUD -> editLayout(GameLayoutEditor.HUD)
-            GameToolsPanel.Action.TITLE -> editLayout(GameLayoutEditor.TITLE)
-            GameToolsPanel.Action.KEYBOARD -> AndroidBridge.postKeyboardRequest()
-            GameToolsPanel.Action.SHARE -> shareDiagnostics()
+            GameTool.CONTROLS -> editLayout(GameLayoutEditor.CONTROLS)
+            GameTool.INVENTORY -> editLayout(GameLayoutEditor.INVENTORY)
+            GameTool.HUD -> editLayout(GameLayoutEditor.HUD)
+            GameTool.TITLE -> editLayout(GameLayoutEditor.TITLE)
+            GameTool.HIDE_TOOLS -> setToolsVisible(false)
+            GameTool.TOGGLE_CONTROLS -> controlsHidden = NativeCoreClr.nativeTemporaryControlsHidden(toggle = true)
+            GameTool.KEYBOARD -> AndroidBridge.postKeyboardRequest()
+            GameTool.SHARE -> shareDiagnostics()
         }
     }
 

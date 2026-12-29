@@ -4,18 +4,29 @@
 
 ## Functional paths
 
-- Import Steam Terraria ZIPs, GOG Linux `.sh` offline installers or precompiled
-  tModLoader release ZIPs using the launcher's file browser. GOG installers are
-  parsed as data without running scripts; validation and installation are transactional.
-- Persist Terraria's source alongside its installed paths. Steam ZIP imports require an active Steam session and a fresh Terraria ownership ticket
-  before every launch. Steam downloads verify ownership during acquisition and can launch offline.
-  Existing Steam installations without acquisition records need one successful online check after upgrade. GOG imports/downloads skip this login/ownership gate. Legacy
-  installations without a source require Steam verification; reimport the GOG
-  `.sh` to establish a GOG source. Selecting GOG does not accept a renamed ZIP.
+- Download tModLoader in the launcher, then choose **Launch Steam client**.
+  On first use, the launcher copies the selected release into the embedded
+  Steam library if tModLoader is absent. Allow about 166 MiB for a current
+  stable copy. Steam can check or update releases it does not recognize.
+  Install Terraria in Steam, wait for the download to finish, then exit Steam.
+  With a compatible .NET runtime installed, you can play from the launcher
+  using its own tModLoader and the completed Terraria installation in place.
+  Unverified imports from older versions remain blocked.
+- Press Android Back twice to show or hide the **Tools** button. A brief
+  message explains how to reverse the change. Drag the button to move it
+  or tap it to open **Game tools**. The panel uses the launcher's dark
+  Terraria style with the selected launcher font and motion setting.
+- When you start tModLoader from the Steam library, open **Game tools**
+  and choose **Switch to Steam**. Tap
+  **Return to game** or press Android Back once to resume. This shortcut is
+  available while the game is connected to the running Steam client.
+- Import GOG Linux `.sh` offline installers or precompiled tModLoader release
+  ZIPs using the launcher's file browser. The installer parses GOG files without
+  running scripts and commits the source and installed paths together.
 - Browse paginated official GitHub Releases, filter stable/preview, confirm size,
   download, verify available hashes and install. Tasks report actual progress,
   support cancellation and retry, and survive launcher screen recreation.
-- Steam, GOG and tModLoader downloads open a progress window without navigating
+- GOG and tModLoader downloads open a progress window without navigating
   away from the current page. Minimize, Escape and Android Back dismiss the window
   while the task continues. The downloads page can reopen it, cancel the task,
   retry with the same selection, and show the latest session result. Background
@@ -85,7 +96,7 @@ Games has two tabs: Installed and Add game. Installed shows Terraria's local
 resource status and a single compact tML version list, with direct selection and
 uninstall controls. The current release uses one badge instead of a second disabled
 selection button. Add game groups official tML downloads/local ZIP import and
-Steam/GOG/local Terraria acquisition. Account shortcuts resolve to this same tab;
+the Steam client, GOG download and import, and Terraria PE selection. Account shortcuts resolve to this same tab;
 there is no separate mirrored account page or second resource-status card. The
 game page's launch dock contains the current-version picker, launch and logs,
 without another account shortcut.
@@ -121,13 +132,9 @@ presets do not bundle or automatically download missing mods.
 
 ## Current limits
 
-Steam uses SteamKit2 3.5.0 in the managed store host: account/password login,
-email/Steam Guard codes or mobile approval, refresh-token restore, a Terraria
-ownership ticket, Linux/public depot manifests and verified content chunks.
-`Content` resources and bounded version probes from the same manifests are
-downloaded and SHA-1 checked. Only Content and generated version metadata enter
-the resource ZIP; desktop executables are discarded before installation. The
-existing transactional installer commits the result.
+The Steam client requires an ARM64 build with Steam support. Steam manages
+sign-in, downloads and the installed files. The launcher checks the Linux
+depot manifests and game files before registering them.
 
 Terraria's detail page reads the public Steam Store app-details endpoint for
 app 105600: localized summary, developers, publishers, genres, release date and

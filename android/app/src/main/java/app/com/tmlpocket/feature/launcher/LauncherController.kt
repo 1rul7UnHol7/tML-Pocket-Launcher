@@ -1349,8 +1349,7 @@ internal class LauncherController(private val context: Context) {
             check(name == "store.gog.download")
             val archive = stores.downloadedArchive(stores.request(name.removePrefix("store."), params, cancelled, progress))
             return StagedDownload(archive) {
-                installer.importPackage(PackageKind.TERRARIA, archive, cancelled = cancelled, progress = progress,
-                    source = TerrariaSource.GOG)
+                installer.importPackage(PackageKind.TERRARIA_GOG, archive, cancelled = cancelled, progress = progress)
                 true
             }
         }
@@ -1466,9 +1465,8 @@ internal class LauncherController(private val context: Context) {
         }
     }
 
-    fun importUris(kind: String, uris: List<Uri>, reply: (Result<Any>) -> Unit) {
-        val terrariaImport = kind in setOf("terraria", "terraria-steam", "terraria-gog")
-        if (busy && !(terrariaImport && terrariaResourceReady)) {
+    private fun importUris(kind: String, uris: List<Uri>, reply: (Result<Any>) -> Unit) {
+        if (busy && !(kind == "terraria-gog" && terrariaResourceReady)) {
             reply(Result.failure(IllegalStateException("Another task is running.")))
             return
         }
@@ -1481,8 +1479,6 @@ internal class LauncherController(private val context: Context) {
                 uris.size in 1..100 &&
                     kind in
                         setOf(
-                            "terraria",
-                            "terraria-steam",
                             "terraria-gog",
                             "vulkan-driver",
                             "tml",
@@ -1549,11 +1545,9 @@ internal class LauncherController(private val context: Context) {
                         }
                     } ?: error("Could not read the selected file.")
                     when (kind) {
-                        "terraria",
-                        "terraria-steam",
                         "tml" ->
                             installer.importPackage(
-                                if (kind == "tml") PackageKind.TMODLOADER else PackageKind.TERRARIA,
+                                PackageKind.TMODLOADER,
                                 file,
                                 cancelled = cancelled,
                                 progress = ::progress,
@@ -1562,11 +1556,10 @@ internal class LauncherController(private val context: Context) {
                             val archive = stores.importGog(file, cancelled, ::progress)
                             try {
                                 installer.importPackage(
-                                    PackageKind.TERRARIA,
+                                    PackageKind.TERRARIA_GOG,
                                     archive,
                                     cancelled = cancelled,
                                     progress = ::progress,
-                                    source = TerrariaSource.GOG,
                                 )
                             } finally {
                                 archive.delete()

@@ -85,13 +85,19 @@ internal class DeckGraphics(private val libraries: String, private val runtime: 
             env["VK_ICD_FILENAMES"] = "/run/ral/vulkan.json"
             env["VKBRIDGE_SOCKET"] = "/run/ral/vulkan.sock"
             env["VKBRIDGE_MODE"] = "safe"
-            env["MESA_LOADER_DRIVER_OVERRIDE"] = "zink"
-            env["GALLIUM_DRIVER"] = "zink"
-            env["LIBGL_KOPPER_DRI2"] = "true"
+            env.remove("MESA_LOADER_DRIVER_OVERRIDE")
+            env.remove("GALLIUM_DRIVER")
+            env.remove("LIBGL_KOPPER_DRI2")
             env["XAUTHORITY"] = "/run/ral/Xauthority"
         }
 
-        // Xwayland transports completed frames via wl_shm. Zink renders GL through the Vulkan bridge.
+        // The Linux client submits Vulkan work through the Android bridge.
+        val clientArguments = listOf(
+            "-vulkan", "-cef-force-gpu", "-cef-ozone-platform=x11", "-cef-use-gl=angle",
+            "-cef-use-angle=vulkan", "-cef-disable-software-rasterizer",
+        )
+
+        // Steam probes GLX at startup. Xwayland sends completed frames to Wayland via wl_shm.
         fun displayArguments(width: Int, height: Int) = listOf(
             "-displayfd", "1", "-nolisten", "tcp", "-auth", "/run/ral/Xauthority", "-noreset",
             "-shm", "-fullscreen", "-geometry", "${width}x$height",
@@ -121,7 +127,8 @@ internal class DeckGraphics(private val libraries: String, private val runtime: 
                 check(file.parentFile!!.canonicalFile.toPath().startsWith(root.canonicalFile.toPath()))
                 Files.deleteIfExists(file.toPath())
             }
-            // Xwayland looks up this DRI entry for GLX on shm displays. The only Gallium driver is Zink.
+            // Xwayland needs this DRI entry to advertise GLX on shm displays. Steam exits
+            // before launching its Vulkan WebHelper if the GLX probe cannot find it.
             val dri = File(root, "usr/lib/aarch64-linux-gnu/dri")
             check(dri.canonicalFile.toPath().startsWith(root.canonicalFile.toPath()))
             val loader = File(dri, "libdril_dri.so")

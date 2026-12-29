@@ -10,7 +10,7 @@ import org.json.JSONObject
 /** Read only the embedded client's Linux depots. No path comes from Steam metadata. */
 internal class SteamGameLibrary(private val storage: File) {
     private enum class Game(val app: String, val folder: String, val depot: String, val kind: PackageKind) {
-        TML("1281930", "tModLoader", "1281933", PackageKind.TMODLOADER),
+        TML(TML_APP, TML_FOLDER, TML_DEPOT, PackageKind.TMODLOADER),
         TERRARIA("105600", "Terraria", "105602", PackageKind.TERRARIA_STEAM),
     }
 
@@ -134,8 +134,17 @@ internal class SteamGameLibrary(private val storage: File) {
         return validate(game, install, cache) { false }?.takeIf { it.version == record.optString("version") }
     }
 
+    private fun hasLocalRelease(catalog: TmlVersionCatalog, inventory: PackageInventory, version: String): Boolean {
+        val expected = TmlVersionCatalog.normalizedVersion(version)
+        return catalog.records.any { (id, record) ->
+            val tag = catalog.downloadedTag(id) ?: return@any false
+            TmlVersionCatalog.normalizedVersion(tag) == expected &&
+                runCatching { inventory.versionLayout(id, record) }.getOrNull() != null
+        }
+    }
+
     /** The caller publishes both records with one atomic write under the installation lock. */
-    fun discover(state: JSONObject, cancelled: () -> Boolean): Boolean {
+    fun discover(state: JSONObject, inventory: PackageInventory, cancelled: () -> Boolean): Boolean {
         var changed = false
         val catalog = TmlVersionCatalog(state)
         val tml = catalog.records.entries.firstOrNull { it.value.has(BUILD) }
@@ -150,6 +159,8 @@ internal class SteamGameLibrary(private val storage: File) {
                 val install = locate(game) ?: continue
                 if (old?.optString(BUILD) == install.build) continue
                 val layout = validate(game, install, null, cancelled) ?: continue
+                // A copy made for Steam must not create a second selector entry for the same release.
+                if (game == Game.TML && tml == null && hasLocalRelease(catalog, inventory, layout.version)) continue
                 JSONObject().put(BUILD, install.build).put("version", layout.version)
                     .put("root", "").put("content", "Content")
             } catch (cancel: CancellationException) {
@@ -179,6 +190,9 @@ internal class SteamGameLibrary(private val storage: File) {
 
     companion object {
         const val BUILD = "deckBuild"
+        const val TML_APP = "1281930"
+        const val TML_FOLDER = "tModLoader"
+        const val TML_DEPOT = "1281933"
         private val field = Regex(""""([^"]+)"(?:\s+"(.*)")?""")
         private val required = setOf("appid", "installdir", "StateFlags", "buildid", "SizeOnDisk", "TargetBuildID")
     }

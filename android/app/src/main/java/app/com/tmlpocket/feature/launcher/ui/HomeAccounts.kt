@@ -37,7 +37,7 @@ internal data class HomeAccount(
     val label get() = if (platform == "steam") "Steam" else "GOG"
     val ready get() = phase == "ready"
     val status get() = when (phase) {
-        "external" -> "Deck Pocket"
+        "external" -> LAUNCH_STEAM_CLIENT
         "ready" -> "Signed in"
         "signedOut", "disconnected", "error" -> "Signed out"
         "unknown" -> "Unknown"
@@ -84,8 +84,10 @@ internal fun HomeAccounts(ui: LauncherUi, compact: Boolean) {
     val primary = accounts.primaryAccount(ui.state.libraryString("terrariaSource"))
     val status = ui.t(accounts.firstOrNull { it.phase != "external" && it.status != "Signed out" }?.status ?: "Signed out")
     val both = accounts.all { it.ready }
+    fun accountTitle(account: HomeAccount) = if (account.phase == "external") ui.t(account.status)
+        else "${account.label} · ${ui.t(account.status)}"
     val description = ui.t("Store accounts") + ", " + accounts.joinToString(", ") {
-        "${it.label} ${ui.t(it.status)} ${it.id}"
+        "${accountTitle(it)} ${it.id}".trimEnd()
     }
     Row(
         Modifier.height(40.dp).clip(CircleShape).clickable(role = Role.Button) { expanded = true }
@@ -118,7 +120,7 @@ internal fun HomeAccounts(ui: LauncherUi, compact: Boolean) {
                         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                         ProfileAvatar(account, small = false)
                         Column(Modifier.weight(1f)) {
-                            Text("${account.label} · ${ui.t(account.status)}", style = MaterialTheme.typography.titleSmall)
+                            Text(accountTitle(account), style = MaterialTheme.typography.titleSmall)
                             if (account.name.isNotBlank()) Text(account.name, maxLines = 1, overflow = TextOverflow.Ellipsis)
                             if (account.id.isNotBlank()) Text("ID  ${account.id}", style = MaterialTheme.typography.bodySmall)
                         }

@@ -32,7 +32,7 @@ iPhone 和 iPad 版仍处于实验阶段。[查看 iOS 设备要求与安装指�
 ## 主要功能
 
 - **模组管理**　导入本地模组、检查更新、下载前置模组，用分享码或二维码共享模组包。
-- **游戏来源**　从 Steam、GOG 下载或导入游戏，也能直接转换已安装的 Terraria PE 资源。
+- **游戏来源**　通过 Steam 客户端安装游戏，下载或导入 GOG 版，也能直接转换已安装的 Terraria PE 资源。
 - **多版本与存档**　同时安装多个 tModLoader 版本，分开管理角色、世界和模组，启动前可自动备份。
 - **触控与键鼠**　在游戏里调整摇杆和按键位置，绑定模组快捷键，或接入键鼠。
 - **性能调节**　切换 OpenGL ES 或 Vulkan，调整分辨率、内存和帧率上限。
@@ -51,7 +51,7 @@ iPhone 和 iPad 版仍处于实验阶段。[查看 iOS 设备要求与安装指�
 <details>
 <summary>离线启动、PE 转换与兼容性</summary>
 
-- 通过启动器下载的 Steam 版和导入的 GOG 版可离线启动。手动导入 Steam ZIP 后，每次启动都需要联网验证所有权。GOG 仅支持单文件安装包。
+- 使用 Steam 版时，点击「游戏 → 启动 Steam 客户端」，在 Steam 库中安装泰拉瑞亚。GOG 版支持导入 Linux 单文件安装包，导入后可离线启动。
 - 支持已安装的国际版和日版 Terraria PE。首次转换请预留至少 2 GiB 空间。
 - 联机托管支持 tModLoader `2026.09.3.1` 和 `2026.10.3.1`。模组兼容性和实际帧率取决于设备及驱动。
 - ARMv7 测试版使用 .NET 11，详见[构建指南](docs/development.md#building-the-armv7-test-apk)。[更多兼容性说明](docs/android-launcher.md)

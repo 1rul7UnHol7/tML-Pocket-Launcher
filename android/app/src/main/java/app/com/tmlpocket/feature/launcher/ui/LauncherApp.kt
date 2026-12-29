@@ -58,10 +58,10 @@ internal fun LauncherApp(
         val hasTransientOverlay = ui.rustOverlayCustomize ||
             lib?.hasComposeOverlay == true ||
             cfg?.hasComposeOverlay == true
-        val launchingScreen = ui.launching && ui.launchError.isEmpty()
+        val launchingScreen = ui.showingGameLoading
         Surface(
             Modifier.fillMaxSize(),
-            color = if (rustOwnsScreen || (hasTransientOverlay && !launchingScreen)) Color.Transparent else MaterialTheme.colorScheme.background,
+            color = if (!launchingScreen && (rustOwnsScreen || hasTransientOverlay)) Color.Transparent else MaterialTheme.colorScheme.background,
             contentColor = MaterialTheme.colorScheme.onBackground,
         ) {
             if (!accepted) {
@@ -74,11 +74,9 @@ internal fun LauncherApp(
                     val activeStoreTasks = storeDownloads.tasks.count { it.active }
                     LaunchedEffect(activeStoreTasks) { ui.activeStoreDownloadCount = activeStoreTasks }
                     when {
+                        launchingScreen -> GameLoadingScreen(ui)
                         rustOwnsScreen -> {
                             // 100% Native Rust OpenGL ES 3.0 engine owns the screen; keep Compose surface dormant.
-                        }
-                        launchingScreen -> {
-                            GameLoadingScreen(ui)
                         }
                         hasTransientOverlay -> {
                             // Render transient dialogs/pickers/sheets over the paused Rust OpenGL backdrop.
@@ -168,7 +166,6 @@ private fun RustTransientOverlays(
     lib.overlayImportKind?.let { kind ->
         LibraryImportPicker(ui, kind, { lib.overlayImportKind = null }) {
             when (kind) {
-                "terraria-steam" -> lib.overlaySteamImported = true
                 "tml" -> if (ui.guidedSetupStage == GuidedSetupStage.ChooseTml) ui.onGuidedTmlReady()
                 "backup-import" -> lib.loadBackups(ui)
                 "texture" -> lib.loadTextures(ui)
@@ -177,17 +174,7 @@ private fun RustTransientOverlays(
         }
     }
 
-    // 3. Steam resource imported follow-up dialog
-    if (lib.overlaySteamImported) {
-        LauncherAlertDialog(
-            onDismissRequest = { lib.overlaySteamImported = false },
-            title = { Text(ui.t("Steam assets imported")) },
-            text = { Text(ui.steamVerificationMessage) },
-            confirmButton = { TextButton(onClick = { lib.overlaySteamImported = false }) { Text(ui.t("Close")) } },
-        )
-    }
-
-    // 4. Adaptive Mod Detail Sheet (Overview, Workshop Comments, Changelogs, Config Editor & 2-tap Delete)
+    // 3. Adaptive Mod Detail Sheet (Overview, Workshop Comments, Changelogs, Config Editor & 2-tap Delete)
     lib.overlayModDetail?.let { activeTarget ->
         val mods = ui.state.optJSONArray("mods").objects()
         val freshLocal = mods.find { it.optString("id") == activeTarget.localMod?.optString("id") } ?: activeTarget.localMod
@@ -208,7 +195,7 @@ private fun RustTransientOverlays(
         )
     }
 
-    // 5. Missing Mod Dependencies dialog (with 1-click Workshop download)
+    // 4. Missing Mod Dependencies dialog (with 1-click Workshop download)
     lib.overlayMissingDeps?.let { missing ->
         LauncherAlertDialog(
             onDismissRequest = { lib.overlayMissingDeps = null },
@@ -228,7 +215,7 @@ private fun RustTransientOverlays(
         )
     }
 
-    // 6. Confirm bulk mod updates dialog
+    // 5. Confirm bulk mod updates dialog
     if (lib.overlayConfirmModUpdates) {
         val pending = lib.pendingModUpdates(ui)
         val queue = LocalStoreDownloads.current
@@ -258,7 +245,7 @@ private fun RustTransientOverlays(
         }
     }
 
-    // 7. Share Mod Pack QR / Code dialog & Import Share Code dialog
+    // 6. Share Mod Pack QR / Code dialog & Import Share Code dialog
     lib.overlaySharePack?.let { pack ->
         SharePackDialog(ui, pack) { lib.overlaySharePack = null }
     }
@@ -270,7 +257,7 @@ private fun RustTransientOverlays(
         ImportShareCodeDialog(ui, installedIds) { lib.overlayImportShareCode = false }
     }
 
-    // 8. Export Mod Pack JSON & Export Backup ZIP via LibraryFilePicker
+    // 7. Export Mod Pack JSON & Export Backup ZIP via LibraryFilePicker
     lib.overlayExportPack?.let { pack ->
         val filename = pack.optString("name").map { if (it in "\\/:*?\"<>|") '_' else it }.joinToString("").take(80) + ".json"
         LibraryFilePicker(ui, "export", { lib.overlayExportPack = null }, filename) { _, destination ->
@@ -285,7 +272,7 @@ private fun RustTransientOverlays(
         }
     }
 
-    // 9. Patch Settings Dialog (including Performance Fixes / Engine Effects / Touch settings)
+    // 8. Patch Settings Dialog (including Performance Fixes / Engine Effects / Touch settings)
     lib.overlayPatchId?.let { patchId ->
         val patch = ui.state.optJSONArray("patches").objects().firstOrNull { it.optString("id") == patchId }
         if (patch != null) {
@@ -297,7 +284,7 @@ private fun RustTransientOverlays(
         }
     }
 
-    // 10. Terraria Edition Manage Dialog (Steam / GOG / Android PE)
+    // 9. Terraria Edition Manage Dialog (Steam / GOG / Android PE)
     lib.overlayEditionManage?.let { source ->
         RustEditionManageDialog(ui, lib, source) { lib.overlayEditionManage = null }
     }
@@ -492,14 +479,19 @@ private fun RustEditionManageDialog(
                         onDismiss()
                     }
                 }
-                if (source != "android") {
+                if (source == "steam") {
+                    LibraryButton(ui.t(LAUNCH_STEAM_CLIENT), ready) {
+                        onDismiss()
+                        ui.navigate("steam")
+                    }
+                } else if (source == "gog") {
                     LibraryButton(ui.t("Local import"), resourceReady) {
                         onDismiss()
-                        lib.overlayImportKind = "terraria-$source"
+                        lib.overlayImportKind = "terraria-gog"
                     }
-                    LibraryButton(if (source == "steam") "Deck Pocket" else ui.t("Sign in and download"), ready) {
+                    LibraryButton(ui.t("Sign in and download"), ready) {
                         onDismiss()
-                        ui.navigate(source)
+                        ui.navigate("gog")
                     }
                 } else {
                     if (packages.size > 1) {

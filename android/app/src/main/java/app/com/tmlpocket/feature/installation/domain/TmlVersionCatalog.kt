@@ -34,6 +34,14 @@ internal class TmlVersionCatalog(private val state: JSONObject) {
                 normalizedVersion(it.value.getString("version")) == normalizedVersion(version)
         }?.key ?: if (records.isEmpty()) LEGACY_ID else UUID.randomUUID().toString()
 
+    fun downloadedTag(id: String): String? {
+        val record = records[id] ?: return null
+        val tag = record.optString("version")
+        // Earlier releases retained the v-prefixed download tag. Local imports use the detected number.
+        if (record.has(SteamGameLibrary.BUILD) || !record.optBoolean("release", tag.startsWith("v"))) return null
+        return tag.takeIf { PackageVersionReader.tmlVersion(it) != null }
+    }
+
     fun requireRecord(id: String): JSONObject {
         checkId(id)
         return records[id] ?: throw IOException("The selected tML version is unavailable. Refresh the version list.")
@@ -63,7 +71,7 @@ internal class TmlVersionCatalog(private val state: JSONObject) {
             throw IOException("Invalid tML version ID.")
         }
 
-        private fun normalizedVersion(version: String) =
+        fun normalizedVersion(version: String) =
             version.trim().lowercase(Locale.ROOT).removePrefix("v").split('.').joinToString(".") {
                 it.toIntOrNull()?.toString() ?: it
             }

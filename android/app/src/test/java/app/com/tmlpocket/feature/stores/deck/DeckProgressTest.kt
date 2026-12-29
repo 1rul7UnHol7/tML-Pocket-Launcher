@@ -8,6 +8,17 @@ import java.util.concurrent.TimeoutException
 import kotlin.concurrent.thread
 
 class DeckProgressTest {
+    @Test fun onlineComponentsFollowExtractionOnlyOnSupportedBuilds() {
+        assertEquals(listOf(DeckStep.RUNTIME, DeckStep.EXTRACT, DeckStep.ONLINE, DeckStep.CLIENT, DeckStep.OPEN),
+            DeckStep.forBuild(true))
+        assertEquals(listOf(DeckStep.RUNTIME, DeckStep.EXTRACT, DeckStep.CLIENT, DeckStep.OPEN),
+            DeckStep.forBuild(false))
+        val state = DeckSetupState(DeckStep.ONLINE, sample = DeckProgress.Sample(4_513_986, 9_027_973, 0, 0))
+        assertTrue(state.downloading)
+        assertEquals(49, state.percent)
+        assertFalse(state.copy(error = "Retry", retry = true).downloading)
+    }
+
     @Test fun percentIsOnlyShownWhileReceivingBytes() {
         fun sample(done: Long, total: Long) = DeckSetupState(sample = DeckProgress.Sample(done, total, 0, 0))
         assertNull(DeckSetupState().percent)

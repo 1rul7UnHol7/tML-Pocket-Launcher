@@ -97,7 +97,7 @@ internal class DeckGuest(private val context: Context) {
         args += listOf("/home/user/Steam/steamrtarm64/steam", "-clientbeta", channel)
         args += SteamClientPolicy.arguments
         args += "-gamepadui"
-        args += listOf("-cef-force-gpu", "-cef-ozone-platform=x11", "-cef-use-gl=angle", "-cef-use-angle=gl", "-cef-disable-software-rasterizer")
+        args += DeckGraphics.clientArguments
         val locale = context.resources.configuration.locales[0]
         if (locale.language == "zh") {
             val traditional = locale.script == "Hant" || locale.country in setOf("TW", "HK", "MO")

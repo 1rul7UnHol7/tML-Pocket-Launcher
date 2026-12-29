@@ -40,6 +40,7 @@ internal fun Window.enterDeckFullscreen() {
 /** Match the launcher without keeping a second composition alive beside Steam. */
 internal class DeckStyle(private val context: Context) {
     private val prefs = LauncherSettings(context).read()
+    val motion = prefs.optBoolean("motion", true)
     private val dark = when (prefs.launcherThemeMode) {
         "system" -> context.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK ==
             Configuration.UI_MODE_NIGHT_YES

@@ -4,6 +4,7 @@ package app.com.tmlpocket.feature.stores.deck
 import android.content.Context
 import android.content.Intent
 import android.graphics.drawable.GradientDrawable
+import android.os.Build
 import android.os.Bundle
 import android.system.Os
 import android.view.Choreographer
@@ -17,6 +18,7 @@ import android.view.View
 import android.view.WindowManager
 import android.widget.FrameLayout
 import android.widget.TextView
+import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.addCallback
 import app.com.tmlpocket.R
@@ -25,6 +27,15 @@ import com.droiddeck.launcher.wayland.WaylandCompositor as Wayland
 import java.io.File
 
 class DeckActivity : ComponentActivity(), SurfaceHolder.Callback, Choreographer.FrameCallback {
+    companion object {
+        internal const val REOPEN_AFTER_EXIT = RESULT_FIRST_USER
+        private const val SHOW_SESSION = "app.com.tmlpocket.SHOW_STEAM_SESSION"
+
+        internal fun fromGame(context: Context) = Intent(context, DeckActivity::class.java)
+            .setAction(SHOW_SESSION).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP)
+    }
+
+    private val fromGame get() = intent.action == SHOW_SESSION
     private lateinit var display: SurfaceView
     private lateinit var container: FrameLayout
     private lateinit var setup: DeckSetupView
@@ -36,6 +47,7 @@ class DeckActivity : ComponentActivity(), SurfaceHolder.Callback, Choreographer.
     private var attached = false
     private var session: DeckSession? = null
     private var frameReady = false
+    private var motion = false
     private val meter = DeckProgress()
 
     override fun attachBaseContext(base: Context) = super.attachBaseContext(LauncherSettings(base).localizedContext())
@@ -46,12 +58,23 @@ class DeckActivity : ComponentActivity(), SurfaceHolder.Callback, Choreographer.
             finish()
             return
         }
-        if (DeckOnlineService.running()) {
-            android.widget.Toast.makeText(this, R.string.deck_wait, android.widget.Toast.LENGTH_LONG).show()
+        if (fromGame && !DeckOnlineService.canDisplay()) {
+            Toast.makeText(this, R.string.deck_online_failed, Toast.LENGTH_LONG).show()
             finish()
             return
         }
-        session = DeckSession(baseContext, runtime, meter, ::report, ::complete, ::playOnline)
+        if (!fromGame && DeckOnlineService.running()) {
+            session = DeckOnlineService.reclaim { it.resumeLibrary(::report, ::complete, ::playOnline) }
+            if (session == null) {
+                setResult(REOPEN_AFTER_EXIT, Intent().putExtra("deckPid", android.os.Process.myPid()))
+                finish()
+                return
+            }
+            stopService(Intent(this, DeckOnlineService::class.java))
+            started = true
+            frameReady = true
+            state = DeckSetupState(DeckStep.OPEN)
+        }
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         display = object : SurfaceView(this) {
             override fun dispatchKeyEvent(event: KeyEvent): Boolean =
@@ -66,7 +89,36 @@ class DeckActivity : ComponentActivity(), SurfaceHolder.Callback, Choreographer.
             override fun performClick(): Boolean = super.performClick()
         }
         val style = DeckStyle(this)
-        setup = DeckSetupView(this, style, ::goBack, ::setupAction)
+        container = FrameLayout(this)
+        container.addView(display, FrameLayout.LayoutParams(-1, -1))
+        if (fromGame) {
+            // The service owns the live client and compositor. This activity only lends a surface.
+            started = true
+            frameReady = true
+            val back = style.button(R.string.deck_return_game, primary = true).apply {
+                setOnClickListener { finish() }
+                textSize = 12f
+                minHeight = style.dp(36)
+                setPadding(style.dp(14), 0, style.dp(14), 0)
+            }
+            container.addView(back, FrameLayout.LayoutParams(-2, style.dp(38), Gravity.TOP or Gravity.CENTER_HORIZONTAL)
+                .apply { topMargin = style.dp(4) })
+        } else {
+            addSetup(style)
+        }
+        setContentView(container)
+        display.isFocusableInTouchMode = true
+        display.requestFocus()
+        display.holder.addCallback(this)
+        onBackPressedDispatcher.addCallback(this) { goBack() }
+        window.enterDeckFullscreen()
+    }
+
+    private fun addSetup(style: DeckStyle) {
+        val online = SteamOnlineInstall.supported(applicationInfo.nativeLibraryDir)
+        if (session == null) session = DeckSession(baseContext, runtime, meter, online, ::report, ::complete, ::playOnline)
+        motion = style.motion
+        setup = DeckSetupView(this, style, online, ::goBack, ::setupAction)
         notice = TextView(this).apply {
             textSize = 14f
             setTextColor(0xffdcdedf.toInt())
@@ -81,23 +133,19 @@ class DeckActivity : ComponentActivity(), SurfaceHolder.Callback, Choreographer.
             visibility = View.GONE
             setOnClickListener { hideNotice.run() }
         }
-        container = FrameLayout(this).apply {
-            addView(this@DeckActivity.display, FrameLayout.LayoutParams(-1, -1))
-            addView(setup, FrameLayout.LayoutParams(-1, -1))
-            addView(notice, FrameLayout.LayoutParams(-2, -2, Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL).apply {
-                bottomMargin = style.dp(40)
-            })
-        }
-        setContentView(container)
-        display.isFocusableInTouchMode = true
-        display.requestFocus()
-        display.holder.addCallback(this)
-        onBackPressedDispatcher.addCallback(this) { goBack() }
-        window.enterDeckFullscreen()
+        if (!frameReady) container.addView(setup, FrameLayout.LayoutParams(-1, -1))
+        container.addView(notice, FrameLayout.LayoutParams(-2, -2, Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL).apply {
+            bottomMargin = style.dp(40)
+        })
     }
 
     private fun report(update: DeckSetupState) = runOnUiThread {
         if (isDestroyed || isFinishing) return@runOnUiThread
+        if (fromGame) {
+            update.error?.let { Toast.makeText(this, it, Toast.LENGTH_LONG).show() }
+            finish()
+            return@runOnUiThread
+        }
         if (frameReady && update.error == null) {
             update.notice?.let {
                 notice.text = it
@@ -130,9 +178,8 @@ class DeckActivity : ComponentActivity(), SurfaceHolder.Callback, Choreographer.
     private fun complete(play: Boolean) = runOnUiThread {
         if (!isFinishing && !isDestroyed) {
             if (play && session?.launchPending == true) {
-                setResult(RESULT_OK, Intent().putExtra("deckPid", android.os.Process.myPid()))
-            }
-            finish()
+                finishForGame(online = false)
+            } else finish()
         }
     }
 
@@ -142,26 +189,34 @@ class DeckActivity : ComponentActivity(), SurfaceHolder.Callback, Choreographer.
         try {
             DeckOnlineService.retain(this, current)
             session = null
-            setResult(RESULT_OK, Intent().putExtra("deckPid", android.os.Process.myPid())
-                .putExtra(SteamOnlineInstall.EXTRA, true))
-            finish()
+            finishForGame(online = true)
         } catch (_: IllegalStateException) {
             report(DeckSetupState(DeckStep.OPEN, notice = getString(R.string.deck_online_failed)))
             current.requestExit()
         }
     }
 
+    @Suppress("DEPRECATION")
+    private fun finishForGame(online: Boolean) {
+        val exit = if (motion) R.anim.steam_exit else 0
+        setResult(RESULT_OK, Intent().putExtra("deckPid", android.os.Process.myPid())
+            .putExtra(SteamOnlineInstall.EXTRA, online))
+        if (Build.VERSION.SDK_INT >= 34) overrideActivityTransition(OVERRIDE_TRANSITION_CLOSE, 0, exit)
+        finish()
+        if (Build.VERSION.SDK_INT < 34) overridePendingTransition(0, exit)
+    }
+
     private fun goBack() {
-        session?.requestExit()
+        if (fromGame) finish() else session?.requestExit()
     }
 
     override fun onDestroy() {
         if (::notice.isInitialized) notice.removeCallbacks(hideNotice)
         session?.close()
-        if (started) Wayland.setFirstFrameListener(null)
+        if (started && !fromGame) Wayland.setFirstFrameListener(null)
         super.onDestroy()
         // The native compositor has process lifetime and belongs only to :deck.
-        if (isFinishing && !DeckOnlineService.running()) android.os.Process.killProcess(android.os.Process.myPid())
+        if (!fromGame && isFinishing && !DeckOnlineService.running()) android.os.Process.killProcess(android.os.Process.myPid())
     }
 
     override fun onWindowFocusChanged(hasFocus: Boolean) {
@@ -181,7 +236,11 @@ class DeckActivity : ComponentActivity(), SurfaceHolder.Callback, Choreographer.
     override fun surfaceCreated(holder: SurfaceHolder) = Unit
 
     override fun surfaceChanged(holder: SurfaceHolder, format: Int, width: Int, height: Int) {
-        if (width < 1 || height < 1) return
+        if (width < 1 || height < 1 || isFinishing) return
+        if (fromGame && !DeckOnlineService.canDisplay()) {
+            finish()
+            return
+        }
         try {
             if (!started) {
                 runtime.mkdirs()
@@ -222,6 +281,7 @@ class DeckActivity : ComponentActivity(), SurfaceHolder.Callback, Choreographer.
     }
 
     override fun surfaceDestroyed(holder: SurfaceHolder) {
+        if (!attached) return
         attached = false
         Choreographer.getInstance().removeFrameCallback(this)
         if (started) Wayland.nativeSetSurface(null)
