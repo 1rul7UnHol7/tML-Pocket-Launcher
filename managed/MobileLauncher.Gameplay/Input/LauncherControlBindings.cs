@@ -37,14 +37,13 @@ internal static class LauncherControlBindings
 		"MOUSE_WHEEL_DOWN" or "ACTION_NextHotbarSlot" or "TRIGGER_HotbarPlus" => MobileControlAction.NextHotbarSlot,
 		_ => null
 	};
-	internal static bool Supported(string key) => key is "UNKNOWN" or "MOUSE_WHEEL_UP" or "MOUSE_WHEEL_DOWN" || InputName(key) != null
+	internal static bool Supported(string key) => key is "UNKNOWN" or "MOUSE_WHEEL_UP" or "MOUSE_WHEEL_DOWN" or "SPECIAL_TOUCHPAD_RIGHT_BUTTON" || InputName(key) != null
 		|| key?.StartsWith(MobileKeyboardBindings.LauncherPrefix, StringComparison.Ordinal) == true && MobileKeyboardBindings.Validate(key[MobileKeyboardBindings.LauncherPrefix.Length..]).Length > 0
 		|| key?.StartsWith("TRIGGER_", StringComparison.Ordinal) == true && key.Length > 8
 		|| key?.StartsWith("ACTION_", StringComparison.Ordinal) == true && Enum.TryParse(key[7..], out MobileControlAction action) && Enum.IsDefined(action) && action is not (MobileControlAction.LauncherControl or MobileControlAction.RadialMenu or MobileControlAction.QuickPotions or MobileControlAction.Zoom or MobileControlAction.KeyboardKey);
 	// Recognize obsolete serialized bindings only so old presets can be cleaned.
 	internal static bool RemovedBinding(string key) => key?.StartsWith("XBOX_", StringComparison.Ordinal) == true;
-	internal static bool RemovedPointerBinding(string key)
-		=> key == "SPECIAL_TOUCHPAD_RIGHT_BUTTON";
+	internal static bool RemovedPointerBinding(string key) => false;
 	internal static IEnumerable<string> Resolve(string key)
 	{
 		string input = InputName(key);

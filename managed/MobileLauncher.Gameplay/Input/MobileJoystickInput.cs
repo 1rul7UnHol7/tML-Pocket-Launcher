@@ -282,6 +282,28 @@ internal static partial class MobileJoystickInput
 			else if (HasHeldOnlyMouseItem && (uint)lastHotbarSlot < 50) local.oldSelectItem = lastHotbarSlot;
 		}
 		ReadTouchContacts();
+		if (config.IsRalMode) {
+			CaptureButtons();
+			npcHudContacts.Clear();
+			PrepareLauncherControls();
+			UpdateLauncherControls();
+			UpdateRadialControls();
+			UpdateGrappleControl();
+			UpdateInteractAim();
+			UpdateFingerAssignments();
+			weaponOffset = null;
+			if (AimStickHeld && attackFingerId != previousAttackFinger) weaponAim = default;
+			UpdateAnalogControls();
+			AttackJustPressed = AttackHeld && (!previousAttackHeld || attackFingerId != previousAttackFinger);
+			UpdateButtonActions();
+			JoinWeaponButtons();
+			if (!AimStickHeld) ReleaseStickMotion(previousAttackFinger != int.MinValue);
+			hotbarPress = null;
+			ApplyImmediateActions();
+			weaponAim = default;
+			UpdateHeldZoom();
+			return;
+		}
 		bool buffTouch = MobileResourceLayoutSystem.ReadBuffTouches(Contacts);
 		CaptureButtons();
 		var player = Main.LocalPlayer;

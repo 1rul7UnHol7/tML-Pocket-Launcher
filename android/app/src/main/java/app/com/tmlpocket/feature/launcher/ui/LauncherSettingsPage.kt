@@ -209,8 +209,34 @@ internal fun InputSettings(ui: LauncherUi) {
             ui.notify(failure.localizedMessage ?: "Android operation failed")
         }
     }
+    val modeIdx = app.com.tmlpocket.feature.launcher.MobileControlsSettings.controlModeIndex(profile)
     SettingsPanel {
         SettingsHeading(ui.t("Touch & Input"))
+        SettingsRow(ui, "Control Mode", "Mobile UI & PE touch / PC UI + virtual buttons & RAL packs / PC UI only") {
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                for ((idx, id, label) in listOf(
+                    Triple(0, "Mobile", "Mobile"),
+                    Triple(1, "Ral", "RAL / Direct"),
+                    Triple(2, "Pc", "PC"),
+                )) {
+                    FilterChip(
+                        selected = modeIdx == idx,
+                        enabled = profile != null && !saving,
+                        onClick = {
+                            saving = true
+                            ui.run {
+                                try {
+                                    profile = ui.request("controls.save", params("category" to "controls", "settings" to params("ControlMode" to id))) as JSONObject
+                                } finally {
+                                    saving = false
+                                }
+                            }
+                        },
+                        label = { Text(ui.t(label)) },
+                    )
+                }
+            }
+        }
         SettingsRow(ui, "MobileJoystick") { SettingsBadge(ui.t("Built-in Touch Controls")) }
         SettingsRow(ui, "Hide system mouse pointer", "Hide the Android pointer when using a physical mouse or trackpad in-game, keeping Terraria's own pointer. Applies on the next game launch.") {
             LauncherSwitch(
@@ -222,10 +248,15 @@ internal fun InputSettings(ui: LauncherUi) {
             Triple("AutoHideControlsForKeyboardMouse", "Auto-hide touch controls (KBM)", "Automatically hide touch controls and switch to the desktop hotbar when using a physical keyboard or mouse. Tap the screen to restore touch."),
             Triple("ShowModHotkeyWheel", "Mod Hotkey Wheel", "Show a 4-way in-game touch wheel auto-populated with popular mod hotkeys (Rage, Adrenaline, Dash, Rod of Harmony)."),
         )) {
+            val modeEnabled = when (field) {
+                "AutoHideControlsForKeyboardMouse" -> modeIdx != 2
+                "ShowModHotkeyWheel" -> modeIdx == 0
+                else -> true
+            }
             SettingsRow(ui, title, description) {
                 LauncherSwitch(
                     checked = profile?.optBoolean(field, true) ?: true,
-                    enabled = profile != null && !saving,
+                    enabled = profile != null && !saving && modeEnabled,
                     onCheckedChange = { value ->
                         saving = true
                         ui.run {

@@ -1401,7 +1401,10 @@ class MainActivity : ComponentActivity() {
                     ui.settingSection = raw.substring(0, sep)
                     val flag = raw.substring(sep + 1)
                     if (flag == "adv") rustCfg.advancedSettingsExpanded = true
-                    if (flag == "patches") rustCfg.patchesExpanded = true
+                    if (flag == "gpu") rustCfg.gpuAdvancedExpanded = true
+                    if (flag == "cpu") rustCfg.cpuAdvancedExpanded = true
+                    if (flag == "loading") rustCfg.loadingScreenExpanded = true
+                    if (flag == "reset") rustCfg.resetSettingsExpanded = true
                     if (flag == "paths") rustCfg.storagePathsExpanded = true
                     if (flag == "effects") rustCfg.engineEffectsExpanded = true
                 } else {
@@ -1479,6 +1482,9 @@ class MainActivity : ComponentActivity() {
                 val rest = action.removePrefix("input.toggle:")
                 val eq = rest.indexOf('=')
                 if (eq > 0) rustCfg.toggleInputSetting(ui, rest.substring(0, eq), rest.substring(eq + 1) == "1")
+            }
+            action.startsWith("input.mode:") -> {
+                rustCfg.setControlMode(ui, action.removePrefix("input.mode:"))
             }
             action.startsWith("slider:liquidBlur:") -> {
                 action.removePrefix("slider:liquidBlur:").toIntOrNull()?.let { ui.save("liquidBlur", it.coerceIn(0, 32)) }

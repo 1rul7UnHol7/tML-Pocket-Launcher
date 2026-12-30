@@ -164,6 +164,11 @@ internal class RustLibraryState(
             "patches" -> {
                 ensureModIcons(ui)
             }
+            "settings" -> {
+                if (RustSettingsPacker.normalizeSettingSection(ui.settingSection) == RustSettingsPacker.SECTION_PATCHES) {
+                    ensureModIcons(ui)
+                }
+            }
         }
     }
 

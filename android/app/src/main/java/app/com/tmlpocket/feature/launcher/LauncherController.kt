@@ -95,6 +95,7 @@ internal class LauncherController(private val context: Context) {
         },
         savedTextureSource = { instances.savedControlTextureSource() },
         hasPeTextures = { installer.layoutControlArt("pe") != null },
+        bundledAssets = { path -> runCatching { context.assets.open(path) }.getOrNull() },
     )
     private val instances get() = gameStorage.instances()
     private val backups get() = androidSaveBackups(gameStorage.userData(), File(gameStorage.root(), "backups/${instances.activeId()}"))

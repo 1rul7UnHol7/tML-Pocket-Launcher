@@ -37,8 +37,11 @@ internal fun handlePreferenceAction(action: String, ui: LauncherUi, rustCfg: Rus
         action == "settings.toggleEffectsCustom" -> rustCfg.engineEffectsCustomOpen = !rustCfg.engineEffectsCustomOpen
         action == "settings.toggleLiquidControls" -> rustCfg.liquidControlsExpanded = !rustCfg.liquidControlsExpanded
         action == "settings.toggleAdvanced" -> rustCfg.advancedSettingsExpanded = !rustCfg.advancedSettingsExpanded
+        action == "settings.toggleGpuAdvanced" -> rustCfg.gpuAdvancedExpanded = !rustCfg.gpuAdvancedExpanded
+        action == "settings.toggleCpuAdvanced" -> rustCfg.cpuAdvancedExpanded = !rustCfg.cpuAdvancedExpanded
+        action == "settings.toggleLoadingScreen" -> rustCfg.loadingScreenExpanded = !rustCfg.loadingScreenExpanded
+        action == "settings.toggleResetSettings" -> rustCfg.resetSettingsExpanded = !rustCfg.resetSettingsExpanded
         action == "settings.toggleStoragePaths" -> rustCfg.storagePathsExpanded = !rustCfg.storagePathsExpanded
-        action == "settings.togglePatches" -> rustCfg.patchesExpanded = !rustCfg.patchesExpanded
         action.startsWith("settings.applyRamRec:") -> {
             val rest = action.removePrefix("settings.applyRamRec:")
             val sep = rest.indexOf('|')

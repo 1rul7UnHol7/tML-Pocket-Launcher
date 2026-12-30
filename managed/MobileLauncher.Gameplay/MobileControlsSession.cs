@@ -86,7 +86,9 @@ public sealed class MobileControlsSession : IDisposable
 
         // The touch patch asks for this sample even before mod content finishes loading.
         AppContext.SetData(SdlInputKey, (Func<bool, (bool UseHardware, (Vector2 Position, bool Pressed)? Touch)>)MobileTouchInput.SamplePointer);
-        AppContext.SetData("MobileLauncher.PointerDeviceActive", (Func<bool>)(() => MobileTouchInput.UsingKeyboardMouse || InputDeviceHud.MouseVisible));
+        AppContext.SetData("MobileLauncher.PointerDeviceActive", (Func<bool>)(() =>
+            MobileTouchInput.UsingKeyboardMouse || InputDeviceHud.MouseVisible
+            || MobileJoystickConfig.Instance is { ControlMode: not MobileControlMode.Mobile }));
         AppContext.SetData("MobileLauncher.TouchRightClick", (Func<Vector2?>)MobileTouchInput.ConsumeRightClick);
         hooks.Add(MobileItemDrawing.HookBatchBegin());
         // Install before the first LoadSettings, ahead of mod and mobile UI initialization.

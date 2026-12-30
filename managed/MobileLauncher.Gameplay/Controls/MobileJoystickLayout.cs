@@ -240,7 +240,7 @@ internal static class MobileJoystickLayout
 		var key = new ControlsLayoutKey(active, width, height, preset, preset?.Controls, preset?.UseMobileLayoutPositions ?? false, preset?.Controls?.Count ?? 0,
 			config?.ControlScale ?? ControlLayoutRules.Shared.FreeScale, config?.EdgePadding ?? 18,
 			active?.LeftStickOffsetX ?? 0f, active?.LeftStickOffsetY ?? 0f, active?.RightStickOffsetX ?? 0f, active?.RightStickOffsetY ?? 0f,
-			config?.ControlLayout ?? default, config?.ShowTopButtons ?? false, config?.ShowModHotkeyWheel ?? false, MobileModKeybinds.WheelSignature,
+			config?.ControlLayout ?? default, config?.ShowTopButtons ?? false, config?.EnableMobileControls == true && config.ShowModHotkeyWheel, MobileModKeybinds.WheelSignature,
 			config?.HotbarMode ?? default,
 			Main.UIScaleWanted, MobileResourceLayoutSystem.ToolbarCenterY(width, height), profile, profile?.Version ?? 0,
 			includeOverlayControls && OverlayMapVisible);
@@ -292,7 +292,7 @@ internal static class MobileJoystickLayout
 			buttons.Add(new(action, texture, slot.Center(move, attack, unit), diameter / 2, dimensions: new Vector2(diameter)));
 		}
 
-		if (config.ShowModHotkeyWheel) {
+		if (config.EnableMobileControls && config.ShowModHotkeyWheel) {
 			IReadOnlyList<string> wheelKeys = MobileModKeybinds.WheelSlots;
 			if (wheelKeys.Count > 0) {
 				var radialActions = new MobileControlAction[4];

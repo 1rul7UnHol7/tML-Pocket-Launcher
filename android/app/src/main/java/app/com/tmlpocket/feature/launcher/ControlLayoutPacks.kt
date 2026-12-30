@@ -118,11 +118,13 @@ internal class ControlLayoutPacks(
     private val selectedSource: () -> TerrariaSource?,
     private val savedTextureSource: () -> String?,
     private val hasPeTextures: () -> Boolean,
+    private val bundledAssets: (String) -> InputStream? = { null },
 ) {
     private fun currentTextureSource() = savedTextureSource() ?: "drawn"
 
     private var bundledReady = false
     private val classic = ClassicLayout.entries.associateBy { it.id }
+    private val bundledIds = classic.keys + RAL_PACK_ID
 
     @Synchronized fun list(settings: MobileControlsSettings): JSONObject {
         prepareBundled(settings)
@@ -132,13 +134,15 @@ internal class ControlLayoutPacks(
         }.orEmpty()
         val packs = JSONArray()
         val active = activeId(settings.snapshot())
-        val order = compareBy<File> { classic[it.nameWithoutExtension]?.ordinal ?: Int.MAX_VALUE }
-            .thenByDescending { it.lastModified() }
+        val order = compareBy<File> {
+            classic[it.nameWithoutExtension]?.ordinal
+                ?: if (it.nameWithoutExtension == RAL_PACK_ID) ClassicLayout.entries.size else Int.MAX_VALUE
+        }.thenByDescending { it.lastModified() }
         for (file in files.sortedWith(order)) {
             val metadata = ZipFile(file).use(ControlLayoutArchive::manifest)
             val id = file.nameWithoutExtension
             packs.put(metadata.json().put("id", id).put("createdAt", file.lastModified())
-                .put("bundled", id in classic)
+                .put("bundled", id in bundledIds)
                 .put("classic", id in classic)
                 .put("sizeBytes", instanceArchive(settings, file).length()))
         }
@@ -239,7 +243,7 @@ internal class ControlLayoutPacks(
     }
 
     @Synchronized fun delete(id: String, settings: MobileControlsSettings): JSONObject {
-        require(id !in classic) { "Built-in layouts cannot be deleted." }
+        require(id !in bundledIds) { "Built-in layouts cannot be deleted." }
         Files.delete(archive(id).toPath())
         File(directory, "edits/$id").listFiles()?.forEach { it.delete() }
         File(directory, "edits/$id").delete()
@@ -304,7 +308,23 @@ internal class ControlLayoutPacks(
             val file = File(directory, "${theme.id}.zip")
             if (!file.isFile) write(file, theme.pack())
         }
+        val ralFile = File(directory, "$RAL_PACK_ID.zip")
+        if (!ralFile.isFile) {
+            bundledAssets(RAL_PACK_ASSET)?.use { input ->
+                check(directory.isDirectory || directory.mkdirs())
+                val temporary = File.createTempFile(".layout-", ".tmp", directory)
+                try {
+                    temporary.outputStream().use { ControlLayoutArchive.copyBounded(input, it, RalControlLayout.MAX_BYTES) }
+                    Files.move(temporary.toPath(), ralFile.toPath(), ATOMIC_MOVE, REPLACE_EXISTING)
+                } finally { temporary.delete() }
+            }
+        }
         bundledReady = true
+    }
+
+    companion object {
+        const val RAL_PACK_ASSET = "mobile-controls/ral-default.zip"
+        val RAL_PACK_ID: String = UUID.nameUUIDFromBytes("control-layouts/ral-default.zip".toByteArray()).toString()
     }
 
     private fun install(input: InputStream, file: File) {

@@ -156,19 +156,24 @@ internal static partial class MobileJoystickInput
             gameplayUseWasDown = false;
             return;
         }
-        // Publish gameplay triggers for CopyInto. Only the scoped world callbacks
-        // in MobileMouseButtons mirror weapon input into the engine mouse.
-        bool use = CanUseWorldItem && (!MobileWorldInteraction.UsesRightTrigger || MobileWorldInteraction.ControlMouseChord)
-            && (MobileWorldInteraction.DirectUseHeld || MobileInventorySystem.WorldLeftUseHeld || ItemUseControlHeld);
-        if (use) {
-            PlayerInput.Triggers.Current.MouseLeft = true;
-            PlayerInput.Triggers.JustPressed.MouseLeft = !gameplayUseWasDown || FreshPrimary;
-            PlayerInput.Triggers.JustReleased.MouseLeft = false;
+        if (MobileJoystickConfig.Instance?.EnableMobileControls == true) {
+            // Publish gameplay triggers for CopyInto. Only the scoped world callbacks
+            // in MobileMouseButtons mirror weapon input into the engine mouse.
+            bool use = CanUseWorldItem && (!MobileWorldInteraction.UsesRightTrigger || MobileWorldInteraction.ControlMouseChord)
+                && (MobileWorldInteraction.DirectUseHeld || MobileInventorySystem.WorldLeftUseHeld || ItemUseControlHeld);
+            if (use) {
+                PlayerInput.Triggers.Current.MouseLeft = true;
+                PlayerInput.Triggers.JustPressed.MouseLeft = !gameplayUseWasDown || FreshPrimary;
+                PlayerInput.Triggers.JustReleased.MouseLeft = false;
+            }
+            else if (gameplayUseWasDown && !HasExternalUiTouch && !PlayerInput.Triggers.Current.MouseLeft) {
+                PlayerInput.Triggers.JustReleased.MouseLeft = true;
+            }
+            gameplayUseWasDown = use;
         }
-        else if (gameplayUseWasDown && !HasExternalUiTouch && !PlayerInput.Triggers.Current.MouseLeft) {
-            PlayerInput.Triggers.JustReleased.MouseLeft = true;
+        else {
+            gameplayUseWasDown = false;
         }
-        gameplayUseWasDown = use;
         if (!EnabledThisFrame || Main.mapFullscreen) return;
         // CopyInto and mod ProcessTriggers run before SetControls. Expose stick direction there too.
         if (!Main.drawingPlayerChat) {
