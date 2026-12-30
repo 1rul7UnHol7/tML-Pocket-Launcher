@@ -25,7 +25,7 @@ precision highp float;
 in vec2 vUv;
 out vec4 fragColor;
 
-uniform int uMode;          // 0 = liquid flowing orbs, 1 = tml gradient, 2 = solid/default, 3 = vista/aero
+uniform int uMode;          // 0 = liquid flowing orbs, 1 = tml gradient, 2 = solid/default, 3 = vista/aero, 4 = abyssal underwater bloom
 uniform vec4 uBaseColor;
 uniform vec4 uSecondaryColor;
 uniform vec2 uOrbCenters[4];
@@ -152,6 +152,79 @@ void main() {
                 vec3 grass = mix(vec3(0.46, 0.85, 0.28), vec3(0.20, 0.62, 0.18), t);
                 col = grass + vec3(0.22, 0.26, 0.06) * rim;
             }
+        }
+    } else if (uMode == 4) {
+        // Abyssal calm underwater Y2K indigo/lavender bloom with subtle dark plum depth.
+        float isDark = dot(uBaseColor.rgb, vec3(0.299, 0.587, 0.114)) < 0.35 ? 1.0 : 0.0;
+        float drift = (uOrbCenters[0].x - 0.5) * 2.2;
+        float x = vUv.x;
+        float y = vUv.y;
+        if (isDark > 0.5) {
+            vec3 topCol = vec3(0.014, 0.016, 0.065);
+            vec3 midCol = vec3(0.035, 0.042, 0.160);
+            vec3 botCol = vec3(0.020, 0.024, 0.095);
+            col = y < 0.55
+                ? mix(topCol, midCol, smoothstep(0.0, 0.55, y))
+                : mix(midCol, botCol, smoothstep(0.55, 1.0, y));
+
+            // Dreamy periwinkle & moonlit lavender bloom pools
+            vec2 p1 = (vUv - vec2(0.44 + 0.04 * sin(drift * 0.5), 0.84)) / vec2(0.58, 0.36);
+            vec2 p2 = (vUv - vec2(0.24 - 0.03 * cos(drift * 0.4), 0.24)) / vec2(0.44, 0.30);
+            vec2 p3 = (vUv - vec2(0.76 + 0.03 * sin(drift * 0.35), 0.48)) / vec2(0.32, 0.26);
+            col += vec3(0.30, 0.33, 0.90) * exp(-dot(p1, p1) * 1.45) * 0.58;
+            col += vec3(0.34, 0.38, 0.94) * exp(-dot(p2, p2) * 1.85) * 0.42;
+            // Subtle warm plum-burgundy undertone echoing iris contrast
+            col += vec3(0.42, 0.12, 0.27) * exp(-dot(p3, p3) * 2.1) * 0.46;
+
+            // Soft horizontal underwater light streaks / caustic shafts
+            float ry1 = 0.42 + 0.04 * sin(x * 3.8 + drift * 0.55) - 0.06 * x;
+            float rd1 = (y - ry1) / 0.026;
+            float rg1 = (y - ry1) / 0.095;
+            float ry2 = 0.56 - 0.035 * cos(x * 4.5 - drift * 0.45) + 0.05 * x;
+            float rd2 = (y - ry2) / 0.019;
+            float rg2 = (y - ry2) / 0.080;
+            float ry3 = 0.28 + 0.03 * sin(x * 5.2 + 1.1 + drift * 0.4);
+            float rd3 = (y - ry3) / 0.022;
+            col += vec3(0.56, 0.62, 1.0) * (exp(-rd1 * rd1) * 0.24 + exp(-rg1 * rg1) * 0.14);
+            col += vec3(0.68, 0.72, 1.0) * (exp(-rd2 * rd2) * 0.20 + exp(-rg2 * rg2) * 0.10);
+            col += vec3(0.46, 0.52, 0.98) * exp(-rd3 * rd3) * 0.16;
+
+            // Soft pearlescent underwater sparkle motes
+            vec2 s1 = vUv - vec2(0.18 + 0.01 * sin(drift), 0.78 + 0.012 * cos(drift));
+            vec2 s2 = vUv - vec2(0.36 - 0.01 * cos(drift * 0.8), 0.88);
+            vec2 s3 = vUv - vec2(0.58 + 0.015 * sin(drift * 0.7), 0.82 + 0.01 * sin(drift));
+            vec2 s4 = vUv - vec2(0.74 - 0.012 * sin(drift * 0.6), 0.20 + 0.014 * cos(drift));
+            vec2 s5 = vUv - vec2(0.86 + 0.008 * cos(drift), 0.64 - 0.01 * sin(drift));
+            float tw = 0.70 + 0.30 * sin(drift * 2.0);
+            float motes = exp(-dot(s1, s1) / 0.00018) * tw
+                        + exp(-dot(s2, s2) / 0.00012) * (1.0 - 0.3 * tw)
+                        + exp(-dot(s3, s3) / 0.00020) * tw
+                        + exp(-dot(s4, s4) / 0.00014) * (1.0 - 0.25 * tw)
+                        + exp(-dot(s5, s5) / 0.00012) * tw;
+            col += vec3(0.82, 0.86, 1.0) * motes * 0.65;
+
+            // Abyssal edge vignette framing the calm glow
+            vec2 vc = (vUv - vec2(0.5, 0.52)) * vec2(1.45, 1.32);
+            float vig = 1.0 - smoothstep(0.35, 1.25, length(vc));
+            col *= mix(0.28, 1.0, vig);
+
+            // Delicate Y2K horizontal scanlines
+            float scan = 0.982 + 0.018 * sin(gl_FragCoord.y * 1.15);
+            col *= scan;
+        } else {
+            // Calm moonlit periwinkle mist light variant
+            vec3 topCol = vec3(0.80, 0.83, 1.0);
+            vec3 midCol = vec3(0.92, 0.93, 1.0);
+            vec3 botCol = vec3(0.76, 0.79, 0.98);
+            col = y < 0.5
+                ? mix(topCol, midCol, smoothstep(0.0, 0.5, y))
+                : mix(midCol, botCol, smoothstep(0.5, 1.0, y));
+            vec2 p1 = (vUv - vec2(0.68, 0.42)) / vec2(0.42, 0.32);
+            col = mix(col, vec3(0.90, 0.78, 0.86), exp(-dot(p1, p1) * 1.6) * 0.35);
+            float ry = 0.46 + 0.03 * sin(x * 3.8 + drift * 0.5);
+            float rd = (y - ry) / 0.045;
+            col += vec3(0.14, 0.14, 0.22) * exp(-rd * rd) * 0.5;
+            col *= 0.988 + 0.012 * sin(gl_FragCoord.y * 1.15);
         }
     }
     fragColor = vec4(col, 1.0);
@@ -359,6 +432,9 @@ void main() {
     if (uSkinMode == 2) {
         // Vista / XP crisp rectangular bevels: cap bubbly card radii at ~6.5dp.
         radius = min(radius, 6.5 * max(uDensity, 0.5));
+    } else if (uSkinMode == 3) {
+        // Abyssal calm underwater cards: soft rounded bloomed glass (cap at ~12dp).
+        radius = min(radius, 12.0 * max(uDensity, 0.5));
     }
     float d = sdRoundRect(local, halfBox, radius, uPower);
     float coverage = clamp(0.5 - d, 0.0, 1.0);
@@ -506,6 +582,74 @@ void main() {
             float localGlow = exp(-(dPx * dPx) / (2.0 * glowR * glowR));
             col = mix(col, vec3(0.86, 0.97, 1.0), localGlow * uPointer.z * uPressBoost * 0.20);
         }
+        fragColor = vec4(clamp(col, 0.0, 1.0), coverage);
+        return;
+    }
+
+    // Abyssal calm underwater Y2K indigo/periwinkle bloomed glass skin (uSkinMode == 3).
+    if (uSkinMode == 3) {
+        float dens = max(uDensity, 1.0);
+        bool dark = uIsDark > 0.5;
+        bool isSmoked = uGlassStyle == 2;
+        bool isCompact = uGlassStyle == 1;
+        bool hasTint = uTintOverride.a > 0.01;
+
+        float outerHalo = clamp(1.0 - max(d, 0.0) / max(1.9 * dens, 1.0), 0.0, 1.0);
+        if (coverage <= 0.001) {
+            if (outerHalo <= 0.002) discard;
+            vec3 haloRgb = dark ? vec3(0.42, 0.46, 0.96) : vec3(0.32, 0.36, 0.80);
+            fragColor = vec4(haloRgb, outerHalo * outerHalo * (dark ? 0.24 : 0.14));
+            return;
+        }
+
+        vec2 boxSize = max(uRect.zw - uRect.xy, vec2(1.0));
+        vec2 uvPanel = clamp((p - uRect.xy) / boxSize, vec2(0.0), vec2(1.0));
+        vec3 bgBlur = scatter9(p, 5.8 * dens);
+
+        vec3 baseTint;
+        float tintAlpha;
+        if (isSmoked) {
+            baseTint = dark ? vec3(0.024, 0.028, 0.095) : vec3(0.14, 0.16, 0.38);
+            tintAlpha = dark ? 0.84 : 0.78;
+        } else if (hasTint) {
+            baseTint = uTintOverride.rgb;
+            tintAlpha = clamp(uTintOverride.a * 0.90 + 0.08, 0.28, 0.92);
+        } else {
+            baseTint = dark ? vec3(0.032, 0.038, 0.135) : vec3(0.92, 0.93, 1.0);
+            tintAlpha = dark ? 0.66 : 0.70;
+        }
+
+        vec3 col = mix(bgBlur * (dark ? 0.88 : 0.96), baseTint, tintAlpha);
+
+        // Calm vertical underwater depth gradient + soft top-left moonlit glow
+        col *= mix(1.09, 0.86, uvPanel.y);
+        float topGlow = exp(-uvPanel.y / 0.24);
+        float botGlow = smoothstep(0.68, 1.0, uvPanel.y);
+        vec3 glowCol = hasTint ? mix(uTintOverride.rgb, vec3(0.95, 0.92, 1.0), 0.45) : vec3(0.56, 0.62, 1.0);
+        col = mix(col, glowCol, topGlow * (isCompact ? 0.22 : (dark ? 0.08 : 0.14)));
+        col = mix(col, vec3(0.58, 0.64, 1.0), botGlow * (isCompact ? 0.16 : (dark ? 0.09 : 0.12)));
+
+        // Subtle Y2K scanline texture inside the glass
+        col *= 0.986 + 0.014 * sin(gl_FragCoord.y * 1.15);
+
+        // Soft inner bloomed lavender edge + delicate crisp rim (no harsh Aero chrome)
+        float innerDist = max(-d, 0.0);
+        float rimGlow = exp(-innerDist / (3.4 * dens));
+        float fineRim = 1.0 - smoothstep(0.6 * dens, 1.45 * dens, innerDist);
+        vec3 rimCol = hasTint && isCompact
+            ? mix(uTintOverride.rgb, vec3(0.94, 0.92, 1.0), 0.55)
+            : (dark ? vec3(0.66, 0.71, 1.0) : vec3(0.42, 0.48, 0.88));
+        col = mix(col, rimCol, rimGlow * (dark ? 0.14 : 0.10));
+        col = mix(col, rimCol, fineRim * (dark ? 0.44 : 0.36));
+
+        // Gentle press bloom
+        if (uPointer.z > 0.002 && uPressBoost > 0.001) {
+            float glowR = 56.0 * dens;
+            float dPx = length(p - uPointer.xy);
+            float localGlow = exp(-(dPx * dPx) / (2.0 * glowR * glowR));
+            col = mix(col, vec3(0.84, 0.78, 1.0), localGlow * uPointer.z * uPressBoost * 0.24);
+        }
+
         fragColor = vec4(clamp(col, 0.0, 1.0), coverage);
         return;
     }

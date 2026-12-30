@@ -130,6 +130,7 @@ const settings: Record<string, string> = {
   玻璃风: 'Glass Style',
   液态玻璃: 'Liquid Glass',
   '极光 Aero': 'Vista Aero',
+  深海幽蓝: 'Abyssal',
   调整液态玻璃: 'Adjust Liquid Glass',
   玻璃材质: 'Glass material',
   标准玻璃: 'Regular',

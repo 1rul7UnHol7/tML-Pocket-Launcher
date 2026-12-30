@@ -394,6 +394,7 @@ internal object RustUiBridge {
             "tml" -> 1
             "liquid" -> 0
             "aero" -> 3
+            "abyss" -> 4
             else -> 2
         }
         val dark = when (prefs.launcherThemeMode) {

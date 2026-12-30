@@ -11,6 +11,7 @@ pub enum Skin {
     Tml = 1,
     Default = 2,
     Aero = 3,
+    Abyss = 4,
 }
 
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
@@ -177,6 +178,8 @@ impl ThemePalette {
             (Skin::Default, false) => [0xf3f5f0, 0xffffff, 0xe9f0e5, 0x1c2d25, 0x68766d, 0xe1e6df, 0x2e674d],
             (Skin::Aero, true) => [0x020a18, 0x071a33, 0x1560c4, 0xf4faff, 0xc4e6ff, 0x2f5d8a, 0x4db8ff],
             (Skin::Aero, false) => [0xd2ecff, 0xeaf5ff, 0xbcdcff, 0x06203f, 0x234f7a, 0x6fa3d6, 0x1463d6],
+            (Skin::Abyss, true) => [0x040410, 0x0c0e28, 0x282d68, 0xeef0ff, 0xa8b0ee, 0x4d56a8, 0x8b94ff],
+            (Skin::Abyss, false) => [0xe4e7ff, 0xf4f5ff, 0xd2d8ff, 0x14163a, 0x4b5188, 0x8e98db, 0x525cd6],
         };
         let bg = Rgba::from_rgb_hex(hex[0], 1.0);
         Self {
@@ -1667,6 +1670,7 @@ impl UiState {
             1 => Skin::Tml,
             2 => Skin::Default,
             3 => Skin::Aero,
+            4 => Skin::Abyss,
             _ => Skin::Liquid,
         };
         st.dark = r.read_bool()?;

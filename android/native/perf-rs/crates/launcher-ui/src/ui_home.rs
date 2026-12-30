@@ -683,7 +683,7 @@ impl UiController {
     /// Returns `true` when any continuous animation, spring, scroll fling, text caret,
     /// or download progress indicator requires another VSync frame.
     pub fn needs_continuous_redraw(&self) -> bool {
-        if (self.state.skin == Skin::Liquid || self.state.skin == Skin::Aero)
+        if (self.state.skin == Skin::Liquid || self.state.skin == Skin::Aero || self.state.skin == Skin::Abyss)
             && self.state.motion
             && self.state.flow_speed > 0
             && self.state.flow_fade < 100
@@ -871,8 +871,9 @@ impl UiController {
             let pill = Rect::new(px, py, pw, ph);
             if state.skin == Skin::Liquid {
                 list.glass(glass_spec(&state, &palette, pill, ph * 0.5, 2.0, 1.0, Rgba::TRANSPARENT, 0.0));
-            } else if state.skin == Skin::Aero {
-                let mut gs = glass_spec(&state, &palette, pill, 6.0 * density, 2.0, 1.0, Rgba::TRANSPARENT, 0.0);
+            } else if state.skin == Skin::Aero || state.skin == Skin::Abyss {
+                let r = if state.skin == Skin::Abyss { 12.0 * density } else { 6.0 * density };
+                let mut gs = glass_spec(&state, &palette, pill, r, 2.0, 1.0, Rgba::TRANSPARENT, 0.0);
                 gs.style = GLASS_STYLE_SMOKED;
                 list.glass(gs);
             } else {
@@ -882,6 +883,8 @@ impl UiController {
                 palette.on_surface.with_alpha(self.toast_alpha)
             } else if state.skin == Skin::Aero {
                 Rgba::from_rgb_hex(0xf2f9ff, self.toast_alpha)
+            } else if state.skin == Skin::Abyss {
+                Rgba::from_rgb_hex(0xf0f2ff, self.toast_alpha)
             } else {
                 Rgba::from_rgb_hex(0xf1f5ea, self.toast_alpha)
             };
@@ -1503,8 +1506,11 @@ impl UiController {
         self.rail_rect = rect;
         let liquid = state.skin == Skin::Liquid;
         let aero = state.skin == Skin::Aero;
+        let abyss = state.skin == Skin::Abyss;
         let radius = if aero {
             6.0 * dp
+        } else if abyss {
+            12.0 * dp
         } else if horizontal {
             rect.h * 0.5
         } else {
@@ -1512,7 +1518,7 @@ impl UiController {
         };
         let power = if liquid && !horizontal { 4.0 } else { 2.0 };
         let mut rail_gs = glass_spec(state, palette, rect, radius, power, 1.15, Rgba::TRANSPARENT, 0.0);
-        if aero {
+        if aero || abyss {
             rail_gs.style = GLASS_STYLE_SMOKED;
         }
         list.glass(rail_gs);
@@ -1550,6 +1556,8 @@ impl UiController {
         let lens = self.rail_lens.as_rect().scale_centered(self.rail_lens_bounce.scale);
         let lens_r = if aero {
             5.0 * dp
+        } else if abyss {
+            10.0 * dp
         } else if horizontal {
             lens.h * 0.5
         } else {
@@ -1580,6 +1588,12 @@ impl UiController {
             let mut gs = glass_spec(state, palette, lens, lens_r, 2.0, 0.60, tint, if rail_active { 0.75 } else { 0.0 });
             gs.style = GLASS_STYLE_CONTROL;
             list.glass(gs);
+        } else if abyss {
+            // Soft glowing periwinkle active icon pod on the smoked indigo rail.
+            let tint = Rgba::from_rgb_hex(if state.dark { 0x464ec8 } else { 0x5d66e2 }, 0.90);
+            let mut gs = glass_spec(state, palette, lens, lens_r, 2.0, 0.60, tint, if rail_active { 0.75 } else { 0.0 });
+            gs.style = GLASS_STYLE_CONTROL;
+            list.glass(gs);
         } else {
             list.rect_rounded(lens, 14.0 * dp, 2.0, palette.selected);
         }
@@ -1592,6 +1606,12 @@ impl UiController {
                     Rgba::WHITE
                 } else {
                     Rgba::from_rgb_hex(0xd4e8fb, 0.86)
+                }
+            } else if abyss {
+                if i == shown_idx {
+                    Rgba::from_rgb_hex(0xf6f7ff, 1.0)
+                } else {
+                    Rgba::from_rgb_hex(0xc4caf2, 0.86)
                 }
             } else if i == shown_idx {
                 palette.primary
@@ -1921,23 +1941,44 @@ impl UiController {
     ) {
         let liquid = state.skin == Skin::Liquid;
         let aero = state.skin == Skin::Aero;
+        let abyss = state.skin == Skin::Abyss;
         let radius = if liquid {
             rect.h * 0.5
         } else if state.skin == Skin::Tml || aero {
             6.0 * dp
+        } else if abyss {
+            12.0 * dp
         } else {
             14.0 * dp
         };
         let mut dock_gs = glass_spec(state, palette, rect, radius, 2.0, 1.15, Rgba::TRANSPARENT, 0.0);
-        if aero {
+        if aero || abyss {
             dock_gs.style = GLASS_STYLE_SMOKED;
         }
         list.glass(dock_gs);
 
-        // The smoked Vista taskbar keeps light ink in both light and dark themes.
-        let ink = if aero { Rgba::from_rgb_hex(0xf2f9ff, 1.0) } else { palette.on_surface };
-        let muted = if aero { Rgba::from_rgb_hex(0xbfdcf6, 0.94) } else { palette.on_surface_variant };
-        let accent = if aero { Rgba::from_rgb_hex(0x86d8ff, 1.0) } else { palette.primary };
+        // The smoked taskbar keeps light ink in both light and dark themes.
+        let ink = if aero {
+            Rgba::from_rgb_hex(0xf2f9ff, 1.0)
+        } else if abyss {
+            Rgba::from_rgb_hex(0xf0f2ff, 1.0)
+        } else {
+            palette.on_surface
+        };
+        let muted = if aero {
+            Rgba::from_rgb_hex(0xbfdcf6, 0.94)
+        } else if abyss {
+            Rgba::from_rgb_hex(0xb6bdf2, 0.94)
+        } else {
+            palette.on_surface_variant
+        };
+        let accent = if aero {
+            Rgba::from_rgb_hex(0x86d8ff, 1.0)
+        } else if abyss {
+            Rgba::from_rgb_hex(0x9ca4ff, 1.0)
+        } else {
+            palette.primary
+        };
 
         let wide = !narrow && rect.w >= 760.0 * dp;
         let pad_x = if narrow { 14.0 * dp } else { 20.0 * dp };
@@ -1951,14 +1992,21 @@ impl UiController {
         let (p_play, play_d) = self.push_hit_bounced(80, play_r, play_act, play_enabled);
         let play_fill = if aero {
             Rgba::from_rgb_hex(0x28b33c, if play_enabled { 0.88 } else { 0.40 })
+        } else if abyss {
+            // Subtle dark plum-burgundy Launch button echoing the reference iris contrast.
+            Rgba::from_rgb_hex(0x70284a, if play_enabled { 0.88 } else { 0.42 })
         } else {
             palette.primary.with_alpha(if play_enabled { 1.0 } else { 0.45 })
         };
-        let play_ink = if aero { Rgba::WHITE.with_alpha(if play_enabled { 1.0 } else { 0.72 }) } else { palette.on_primary };
+        let play_ink = if aero || abyss {
+            Rgba::from_rgb_hex(0xfaf4ff, if play_enabled { 1.0 } else { 0.72 })
+        } else {
+            palette.on_primary
+        };
         if liquid {
             list.glass(glass_spec(state, palette, play_d, play_d.h * 0.5, 2.0, 0.65, play_fill.with_alpha(if play_enabled { 0.88 } else { 0.38 }), p_play));
-        } else if aero {
-            let mut gs = glass_spec(state, palette, play_d, 5.0 * dp, 2.0, 0.65, play_fill, p_play);
+        } else if aero || abyss {
+            let mut gs = glass_spec(state, palette, play_d, if abyss { 10.0 * dp } else { 5.0 * dp }, 2.0, 0.65, play_fill, p_play);
             gs.style = GLASS_STYLE_CONTROL;
             list.glass(gs);
         } else {

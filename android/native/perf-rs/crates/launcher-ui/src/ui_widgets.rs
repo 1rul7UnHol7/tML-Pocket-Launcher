@@ -327,7 +327,8 @@ pub fn draw_pill_button(
 ) {
     let liquid = state.skin == Skin::Liquid;
     let aero = state.skin == Skin::Aero;
-    let r = if liquid { rect.h * 0.5 } else if aero { 5.0 * dp } else { 10.0 * dp };
+    let abyss = state.skin == Skin::Abyss;
+    let r = if liquid { rect.h * 0.5 } else if aero { 5.0 * dp } else if abyss { 9.0 * dp } else { 10.0 * dp };
     let alpha = if enabled { 1.0 } else { 0.44 };
     let font_px = 12.0 * dp;
 
@@ -336,15 +337,19 @@ pub fn draw_pill_button(
             if aero {
                 // Deep jewel sapphire with crisp white ink.
                 Rgba::from_rgb_hex(0x1563d8, 0.94 * alpha)
+            } else if abyss {
+                Rgba::from_rgb_hex(0x525ae0, 0.90 * alpha)
             } else {
                 boost_col(palette.primary, press).with_alpha(if liquid { 0.88 * alpha } else { alpha })
             },
             Rgba::TRANSPARENT,
-            if aero { Rgba::WHITE.with_alpha(alpha) } else { palette.on_primary.with_alpha(alpha) },
+            if aero || abyss { Rgba::from_rgb_hex(0xf4f5ff, alpha) } else { palette.on_primary.with_alpha(alpha) },
         ),
         PillStyle::Selected => (
             if aero {
                 Rgba::from_rgb_hex(if state.dark { 0x1563d8 } else { 0x1a6bdc }, 0.94 * alpha)
+            } else if abyss {
+                Rgba::from_rgb_hex(if state.dark { 0x464ec8 } else { 0x5d66e2 }, 0.88 * alpha)
             } else {
                 palette.primary.with_alpha((if state.dark { if aero { 0.42 } else { 0.24 } } else { if aero { 0.30 } else { 0.14 } }) * alpha)
             },
@@ -352,15 +357,17 @@ pub fn draw_pill_button(
                 palette.primary.with_alpha(if press > 0.01 { 0.72 * alpha } else { 0.36 * alpha })
             } else if aero {
                 Rgba::from_rgb_hex(0x8fdcff, 0.80 * alpha)
+            } else if abyss {
+                Rgba::from_rgb_hex(0xadb5ff, 0.72 * alpha)
             } else {
                 palette.primary.with_alpha(0.65 * alpha)
             },
-            if aero { Rgba::WHITE.with_alpha(alpha) } else { palette.primary.with_alpha(alpha) },
+            if aero || abyss { Rgba::from_rgb_hex(0xf4f5ff, alpha) } else { palette.primary.with_alpha(alpha) },
         ),
         PillStyle::Destructive => (
-            palette.error.with_alpha((if state.dark { if aero { 0.38 } else { 0.18 } } else { if aero { 0.22 } else { 0.12 } }) * alpha),
+            palette.error.with_alpha((if state.dark { if aero { 0.38 } else if abyss { 0.34 } else { 0.18 } } else { if aero || abyss { 0.22 } else { 0.12 } }) * alpha),
             palette.error.with_alpha(0.58 * alpha),
-            if aero && state.dark { Rgba::from_rgb_hex(0xffd7d7, alpha) } else { palette.error.with_alpha(alpha) },
+            if (aero || abyss) && state.dark { Rgba::from_rgb_hex(0xffd7d7, alpha) } else { palette.error.with_alpha(alpha) },
         ),
         PillStyle::Normal => (
             if aero {
@@ -368,6 +375,12 @@ pub fn draw_pill_button(
                     Rgba::from_rgb_hex(0x0c2e56, 0.56 * alpha)
                 } else {
                     Rgba::from_rgb_hex(0xeaf5ff, 0.72 * alpha)
+                }
+            } else if abyss {
+                if state.dark {
+                    Rgba::from_rgb_hex(0x131642, 0.62 * alpha)
+                } else {
+                    Rgba::from_rgb_hex(0xecedff, 0.76 * alpha)
                 }
             } else {
                 palette.on_surface.with_alpha((if state.dark { 0.085 } else { 0.055 }) * alpha)
@@ -380,6 +393,12 @@ pub fn draw_pill_button(
                 } else {
                     Rgba::from_rgb_hex(0x2870c4, 0.72 * alpha)
                 }
+            } else if abyss {
+                if state.dark {
+                    Rgba::from_rgb_hex(0x8891e8, 0.50 * alpha)
+                } else {
+                    Rgba::from_rgb_hex(0x646dc8, 0.62 * alpha)
+                }
             } else {
                 palette.outline.with_alpha(0.50 * alpha)
             },
@@ -387,15 +406,15 @@ pub fn draw_pill_button(
         ),
     };
 
-    if liquid || aero {
-        // Keep Liquid Glass & Vista Aero buttons persistently in their respective glass shaders.
+    if liquid || aero || abyss {
+        // Keep Liquid Glass, Vista Aero, and Abyssal buttons persistently in their respective glass shaders.
         let blur_f = match style {
             PillStyle::Primary => 0.72,
             PillStyle::Selected => 0.68,
             _ => 0.65,
         };
         let mut gs = glass_spec(state, palette, rect, r, 2.0, blur_f, fill, press);
-        if aero {
+        if aero || abyss {
             gs.style = GLASS_STYLE_CONTROL;
         }
         list.glass(gs);
@@ -590,12 +609,15 @@ pub fn draw_toggle_switch(
 ) {
     let liquid = state.skin == Skin::Liquid;
     let aero = state.skin == Skin::Aero;
+    let abyss = state.skin == Skin::Abyss;
     let alpha = if enabled { 1.0 } else { 0.45 };
     let track_fill = if checked {
         if liquid {
             Rgba::from_rgb_hex(0x34c759, alpha)
         } else if aero {
             Rgba::from_rgb_hex(0x28b33c, alpha)
+        } else if abyss {
+            Rgba::from_rgb_hex(0x7078ea, alpha)
         } else {
             palette.primary.with_alpha(alpha)
         }
@@ -606,6 +628,12 @@ pub fn draw_toggle_switch(
             Rgba::from_rgb_hex(0x0b2546, 0.85 * alpha)
         } else {
             Rgba::from_rgb_hex(0xc4ddf5, 0.90 * alpha)
+        }
+    } else if abyss {
+        if state.dark {
+            Rgba::from_rgb_hex(0x0d1030, 0.88 * alpha)
+        } else {
+            Rgba::from_rgb_hex(0xcad0f5, 0.90 * alpha)
         }
     } else {
         Rgba::from_argb_hex(0xb30f172a).with_alpha(0.70 * alpha)
@@ -623,6 +651,14 @@ pub fn draw_toggle_switch(
             Rgba::from_rgb_hex(0x52c4ff, 0.60 * alpha)
         } else {
             Rgba::from_rgb_hex(0x2870c4, 0.72 * alpha)
+        }
+    } else if abyss {
+        if checked {
+            Rgba::from_rgb_hex(0xc2c8ff, 0.80 * alpha)
+        } else if state.dark {
+            Rgba::from_rgb_hex(0x7882dc, 0.56 * alpha)
+        } else {
+            Rgba::from_rgb_hex(0x636bc8, 0.68 * alpha)
         }
     } else if checked {
         palette.primary.with_alpha(alpha)

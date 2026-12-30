@@ -1219,6 +1219,7 @@ impl GlRenderer {
                 Skin::Tml => 1,
                 Skin::Default => 2,
                 Skin::Aero => 3,
+                Skin::Abyss => 4,
             };
             glUniform1i(bp.u_mode, mode);
 
@@ -1305,6 +1306,7 @@ impl GlRenderer {
         let skin_mode = match state.skin {
             Skin::Liquid => 0,
             Skin::Aero => 2,
+            Skin::Abyss => 3,
             _ => 1,
         };
 
