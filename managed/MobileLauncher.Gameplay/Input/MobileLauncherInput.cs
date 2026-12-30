@@ -171,21 +171,29 @@ internal static partial class MobileJoystickInput
 						if (activeConfig?.IsRalMode == true && string.IsNullOrEmpty(holdActionName)) {
 							bool uiOpen = Main.playerInventory || Main.mapFullscreen || Main.ingameOptionsWindow
 								|| Main.inFancyUI || Main.LocalPlayer.talkNPC >= 0;
-							Vector2 target;
 							if (!uiOpen) {
-								Vector2 origin = MobileWorldInteraction.ToScreen(Main.LocalPlayer.MountedCenter);
-								float reach = Math.Max(64f, activeConfig.AimDistance);
-								target = ClampCursor(origin + offset * reach);
-								RalMouseLeftDown = offset.Length() >= activeConfig.JoystickDeadzone;
+								if (offset.Length() >= activeConfig.JoystickDeadzone) {
+									Vector2 origin = MobileWorldInteraction.ToScreen(Main.LocalPlayer.MountedCenter);
+									float zoom = Main.GameViewMatrix != null && Main.GameViewMatrix.Zoom.X > 0.01f
+										? Main.GameViewMatrix.Zoom.X : 1f;
+									float reach = Math.Max(64f, activeConfig.AimDistance) * zoom;
+									Vector2 target = ClampCursor(origin + offset * reach);
+									RalMouseCursor = target;
+									RalMouseLeftDown = true;
+									MobileDirectPointer.SetScreenPosition(target);
+									MobileMouseButtons.PositionPointer(target);
+									launcherCursorActive = true;
+								} else {
+									RalMouseLeftDown = false;
+								}
 							} else {
-								Vector2 basePos = RalMouseCursor ?? MobileDirectPointer.ScreenPosition;
-								target = ClampCursor(basePos + offset * 10f * activeConfig.CursorSensitivity);
+								Vector2 target = ClampCursor(MobileDirectPointer.ScreenPosition + offset * 10f * activeConfig.CursorSensitivity);
+								RalMouseCursor = target;
 								RalMouseLeftDown = false;
+								MobileDirectPointer.SetScreenPosition(target);
+								MobileMouseButtons.PositionPointer(target);
+								launcherCursorActive = true;
 							}
-							RalMouseCursor = target;
-							MobileDirectPointer.SetScreenPosition(target);
-							MobileMouseButtons.PositionPointer(target);
-							launcherCursorActive = true;
 							break;
 						}
 						Vector2 step = offset * 10f * activeConfig.CursorSensitivity;

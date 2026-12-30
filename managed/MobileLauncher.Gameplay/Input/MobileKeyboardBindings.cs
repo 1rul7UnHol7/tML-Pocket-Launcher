@@ -164,7 +164,7 @@ internal static class MobileKeyboardBindings
 			}
 		}
 		if (merged) Main.keyState = MergeHeld(physical, held);
-		if (Main.hasFocus && textPresses.Count > 0)
+		if (Main.hasFocus && textPresses.Count > 0 && MobileTextInputSystem.HasTextReader)
 			SendTextPresses(textPresses, Main.keyState);
 	}
 

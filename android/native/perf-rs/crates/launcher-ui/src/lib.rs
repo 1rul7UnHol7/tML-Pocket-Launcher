@@ -336,7 +336,10 @@ pub unsafe extern "C" fn tml_ui_poll_action(
         return 0;
     };
     let bytes = act.as_bytes();
-    let n = bytes.len().min(capacity as usize);
+    let mut n = bytes.len().min(capacity as usize);
+    while n > 0 && !act.is_char_boundary(n) {
+        n -= 1;
+    }
     core::ptr::copy_nonoverlapping(bytes.as_ptr(), out_buf, n);
     n as i32
 }
@@ -499,5 +502,23 @@ mod tests {
             }
             _ => panic!("expected second icon UiBatch"),
         }
+    }
+
+    #[test]
+    fn poll_action_preserves_utf8_boundaries_and_emoji() {
+        let mut engine = RustUiEngine::new(2.0);
+        engine.controller.actions.push_back("info:🎮🔥".to_string());
+        let mut buf = [0u8; 7]; // "info:" (5) + half of 4-byte '🎮'
+        let n = unsafe { tml_ui_poll_action(&mut engine, buf.as_mut_ptr(), buf.len() as i32) };
+        assert_eq!(n, 5);
+        assert_eq!(std::str::from_utf8(&buf[..n as usize]).unwrap(), "info:");
+
+        engine.controller.actions.push_back("info:🎮🔥".to_string());
+        let mut full = [0u8; 32];
+        let n2 = unsafe { tml_ui_poll_action(&mut engine, full.as_mut_ptr(), full.len() as i32) };
+        assert_eq!(
+            std::str::from_utf8(&full[..n2 as usize]).unwrap(),
+            "info:🎮🔥"
+        );
     }
 }

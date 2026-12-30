@@ -103,7 +103,7 @@ internal object RustUiBridge {
         height: Int,
         alpha: ByteArray?,
     )
-    @JvmStatic external fun nativePollAction(handle: Long): String?
+    @JvmStatic external fun nativePollAction(handle: Long): ByteArray?
 
     private data class IconResource(val id: Int, val resId: Int, val monochrome: Boolean, val sizePx: Int)
 

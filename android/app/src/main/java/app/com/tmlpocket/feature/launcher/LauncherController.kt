@@ -862,6 +862,7 @@ internal class LauncherController(private val context: Context) {
         when (name) {
             "turnip.delete" -> {
                 reply(runCatching {
+                    check(!gameRunning()) { "Close the running game before changing drivers or renderers." }
                     check(!busy) { "Another task is running. Wait for it to finish or cancel it." }
                     val key = params.getString("key")
                     TurnipDriver.clearCrashFallback(context, key)
@@ -901,6 +902,10 @@ internal class LauncherController(private val context: Context) {
                 }
             }
             "renderers.download" -> {
+                if (gameRunning()) {
+                    reply(Result.failure(IllegalStateException("Close the running game before changing drivers or renderers.")))
+                    return
+                }
                 val targetId = params.optString("id").trim()
                 val targetPackage = params.optString("packageName").trim()
                 val selectIdentity = params.optString("selectIdentity").trim()

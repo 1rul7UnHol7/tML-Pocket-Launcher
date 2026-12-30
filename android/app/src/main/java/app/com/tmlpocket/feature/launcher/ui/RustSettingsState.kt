@@ -577,9 +577,9 @@ internal class RustSettingsState(
                 val info = ui.request("launcher.update") as JSONObject
                 val tag = info.optString("tag")
                 if (tag.isBlank()) return@launch
-                val isPrerelease = info.optBoolean("prerelease", BuildConfig.IS_PREVIEW)
-                val releasesPage = LauncherRelease.releasesPageFor(BuildConfig.IS_PREVIEW)
-                if (LauncherRelease.isNewerRelease(tag, current, isPrerelease = isPrerelease, installedIsPreview = BuildConfig.IS_PREVIEW)) {
+                val isPrerelease = info.optBoolean("prerelease", BuildConfig.PREVIEW_CHANNEL)
+                val releasesPage = LauncherRelease.releasesPageFor(BuildConfig.PREVIEW_CHANNEL)
+                if (LauncherRelease.isNewerRelease(tag, current, isPrerelease = isPrerelease, installedIsPreview = BuildConfig.PREVIEW_CHANNEL)) {
                     val htmlUrl = info.optString("htmlUrl").ifBlank { releasesPage }
                     val apkUrl = info.optString("apkUrl")
                     val apkName = info.optString("apkName")
@@ -628,7 +628,7 @@ internal class RustSettingsState(
         if (updateDownloadActive) return
         if (info.apkUrl.isBlank()) {
             ui.notify("No matching APK found in this GitHub release. Open the release page to download manually.")
-            ui.open(info.htmlUrl.ifBlank { LauncherRelease.releasesPageFor(BuildConfig.IS_PREVIEW) })
+            ui.open(info.htmlUrl.ifBlank { LauncherRelease.releasesPageFor(BuildConfig.PREVIEW_CHANNEL) })
             return
         }
         val rawName = info.apkName.ifBlank { "tML-Pocket-Launcher-${info.tag}.apk" }

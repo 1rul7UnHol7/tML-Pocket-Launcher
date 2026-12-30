@@ -1,12 +1,13 @@
 diff --git a/src/FNA3D_Driver_D3D11.c b/src/FNA3D_Driver_D3D11.c
 --- a/src/FNA3D_Driver_D3D11.c
 +++ b/src/FNA3D_Driver_D3D11.c
-@@ -65,6 +65,546 @@
+@@ -65,6 +65,549 @@
  #endif
  
  #include <dxgi.h>
 +#ifdef __ANDROID__
 +#include <dlfcn.h>
++#include <pthread.h>
 +#include <stdatomic.h>
 +#include <stdint.h>
 +#include <time.h>
@@ -141,7 +142,7 @@ diff --git a/src/FNA3D_Driver_D3D11.c b/src/FNA3D_Driver_D3D11.c
 +	int last_caps_match;
 +} tml_dxvk_sc_entry_t;
 +
-+static atomic_flag tml_dxvk_lock = ATOMIC_FLAG_INIT;
++static pthread_mutex_t tml_dxvk_lock = PTHREAD_MUTEX_INITIALIZER;
 +static _Atomic(tml_vk_gipa_t) tml_dxvk_real_gipa = NULL;
 +static tml_dxvk_inst_entry_t tml_dxvk_insts[TML_DXVK_MAX_INSTANCES];
 +static tml_dxvk_dev_entry_t tml_dxvk_devs[TML_DXVK_MAX_DEVICES];
@@ -149,10 +150,10 @@ diff --git a/src/FNA3D_Driver_D3D11.c b/src/FNA3D_Driver_D3D11.c
 +static tml_dxvk_sc_entry_t tml_dxvk_scs[TML_DXVK_MAX_SWAPCHAINS];
 +
 +static inline void tml_dxvk_spin_lock(void) {
-+	while (atomic_flag_test_and_set_explicit(&tml_dxvk_lock, memory_order_acquire)) {}
++	pthread_mutex_lock(&tml_dxvk_lock);
 +}
 +static inline void tml_dxvk_spin_unlock(void) {
-+	atomic_flag_clear_explicit(&tml_dxvk_lock, memory_order_release);
++	pthread_mutex_unlock(&tml_dxvk_lock);
 +}
 +
 +static uint64_t tml_dxvk_monotonic_ns(void) {
@@ -315,9 +316,10 @@ diff --git a/src/FNA3D_Driver_D3D11.c b/src/FNA3D_Driver_D3D11.c
 +		if (tml_dxvk_queues[i].queue == queue) { tml_dxvk_queues[i].dev = dev; tml_dxvk_spin_unlock(); return; }
 +		if (free_idx < 0 && tml_dxvk_queues[i].queue == NULL) free_idx = i;
 +	}
-+	int slot = free_idx >= 0 ? free_idx : 0;
-+	tml_dxvk_queues[slot].queue = queue;
-+	tml_dxvk_queues[slot].dev = dev;
++	if (free_idx >= 0) {
++		tml_dxvk_queues[free_idx].queue = queue;
++		tml_dxvk_queues[free_idx].dev = dev;
++	}
 +	tml_dxvk_spin_unlock();
 +}
 +
@@ -368,18 +370,19 @@ diff --git a/src/FNA3D_Driver_D3D11.c b/src/FNA3D_Driver_D3D11.c
 +			if (tml_dxvk_scs[i].swapchain == *sc_out) { free_idx = i; break; }
 +			if (free_idx < 0 && tml_dxvk_scs[i].swapchain == 0) free_idx = i;
 +		}
-+		int slot = free_idx >= 0 ? free_idx : 0;
-+		tml_dxvk_scs[slot].swapchain = *sc_out;
-+		tml_dxvk_scs[slot].dev = dev;
-+		tml_dxvk_scs[slot].phys_dev = phys_dev;
-+		tml_dxvk_scs[slot].surface = ci->surface;
-+		tml_dxvk_scs[slot].get_caps = get_caps;
-+		tml_dxvk_scs[slot].created_transform = have_caps ? caps.currentTransform : ci->preTransform;
-+		tml_dxvk_scs[slot].created_w = have_caps ? caps.currentExtent.width : ci->imageExtent.width;
-+		tml_dxvk_scs[slot].created_h = have_caps ? caps.currentExtent.height : ci->imageExtent.height;
-+		tml_dxvk_scs[slot].pre_transform = ci->preTransform;
-+		tml_dxvk_scs[slot].last_caps_check_ns = created_ns;
-+		tml_dxvk_scs[slot].last_caps_match = have_caps ? 1 : 0;
++		if (free_idx >= 0) {
++			tml_dxvk_scs[free_idx].swapchain = *sc_out;
++			tml_dxvk_scs[free_idx].dev = dev;
++			tml_dxvk_scs[free_idx].phys_dev = phys_dev;
++			tml_dxvk_scs[free_idx].surface = ci->surface;
++			tml_dxvk_scs[free_idx].get_caps = get_caps;
++			tml_dxvk_scs[free_idx].created_transform = have_caps ? caps.currentTransform : ci->preTransform;
++			tml_dxvk_scs[free_idx].created_w = have_caps ? caps.currentExtent.width : ci->imageExtent.width;
++			tml_dxvk_scs[free_idx].created_h = have_caps ? caps.currentExtent.height : ci->imageExtent.height;
++			tml_dxvk_scs[free_idx].pre_transform = ci->preTransform;
++			tml_dxvk_scs[free_idx].last_caps_check_ns = created_ns;
++			tml_dxvk_scs[free_idx].last_caps_match = have_caps ? 1 : 0;
++		}
 +		tml_dxvk_spin_unlock();
 +	}
 +	return res;

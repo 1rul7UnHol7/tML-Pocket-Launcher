@@ -299,21 +299,9 @@ public sealed class MobileLauncherControl
 		data.Remove("isRightStick");
 		data.Remove("texture");
 		data.Remove("useTextureAlphaHitTest");
-		void ClearPointerBinding(JObject source)
-		{
-			if (LauncherControlBindings.RemovedPointerBinding(source.Value<string>("keycode")))
-				source["keycode"] = "UNKNOWN";
-		}
-		ClearPointerBinding(data);
 		if (data["sectors"] is JArray oldSectors)
-			foreach (JObject sector in oldSectors.OfType<JObject>()) {
+			foreach (JObject sector in oldSectors.OfType<JObject>())
 				sector.Remove("iconPath");
-				ClearPointerBinding(sector);
-			}
-		if (data["joystickKeys"] is JArray oldKeys)
-			for (int index = 0; index < oldKeys.Count; index++)
-				if (oldKeys[index].Type == JTokenType.String && LauncherControlBindings.RemovedPointerBinding(oldKeys[index].Value<string>()))
-					oldKeys[index] = "UNKNOWN";
 		if (LauncherControlBindings.ControlKeys(data).Any(LauncherControlBindings.RemovedBinding))
 			throw new InvalidDataException("Unsupported control binding");
 		FillDefaults(data);

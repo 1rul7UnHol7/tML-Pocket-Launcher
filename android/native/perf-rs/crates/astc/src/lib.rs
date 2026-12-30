@@ -830,7 +830,7 @@ fn prepare_blocks_temp(
     }
 
     let checksum = unsafe { crc32(0, blocks.as_ptr(), blocks.len() as c_uint) } as u32;
-    let compressed_size32 = zipped.len() as u32;
+    let compressed_size32 = u32::try_from(zipped.len()).ok()?;
     let mut hdr = [0u8; HEADER_SIZE];
     hdr[0..4].copy_from_slice(&MAGIC);
     hdr[4..12].copy_from_slice(&content_hash[0].to_ne_bytes());
@@ -1037,6 +1037,10 @@ pub unsafe extern "C" fn TmlAstc_CreateEncoder(
                             break;
                         };
                         let path = entry.path();
+                        if path.extension().and_then(|e| e.to_str()) == Some("tmp") {
+                            legacy_files.push(path);
+                            continue;
+                        }
                         match cache::entry_hash_len(&path) {
                             Some(8 | 16) => legacy_files.push(path),
                             Some(32) => {
@@ -1188,10 +1192,10 @@ pub unsafe extern "C" fn TmlAstc_Encode(
     let tile_count = ((width as usize + BLOCK_DIM - 1) / BLOCK_DIM)
         * ((height as usize + BLOCK_DIM - 1) / BLOCK_DIM);
     let blk_size = tile_count * 16;
-    *block_size = blk_size;
     if blk_size + size_of::<TmlAstcOriginal>() >= rgba_size {
         return ptr::null_mut();
     }
+    *block_size = blk_size;
 
     let enc = &*encoder;
     let rgba_slice = slice::from_raw_parts(rgba as *const u8, rgba_size);

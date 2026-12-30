@@ -386,13 +386,14 @@ internal object RustSettingsPacker {
         val dispPanel = PanelOut(title = ui.t("Display"))
         val customEn = p.optBoolean("customResolutionEnabled")
         val fixed1080 = p.optBoolean("fixed1080p")
-        val pct = p.optInt("renderResolutionPercent", 100).coerceIn(25, 100)
+        val pct = p.optInt("renderResolutionPercent", 100)
+            .coerceIn(LauncherSettings.MIN_RENDER_RESOLUTION_PERCENT, LauncherSettings.MAX_RENDER_RESOLUTION_PERCENT)
         val cw = p.optInt("customResolutionWidth").takeIf { it in LauncherSettings.MIN_CUSTOM_RESOLUTION_WIDTH..LauncherSettings.MAX_CUSTOM_RESOLUTION_WIDTH } ?: LauncherSettings.DEFAULT_CUSTOM_RESOLUTION_WIDTH
         val ch = p.optInt("customResolutionHeight").takeIf { it in LauncherSettings.MIN_CUSTOM_RESOLUTION_HEIGHT..LauncherSettings.MAX_CUSTOM_RESOLUTION_HEIGHT } ?: LauncherSettings.DEFAULT_CUSTOM_RESOLUTION_HEIGHT
         val dm = context.resources.displayMetrics
         val (effW, effH) = computeEffectiveResolution(dm.widthPixels, dm.heightPixels, pct, fixed1080, customEn, cw, ch)
         val is1600 = customEn && cw == LauncherSettings.DEFAULT_CUSTOM_RESOLUTION_WIDTH && ch == LauncherSettings.DEFAULT_CUSTOM_RESOLUTION_HEIGHT
-        val stagePct = listOf(25, 40, 55, 70, 85, 100)
+        val stagePct = RESOLUTION_STAGE_PERCENTS
         val resPresets = stagePct.map { v -> ChipOut("$v%", "res.percent:$v", !customEn && !fixed1080 && nearestResolutionStageIndex(pct) == stagePct.indexOf(v)) } +
             listOf(
                 ChipOut("1600×720", "res.1600", is1600),
@@ -404,8 +405,8 @@ internal object RustSettingsPacker {
                 id = 103,
                 title = ui.t("Internal Rendering Resolution"),
                 value = pct,
-                min = 25,
-                max = 100,
+                min = LauncherSettings.MIN_RENDER_RESOLUTION_PERCENT,
+                max = LauncherSettings.MAX_RENDER_RESOLUTION_PERCENT,
                 step = 15,
                 valueText = "${effW}×${effH}",
                 unit = "%",
@@ -441,8 +442,9 @@ internal object RustSettingsPacker {
             ),
         )
         if (decoupled) {
-            val uiPct = p.optInt("uiResolutionPercent", 100).coerceIn(25, 100)
-            val uiPresets = listOf(25, 50, 75, 100).map { v ->
+            val uiPct = p.optInt("uiResolutionPercent", 100)
+                .coerceIn(LauncherSettings.MIN_UI_RESOLUTION_PERCENT, LauncherSettings.MAX_UI_RESOLUTION_PERCENT)
+            val uiPresets = listOf(LauncherSettings.MIN_UI_RESOLUTION_PERCENT, 50, 75, LauncherSettings.MAX_UI_RESOLUTION_PERCENT).map { v ->
                 ChipOut("$v%", "pref.int:uiResolutionPercent=$v", uiPct == v)
             }
             dispPanel.blocks.add(
@@ -450,8 +452,8 @@ internal object RustSettingsPacker {
                     id = 107,
                     title = ui.t("UI resolution"),
                     value = uiPct,
-                    min = 25,
-                    max = 100,
+                    min = LauncherSettings.MIN_UI_RESOLUTION_PERCENT,
+                    max = LauncherSettings.MAX_UI_RESOLUTION_PERCENT,
                     step = 5,
                     valueText = "$uiPct%",
                     unit = "%",
@@ -602,8 +604,14 @@ internal object RustSettingsPacker {
         )
         if (cfg.gpuAdvancedExpanded) {
             if (supportsAstc) {
-                val astc = p.optBoolean("textureMemorySaving", false)
-                gpuOptPanel.blocks.add(BlockOut.ToggleRow(ui.t("Save texture memory (Experimental)"), ui.t("Compresses game and mod textures on devices that support ASTC. First launch may be slower and some texture detail may change. Applies after restarting the game."), astc, action = "pref.bool:textureMemorySaving=${if (astc) 0 else 1}"))
+                val totalRamMiB = (deviceInfo?.optInt("totalRamMiB", ui.state.optInt("deviceTotalRamMiB", 0)) ?: 0).toLong()
+                val recTier = deviceInfo?.optString("recommendedEngineTier").orEmpty().ifBlank { "mid" }
+                val is64 = deviceInfo?.optBoolean("is64Bit", Process.is64Bit()) ?: Process.is64Bit()
+                val astcRes = GameRuntime.resolveTextureMemorySaving(p, supportsAstc, recTier, totalRamMiB, is64)
+                val astc = astcRes.enabled
+                val astcSub = ui.t("Compresses game and mod textures on devices that support ASTC. First launch may be slower and some texture detail may change. Applies after restarting the game.") +
+                    if (astcRes.autoEnabled) " (${ui.t("Auto")})" else ""
+                gpuOptPanel.blocks.add(BlockOut.ToggleRow(ui.t("Save texture memory (Experimental)"), astcSub, astc, action = "pref.bool:textureMemorySaving=${if (astc) 0 else 1}"))
                 val disk = p.optBoolean("textureOriginalsOnDisk", true)
                 gpuOptPanel.blocks.add(BlockOut.ToggleRow(ui.t("Store texture backups on disk (Experimental)"), checked = disk, action = "pref.bool:textureOriginalsOnDisk=${if (disk) 0 else 1}"))
             }

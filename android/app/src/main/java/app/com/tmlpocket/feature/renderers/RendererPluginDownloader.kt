@@ -70,6 +70,7 @@ class RendererPluginDownloader(
         cancelled: () -> Boolean = { false },
         onProgress: (Int) -> Unit = {},
     ): RendererPluginOption {
+        require(isSafeAssetName(plugin.assetName)) { "Invalid renderer plugin filename" }
         requireValidExpectedSha256(plugin)
         packagesDirectory.mkdirs()
         val temp = File(packagesDirectory, ".${plugin.assetName}.${System.nanoTime()}.tmp")
@@ -98,6 +99,7 @@ class RendererPluginDownloader(
         repository: RendererPluginRepository,
         onProgress: (Int) -> Unit = {},
     ): RendererPluginOption {
+        require(isSafeAssetName(plugin.assetName)) { "Invalid renderer plugin filename" }
         val expectedSha = requireValidExpectedSha256(plugin)
         if (plugin.sizeBytes > 0L) {
             check(downloadedBytes == plugin.sizeBytes) {
@@ -275,7 +277,7 @@ class RendererPluginDownloader(
             val assetName = asset.optString("name")
             val url = asset.optString("browser_download_url")
             val size = asset.optLong("size", 0L)
-            if (assetName.isBlank() || url.isBlank()) return@mapNotNull null
+            if (!isSafeAssetName(assetName) || url.isBlank()) return@mapNotNull null
             if (isArm32Asset(assetName)) return@mapNotNull null
             val id = parseRendererId(assetName) ?: return@mapNotNull null
             if (id !in ALLOWED_IDS) return@mapNotNull null
@@ -314,6 +316,9 @@ class RendererPluginDownloader(
                 throw IOException("HTTP $status")
             }
             val contentLength = connection.contentLengthLong
+            if (contentLength > MAX_PLUGIN_APK_BYTES) {
+                throw IOException("Renderer plugin archive exceeds the 128 MiB safety limit")
+            }
             val total = contentLength.takeIf { it > 0L } ?: expectedBytes
             val digest = MessageDigest.getInstance("SHA-256")
             var downloaded = 0L
@@ -326,6 +331,9 @@ class RendererPluginDownloader(
                         if (cancelled()) throw InterruptedIOException("Cancelled")
                         val count = input.read(buffer)
                         if (count < 0) break
+                        if (downloaded + count > MAX_PLUGIN_APK_BYTES) {
+                            throw IOException("Renderer plugin archive exceeds the 128 MiB safety limit")
+                        }
                         digest.update(buffer, 0, count)
                         output.write(buffer, 0, count)
                         downloaded += count
@@ -502,8 +510,13 @@ class RendererPluginDownloader(
         private const val FALLBACK_BASE =
             "https://github.com/$ANGLE_FALLBACK_REPO/releases/download/$FALLBACK_TAG"
         private const val CACHE_TTL_MS = 15L * 60L * 1000L
+        private const val MAX_PLUGIN_APK_BYTES = 128L * 1024L * 1024L
         private val SHA256_REGEX = Regex("^[0-9a-f]{64}$")
         private val VERSION_SUFFIX_REGEX = Regex("-v?\\d+(?:\\.\\d+)*(?:-[0-9a-z.]+)*$")
+
+        internal fun isSafeAssetName(name: String): Boolean =
+            name.isNotEmpty() && name.length <= 200 && File(name).name == name &&
+                name != "." && name != ".." && '/' !in name && '\\' !in name && ".." !in name
 
         internal val KNOWN_ORDER = listOf("dxvk", "angle")
         internal val ALLOWED_IDS = setOf("dxvk", "angle")

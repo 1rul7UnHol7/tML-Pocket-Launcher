@@ -115,7 +115,7 @@ internal object PreviewCrashUploader {
         releaseTag: String = defaultReleaseTag(),
         endpointUrl: String = UPLOAD_URL,
     ): UploadResult = withContext(Dispatchers.IO) {
-        if (!BuildConfig.IS_PREVIEW) {
+        if (!BuildConfig.PREVIEW_CHANNEL) {
             return@withContext UploadResult.Failure("One-tap upload to tML Bot is only available in Preview builds.")
         }
         val key = PreviewKeyManager.storedToken(context)

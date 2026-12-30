@@ -1028,7 +1028,13 @@ class MainActivity : ComponentActivity() {
         val rendererOpts = ui.state.optJSONArray("renderers").objects()
         val isAngle = rendererOpts.any { it.optString("identity") == rName && it.optString("backend") == "angle" }
         val supportsAstc = rName == "native" || isAngle || rName == "vulkan"
-        val astcEnabled = supportsAstc && p.optBoolean("textureMemorySaving", false)
+        val astcEnabled = app.com.tmlpocket.core.runtime.GameRuntime.resolveTextureMemorySaving(
+            preferences = p,
+            supportsAstc = supportsAstc,
+            recommendedTier = recTier,
+            totalRamMiB = totalRam.toLong(),
+            is64Bit = is64,
+        ).enabled
         val report = buildString {
             appendLine("Device: $deviceLine")
             if (totalRam > 0) appendLine("RAM: ${fmtM(totalRam)} total (${fmtM(availRam)} free)")
@@ -1265,7 +1271,7 @@ class MainActivity : ComponentActivity() {
                 ui.rustLocalModal?.startsWith("updateAvail:") == true ||
                     ui.rustLocalModal?.startsWith("updateDownloadError:") == true -> {
                     ui.rustLocalModal = null
-                    val releasesPage = LauncherRelease.releasesPageFor(BuildConfig.IS_PREVIEW)
+                    val releasesPage = LauncherRelease.releasesPageFor(BuildConfig.PREVIEW_CHANNEL)
                     ui.open(rustCfg.pendingUpdate?.htmlUrl?.ifBlank { releasesPage } ?: releasesPage)
                 }
             }
@@ -1855,7 +1861,7 @@ class MainActivity : ComponentActivity() {
                     LauncherRelease.latest(
                         packageName = packageName,
                         supportedAbis = abis,
-                        isPreview = BuildConfig.IS_PREVIEW,
+                        isPreview = BuildConfig.PREVIEW_CHANNEL,
                         isAntutuFlavor = packageName == "com.antutu.ABenchMark" || BuildConfig.ANTUTU_COMPAT,
                     )
                 }
@@ -1917,7 +1923,7 @@ class MainActivity : ComponentActivity() {
         val session = if (method == "crashReport.share") requireNotNull(pendingCrash).session.also {
             require(it == params.getString("session"))
         } else null
-        val offerPreviewUpload = BuildConfig.IS_PREVIEW &&
+        val offerPreviewUpload = BuildConfig.PREVIEW_CHANNEL &&
             (method == "crashReport.share" || method == "crashReport.shareLatest") &&
             PreviewKeyManager.isUnlocked(applicationContext)
         crashWorker.execute {

@@ -69,6 +69,7 @@ internal object ChannelReleaseRepository {
     private fun fetchRepositoryReleases(repository: String): JSONArray {
         val url = URL("https://api.github.com/repos/$repository/releases?per_page=25")
         val connection = url.openConnection() as HttpURLConnection
+        connection.instanceFollowRedirects = false
         connection.connectTimeout = 10_000
         connection.readTimeout = 15_000
         connection.setRequestProperty("Accept", "application/vnd.github+json")
@@ -76,11 +77,27 @@ internal object ChannelReleaseRepository {
         try {
             val status = connection.responseCode
             check(status == 200) { "GitHub API HTTP $status" }
-            val raw = connection.inputStream.bufferedReader().use { it.readText() }
+            val raw = readBoundedUtf8(connection.inputStream, MAX_API_RESPONSE_BYTES)
             return JSONArray(raw)
         } finally {
             connection.disconnect()
         }
+    }
+
+    private fun readBoundedUtf8(input: java.io.InputStream, maxBytes: Int): String {
+        val out = java.io.ByteArrayOutputStream()
+        val buf = ByteArray(16 * 1024)
+        var total = 0
+        input.use { stream ->
+            while (true) {
+                val n = stream.read(buf)
+                if (n < 0) break
+                total += n
+                if (total > maxBytes) throw java.io.IOException("GitHub API response too large")
+                out.write(buf, 0, n)
+            }
+        }
+        return out.toString(Charsets.UTF_8.name())
     }
 
     fun fetch(context: Context, forceRefresh: Boolean = false): ChannelReleasesCatalog {
@@ -268,12 +285,14 @@ internal object ChannelReleaseRepository {
             .take(40)
             .toList()
 
+    private const val MAX_API_RESPONSE_BYTES = 4 * 1024 * 1024
+
     fun relationToInstalled(release: ChannelRelease): ReleaseRelation =
         LauncherRelease.relationToInstalled(
             releaseTag = release.tag,
             isPrerelease = release.isPrerelease,
             installedVersion = BuildConfig.VERSION_NAME,
-            installedIsPreview = BuildConfig.IS_PREVIEW,
+            installedIsPreview = BuildConfig.PREVIEW_CHANNEL,
         )
 
     internal fun relationToInstalled(

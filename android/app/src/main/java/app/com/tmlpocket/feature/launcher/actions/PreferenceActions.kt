@@ -3,6 +3,7 @@ package app.com.tmlpocket.feature.launcher.actions
 import app.com.tmlpocket.feature.launcher.ui.LauncherUi
 import app.com.tmlpocket.feature.launcher.ui.RustSettingsState
 import app.com.tmlpocket.feature.launcher.ui.params
+import app.com.tmlpocket.feature.settings.LauncherSettings
 
 internal fun handlePreferenceAction(action: String, ui: LauncherUi, rustCfg: RustSettingsState): Boolean {
     when {
@@ -14,7 +15,21 @@ internal fun handlePreferenceAction(action: String, ui: LauncherUi, rustCfg: Rus
         action.startsWith("pref.int:") -> {
             val rest = action.removePrefix("pref.int:")
             val eq = rest.indexOf('=')
-            if (eq > 0) rest.substring(eq + 1).toIntOrNull()?.let { ui.save(rest.substring(0, eq), it) }
+            if (eq > 0) rest.substring(eq + 1).toIntOrNull()?.let { raw ->
+                val key = rest.substring(0, eq)
+                val value = when (key) {
+                    "uiResolutionPercent" -> raw.coerceIn(
+                        LauncherSettings.MIN_UI_RESOLUTION_PERCENT,
+                        LauncherSettings.MAX_UI_RESOLUTION_PERCENT,
+                    )
+                    "renderResolutionPercent" -> raw.coerceIn(
+                        LauncherSettings.MIN_RENDER_RESOLUTION_PERCENT,
+                        LauncherSettings.MAX_RENDER_RESOLUTION_PERCENT,
+                    )
+                    else -> raw
+                }
+                ui.save(key, value)
+            }
         }
         action.startsWith("pref.bool:") -> {
             val rest = action.removePrefix("pref.bool:")

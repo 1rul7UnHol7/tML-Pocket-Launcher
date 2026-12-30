@@ -272,6 +272,10 @@ class RendererPluginDownloaderTest {
         }
 
         // Valid versioned APK replaces superseded filename variant cleanly.
+        assertFalse(RendererPluginDownloader.isSafeAssetName("../evil.apk"))
+        assertFalse(RendererPluginDownloader.isSafeAssetName("sub/evil.apk"))
+        assertFalse(RendererPluginDownloader.isSafeAssetName("sub\\evil.apk"))
+        assertTrue(RendererPluginDownloader.isSafeAssetName("tml-angle-2.1.1-arm64.apk"))
         val goodTemp = File(packagesDir, ".good.tmp")
         val (goodSha, goodSize) = createAngleApk(goodTemp, "valid-v2".toByteArray(), corruptHash = false)
         val versionedPlugin = badPlugin.copy(

@@ -18,6 +18,8 @@ private val RESOLUTION_STAGES = listOf(
     ResolutionStage(6, 100),
 )
 
+internal val RESOLUTION_STAGE_PERCENTS = RESOLUTION_STAGES.map { it.percent }
+
 internal fun nearestResolutionStageIndex(percent: Int): Int {
     var bestIdx = RESOLUTION_STAGES.lastIndex
     var bestDiff = Int.MAX_VALUE

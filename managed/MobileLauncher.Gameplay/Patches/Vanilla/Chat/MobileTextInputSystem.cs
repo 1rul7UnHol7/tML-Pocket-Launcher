@@ -76,6 +76,7 @@ public sealed class MobileTextInputSystem : MobileSystem
     // beyond 10 per frame when Android IME autocorrect/suggestions send backspaces + replacement text.
     private static void CaptureOverflowKey(char keyStroke)
     {
+        if (!HasTextReader) return;
         int current = Main.keyCount;
         if (current < seenKeyCount) {
             overflowKeys.Clear();

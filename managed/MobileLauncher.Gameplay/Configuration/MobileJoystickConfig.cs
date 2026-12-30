@@ -114,6 +114,14 @@ public class MobileJoystickConfig
 
 	public MobileControlMode ControlMode { get; set; } = MobileControlMode.Mobile;
 
+	internal void ApplyControlMode()
+	{
+		bool mobileUi = ControlMode == MobileControlMode.Mobile;
+		EnableMobileControls = mobileUi;
+		UseMobileInventory = mobileUi;
+		UseMobileMinimap = mobileUi;
+	}
+
 	[JsonIgnore]
 	public bool VirtualControlsEnabled => ControlMode != MobileControlMode.Pc;
 
@@ -354,10 +362,7 @@ public class MobileJoystickConfig
 		StatusTextOffsetX = float.IsFinite(StatusTextOffsetX) ? Math.Clamp(StatusTextOffsetX, -.5f, .5f) : 0f;
 		StatusTextOffsetY = float.IsFinite(StatusTextOffsetY) ? Math.Clamp(StatusTextOffsetY, -.705f, .295f) : 0f;
 		StatusTextScale = float.IsFinite(StatusTextScale) ? Math.Clamp(StatusTextScale, .5f, 2f) : 1f;
-		bool mobileUi = ControlMode == MobileControlMode.Mobile;
-		EnableMobileControls = mobileUi;
-		UseMobileInventory = mobileUi;
-		UseMobileMinimap = mobileUi;
+		ApplyControlMode();
 		ControlScale = Math.Clamp(ControlScale, MinControlScale, MaxControlScale);
 		NormalizeBossBar();
 

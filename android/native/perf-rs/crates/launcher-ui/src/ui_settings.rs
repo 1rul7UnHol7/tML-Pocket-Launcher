@@ -504,15 +504,14 @@ fn draw_settings_panel(
     }
     h += pad_y;
 
+    let panel_base = *hit_id;
+    let header_slots: u32 = if has_header { 2 } else { 0 };
+    let block_stride: u32 = if single_picker { 1 } else { 128 };
+    let panel_stride =
+        header_slots.wrapping_add((panel.blocks.len() as u32).wrapping_mul(block_stride));
     let panel_r = Rect::new(pane_rect.x, start_y, pane_rect.w, h);
     if !is_visible_y(start_y, h, pane_rect, dp) {
-        // A single picker consumes one ID. Keep subsequent actions stable during scrolling.
-        let reserved = if single_picker {
-            1
-        } else {
-            panel.blocks.len() as u32 * 24 + 8
-        };
-        *hit_id = hit_id.wrapping_add(reserved);
+        *hit_id = panel_base.wrapping_add(panel_stride);
         return panel_r.bottom();
     }
 
@@ -542,7 +541,7 @@ fn draw_settings_panel(
                 sw_w,
                 sw_h,
             );
-            let hid = next_id(hit_id);
+            let hid = panel_base;
             let p_sw = ctrl.push_hit(
                 hid,
                 sw_r.inset(-6.0 * dp, -6.0 * dp),
@@ -590,7 +589,7 @@ fn draw_settings_panel(
                 (right_edge - inner_x + 6.0 * dp).max(60.0 * dp),
                 header_row_h + 8.0 * dp,
             );
-            let hid = next_id(hit_id);
+            let hid = panel_base.wrapping_add(1);
             let (p_hdr, hdr_d) =
                 ctrl.push_hit_bounced(hid, hdr_hit, panel.expand_action.as_str(), true);
             if p_hdr > 0.01 {
@@ -679,6 +678,9 @@ fn draw_settings_panel(
         let total_blocks = panel.blocks.len();
         for (idx, (block, &bh)) in panel.blocks.iter().zip(block_heights.iter()).enumerate() {
             let br = Rect::new(inner_x, cy, inner_w, bh);
+            *hit_id = panel_base
+                .wrapping_add(header_slots)
+                .wrapping_add((idx as u32).wrapping_mul(block_stride));
             if is_visible_y(cy, bh, pane_rect, dp) {
                 draw_setting_block(ctrl, state, block, palette, br, dp, hit_id, atlas, list);
                 // Clean iOS 26 inset hairline between adjacent setting rows inside a frosted panel
@@ -699,13 +701,12 @@ fn draw_settings_panel(
                         );
                     }
                 }
-            } else {
-                *hit_id = hit_id.wrapping_add(if single_picker { 1 } else { 24 });
             }
             cy += bh + block_gap;
         }
     }
 
+    *hit_id = panel_base.wrapping_add(panel_stride);
     panel_r.bottom()
 }
 
@@ -1751,43 +1752,78 @@ fn draw_setting_block(
                         palette.on_surface_variant,
                     );
                 } else {
-                    let mut max_tw = inner_cw;
-                    if !card.tag.is_empty() {
-                        let tw_tag = measure_text_w(atlas, &card.tag, 9.0 * dp, true, 68.0 * dp).0
-                            + 10.0 * dp;
-                        let tr = Rect::new(
-                            cr.right() - pad_x - tw_tag,
+                    let tw_tag = if card.tag.is_empty() {
+                        0.0
+                    } else {
+                        (measure_text_w(atlas, &card.tag, 9.0 * dp, true, 68.0 * dp).0 + 10.0 * dp)
+                            .min(inner_cw)
+                    };
+                    let stack_tag =
+                        !card.tag.is_empty() && inner_cw - tw_tag - 4.0 * dp < 48.0 * dp;
+                    if stack_tag {
+                        list.text(
+                            atlas,
+                            &card.title,
+                            ix,
                             cr.y + 6.0 * dp,
-                            tw_tag,
-                            16.0 * dp,
+                            11.5 * dp,
+                            true,
+                            inner_cw,
+                            1,
+                            0,
+                            palette.on_surface,
                         );
-                        draw_badge(tr, &card.tag, tbg, tfg, 9.0 * dp, true, atlas, list);
-                        max_tw = (tr.x - ix - 4.0 * dp).max(36.0 * dp);
+                        let tr = Rect::new(ix, cr.y + 23.0 * dp, tw_tag, 14.0 * dp);
+                        draw_badge(tr, &card.tag, tbg, tfg, 8.5 * dp, true, atlas, list);
+                        list.text(
+                            atlas,
+                            &card.summary,
+                            ix,
+                            cr.y + 40.0 * dp,
+                            9.5 * dp,
+                            false,
+                            inner_cw,
+                            1,
+                            0,
+                            palette.on_surface_variant,
+                        );
+                    } else {
+                        let mut max_tw = inner_cw;
+                        if !card.tag.is_empty() {
+                            let tr = Rect::new(
+                                cr.right() - pad_x - tw_tag,
+                                cr.y + 6.0 * dp,
+                                tw_tag,
+                                16.0 * dp,
+                            );
+                            draw_badge(tr, &card.tag, tbg, tfg, 9.0 * dp, true, atlas, list);
+                            max_tw = (tr.x - ix - 4.0 * dp).max(0.0);
+                        }
+                        list.text(
+                            atlas,
+                            &card.title,
+                            ix,
+                            cr.y + 7.0 * dp,
+                            12.0 * dp,
+                            true,
+                            max_tw,
+                            1,
+                            0,
+                            palette.on_surface,
+                        );
+                        list.text(
+                            atlas,
+                            &card.summary,
+                            ix,
+                            cr.y + 27.0 * dp,
+                            10.0 * dp,
+                            false,
+                            inner_cw,
+                            2,
+                            0,
+                            palette.on_surface_variant,
+                        );
                     }
-                    list.text(
-                        atlas,
-                        &card.title,
-                        ix,
-                        cr.y + 7.0 * dp,
-                        12.0 * dp,
-                        true,
-                        max_tw,
-                        1,
-                        0,
-                        palette.on_surface,
-                    );
-                    list.text(
-                        atlas,
-                        &card.summary,
-                        ix,
-                        cr.y + 27.0 * dp,
-                        10.0 * dp,
-                        false,
-                        inner_cw,
-                        2,
-                        0,
-                        palette.on_surface_variant,
-                    );
                 }
             }
         }
@@ -2023,10 +2059,13 @@ fn draw_setting_block(
                     st_r.h,
                 );
 
-                let can_dec = disp_val > *min;
-                let can_inc = disp_val < *max;
-                let prev_val = (disp_val - *step).clamp(*min, *max);
-                let next_val = (disp_val + *step).clamp(*min, *max);
+                let lo = (*min).min(*max);
+                let hi = (*min).max(*max);
+                let clamped_val = disp_val.clamp(lo, hi);
+                let can_dec = clamped_val > lo;
+                let can_inc = clamped_val < hi;
+                let prev_val = clamped_val.saturating_sub(*step).clamp(lo, hi);
+                let next_val = clamped_val.saturating_add(*step).clamp(lo, hi);
 
                 let hid_d = next_id(hit_id);
                 let (_, dec_d) = ctrl.push_hit_bounced(
@@ -3227,6 +3266,98 @@ mod pack_tests {
             let (_pc_ctrl, pc_list) = run(&co);
             assert!(pc_list.ops.len() < ral_list.ops.len());
         }
+    }
+
+    #[test]
+    fn dropdown_hit_id_stays_stable_when_preceding_panel_scrolls_off_screen() {
+        let pane = Rect::new(0., 0., 560., 220.);
+        let st = UiState::default();
+        let palette = ThemePalette::for_skin(st.skin, st.dark);
+        let first = SettingPanel {
+            title: "First".into(),
+            blocks: vec![
+                SettingBlock::ToggleRow {
+                    title: "A".into(),
+                    detail: String::new(),
+                    checked: true,
+                    enabled: true,
+                    action: "a".into(),
+                    warning: String::new(),
+                },
+                SettingBlock::ToggleRow {
+                    title: "B".into(),
+                    detail: String::new(),
+                    checked: false,
+                    enabled: true,
+                    action: "b".into(),
+                    warning: String::new(),
+                },
+            ],
+            ..Default::default()
+        };
+        let second = SettingPanel {
+            title: "Second".into(),
+            blocks: vec![SettingBlock::ChipsRow {
+                title: "Mode".into(),
+                detail: String::new(),
+                chips: vec![
+                    SettingChip {
+                        label: "Fast".into(),
+                        action: "m:fast".into(),
+                        selected: true,
+                        enabled: true,
+                        progress: -1,
+                    },
+                    SettingChip {
+                        label: "Safe".into(),
+                        action: "m:safe".into(),
+                        selected: false,
+                        enabled: true,
+                        progress: -1,
+                    },
+                ],
+                warning: String::new(),
+            }],
+            ..Default::default()
+        };
+        let render_dropdown_action = |scroll_y: f32| {
+            let mut ctrl = UiController::new();
+            let mut hit_id = 4100;
+            let mut atlas = TextureAtlas::new();
+            let mut list = DrawList::new();
+            let y1 = draw_settings_panel(
+                &mut ctrl,
+                &st,
+                &first,
+                &palette,
+                pane,
+                -scroll_y,
+                1.,
+                &mut hit_id,
+                &mut atlas,
+                &mut list,
+            );
+            draw_settings_panel(
+                &mut ctrl,
+                &st,
+                &second,
+                &palette,
+                pane,
+                y1 + 10.,
+                1.,
+                &mut hit_id,
+                &mut atlas,
+                &mut list,
+            );
+            ctrl.hits
+                .into_iter()
+                .find(|h| h.action.starts_with("dropdown.toggle:"))
+                .map(|h| h.action)
+                .unwrap()
+        };
+        let at_top = render_dropdown_action(0.);
+        let scrolled = render_dropdown_action(260.);
+        assert_eq!(at_top, scrolled);
     }
 
     #[test]

@@ -7,7 +7,7 @@ fn gog_decodes_both_phases_and_rejects_incomplete_payloads() {
         buf.extend_from_slice(value.as_bytes());
     }
     for ready in [false, true] {
-        let mut buf = vec![8];
+        let mut buf = vec![9];
         buf.extend_from_slice(&[0; 8 + 4 + 9 * 4]);
         buf.extend_from_slice(&[24, 0]);
         string(&mut buf, "GOG");
@@ -52,7 +52,7 @@ fn gog_decodes_both_phases_and_rejects_incomplete_payloads() {
 
 #[test]
 fn rejects_retired_steam_screen_id() {
-    let mut buf = vec![8];
+    let mut buf = vec![9];
     buf.extend_from_slice(&[0; 8 + 4 + 9 * 4]);
     buf.extend_from_slice(&[23, 0]);
     buf.extend_from_slice(&[0; 128]);
@@ -66,7 +66,7 @@ fn save_pages_decode_favorites_layers_and_item_details() {
         buf.extend_from_slice(value.as_bytes());
     }
     for page in [8, 9] {
-        let mut buf = vec![8];
+        let mut buf = vec![9];
         buf.extend_from_slice(&[0; 8 + 4 + 9 * 4]);
         buf.extend_from_slice(&[page, 0]);
         string(&mut buf, "Library");
@@ -127,7 +127,7 @@ fn versions_keep_the_font_key_and_each_download_status() {
         buf.extend_from_slice(&(value.len() as u32).to_le_bytes());
         buf.extend_from_slice(value.as_bytes());
     }
-    let mut buf = vec![8];
+    let mut buf = vec![9];
     buf.extend_from_slice(&1234u64.to_le_bytes());
     buf.extend_from_slice(&[1, 1, 1, 1]); // Terraria, dark, motion, clear
     buf.extend_from_slice(&[0; 9 * 4]); // appearance parameters and four colors
@@ -196,4 +196,86 @@ fn kotlin_download_snapshot_preserves_fields_and_rejects_truncation() {
     }
     bytes[0] = 255;
     assert!(UiState::decode(&bytes).is_none());
+}
+
+#[test]
+fn controls_v9_round_trips_and_sanitizes_non_finite_floats() {
+    fn string(buf: &mut Vec<u8>, value: &str) {
+        buf.extend_from_slice(&(value.len() as u32).to_le_bytes());
+        buf.extend_from_slice(value.as_bytes());
+    }
+    let mut buf = vec![9];
+    buf.extend_from_slice(&[0; 8 + 4 + 9 * 4]);
+    buf.extend_from_slice(&[15, 0]); // ScreenMode::Controls, no modal
+    string(&mut buf, "Controls");
+    buf.extend_from_slice(&[1, 1, 0]);
+    for _ in 0..6 {
+        string(&mut buf, "");
+    }
+    buf.extend_from_slice(&[0; 11]);
+    // ControlsState payload
+    buf.extend_from_slice(&[0, 0]); // busy, loading
+    string(&mut buf, ""); // error
+    string(&mut buf, ""); // unavailable
+    buf.extend_from_slice(&[0, 1]); // can_delete, show_bg
+    buf.extend_from_slice(&0u64.to_le_bytes()); // bg_thumb_id
+    for s in [
+        "ral-id",
+        "ral-id",
+        "RAL layout",
+        "tML · 1.0",
+        "Notes",
+        "Choose",
+        "New",
+        "Import",
+        "Apply",
+        "Applied",
+        "Export",
+        "Copy",
+        "Delete",
+        "More",
+        "Preview bg",
+        "Desc",
+        "Loading",
+        "Empty",
+        "Refresh",
+        "Apply?",
+        "Delete?",
+    ] {
+        string(&mut buf, s);
+    }
+    buf.push(1); // control_mode = Ral
+    for s in ["Control Mode", "Mobile", "RAL", "PC", "No controls in PC"] {
+        string(&mut buf, s);
+    }
+    buf.extend_from_slice(&1u32.to_le_bytes()); // 1 pack
+    string(&mut buf, "ral-id");
+    string(&mut buf, "RAL layout");
+    buf.extend_from_slice(&[1, 1, 0]);
+    buf.extend_from_slice(&1u32.to_le_bytes()); // 1 node with NaN coordinates
+    for v in [f32::NAN, 0.5, f32::INFINITY, 0.2] {
+        buf.extend_from_slice(&v.to_le_bytes());
+    }
+    buf.extend_from_slice(&[0, 0]); // kind, is_rect
+    string(&mut buf, "Move");
+    buf.extend_from_slice(&0u32.to_le_bytes());
+    buf.extend_from_slice(&0u32.to_le_bytes());
+    buf.extend_from_slice(&f32::NAN.to_le_bytes());
+    buf.extend_from_slice(&f32::NEG_INFINITY.to_le_bytes());
+    buf.extend_from_slice(&0u64.to_le_bytes());
+
+    let state = UiState::decode(&buf).expect("valid v9 controls");
+    let LibraryPayload::Controls(co) = state.library else {
+        panic!("expected controls");
+    };
+    assert_eq!(co.control_mode, 1);
+    assert_eq!(co.s_mode_label, "Control Mode");
+    assert_eq!(co.s_mode_ral, "RAL");
+    assert_eq!(co.s_pc_canvas_hint, "No controls in PC");
+    assert_eq!(co.nodes[0].x, 0.0);
+    assert_eq!(co.nodes[0].w, 0.0);
+    assert_eq!(co.nodes[0].opacity, 0.0);
+    assert_eq!(co.nodes[0].knob_ratio, 0.0);
+    buf[0] = 8;
+    assert!(UiState::decode(&buf).is_none());
 }

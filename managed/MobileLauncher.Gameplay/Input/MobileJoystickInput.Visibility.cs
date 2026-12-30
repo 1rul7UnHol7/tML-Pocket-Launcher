@@ -117,18 +117,17 @@ internal static partial class MobileJoystickInput
 		}
 
 		Player player = Main.LocalPlayer;
-		if (!player.active) {
+		if (!player.active || player.dead || player.ghost) {
+			return false;
+		}
+		if (Main.editSign || Main.editChest || Main.ingameOptionsWindow || Main.inFancyUI) {
 			return false;
 		}
 		if (config.IsRalMode) {
-			return true;
-		}
-		if (player.dead || player.ghost) {
-			return false;
+			return !Main.drawingPlayerChat;
 		}
 
-		if ((player.talkNPC >= 0 ? !ShowNpcControls : Main.playerInventory && !InventoryGameplayControls)
-			|| Main.editSign || Main.editChest || Main.ingameOptionsWindow || Main.inFancyUI) {
+		if (player.talkNPC >= 0 ? !ShowNpcControls : Main.playerInventory && !InventoryGameplayControls) {
 			return false;
 		}
 

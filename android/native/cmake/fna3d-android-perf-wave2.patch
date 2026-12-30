@@ -681,27 +681,6 @@ index d46d467..44b994c 100644
  				}
  			}
  		}
-@@ -4302,18 +4370,18 @@ static uint8_t TryUploadAstc(
- 	if (!blocks || blockSize != expectedBlockSize || blockSize == 0 || blockSize > (size_t) INT32_MAX)
- 	{
- 		TmlAstc_FreeBlocks(blocks);
- 		TmlAstc_FreeOriginal(original);
- 		return 0;
- 	}
- 
--	if (!renderer->astcNoErrorContext)
-+	if (!renderer->astcNoErrorContext && !renderer->loggedAstcUpload)
- 	{
- 		for (int i = 0; i < 8 && renderer->astcGetError() != 0; ++i) {}
- 	}
- 	renderer->glCompressedTexImage2D(GL_TEXTURE_2D, 0, TML_GL_COMPRESSED_RGBA_ASTC_6x6,
- 		width, height, 0, (GLsizei) blockSize, blocks);
- 	TmlAstc_FreeBlocks(blocks);
--	if (!renderer->astcNoErrorContext && renderer->astcGetError() != 0)
-+	if (!renderer->astcNoErrorContext && !renderer->loggedAstcUpload && renderer->astcGetError() != 0)
- 	{
- 		TmlAstc_FreeOriginal(original);
- 		return 0;
 @@ -5698,6 +5769,7 @@ static void OPENGL_INTERNAL_DestroyEffect(
  		renderer->currentTechnique = NULL;
  		renderer->currentPass = 0;
@@ -710,7 +689,7 @@ index d46d467..44b994c 100644
  	}
  	MOJOSHADER_deleteEffect(glEffect);
  	SDL_free(effect);
-@@ -5728,11 +5800,175 @@ static void OPENGL_SetEffectTechnique(
+@@ -5728,11 +5800,176 @@ static void OPENGL_SetEffectTechnique(
  	FNA3D_Effect *effect,
  	MOJOSHADER_effectTechnique *technique
  ) {
@@ -808,7 +787,8 @@ index d46d467..44b994c 100644
 +			val = &effect->params[p].value;
 +			if (val->type.parameter_class == MOJOSHADER_SYMCLASS_OBJECT)
 +			{
-+				continue;
++				*snapshotSize = 0;
++				return OPENGL_PARAM_SNAPSHOT_UNTRACKABLE;
 +			}
 +			if (val->type.parameter_class == MOJOSHADER_SYMCLASS_STRUCT)
 +			{

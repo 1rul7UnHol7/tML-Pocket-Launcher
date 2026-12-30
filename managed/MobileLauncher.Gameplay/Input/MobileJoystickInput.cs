@@ -297,6 +297,10 @@ internal static partial class MobileJoystickInput
 			AttackJustPressed = AttackHeld && (!previousAttackHeld || attackFingerId != previousAttackFinger);
 			UpdateButtonActions();
 			JoinWeaponButtons();
+			if (IsActionDown(MobileControlAction.UseItem) || IsActionDown(MobileControlAction.MouseLeftAndRight) || AttackHeld)
+				LauncherMouseLeft = true;
+			if (IsActionDown(MobileControlAction.Interact) || IsActionDown(MobileControlAction.MouseLeftAndRight))
+				LauncherMouseRight = true;
 			if (!AimStickHeld) ReleaseStickMotion(previousAttackFinger != int.MinValue);
 			hotbarPress = null;
 			ApplyImmediateActions();

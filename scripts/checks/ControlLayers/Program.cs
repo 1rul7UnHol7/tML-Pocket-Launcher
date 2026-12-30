@@ -63,6 +63,31 @@ Check(actions.SequenceEqual(new[] { MobileControlAction.MapAlphaCycle, MobileCon
     "Retired shortcuts become unbound without renumbering later actions");
 Check(JsonConvert.SerializeObject(actions) == "[35,22,22,37,38,48]", "Continue saving numeric action IDs");
 
+// 3-mode Control Mode derivation and RAL binding preservation
+var modeCfg = new MobileJoystickConfig { ControlMode = MobileControlMode.Mobile };
+modeCfg.ApplyControlMode();
+Check(modeCfg.EnableMobileControls && modeCfg.VirtualControlsEnabled && modeCfg.UseMobileInventory && modeCfg.UseMobileMinimap && !modeCfg.IsRalMode && !modeCfg.IsPcMode,
+    "Mobile mode enables PE controls and mobile UI");
+modeCfg.ControlMode = MobileControlMode.Ral;
+modeCfg.ApplyControlMode();
+Check(!modeCfg.EnableMobileControls && modeCfg.VirtualControlsEnabled && !modeCfg.UseMobileInventory && !modeCfg.UseMobileMinimap && modeCfg.IsRalMode && !modeCfg.IsPcMode,
+    "RAL mode keeps virtual controls enabled while disabling mobile UI");
+modeCfg.ControlMode = MobileControlMode.Pc;
+modeCfg.ApplyControlMode();
+Check(!modeCfg.EnableMobileControls && !modeCfg.VirtualControlsEnabled && !modeCfg.UseMobileInventory && !modeCfg.UseMobileMinimap && !modeCfg.IsRalMode && modeCfg.IsPcMode,
+    "PC mode disables all virtual controls and mobile UI");
+Check(LauncherControlBindings.Supported("SPECIAL_TOUCHPAD_RIGHT_BUTTON") && LauncherControlBindings.Supported("KEYBOARD_LSHIFT")
+    && LauncherControlBindings.Supported("ACTION_UseItem") && LauncherControlBindings.Supported("TRIGGER_MouseLeft"),
+    "RAL and native control bindings stay supported");
+var ralBtn = new JObject {
+    ["type"] = "button",
+    ["keycode"] = "SPECIAL_TOUCHPAD_RIGHT_BUTTON",
+    ["isPassThrough"] = true,
+};
+MobileLauncherControl.Validate(ralBtn);
+Check(ralBtn.Value<string>("keycode") == "SPECIAL_TOUCHPAD_RIGHT_BUTTON" && ralBtn.Value<bool>("isPassThrough"),
+    "Control validation preserves RAL right-click and pass-through flags");
+
 var plan = new ControlLayerPlan();
 var craft = new ModUiTarget("MagicStorage", "MagicStorage: StorageAccess", "MagicStorage.UI.States.CraftingUIState");
 var store = craft with { Window = "MagicStorage.UI.States.StorageUIState" };

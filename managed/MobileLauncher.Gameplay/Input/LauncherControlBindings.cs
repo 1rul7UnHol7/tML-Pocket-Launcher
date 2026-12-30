@@ -43,7 +43,6 @@ internal static class LauncherControlBindings
 		|| key?.StartsWith("ACTION_", StringComparison.Ordinal) == true && Enum.TryParse(key[7..], out MobileControlAction action) && Enum.IsDefined(action) && action is not (MobileControlAction.LauncherControl or MobileControlAction.RadialMenu or MobileControlAction.QuickPotions or MobileControlAction.Zoom or MobileControlAction.KeyboardKey);
 	// Recognize obsolete serialized bindings only so old presets can be cleaned.
 	internal static bool RemovedBinding(string key) => key?.StartsWith("XBOX_", StringComparison.Ordinal) == true;
-	internal static bool RemovedPointerBinding(string key) => false;
 	internal static IEnumerable<string> Resolve(string key)
 	{
 		string input = InputName(key);

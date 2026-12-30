@@ -160,11 +160,11 @@ public partial class MobileJoystickSystem : MobileSystem
 	// physical-pixel pass during exploration, keeping modal and editor layers in order.
 	private static bool DrawWorldControlsLast => MobileJoystickInput.EnabledThisFrame && Main.hasFocus
 		&& !Main.gameMenu && !Main.hideUI && !Terraria.Graphics.Capture.CaptureManager.Instance.Active
+		&& !Main.ingameOptionsWindow && !Main.inFancyUI && !Main.drawingPlayerChat && !Main.editChest && !Main.editSign
 		&& (MobileJoystickConfig.Instance?.IsRalMode == true
-			|| !Main.mapFullscreen && !Main.playerInventory
-			&& !Main.ingameOptionsWindow && !Main.inFancyUI && !Main.drawingPlayerChat && !MobileChatSystem.IsOpen
+			|| !Main.mapFullscreen && !Main.playerInventory && !MobileChatSystem.IsOpen
 			&& !MobileInventorySystem.HotbarDetailsOpen && !MobileWorldInteraction.ShowMagnifier
-			&& !Main.editChest && !Main.editSign && !Main.hairWindow && !Main.CreativeMenu.Enabled
+			&& !Main.hairWindow && !Main.CreativeMenu.Enabled
 			&& !Main.LocalPlayer.creativeInterface && !Main.LocalPlayer.tileEntityAnchor.InUse && Main.LocalPlayer.talkNPC < 0);
 
 	private static void DrawTitleCursor(On_Main.orig_Draw orig, Main main, GameTime time)

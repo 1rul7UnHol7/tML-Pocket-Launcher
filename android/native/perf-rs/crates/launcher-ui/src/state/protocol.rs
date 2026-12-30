@@ -4,7 +4,16 @@ use super::*;
 mod sections;
 use sections::{decode_catalog, decode_patches, decode_setting_chips, decode_settings};
 
-const PROTOCOL_VERSION: u8 = 8;
+const PROTOCOL_VERSION: u8 = 9;
+
+#[inline]
+fn finite_or_zero(v: f32) -> f32 {
+    if v.is_finite() {
+        v
+    } else {
+        0.0
+    }
+}
 
 struct BinReader<'a> {
     data: &'a [u8],
@@ -786,17 +795,17 @@ impl UiState {
                 let mut nodes = Vec::with_capacity(nn);
                 for _ in 0..nn {
                     nodes.push(ControlCanvasNode {
-                        x: r.read_f32()?,
-                        y: r.read_f32()?,
-                        w: r.read_f32()?,
-                        h: r.read_f32()?,
+                        x: finite_or_zero(r.read_f32()?),
+                        y: finite_or_zero(r.read_f32()?),
+                        w: finite_or_zero(r.read_f32()?),
+                        h: finite_or_zero(r.read_f32()?),
                         kind: r.read_u8()?,
                         is_rect: r.read_bool()?,
                         label: r.read_str()?,
                         bg_argb: r.read_u32()?,
                         stroke_argb: r.read_u32()?,
-                        opacity: r.read_f32()?,
-                        knob_ratio: r.read_f32()?,
+                        opacity: finite_or_zero(r.read_f32()?),
+                        knob_ratio: finite_or_zero(r.read_f32()?),
                         thumb_id: r.read_u64()?,
                     });
                 }
