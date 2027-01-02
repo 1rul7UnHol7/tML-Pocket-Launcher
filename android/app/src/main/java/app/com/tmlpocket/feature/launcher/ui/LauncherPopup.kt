@@ -87,6 +87,7 @@ internal fun LauncherPopupHost(preferences: JSONObject, content: @Composable () 
                 val windowInfo = LocalWindowInfo.current
                 val liquid = preferences.launcherThemeStyle == "liquid"
                 val aero = preferences.launcherThemeStyle == "aero"
+                val abyss = preferences.launcherThemeStyle == "abyss"
                 val radiusPx = with(LocalDensity.current) { 4.dp.roundToPx() }
                 val window = (view.parent as? DialogWindowProvider)?.window
                 DisposableEffect(window, liquid, radiusPx) {
@@ -138,7 +139,7 @@ internal fun LauncherPopupHost(preferences: JSONObject, content: @Composable () 
                                 }
                                 val radius = when (entry.kind) {
                                     LauncherPopupKind.Files, LauncherPopupKind.FullScreen -> 0.dp
-                                    else -> if (liquid) 28.dp else if (preferences.launcherThemeStyle == "tml" || aero) 6.dp else if (compact) 20.dp else 24.dp
+                                    else -> if (liquid) 28.dp else if (preferences.launcherThemeStyle == "tml" || aero) 6.dp else if (abyss) AbyssPanelRadius else if (compact) 20.dp else 24.dp
                                 }
                                 val pivot = if (!sheet) TransformOrigin.Center else if (compact) TransformOrigin(.5f,1f) else TransformOrigin(1f,.5f)
                                 val shape = if (liquid && radius > 0.dp) GlassSquircleShape(radius)
@@ -146,6 +147,7 @@ internal fun LauncherPopupHost(preferences: JSONObject, content: @Composable () 
                                 val surface = when {
                                     liquid -> Modifier.launcherGlass(GlassRole.Popup, radius)
                                     aero -> Modifier.aeroPanel(radius)
+                                    abyss -> Modifier.abyssPanel(radius)
                                     else -> Modifier.background(MaterialTheme.colorScheme.surface, shape).border(1.dp, MaterialTheme.colorScheme.outlineVariant, shape)
                                 }
                                 Box(Modifier.align(position).then(if (liquid && entry.kind == LauncherPopupKind.Sheet) Modifier.padding(10.dp) else Modifier).then(dimensions).popupTransform(motion, pivot)
@@ -216,7 +218,7 @@ internal fun LauncherAlertDialog(
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 icon?.invoke()
                 Box(Modifier.weight(1f)) { ProvideTextStyle(MaterialTheme.typography.headlineSmall) { title?.invoke() } }
-                if (LocalLauncherSkin.current == "aero") {
+                if (LocalLauncherSkin.current == "aero" || LocalLauncherSkin.current == "abyss") {
                     PackButton("×", accessibility = stringResource(app.com.tmlpocket.R.string.close), click = onDismissRequest)
                 } else {
                     IconButton(onClick = onDismissRequest, modifier = Modifier.size(34.dp)) {
@@ -330,11 +332,13 @@ internal fun LauncherSelectMenu(expanded: Boolean, onDismissRequest: () -> Unit,
         val skin = LocalLauncherSkin.current
         val liquid = skin == "liquid"
         val aero = skin == "aero"
-        val menuRadius = if (aero) 6.dp else 12.dp
+        val abyss = skin == "abyss"
+        val menuRadius = if (aero) 6.dp else AbyssPanelRadius
         val shape = if (liquid) GlassSquircleShape(20.dp) else androidx.compose.foundation.shape.RoundedCornerShape(menuRadius)
         val surface = when {
             liquid -> Modifier.launcherGlass(GlassRole.Popup, 20.dp)
             aero -> Modifier.aeroPanel(menuRadius)
+            abyss -> Modifier.abyssPanel(menuRadius)
             else -> Modifier.background(MaterialTheme.colorScheme.surface,shape).border(1.dp,MaterialTheme.colorScheme.outlineVariant,shape)
         }
         CompositionLocalProvider(LocalContentColor provides MaterialTheme.colorScheme.onSurface) {

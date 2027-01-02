@@ -43,7 +43,7 @@ internal fun LauncherButton(
     } else null
     LauncherSurfaceButton(
         onClick, modifier, enabled, selected, highlighted,
-        tml = skin == "tml", aero = skin == "aero", motion = LocalLauncherMotion.current, glass = glass,
+        tml = skin == "tml", aero = skin == "aero", abyss = skin == "abyss", motion = LocalLauncherMotion.current, glass = glass,
         contentPadding = contentPadding, content = content,
     )
 }

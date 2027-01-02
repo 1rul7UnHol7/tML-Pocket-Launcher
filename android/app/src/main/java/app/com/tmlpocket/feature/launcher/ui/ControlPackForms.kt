@@ -34,18 +34,20 @@ internal fun PackButton(label: String, icon: Int? = null, enabled: Boolean = tru
     val colors = MaterialTheme.colorScheme
     val skin = LocalLauncherSkin.current
     val aero = skin == "aero"
+    val abyss = skin == "abyss"
     val shape = MaterialTheme.shapes.small
     val face = when {
         aero -> Modifier.alpha(if (enabled) 1f else .45f).aeroControl(radius = 6.dp, primary = primary)
+        abyss -> Modifier.alpha(if (enabled) 1f else .45f).abyssControl(radius = AbyssControlRadius, primary = primary)
         primary -> Modifier.tmlRim(shape).background(colors.primaryContainer,shape).border(1.dp,colors.onSurface,shape)
         else -> Modifier
     }
-    val base = modifier.heightIn(min=36.dp).then(if (aero) Modifier.widthIn(min = 36.dp) else Modifier)
+    val base = modifier.heightIn(min=36.dp).then(if (aero || abyss) Modifier.widthIn(min = 36.dp) else Modifier)
     Row(base.then(face).clickable(enabled=enabled,onClick=click)
         .then(if(accessibility != label) Modifier.semantics { contentDescription = accessibility } else Modifier)
         .padding(horizontal=if(primary) 8.dp else 5.dp), verticalAlignment=Alignment.CenterVertically,
         horizontalArrangement=Arrangement.spacedBy(4.dp, Alignment.CenterHorizontally)) {
-        val color = if (aero) {
+        val color = if (aero || abyss) {
             (if (primary) Color.White else colors.onSurface).copy(alpha = if (enabled) 1f else .45f)
         } else {
             colors.onSurfaceVariant.copy(alpha=if(enabled) 1f else .45f)
@@ -60,9 +62,12 @@ internal fun PackSelect(label: String, value: String, enabled: Boolean, modifier
     var expanded by remember { mutableStateOf(false) }
     val colors = MaterialTheme.colorScheme
     val shape = MaterialTheme.shapes.small
-    val aero = LocalLauncherSkin.current == "aero"
-    val field = if (aero) Modifier.aeroPanel(radius = 6.dp, inset = true)
-        else Modifier.background(colors.surfaceVariant.copy(alpha=.45f),shape).border(1.dp,colors.outline,shape)
+    val skin = LocalLauncherSkin.current
+    val field = when (skin) {
+        "aero" -> Modifier.aeroPanel(radius = 6.dp, inset = true)
+        "abyss" -> Modifier.abyssPanel(radius = AbyssControlRadius, inset = true)
+        else -> Modifier.background(colors.surfaceVariant.copy(alpha=.45f),shape).border(1.dp,colors.outline,shape)
+    }
     Box(modifier) {
         Row(Modifier.fillMaxWidth().height(43.dp).then(field)
             .clickable(enabled=enabled) { expanded=true }.semantics { contentDescription=label }
@@ -79,9 +84,12 @@ private fun PackTextField(label: String, value: String, enabled: Boolean, modifi
     multiline: Boolean = false, change: (String)->Unit) {
     val colors = MaterialTheme.colorScheme
     val shape = MaterialTheme.shapes.small
-    val aero = LocalLauncherSkin.current == "aero"
-    val field = if (aero) Modifier.aeroPanel(radius = 6.dp, inset = true)
-        else Modifier.background(colors.surfaceVariant.copy(alpha=.45f),shape).border(1.dp,colors.outline,shape)
+    val skin = LocalLauncherSkin.current
+    val field = when (skin) {
+        "aero" -> Modifier.aeroPanel(radius = 6.dp, inset = true)
+        "abyss" -> Modifier.abyssPanel(radius = AbyssControlRadius, inset = true)
+        else -> Modifier.background(colors.surfaceVariant.copy(alpha=.45f),shape).border(1.dp,colors.outline,shape)
+    }
     Column(modifier) {
         Text(label,color=colors.onSurfaceVariant,fontSize=12.sp)
         BasicTextField(value,change,Modifier.fillMaxWidth().heightIn(min=if(multiline) 48.dp else 30.dp)

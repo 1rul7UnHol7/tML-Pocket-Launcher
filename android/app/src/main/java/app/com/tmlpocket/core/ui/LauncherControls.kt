@@ -20,6 +20,7 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import app.com.tmlpocket.feature.launcher.ui.abyssControl
 import app.com.tmlpocket.feature.launcher.ui.aeroControl
 
 /** The launcher and in-game tools share button layout, colors and press feedback. */
@@ -32,6 +33,7 @@ internal fun LauncherSurfaceButton(
     highlighted: Boolean = false,
     tml: Boolean,
     aero: Boolean = false,
+    abyss: Boolean = false,
     motion: Boolean,
     glass: Modifier? = null,
     contentPadding: PaddingValues = PaddingValues(horizontal = 12.dp, vertical = 5.dp),
@@ -60,6 +62,7 @@ internal fun LauncherSurfaceButton(
     val surface = when {
         glass != null -> glass
         aero -> Modifier.clip(shape).aeroControl(radius = 6.dp, primary = highlighted, selected = selected)
+        abyss -> Modifier.clip(shape).abyssControl(radius = 9.dp, primary = highlighted, selected = selected)
         else -> Modifier.clip(shape).background(fill).border(if (selected) 2.dp else 1.dp, edge, shape)
     }
     Box(
@@ -87,7 +90,7 @@ internal fun LauncherSurfaceButton(
         ) {
             val contentColor = when {
                 liquid && highlighted -> Color.White
-                aero && (highlighted || selected) -> Color.White
+                (aero || abyss) && (highlighted || selected) -> Color.White
                 selected -> colors.onPrimaryContainer
                 else -> colors.onSurface
             }

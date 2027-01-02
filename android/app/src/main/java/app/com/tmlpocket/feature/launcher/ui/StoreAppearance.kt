@@ -83,16 +83,22 @@ internal fun StoreDialog(
         Column(Modifier.fillMaxWidth().padding(16.dp)) {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 Text(title, Modifier.weight(1f), style = MaterialTheme.typography.titleLarge)
-                if (LocalLauncherSkin.current == "aero") {
-                    AeroActionButton(
+                when (LocalLauncherSkin.current) {
+                    "aero" -> AeroActionButton(
                         onClick = close,
                         modifier = Modifier.size(36.dp),
                         contentPadding = PaddingValues(0.dp),
                     ) {
                         StoreIcon("close", label = ui.t("Close"))
                     }
-                } else {
-                    IconButton(onClick = close, modifier = Modifier.size(36.dp)) {
+                    "abyss" -> AbyssActionButton(
+                        onClick = close,
+                        modifier = Modifier.size(36.dp),
+                        contentPadding = PaddingValues(0.dp),
+                    ) {
+                        StoreIcon("close", label = ui.t("Close"))
+                    }
+                    else -> IconButton(onClick = close, modifier = Modifier.size(36.dp)) {
                         StoreIcon("close", label = ui.t("Close"))
                     }
                 }
@@ -116,7 +122,7 @@ internal fun StoreAction(
 ) {
     val skin = LocalLauncherSkin.current
     val liquid = skin == "liquid"
-    if (skin == "aero") {
+    if (skin == "aero" || skin == "abyss") {
         LauncherButton(
             onClick = onClick,
             modifier = modifier,
@@ -155,19 +161,21 @@ internal fun StoreCard(content: @Composable ColumnScope.() -> Unit) {
     val skin = LocalLauncherSkin.current
     val liquid = skin == "liquid"
     val aero = skin == "aero"
-    val radius = if (liquid) 24.dp else if (aero) 6.dp else 12.dp
+    val abyss = skin == "abyss"
+    val radius = if (liquid) 24.dp else if (aero) 6.dp else if (abyss) AbyssPanelRadius else 12.dp
     val shape = if (liquid) GlassSquircleShape(radius) else RoundedCornerShape(radius)
     Surface(
         modifier = Modifier.fillMaxWidth().then(
             when {
                 liquid -> Modifier.launcherGlass(GlassRole.Panel, radius)
                 aero -> Modifier.aeroPanel(radius)
+                abyss -> Modifier.abyssPanel(radius)
                 else -> Modifier
             }
         ),
-        color = if (liquid || aero) Color.Transparent else MaterialTheme.colorScheme.surface,
+        color = if (liquid || aero || abyss) Color.Transparent else MaterialTheme.colorScheme.surface,
         shape = shape,
-        border = if (liquid || aero) null else BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+        border = if (liquid || aero || abyss) null else BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
     ) {
         Column(content = content)
     }

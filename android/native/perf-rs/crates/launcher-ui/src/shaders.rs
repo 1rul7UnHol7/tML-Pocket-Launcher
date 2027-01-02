@@ -30,6 +30,8 @@ uniform vec4 uBaseColor;
 uniform vec4 uSecondaryColor;
 uniform vec2 uOrbCenters[4];
 uniform vec4 uOrbColors[4]; // rgb + alpha
+uniform vec2 uResolution;
+uniform float uPhase;       // 0..2π seamlessly looping animation phase
 
 void main() {
     vec3 col = uBaseColor.rgb;
@@ -154,74 +156,87 @@ void main() {
             }
         }
     } else if (uMode == 4) {
-        // Abyssal calm underwater Y2K indigo/lavender bloom with subtle dark plum depth.
+        // Abyssal calm underwater Y2K indigo/lavender bloom with aspect-corrected geometry
+        // and seamless looping motion driven by uPhase (0..2π).
         float isDark = dot(uBaseColor.rgb, vec3(0.299, 0.587, 0.114)) < 0.35 ? 1.0 : 0.0;
-        float drift = (uOrbCenters[0].x - 0.5) * 2.2;
         float x = vUv.x;
         float y = vUv.y;
+        float aspect = max(uResolution.x, 1.0) / max(uResolution.y, 1.0);
+        vec2 aScale = aspect >= 1.0 ? vec2(aspect, 1.0) : vec2(1.0, 1.0 / aspect);
+        float pCycle = uPhase / 6.2831853; // 0..1 seamless wrap
         if (isDark > 0.5) {
             vec3 topCol = vec3(0.014, 0.016, 0.065);
-            vec3 midCol = vec3(0.035, 0.042, 0.160);
-            vec3 botCol = vec3(0.020, 0.024, 0.095);
+            vec3 midCol = vec3(0.035, 0.042, 0.165);
+            vec3 botCol = vec3(0.018, 0.022, 0.092);
             col = y < 0.55
                 ? mix(topCol, midCol, smoothstep(0.0, 0.55, y))
                 : mix(midCol, botCol, smoothstep(0.55, 1.0, y));
 
-            // Dreamy periwinkle & moonlit lavender bloom pools
-            vec2 p1 = (vUv - vec2(0.44 + 0.04 * sin(drift * 0.5), 0.84)) / vec2(0.58, 0.36);
-            vec2 p2 = (vUv - vec2(0.24 - 0.03 * cos(drift * 0.4), 0.24)) / vec2(0.44, 0.30);
-            vec2 p3 = (vUv - vec2(0.76 + 0.03 * sin(drift * 0.35), 0.48)) / vec2(0.32, 0.26);
-            col += vec3(0.30, 0.33, 0.90) * exp(-dot(p1, p1) * 1.45) * 0.58;
-            col += vec3(0.34, 0.38, 0.94) * exp(-dot(p2, p2) * 1.85) * 0.42;
-            // Subtle warm plum-burgundy undertone echoing iris contrast
-            col += vec3(0.42, 0.12, 0.27) * exp(-dot(p3, p3) * 2.1) * 0.46;
+            // Aspect-correct dreamy periwinkle, lavender, and plum bloom pools breathing smoothly
+            vec2 p1c = vec2(0.44 + 0.10 * sin(uPhase), 0.78 + 0.06 * cos(uPhase));
+            vec2 p2c = vec2(0.26 + 0.09 * cos(uPhase + 1.2), 0.26 + 0.07 * sin(uPhase * 2.0));
+            vec2 p3c = vec2(0.74 - 0.09 * sin(uPhase + 0.7), 0.46 + 0.08 * cos(uPhase));
+            vec2 p1 = ((vUv - p1c) * aScale) / 0.62;
+            vec2 p2 = ((vUv - p2c) * aScale) / 0.52;
+            vec2 p3 = ((vUv - p3c) * aScale) / 0.44;
+            float b1 = 0.90 + 0.10 * sin(uPhase * 2.0);
+            float b2 = 0.90 + 0.10 * cos(uPhase * 2.0 + 1.0);
+            col += vec3(0.30, 0.34, 0.92) * exp(-dot(p1, p1) * 1.35) * (0.58 * b1);
+            col += vec3(0.34, 0.38, 0.96) * exp(-dot(p2, p2) * 1.65) * (0.44 * b2);
+            // Warm plum-burgundy undertone echoing iris contrast
+            col += vec3(0.44, 0.12, 0.28) * exp(-dot(p3, p3) * 1.75) * (0.48 * b1);
 
-            // Soft horizontal underwater light streaks / caustic shafts
-            float ry1 = 0.42 + 0.04 * sin(x * 3.8 + drift * 0.55) - 0.06 * x;
+            // Flowing underwater caustic light waves (aspect-balanced frequency)
+            float wx = x * (aspect >= 1.0 ? aspect : 1.0);
+            float ry1 = 0.40 + 0.065 * sin(wx * 2.3 + uPhase * 2.0) + 0.025 * sin(wx * 4.7 - uPhase * 3.0);
             float rd1 = (y - ry1) / 0.026;
-            float rg1 = (y - ry1) / 0.095;
-            float ry2 = 0.56 - 0.035 * cos(x * 4.5 - drift * 0.45) + 0.05 * x;
-            float rd2 = (y - ry2) / 0.019;
-            float rg2 = (y - ry2) / 0.080;
-            float ry3 = 0.28 + 0.03 * sin(x * 5.2 + 1.1 + drift * 0.4);
+            float rg1 = (y - ry1) / 0.10;
+            float ry2 = 0.58 - 0.055 * cos(wx * 2.1 - uPhase * 2.0 + 0.9) + 0.020 * sin(wx * 4.1 + uPhase * 3.0);
+            float rd2 = (y - ry2) / 0.020;
+            float rg2 = (y - ry2) / 0.085;
+            float ry3 = 0.24 + 0.048 * sin(wx * 2.8 + uPhase * 3.0 + 1.4);
             float rd3 = (y - ry3) / 0.022;
-            col += vec3(0.56, 0.62, 1.0) * (exp(-rd1 * rd1) * 0.24 + exp(-rg1 * rg1) * 0.14);
-            col += vec3(0.68, 0.72, 1.0) * (exp(-rd2 * rd2) * 0.20 + exp(-rg2 * rg2) * 0.10);
-            col += vec3(0.46, 0.52, 0.98) * exp(-rd3 * rd3) * 0.16;
+            col += vec3(0.56, 0.62, 1.0) * (exp(-rd1 * rd1) * 0.24 + exp(-rg1 * rg1) * 0.15);
+            col += vec3(0.68, 0.72, 1.0) * (exp(-rd2 * rd2) * 0.20 + exp(-rg2 * rg2) * 0.11);
+            col += vec3(0.48, 0.54, 1.0) * exp(-rd3 * rd3) * 0.16;
 
-            // Soft pearlescent underwater sparkle motes
-            vec2 s1 = vUv - vec2(0.18 + 0.01 * sin(drift), 0.78 + 0.012 * cos(drift));
-            vec2 s2 = vUv - vec2(0.36 - 0.01 * cos(drift * 0.8), 0.88);
-            vec2 s3 = vUv - vec2(0.58 + 0.015 * sin(drift * 0.7), 0.82 + 0.01 * sin(drift));
-            vec2 s4 = vUv - vec2(0.74 - 0.012 * sin(drift * 0.6), 0.20 + 0.014 * cos(drift));
-            vec2 s5 = vUv - vec2(0.86 + 0.008 * cos(drift), 0.64 - 0.01 * sin(drift));
-            float tw = 0.70 + 0.30 * sin(drift * 2.0);
-            float motes = exp(-dot(s1, s1) / 0.00018) * tw
-                        + exp(-dot(s2, s2) / 0.00012) * (1.0 - 0.3 * tw)
-                        + exp(-dot(s3, s3) / 0.00020) * tw
-                        + exp(-dot(s4, s4) / 0.00014) * (1.0 - 0.25 * tw)
-                        + exp(-dot(s5, s5) / 0.00012) * tw;
-            col += vec3(0.82, 0.86, 1.0) * motes * 0.65;
+            // Rising circular pearlescent underwater motes (aspect-corrected, zero stretching!)
+            float moteGlow = 0.0;
+            for (int i = 0; i < 7; ++i) {
+                float fi = float(i);
+                float baseX = fract(fi * 0.371 + 0.13);
+                float baseY = fract(fi * 0.593 + 0.07);
+                float my = fract(baseY - pCycle * (i < 4 ? 1.0 : 2.0));
+                float mx = baseX + 0.032 * sin(uPhase * 2.0 + fi * 1.9);
+                vec2 md = (vUv - vec2(mx, my)) * aScale;
+                float r2 = (0.00022 + 0.00010 * mod(fi, 3.0));
+                float tw = 0.55 + 0.45 * sin(uPhase * 3.0 + fi * 2.4);
+                float fadeEdge = smoothstep(0.0, 0.10, my) * smoothstep(1.0, 0.90, my);
+                moteGlow += exp(-dot(md, md) / r2) * tw * fadeEdge;
+            }
+            col += vec3(0.84, 0.88, 1.0) * moteGlow * 0.62;
 
-            // Abyssal edge vignette framing the calm glow
-            vec2 vc = (vUv - vec2(0.5, 0.52)) * vec2(1.45, 1.32);
-            float vig = 1.0 - smoothstep(0.35, 1.25, length(vc));
-            col *= mix(0.28, 1.0, vig);
+            // Soft circular vignette framing the calm underwater glow
+            vec2 vc = (vUv - vec2(0.5, 0.50)) * aScale;
+            float vigMax = length(vec2(0.5, 0.5) * aScale);
+            float vig = 1.0 - smoothstep(vigMax * 0.38, vigMax * 1.18, length(vc));
+            col *= mix(0.32, 1.0, vig);
 
             // Delicate Y2K horizontal scanlines
-            float scan = 0.982 + 0.018 * sin(gl_FragCoord.y * 1.15);
-            col *= scan;
+            col *= 0.984 + 0.016 * sin(gl_FragCoord.y * 1.15);
         } else {
-            // Calm moonlit periwinkle mist light variant
+            // Calm moonlit periwinkle mist light variant (aspect-corrected + softly animated)
             vec3 topCol = vec3(0.80, 0.83, 1.0);
             vec3 midCol = vec3(0.92, 0.93, 1.0);
             vec3 botCol = vec3(0.76, 0.79, 0.98);
             col = y < 0.5
                 ? mix(topCol, midCol, smoothstep(0.0, 0.5, y))
                 : mix(midCol, botCol, smoothstep(0.5, 1.0, y));
-            vec2 p1 = (vUv - vec2(0.68, 0.42)) / vec2(0.42, 0.32);
-            col = mix(col, vec3(0.90, 0.78, 0.86), exp(-dot(p1, p1) * 1.6) * 0.35);
-            float ry = 0.46 + 0.03 * sin(x * 3.8 + drift * 0.5);
+            vec2 pc = vec2(0.66 + 0.08 * sin(uPhase), 0.44 + 0.05 * cos(uPhase));
+            vec2 p1 = ((vUv - pc) * aScale) / 0.52;
+            col = mix(col, vec3(0.90, 0.78, 0.87), exp(-dot(p1, p1) * 1.55) * 0.36);
+            float wx = x * (aspect >= 1.0 ? aspect : 1.0);
+            float ry = 0.46 + 0.05 * sin(wx * 2.2 + uPhase * 2.0);
             float rd = (y - ry) / 0.045;
             col += vec3(0.14, 0.14, 0.22) * exp(-rd * rd) * 0.5;
             col *= 0.988 + 0.012 * sin(gl_FragCoord.y * 1.15);

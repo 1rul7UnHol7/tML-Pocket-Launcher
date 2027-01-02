@@ -779,6 +779,8 @@ struct BackdropProgram {
     u_secondary: GLint,
     u_orb_centers: GLint,
     u_orb_colors: GLint,
+    u_resolution: GLint,
+    u_phase: GLint,
 }
 
 #[cfg(target_os = "android")]
@@ -1096,6 +1098,8 @@ impl GlRenderer {
             u_secondary: loc(bp, b"uSecondaryColor\0"),
             u_orb_centers: loc(bp, b"uOrbCenters\0"),
             u_orb_colors: loc(bp, b"uOrbColors\0"),
+            u_resolution: loc(bp, b"uResolution\0"),
+            u_phase: loc(bp, b"uPhase\0"),
         });
 
         let Some(blp) = compile_program(shaders::FULLSCREEN_VS, shaders::BLIT_FS) else {
@@ -1462,6 +1466,8 @@ impl GlRenderer {
                 orb_cols[i * 4 + 3] = col.3;
             }
             glUniform4fv(bp.u_orb_colors, 4, orb_cols.as_ptr());
+            glUniform2f(bp.u_resolution, self.backdrop_w.max(1) as f32, self.backdrop_h.max(1) as f32);
+            glUniform1f(bp.u_phase, a as f32);
 
             glBindVertexArray(self.empty_vao);
             glDrawArrays(GL_TRIANGLES, 0, 3);

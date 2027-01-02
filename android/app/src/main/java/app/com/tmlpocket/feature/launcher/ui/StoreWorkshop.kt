@@ -192,6 +192,7 @@ internal fun StoreWorkshopDownload(
     val click: () -> Unit = { if (task != null) queue.focused = task.id else check() }
     val skin = LocalLauncherSkin.current
     val aero = skin == "aero"
+    val abyss = skin == "abyss"
     val compactPillShape = if (skin == "liquid") RoundedCornerShape(999.dp) else MaterialTheme.shapes.small
     if (compact) {
         val compactLabel = when {
@@ -211,14 +212,17 @@ internal fun StoreWorkshopDownload(
             Modifier
                 .clip(compactPillShape)
                 .then(
-                    if (aero) Modifier.aeroControl(radius = 6.dp, primary = task == null, selected = task != null)
-                    else Modifier.background(if (task != null) colors.primaryContainer else colors.primary)
+                    when {
+                        aero -> Modifier.aeroControl(radius = 6.dp, primary = task == null, selected = task != null)
+                        abyss -> Modifier.abyssControl(radius = AbyssControlRadius, primary = task == null, selected = task != null)
+                        else -> Modifier.background(if (task != null) colors.primaryContainer else colors.primary)
+                    }
                 )
                 .clickable(enabled = !checking, onClick = click)
-                .padding(horizontal = 10.dp, vertical = if (aero) 5.dp else 4.dp),
+                .padding(horizontal = 10.dp, vertical = if (aero || abyss) 5.dp else 4.dp),
             fontSize = 11.sp,
             fontWeight = FontWeight.SemiBold,
-            color = if (aero) Color.White else if (task != null) colors.primary else colors.onPrimary,
+            color = if (aero || abyss) Color.White else if (task != null) colors.primary else colors.onPrimary,
             maxLines = 1,
         )
     } else {

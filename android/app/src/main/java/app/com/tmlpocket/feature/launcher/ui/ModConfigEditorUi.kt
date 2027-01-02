@@ -741,10 +741,10 @@ private fun SchemaConfigFieldRow(
     }
 
     val borderCol = if (modified) colors.primary.copy(alpha = 0.65f) else colors.outline
-    val fieldSurface = if (aero) {
-        Modifier.aeroPanel(radius = 6.dp, inset = true, accent = if (modified) colors.primary else null)
-    } else {
-        Modifier.background(colors.surfaceVariant.copy(alpha = 0.35f), shape).border(1.dp, borderCol, shape)
+    val fieldSurface = when (skin) {
+        "aero" -> Modifier.aeroPanel(radius = 6.dp, inset = true, accent = if (modified) colors.primary else null)
+        "abyss" -> Modifier.abyssPanel(radius = AbyssControlRadius, inset = true, accent = if (modified) colors.primary else null)
+        else -> Modifier.background(colors.surfaceVariant.copy(alpha = 0.35f), shape).border(1.dp, borderCol, shape)
     }
 
     if (currentValue === JSONObject.NULL && field.kind != "string") {

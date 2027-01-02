@@ -160,19 +160,24 @@ internal fun Choice(
 @Composable
 internal fun SettingsBadge(text: String) {
     val colors = MaterialTheme.colorScheme
-    val aero = LocalLauncherSkin.current == "aero"
+    val skin = LocalLauncherSkin.current
+    val aero = skin == "aero"
+    val abyss = skin == "abyss"
     val shape = MaterialTheme.shapes.small
     Text(
         text,
         Modifier
             .clip(shape)
             .then(
-                if (aero) Modifier.aeroControl(radius = 4.dp, selected = true)
-                else Modifier.background(colors.primaryContainer, shape)
+                when {
+                    aero -> Modifier.aeroControl(radius = 4.dp, selected = true)
+                    abyss -> Modifier.abyssControl(radius = 6.dp, selected = true)
+                    else -> Modifier.background(colors.primaryContainer, shape)
+                }
             )
             .padding(horizontal = 7.dp, vertical = 3.dp),
         fontSize = 11.sp,
-        color = if (aero) Color.White else colors.onPrimaryContainer,
+        color = if (aero || abyss) Color.White else colors.onPrimaryContainer,
     )
 }
 

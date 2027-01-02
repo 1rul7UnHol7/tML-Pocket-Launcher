@@ -625,10 +625,21 @@ impl UiController {
     pub fn step_animations(&mut self, dt_secs: f32) {
         let dt = dt_secs.clamp(0.0, 0.1);
         self.ui_time = (self.ui_time + dt) % 1000.0;
-        if self.state.motion && self.state.flow_speed > 0 && self.state.flow_fade < 100 {
-            let delta_ns = (dt as f64 * 1_000_000_000.0) as u64;
-            let scaled = delta_ns * (self.state.flow_speed.clamp(0, 200) as u64) / 100;
-            self.flow_time_nanos = (self.flow_time_nanos + scaled) % 28_000_000_000;
+        if self.state.motion {
+            if self.state.skin == Skin::Abyss {
+                let delta_ns = (dt as f64 * 1_000_000_000.0) as u64;
+                let speed = if self.state.flow_speed > 0 {
+                    self.state.flow_speed.clamp(25, 200) as u64
+                } else {
+                    100
+                };
+                let scaled = delta_ns * speed / 100;
+                self.flow_time_nanos = (self.flow_time_nanos + scaled) % 28_000_000_000;
+            } else if self.state.flow_speed > 0 && self.state.flow_fade < 100 {
+                let delta_ns = (dt as f64 * 1_000_000_000.0) as u64;
+                let scaled = delta_ns * (self.state.flow_speed.clamp(0, 200) as u64) / 100;
+                self.flow_time_nanos = (self.flow_time_nanos + scaled) % 28_000_000_000;
+            }
         }
 
         let motion = self.state.motion;
@@ -706,7 +717,10 @@ impl UiController {
     /// Returns `true` when any continuous animation, spring, scroll fling, text caret,
     /// or download progress indicator requires another VSync frame.
     pub fn needs_continuous_redraw(&self) -> bool {
-        if (self.state.skin == Skin::Liquid || self.state.skin == Skin::Aero || self.state.skin == Skin::Abyss)
+        if self.state.skin == Skin::Abyss && self.state.motion {
+            return true;
+        }
+        if (self.state.skin == Skin::Liquid || self.state.skin == Skin::Aero)
             && self.state.motion
             && self.state.flow_speed > 0
             && self.state.flow_fade < 100

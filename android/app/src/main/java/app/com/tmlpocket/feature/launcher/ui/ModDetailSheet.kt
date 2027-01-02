@@ -160,11 +160,15 @@ internal fun ModDetailSheet(
     val shape = MaterialTheme.shapes.small
     val skin = LocalLauncherSkin.current
     val aero = skin == "aero"
+    val abyss = skin == "abyss"
     val btnShape = if (skin == "liquid") RoundedCornerShape(999.dp) else shape
     val roundShape = if (aero) btnShape else CircleShape
-    val insetSurface = if (aero) Modifier.aeroPanel(radius = 6.dp, inset = true)
-        else Modifier.background(colors.surfaceVariant.copy(alpha = 0.35f), shape)
+    val insetSurface = when {
+        aero -> Modifier.aeroPanel(radius = 6.dp, inset = true)
+        abyss -> Modifier.abyssPanel(radius = AbyssControlRadius, inset = true)
+        else -> Modifier.background(colors.surfaceVariant.copy(alpha = 0.35f), shape)
             .border(1.dp, colors.outline, shape)
+    }
 
     val localMod = target.localMod
     val localId = localMod?.optString("id").orEmpty()
@@ -1133,23 +1137,28 @@ private fun DetailTabButton(
     onClick: () -> Unit,
 ) {
     val colors = MaterialTheme.colorScheme
-    val aero = LocalLauncherSkin.current == "aero"
-    val surface = if (aero) Modifier.aeroControl(radius = 6.dp, selected = active)
-    else Modifier.background(if (active) colors.primaryContainer else colors.surfaceVariant.copy(alpha = 0.4f))
-        .border(1.dp, if (active) colors.primary else colors.outline, shape)
+    val skin = LocalLauncherSkin.current
+    val aero = skin == "aero"
+    val abyss = skin == "abyss"
+    val surface = when {
+        aero -> Modifier.aeroControl(radius = 6.dp, selected = active)
+        abyss -> Modifier.abyssControl(radius = AbyssControlRadius, selected = active)
+        else -> Modifier.background(if (active) colors.primaryContainer else colors.surfaceVariant.copy(alpha = 0.4f))
+            .border(1.dp, if (active) colors.primary else colors.outline, shape)
+    }
     Text(
         label,
         Modifier
             .clip(shape)
             .then(surface)
             .clickable(enabled = enabled, role = androidx.compose.ui.semantics.Role.Button, onClick = onClick)
-            .padding(horizontal = 10.dp, vertical = if (aero) 6.dp else 5.dp),
+            .padding(horizontal = 10.dp, vertical = if (aero || abyss) 6.dp else 5.dp),
         fontSize = 11.sp,
         fontWeight = if (active) FontWeight.SemiBold else FontWeight.Medium,
-        color = if (aero) {
-            if (active) Color.White else if (colors.background.isDarkSurface()) Color(0xFFEAF6FF) else colors.onSurface
-        } else {
-            if (active) colors.primary else colors.onSurface
+        color = when {
+            aero -> if (active) Color.White else if (colors.background.isDarkSurface()) Color(0xFFEAF6FF) else colors.onSurface
+            abyss -> if (active) Color.White else if (colors.background.isDarkSurface()) Color(0xFFEEF0FF) else colors.onSurface
+            else -> if (active) colors.primary else colors.onSurface
         },
         maxLines = 1,
     )
