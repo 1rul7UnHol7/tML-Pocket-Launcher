@@ -49,7 +49,7 @@ public sealed class MobileControlsSession : IDisposable
     internal static ILog Logger => logger ??= LogManager.GetLogger("MobileControls");
 
     internal static T Get<T>() where T : MobileSystem => (T)current.instances[typeof(T)];
-    private static bool TryGet<T>(out T system) where T : MobileSystem
+    internal static bool TryGet<T>(out T system) where T : MobileSystem
     {
         if (current != null && current.instances.TryGetValue(typeof(T), out var found)) {
             system = (T)found;
@@ -76,7 +76,7 @@ public sealed class MobileControlsSession : IDisposable
         }
     }
 
-    private const string TrackpadInputKey = "MobileLauncher.TrackpadInput";
+    private const string SdlInputKey = "MobileLauncher.SdlPointerInput";
 
     private void Install()
     {
@@ -85,8 +85,9 @@ public sealed class MobileControlsSession : IDisposable
             PeTextureSource.Install(textureDirectory, hooks);
 
         // The touch patch asks for this sample even before mod content finishes loading.
-        AppContext.SetData(TrackpadInputKey, (Func<(Vector2 Position, bool Pressed)?>)MobileTrackpad.Sample);
-        AppContext.SetData("MobileLauncher.MapRightClick", (Func<Vector2?>)MobileJoystickInput.ConsumeMapRightClick);
+        AppContext.SetData(SdlInputKey, (Func<bool, (bool UseHardware, (Vector2 Position, bool Pressed)? Touch)>)MobileTouchInput.SamplePointer);
+        AppContext.SetData("MobileLauncher.PointerDeviceActive", (Func<bool>)(() => MobileTouchInput.UsingKeyboardMouse || InputDeviceHud.MouseVisible || MobileTrackpad.Enabled));
+        AppContext.SetData("MobileLauncher.TouchRightClick", (Func<Vector2?>)MobileTouchInput.ConsumeRightClick);
         hooks.Add(MobileItemDrawing.HookBatchBegin());
         // Install before the first LoadSettings, ahead of mod and mobile UI initialization.
         hooks.Add(new ILHook(typeof(Main).GetMethod("TryPickingDefaultUIScale", BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static), MobileUiScale.PickDefault));
@@ -98,7 +99,7 @@ public sealed class MobileControlsSession : IDisposable
             var cursor = new MonoMod.Cil.ILCursor(il);
             if (!cursor.TryGotoNext(i => i.Operand is Mono.Cecil.MethodReference m && m.Name == nameof(ModSystem.UpdateUI)
                 && m.DeclaringType.FullName == typeof(ModSystem).FullName)) {
-                Logger.Warn("Could not bind the per-system UI input scope");
+                Logger.Warn("Could not bind the mod UI layout owner");
                 return;
             }
             cursor.Remove();
@@ -171,10 +172,9 @@ public sealed class MobileControlsSession : IDisposable
 
     private void PostInput(Action next)
     {
-        // Claim NPC dialog / external UI touch ownership first, then publish touch edges before mods poll them.
+        // Publish HUD buttons and gestures before mods poll the ordinary mouse state.
         if (ready) {
             MobileJoystickInput.PollVirtualMouseRequest();
-            MobileTouchInput.RefreshInputMode();
             if (TryGet<MobileNpcDialogSystem>(out var npcDialog)) npcDialog.PostUpdateInput();
             if (TryGet<MobileExternalUiSystem>(out var externalUi)) externalUi.PostUpdateInput();
             if (TryGet<MobileJoystickSystem>(out var joystick)) joystick.PostUpdateInput();
@@ -192,12 +192,26 @@ public sealed class MobileControlsSession : IDisposable
     {
         MobileBackgroundSave.Poll();
         if (!ready) { next(time); return; }
-        MobileJoystickInput.ClearSynthesizedWorldMouseLeft();
         using var input = new MobileUiScale.ModScope(true);
-        using var pointer = new MobileModPopupTouch.PointerScope(true, Main.UIScale, customPanel: true);
+        TryGet<MobileInventorySystem>(out var bag);
+        if (bag?.HasExternalDrop == true) {
+            bag.UpdateExternalDrop(next, time);
+            return;
+        }
+        bool wasBlocked = Main.blockMouse;
+        bool observe = !Main.gameMenu && !MobileDirectPointer.InterfaceActive
+            && (MobileDirectPointer.HasContact || bag?.WatchingDrag == true);
+        bool wasOverUi = observe && Main.LocalPlayer.mouseInterface;
+        bag?.BeginExternalPickup();
         using (new MobileMenuSystem.EditorSceneScope(Main.ingameOptionsWindow && MobileMenuSystem.EditingInterfaceLayout))
             next(time);
-        MobileModPopupTouch.CompleteWithdrawal(null);
+        // An unregistered widget may claim the ordinary pointer during UpdateUI.
+        // Keep its drag out of subsequent world updates without reissuing the press.
+        if (observe && !Main.gameMenu && ((!wasBlocked && Main.blockMouse) || (!wasOverUi && Main.LocalPlayer.mouseInterface))) {
+            if (MobileDirectPointer.HasContact) MobileDirectPointer.ClaimInterface();
+            else bag.ObserveDragClaim(null);
+        }
+        bag?.FinishExternalPickup();
     }
 
     private void ModifyLayers(Action<List<GameInterfaceLayer>> next, List<GameInterfaceLayer> layers)
@@ -208,6 +222,7 @@ public sealed class MobileControlsSession : IDisposable
             next(layers);
         MobileExternalUiSystem.IdentifyModLayers(layers);
         foreach (var system in loaded) system.ModifyInterfaceLayers(layers);
+        Get<MobileJoystickSystem>().PlaceModUiControls(layers);
         MobileExternalUiSystem.CaptureLayerOrder(layers);
         PublishInventoryOpen(inventoryWorldActive && !Main.gameMenu && Main.playerInventory);
     }
@@ -293,8 +308,9 @@ public sealed class MobileControlsSession : IDisposable
 
     public void Dispose()
     {
-        AppContext.SetData(TrackpadInputKey, null);
-        AppContext.SetData("MobileLauncher.MapRightClick", null);
+        AppContext.SetData(SdlInputKey, null);
+        AppContext.SetData("MobileLauncher.PointerDeviceActive", null);
+        AppContext.SetData("MobileLauncher.TouchRightClick", null);
         Stop();
         for (int index = hooks.Count - 1; index >= 0; index--) hooks[index].Dispose();
         hooks.Clear();

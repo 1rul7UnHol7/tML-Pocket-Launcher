@@ -17,7 +17,7 @@ public static partial class Library
         void CheckLimit(long length)
         {
             if (++count > 10000 || length < 0 || (remaining -= length) < 0)
-                throw new InvalidDataException("存档文件过多或总大小超过 512 MB。");
+                throw new InvalidDataException("Too many save files or more than 512 MB in total.");
         }
         void Expand(string archive)
         {
@@ -28,7 +28,7 @@ public static partial class Library
                 CheckLimit(0);
                 string[] parts = entry.FullName.Replace('\\', '/').Split('/');
                 if (parts[^1].Length == 0 || !Matches(parts[^1])) continue;
-                if (parts.Length > 16 || !parts.All(SafeName)) throw new InvalidDataException("压缩包内的文件名无效。");
+                if (parts.Length > 16 || !parts.All(SafeName)) throw new InvalidDataException("Invalid filename in archive.");
                 CheckLimit(entry.Length);
                 string target = Path.Combine(destination, Path.Combine(parts));
                 Directory.CreateDirectory(Path.GetDirectoryName(target)!);
@@ -37,17 +37,17 @@ public static partial class Library
                 byte[] buffer = new byte[65536];
                 for (int n; (n = input.Read(buffer)) > 0;)
                 {
-                    if (output.Position + n > entry.Length) throw new InvalidDataException("压缩包大小无效。");
+                    if (output.Position + n > entry.Length) throw new InvalidDataException("Invalid archive size.");
                     output.Write(buffer, 0, n);
                 }
-                if (output.Position != entry.Length) throw new InvalidDataException("压缩包已损坏。");
+                if (output.Position != entry.Length) throw new InvalidDataException("Corrupt archive.");
                 files.Add(target);
             }
         }
 
         void Visit(string directory, int depth)
         {
-            if (depth > 12) throw new InvalidDataException("文件夹层级过多。");
+            if (depth > 12) throw new InvalidDataException("Folders are nested too deeply.");
             foreach (string path in Directory.GetFileSystemEntries(directory))
             {
                 NoLink(path);
@@ -59,7 +59,7 @@ public static partial class Library
                     files.Add(path);
                 }
                 else if (path.EndsWith(".zip", StringComparison.OrdinalIgnoreCase)) Expand(path);
-                else if (depth == 0) throw new IOException("请选择同类型存档及配套文件。");
+                else if (depth == 0) throw new IOException("Select saves of one type and their companion files.");
             }
         }
         Visit(stage, 0);

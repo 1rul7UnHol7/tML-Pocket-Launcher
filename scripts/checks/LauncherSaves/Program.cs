@@ -2,7 +2,7 @@ using System.IO.Compression;
 using System.Text.Json.Nodes;
 using System.Security.Cryptography;
 using System.Text;
-using MobileLauncher.Stores;
+using MobileLauncher.Stores.Saves;
 
 // dotnet run -c Release --project scripts/checks/LauncherSaves -- <tML folder> <sample.plr> <sample.wld>
 if (args.Length != 3) throw new ArgumentException("Expected tModLoader directory, .plr and .wld fixtures.");
@@ -64,7 +64,7 @@ try
         if (player ? detail["groups"]!.AsArray().Count != 12 :
             new FileInfo(map).Length != 4L * detail["width"]!.GetValue<int>() * detail["height"]!.GetValue<int>())
             throw new Exception("Missing player storage or world map.");
-        if (player && !Call("list")["containers"]![0]!.ToString().Contains("猪")) throw new Exception("Missing game item names.");
+        if (player && !Call("list")["containers"]![0]!.ToString().Contains(LocaleFixtures.Get("Pig"))) throw new Exception("Missing game item names.");
         if (player)
         {
             var banks = detail["groups"]!.AsArray();
@@ -97,7 +97,7 @@ try
             var captured = Call("details")["groups"]!.AsArray();
             var armor = captured[1]!.AsArray().OfType<JsonObject>().Single(i => i["slot"]!.GetValue<int>() == 0);
             var wing = captured[1]!.AsArray().OfType<JsonObject>().Single(i => i["slot"]!.GetValue<int>() == 3);
-            if (armor["bonus"]?.ToString() != "Example bonus" || armor["section"]?.ToString() != "盔甲" ||
+            if (armor["bonus"]?.ToString() != "Example bonus" || armor["section"]?.ToString() != "Armor" ||
                 wing["hidden"]?.GetValue<bool>() != true || wing["wing"]?.GetValue<bool>() != true ||
                 !captured[8]!.AsArray().Any(i => i!["name"]?.ToString() == "Void slot"))
                 throw new Exception("Incomplete equipment or wrong storage bank.");
@@ -185,11 +185,11 @@ try
         }
         if (detail["partial"]?.GetValue<bool>() == true) throw new Exception("Unexpected incomplete mod data.");
         MustReject("import");
-        request["name"] = "测试 ABC";
+        request["name"] = LocaleFixtures.Get("PlayerName");
         Call("rename");
         MustReject("favorite"); // old stamp
         request["entry"] = Single();
-        if (Call("details")["name"]!.ToString() != "测试 ABC") throw new Exception("Rename failed.");
+        if (Call("details")["name"]!.ToString() != LocaleFixtures.Get("PlayerName")) throw new Exception("Rename failed.");
         Call("favorite");
         request["entries"] = new JsonArray(Single());
         MustReject("delete");
@@ -208,8 +208,8 @@ try
             if (!player) File.Delete(map); // Each world detail request needs a fresh scratch map.
             var listing = Call("list");
             if (listing["favoritesUnavailable"]?.GetValue<bool>() != true || listing["migratedStars"] != null ||
-                listing["entries"]!.AsArray().Single()!["name"]!.ToString() != "测试 ABC" ||
-                Call("details")["name"]!.ToString() != "测试 ABC")
+                listing["entries"]!.AsArray().Single()!["name"]!.ToString() != LocaleFixtures.Get("PlayerName") ||
+                Call("details")["name"]!.ToString() != LocaleFixtures.Get("PlayerName"))
                 throw new Exception("Favorites damage hid a valid save or acknowledged a migration.");
             MustReject("favorite");
             MustReject("rename");

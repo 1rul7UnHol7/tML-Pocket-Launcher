@@ -87,7 +87,7 @@ public partial class MobileInventorySystem
 		// The imported Loadout sprite is an empty torso-slot placeholder. Keep
 		// the three numbered suits together in one small point-aligned atlas.
 		if (loadoutIcons == null || loadoutIcons.IsDisposed) loadoutIcons = CreateLoadoutIcons();
-		float scale = Math.Min(bounds.Width, bounds.Height) / 30f;
+		float scale = Math.Min(bounds.Width, bounds.Height) / 27f;
 		Main.spriteBatch.Draw(loadoutIcons, bounds.Center.ToVector2(), new Rectangle(index * 24, 0, 24, 20),
 			Color.White, 0f, new Vector2(10, 10), scale, SpriteEffects.None, 0f);
 	}

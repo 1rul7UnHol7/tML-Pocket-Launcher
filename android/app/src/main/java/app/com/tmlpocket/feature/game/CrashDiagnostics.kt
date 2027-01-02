@@ -38,7 +38,7 @@ internal object CrashDiagnostics {
         }
         return threadNames
             .mapNotNull { stacks[it]?.toString()?.trimEnd() }.joinToString("\n\n")
-            .ifBlank { "系统 trace 中未找到该进程的主线程或渲染线程栈。" }
+            .ifBlank { "No main or render thread stack for this process in the system trace." }
     }
 
     fun metadata(text: String): JSONObject = try {
@@ -104,6 +104,6 @@ internal object CrashDiagnostics {
         return buildString {
             if (failures.isNotEmpty()) appendLine(failures.joinToString("\n").take(10000))
             append(latest.filterNot { it in failures }.joinToString("\n").takeLast(11000))
-        }.trim().ifEmpty { "未捕获到该游戏进程的诊断日志。" }
+        }.trim().ifEmpty { "No diagnostic logs captured for the game process." }
     }
 }

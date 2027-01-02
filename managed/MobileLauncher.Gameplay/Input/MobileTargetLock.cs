@@ -75,7 +75,7 @@ internal static class MobileTargetLock
 	private static void Update(Action original)
 	{
 		if (MobileJoystickInput.AimOnlyWorld) { Suspend(); return; }
-		if (!MobileJoystickInput.TargetLockEnabled || !MobileJoystickInput.EnabledThisFrame || Main.mapFullscreen || PlayerInput.UsingGamepad) {
+		if (!MobileJoystickInput.TargetLockEnabled || !MobileJoystickInput.EnabledThisFrame || Main.mapFullscreen || !MobileTouchInput.UsingTouch) {
 			Suspend();
 			original();
 			return;

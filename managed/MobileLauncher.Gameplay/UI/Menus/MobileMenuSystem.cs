@@ -6,7 +6,6 @@ using System.Runtime.InteropServices;
 using Microsoft.Xna.Framework;
 using Microsoft.Xna.Framework.Graphics;
 using Microsoft.Xna.Framework.Input;
-using Microsoft.Xna.Framework.Input.Touch;
 using Newtonsoft.Json.Linq;
 using Terraria;
 using Terraria.Audio;
@@ -34,6 +33,8 @@ public partial class MobileMenuSystem : MobileSystem
 	private bool hasEditorArtwork;
 	[DllImport("main", EntryPoint = "tml_pocket_bridge_poll_control_editor")]
 	private static extern int PollControlEditor(int available);
+	[DllImport("main", EntryPoint = "tml_pocket_bridge_controls_hidden")]
+	private static extern int TemporaryControlsHidden(int reset);
 	private int category;
 	private bool session, returningFromFancy, forceClose, modDirty, settingsDirty;
 	private bool wasDown, down, pressed, released, consumed, waitForRelease;
@@ -81,6 +82,9 @@ public partial class MobileMenuSystem : MobileSystem
 	private readonly Dictionary<string, MobileControlButton> editorControls = new(StringComparer.Ordinal);
 	private readonly MobileInterfaceLayoutEditor interfaceEditor = new();
 	private bool interfaceRegionDragging, interfaceRegionSizing, interfaceGestureChanged;
+	private bool interfaceControlDragging;
+	private string interfaceControlId;
+	private readonly List<MobileControlButton> renderedInterfaceControls = new();
 	private enum DockGesture { None, Pressed, SliderPressed, Moving, Scaling }
 	private DockGesture dockGesture;
 	private Vector2 dockGrabOffset;
@@ -97,14 +101,16 @@ public partial class MobileMenuSystem : MobileSystem
 	internal readonly struct EditorSceneScope : IDisposable
 	{
 		private readonly bool active, inventory, left, right, leftRelease, rightRelease;
+		private readonly MobileModPopupTouch.PointerScope preview;
 
-		internal EditorSceneScope(bool enabled)
+		internal EditorSceneScope(bool enabled, bool maskPointer = true)
 		{
 			if (!enabled) return;
 			active = true;
 			inventory = Main.playerInventory;
 			left = Main.mouseLeft; right = Main.mouseRight;
 			leftRelease = Main.mouseLeftRelease; rightRelease = Main.mouseRightRelease;
+			if (maskPointer) preview = MobileModPopupTouch.PointerScope.Preview();
 			Main.playerInventory = DrawingEditorInventory;
 			Main.mouseLeft = Main.mouseRight = Main.mouseLeftRelease = Main.mouseRightRelease = false;
 		}
@@ -112,6 +118,7 @@ public partial class MobileMenuSystem : MobileSystem
 		public void Dispose()
 		{
 			if (!active) return;
+			preview.Dispose();
 			Main.playerInventory = inventory;
 			Main.mouseLeft = left; Main.mouseRight = right;
 			Main.mouseLeftRelease = leftRelease; Main.mouseRightRelease = rightRelease;
@@ -183,7 +190,7 @@ public partial class MobileMenuSystem : MobileSystem
 	private float interfaceGestureScale;
 	private int interfaceGestureWidth;
 	private bool CanScaleInterfaceSelection => EditingElements ? selectedElementId != null
-		: interfaceEditor.ExternalView ? interfaceEditor.SelectedExternalUi?.CanScale == true : interfaceEditor.SceneRegions.Length > 0;
+		: interfaceEditor.ExternalView ? interfaceEditor.SelectedExternalUi?.CanScale == true : interfaceControlId == null && interfaceEditor.SceneRegions.Length > 0;
 	private Rectangle interfaceToolbarArea;
 	private static readonly MobileControlAction[] BindingActions = {
 		MobileControlAction.Interact, MobileControlAction.SwapUseInteract, MobileControlAction.SmartCursor,
@@ -194,14 +201,12 @@ public partial class MobileMenuSystem : MobileSystem
 		MobileControlAction.Mana, MobileControlAction.QuickMount, MobileControlAction.Loadout2,
 		MobileControlAction.AutoSelect, MobileControlAction.ZoomIn, MobileControlAction.Loadout3,
 		MobileControlAction.Unbound, MobileControlAction.ZoomOut, MobileControlAction.SwitchLoadout,
-		MobileControlAction.ToggleGameControls, MobileControlAction.TogglePointerMode, MobileControlAction.PerformanceDisplay, MobileControlAction.ShowKeyboard,
+		MobileControlAction.ToggleGameControls, MobileControlAction.PerformanceDisplay, MobileControlAction.ShowKeyboard,
 		MobileControlAction.PreviousHotbarSlot, MobileControlAction.NextHotbarSlot,
 		MobileControlAction.MouseMiddle, MobileControlAction.MouseLeftAndRight, MobileControlAction.Dash,
-		MobileControlAction.KeyboardPanel, MobileControlAction.MousePanel, MobileControlAction.EditCurrentPage
+		MobileControlAction.KeyboardPanel, MobileControlAction.MousePanel, MobileControlAction.EditCurrentPage,
+		MobileControlAction.ToggleTouchpad
 	};
-	private bool draggingLeftStick, draggingRightStick;
-	private Vector2 dragStartPointer;
-	private Vector2 dragStartOffset;
 	private readonly RasterizerState clip = new() { ScissorTestEnable = true, CullMode = CullMode.None };
 	private MobileMenuLayout layout;
 	private Rectangle touchEditorPanel;
@@ -250,6 +255,8 @@ public partial class MobileMenuSystem : MobileSystem
 			return menu.interfaceEditor.Draft ?? (TouchEditorOpen ? menu.editorHotbarProfile : null);
 		}
 	}
+	internal static MobileCustomPreset InterfaceControlDraft
+		=> MobileControlsSession.Get<MobileMenuSystem>().interfaceEditor.ControlDraft;
 
 	public override void Load()
 	{
@@ -264,6 +271,7 @@ public partial class MobileMenuSystem : MobileSystem
 	public override void Unload()
 	{
 		modIconChoices = null;
+		DismissLayerPicker();
 		FinishModName(false);
 		if (Main.dedServ) return;
 		PollControlEditor(0);
@@ -278,6 +286,9 @@ public partial class MobileMenuSystem : MobileSystem
 
 	public override void OnWorldUnload()
 	{
+		TemporaryControlsHidden(1);
+		MobileJoystickInput.TemporarilyHidden = false;
+		DismissLayerPicker();
 		FinishModName(false);
 		PollControlEditor(0);
 		MobileInventorySystem.EndEditorInventory();
@@ -285,12 +296,20 @@ public partial class MobileMenuSystem : MobileSystem
 		quickEditing = returnEditorToGame = false;
 		session = returningFromFancy = false;
 		slider = dropdown = null;
-		draggingLeftStick = draggingRightStick = false;
 		ResetCustomEditor();
 	}
 
 	public override void PostUpdateInput()
 	{
+		MobileJoystickInput.TemporarilyHidden = TemporaryControlsHidden(0) != 0;
+		if (MobileJoystickInput.UseNativeInterface && !DrawingEditorScene) {
+			PollControlEditor(0);
+			if (session && Save()) {
+				session = returningFromFancy = false;
+				ResetInput();
+			}
+			return;
+		}
 		bool canOpen = hasEditorArtwork && MobileJoystickConfig.Instance?.EnableMobileControls == true
 			&& !Main.gameMenu && !Main.inFancyUI && !Main.mapFullscreen && !Main.hideUI && Main.LocalPlayer.active
 			&& (!Main.ingameOptionsWindow || session && page == Page.Pause);
@@ -331,6 +350,7 @@ public partial class MobileMenuSystem : MobileSystem
 		if (!EditingInterfaceLayout && !TouchEditorOpen) return;
 		touchHotbarDrawn = false;
 		interfaceEditor.RenderedRegions.Clear();
+		renderedInterfaceControls.Clear();
 		inventoryPreviewElements.Clear();
 		// Vanilla options draws a second minimap and stops the remaining HUD layers.
 		layers.RemoveAll(layer => layer.Name is "Vanilla: Ingame Options" or "Vanilla: Interface Logic 3"
@@ -339,7 +359,8 @@ public partial class MobileMenuSystem : MobileSystem
 		if ((pauseEditorView && interfaceEditor.IsOpen) || (TouchEditorOpen && !showTouchEditorHud)) layers.Clear();
 		if (!quickEditing && !showEditorBackground)
 			layers.Insert(0, new LegacyGameInterfaceLayer("MobileJoystick: Editor Background", () => {
-				Main.spriteBatch.Draw(TextureAssets.MagicPixel.Value, new Rectangle(0, 0, PlayerInput.RealScreenWidth, PlayerInput.RealScreenHeight), new Color(29, 33, 41));
+				Main.spriteBatch.Draw(TextureAssets.MagicPixel.Value, new Rectangle(0, 0, PlayerInput.RealScreenWidth, PlayerInput.RealScreenHeight),
+					PcUiPalette.Active ? PcUiPalette.Backdrop : new Color(29, 33, 41));
 				return true;
 			}, InterfaceScaleType.None));
 		int inventoryIndex = layers.FindIndex(layer => layer.Name == "Vanilla: Inventory");
@@ -372,7 +393,7 @@ public partial class MobileMenuSystem : MobileSystem
 
 	private void Open(On_IngameOptions.orig_Open orig)
 	{
-		if (!UiTextureAssets.Available || MobileJoystickConfig.Instance?.EnableMobileControls != true || PlayerInput.UsingGamepad) { orig(); return; }
+		if (!UiTextureAssets.Available || MobileJoystickConfig.Instance?.EnableMobileControls != true || MobileJoystickInput.UseNativeInterface) { orig(); return; }
 		inventoryBeforePause = Main.playerInventory;
 		string npcText = Main.npcChatText;
 		bool editingChest = Main.editChest;
@@ -403,6 +424,7 @@ public partial class MobileMenuSystem : MobileSystem
 		if (!returningFromFancy || Main.gameMenu) return;
 		returningFromFancy = false;
 		IngameOptions.Open();
+		if (MobileJoystickInput.UseNativeInterface) return;
 		// Preserve the current session even if its enable switch was turned off.
 		session = true;
 		page = Page.Pause;
@@ -454,7 +476,10 @@ public partial class MobileMenuSystem : MobileSystem
 		interfaceEditorReturnPage = page;
 		pauseEditorView = false;
 		MobileInventorySystem.BeginEditorInventory();
-		interfaceEditor.Open(MobileJoystickConfig.Instance?.InterfaceLayout);
+		MobileJoystickConfig config = MobileJoystickConfig.Instance;
+		MobileCustomPreset controls = MobileJoystickLayout.GetCustomPreset(config)
+			?? MobileCustomControls.Snapshot(config, PlayerInput.RealScreenWidth, PlayerInput.RealScreenHeight);
+		interfaceEditor.Open(config?.InterfaceLayout, controls);
 		interfaceEditor.InventoryView = inventory && MobileInventorySystem.CanEditMobileInventory;
 		if (interfaceEditor.InventoryView) {
 			interfaceEditor.Selected = MobileInterfaceRegion.InventoryLeftPanel;
@@ -467,6 +492,8 @@ public partial class MobileMenuSystem : MobileSystem
 		SetCurrentInventoryEditorPage();
 		editorInputBlocked = false;
 		interfaceRegionDragging = interfaceRegionSizing = false;
+		ClearInterfaceControlSelection();
+		DismissLayerPicker();
 		dockGesture = DockGesture.None;
 		interfaceToolbarHidden = false;
 		inventoryTexturesOpen = inventoryTextureError = false;
@@ -483,6 +510,8 @@ public partial class MobileMenuSystem : MobileSystem
 		MobileInventorySystem.EndEditorInventory();
 		interfaceEditor.Close(keepExternalChanges: applied);
 		interfaceRegionDragging = interfaceRegionSizing = false;
+		ClearInterfaceControlSelection();
+		DismissLayerPicker();
 		dockGesture = DockGesture.None;
 		if (returnEditorToGame) {
 			returnEditorToGame = false;
@@ -492,6 +521,13 @@ public partial class MobileMenuSystem : MobileSystem
 		}
 		if (interfaceEditorReturnPage == Page.Settings) Settings(1);
 		else { page = Page.Pause; ResetInput(); }
+	}
+
+	private void ClearInterfaceControlSelection()
+	{
+		interfaceControlDragging = false;
+		interfaceControlId = null;
+		interfaceGestureChanged = false;
 	}
 
 	private void OpenTouchEditorPage()
@@ -507,7 +543,6 @@ public partial class MobileMenuSystem : MobileSystem
 			_ => 0
 		};
 		ResetCustomEditor();
-		draggingLeftStick = draggingRightStick = false;
 		slider = dropdown = null;
 		consumed = true;
 		ClickSound();
@@ -516,6 +551,7 @@ public partial class MobileMenuSystem : MobileSystem
 	private void Back()
 	{
 		if (namingControl != null) { PollModName(); FinishModName(true); return; }
+		if (page == Page.InterfaceEditor && layerPicker != null) { CloseLayerPicker(); ResetInput(); return; }
 		if (page == Page.InterfaceEditor && ModUiPickerOpen) { CloseModUiPicker(); return; }
 		if (page == Page.InterfaceEditor && inventoryPagePickerOpen) { inventoryPagePickerOpen = false; return; }
 		if (page == Page.InterfaceEditor && inventoryTexturesOpen) {
@@ -572,7 +608,6 @@ public partial class MobileMenuSystem : MobileSystem
 	private void Quit()
 	{
 		if (!Save()) return;
-		MobileInventorySystem.CancelCellDrop();
 		SteamedWraps.StopPlaytimeTracking();
 		SystemLoader.PreSaveAndQuit();
 		forceClose = true;
@@ -594,7 +629,7 @@ public partial class MobileMenuSystem : MobileSystem
 		touchId = -1;
 		slider = dropdown = null;
 		scrolling = false;
-		interfaceRegionDragging = interfaceRegionSizing = false;
+		interfaceControlDragging = interfaceRegionDragging = interfaceRegionSizing = false;
 		dockGesture = DockGesture.None;
 		toolbarPressed = toolbarMoving = toolbarOwnsPointer = false;
 	}
@@ -633,7 +668,6 @@ public partial class MobileMenuSystem : MobileSystem
 
 	private void Draw(On_IngameOptions.orig_Draw orig, Main main, SpriteBatch sb)
 	{
-		if (session && !DrawingEditorScene && PlayerInput.UsingGamepad) { session = false; ResetInput(); }
 		if (!session) { orig(main, sb); return; }
 		DrawMenu(sb);
 	}
@@ -765,9 +799,14 @@ public partial class MobileMenuSystem : MobileSystem
 			var regions = interfaceEditor.SceneRegions;
 			if (regions.Length > 0 && Array.IndexOf(regions, interfaceEditor.Selected) < 0) interfaceEditor.Selected = regions[0];
 			foreach (var region in regions)
-				if (region != interfaceEditor.Selected)
+				if (interfaceControlId != null || region != interfaceEditor.Selected)
 					DrawInterfaceRegion(sb, null, EditorRegionBounds(region, width, height), false, false);
-			if (regions.Length > 0) {
+			if (interfaceEditor.Control(interfaceControlId) is { } control) {
+				foreach (var button in renderedInterfaceControls)
+					if (button.Id == interfaceControlId)
+						DrawInterfaceRegion(sb, PropertyControlName(control), button.Bounds, true, false);
+			}
+			else if (regions.Length > 0) {
 				var selected = interfaceEditor.Selected;
 				DrawInterfaceRegion(sb, InterfaceRegionName(selected), EditorRegionBounds(selected, width, height), true, true,
 					resizeFromLeft: selected == MobileInterfaceRegion.InventoryRightPanel);
@@ -867,6 +906,22 @@ public partial class MobileMenuSystem : MobileSystem
 		=> interfaceEditor.RenderedRegions.TryGetValue(region, out var bounds) && !bounds.IsEmpty
 			? bounds : interfaceEditor.Bounds(region, width, height);
 
+	internal static void RecordInterfaceControl(MobileControlButton button)
+	{
+		var menu = MobileControlsSession.Get<MobileMenuSystem>();
+		if (menu.interfaceEditor.IsOpen && !menu.interfaceEditor.InventoryView && !menu.interfaceEditor.ExternalView && !menu.pauseEditorView)
+			menu.renderedInterfaceControls.Add(button);
+	}
+
+	private MobileControlButton? InterfaceControlAt(Vector2 point)
+	{
+		// Only controls actually drawn in this scene participate, in reverse draw order.
+		for (int i = renderedInterfaceControls.Count - 1; i >= 0; i--) {
+			var button = renderedInterfaceControls[i];
+			if (button.Contains(point) && interfaceEditor.Control(button.Id) != null) return button;
+		}
+		return null;
+	}
 
 	private Rectangle RegionResizeHandle(Rectangle bounds, bool resizeFromLeft)
 	{
@@ -895,6 +950,38 @@ public partial class MobileMenuSystem : MobileSystem
 			UpdateExternalUiGesture(width, height, scale);
 			return;
 		}
+		if (pressed && !consumed && !pauseEditorView && !interfaceToolbarArea.Contains(pressPosition.ToPoint())
+			&& InterfaceControlAt(pressPosition) is { } button) {
+			interfaceControlId = button.Id;
+			interfaceControlDragging = true;
+			interfaceGestureCenter = button.Center;
+			interfaceGestureStart = pressPosition;
+			interfaceGestureChanged = false;
+			consumed = true;
+		}
+		if (interfaceControlDragging) {
+			var contact = released ? clickReleasePosition : pointer;
+			var delta = contact - interfaceGestureStart;
+			float threshold = Math.Max(3f, scale * 4f);
+			if ((down || released) && (interfaceGestureChanged || delta.LengthSquared() >= threshold * threshold)
+				&& interfaceEditor.Control(interfaceControlId) is { } control) {
+				if (!interfaceGestureChanged) interfaceEditor.BeginGesture();
+				var preset = interfaceEditor.ControlDraft;
+				if (MobileJoystickLayout.IsHotbarButton(preset, control)) {
+					interfaceEditor.Move(MobileInterfaceRegion.Hotbar, delta, width, height, false);
+					interfaceGestureStart = contact;
+				}
+				else {
+					var config = MobileJoystickConfig.Instance;
+					MaterializeControlPositions(config, preset, width, height);
+					MobileJoystickLayout.SetCustomControlCenter(config, preset, control, width, height, interfaceGestureCenter + delta);
+				}
+				interfaceGestureChanged = true;
+				consumed = true;
+			}
+			if (released || !down) interfaceControlDragging = false;
+			return;
+		}
 		var regions = interfaceEditor.SceneRegions;
 		if (pressed && !consumed) {
 			if (interfaceToolbarArea.Contains(pressPosition.ToPoint())) return;
@@ -902,6 +989,7 @@ public partial class MobileMenuSystem : MobileSystem
 				Rectangle bounds = EditorRegionBounds(region, width, height);
 				Rectangle handle = RegionResizeHandle(bounds, region == MobileInterfaceRegion.InventoryRightPanel);
 				if (!bounds.Contains(pressPosition.ToPoint())) continue;
+				ClearInterfaceControlSelection();
 				interfaceRegionSizing = interfaceEditor.Selected == region && handle.Contains(pressPosition.ToPoint());
 				interfaceEditor.Selected = region;
 				interfaceGestureStart = pressPosition;
@@ -978,14 +1066,11 @@ public partial class MobileMenuSystem : MobileSystem
 	private void ApplyInterfaceLayout()
 	{
 		MobileJoystickConfig config = MobileJoystickConfig.Instance;
-		MobileInterfaceLayoutProfile previous = config.InterfaceOverride;
 		try {
-			config.InterfaceLayout = interfaceEditor.Apply();
-			config.SaveFromMobileMenu();
+			interfaceEditor.Save(config, config.SaveFromMobileMenu);
 			LeaveInterfaceEditor(applied: true);
 		}
 		catch (Exception ex) {
-			config.InterfaceLayout = previous;
 			MobileControlsSession.Logger.Error("Could not save interface layout", ex);
 			Main.NewText(T("InterfaceLayoutCouldNotBeSavedCheckFilePermissionsAndRetry"), Color.OrangeRed);
 		}
@@ -1002,1770 +1087,6 @@ public partial class MobileMenuSystem : MobileSystem
 		MobileInterfaceRegion.Crafting => T("CraftingArea"),
 		_ => T("Layout" + region)
 	};
-
-	private void DrawTouchEditorLegacy(SpriteBatch sb)
-	{
-		float s = layout.Scale;
-		int width = PlayerInput.RealScreenWidth;
-		int height = PlayerInput.RealScreenHeight;
-		sb.Draw(TextureAssets.MagicPixel.Value, new Rectangle(0, 0, width, height), Color.Black * .2f);
-		touchEditorPanel = new((width - (int)(536 * s)) / 2, (int)(14 * s), (int)(536 * s), (int)(200 * s));
-		Nine(sb, "Panel", touchEditorPanel, Color.White, 12);
-
-		Rectangle simple = EditorAt(10, 10, 166, 44);
-		Rectangle advanced = EditorAt(185, 10, 166, 44);
-		Rectangle custom = EditorAt(360, 10, 166, 44);
-		DrawEditorTab(sb, simple, "Tab5", T("Simple"), touchEditorTab == 0);
-		DrawEditorTab(sb, advanced, "Tab4", T("Advanced"), touchEditorTab == 1);
-		DrawEditorTab(sb, custom, "Tab6", T("Custom"), touchEditorTab == 2);
-		if (Hit(simple)) SelectControlLayout(MobileControlLayoutMode.Simple);
-		if (Hit(advanced)) SelectControlLayout(MobileControlLayoutMode.Advanced);
-		if (Hit(custom)) touchEditorTab = 2;
-
-		if (touchEditorTab == 2) {
-			DrawEditorPresetLegacy(sb);
-		}
-		else {
-			string description = touchEditorTab == 0
-				? T("UseTwoSticksToMoveAndAimWithSeparateShortcutButtons")
-				: T("UseTwoSticksToMoveAndAimSuitableForAdvancedPlay");
-			Label(sb, description, EditorAt(24, 66, 488, 48), .72f, true, new Color(220, 228, 246));
-		}
-
-		MobileControlLayout controls = MobileJoystickLayout.CreateControlsLayout(MobileJoystickConfig.Instance, width, height);
-		if (touchEditorTab == 2) {
-			UpdateTouchEditorDrag(controls);
-			controls = MobileJoystickLayout.CreateControlsLayout(MobileJoystickConfig.Instance, width, height);
-		}
-		DrawTouchEditorControls(sb, controls, touchEditorTab == 2);
-
-		Rectangle back = EditorAt(10, 145, 166, 44);
-		Rectangle move = EditorAt(360, 145, 166, 44);
-		DrawEditorFooterButton(sb, back, "Back", T("Back"));
-		DrawEditorFooterButton(sb, move, "JoystickPad", T("Move"));
-		if (Hit(back)) Back();
-		if (Hit(move)) touchEditorTab = 2;
-		if (touchEditorTab == 2) {
-			Label(sb, T("CustomMode"), EditorAt(184, 145, 168, 44), .68f, true, new Color(175, 191, 228));
-		}
-	}
-
-	private static bool IsQuickEditButton(MobileControlButton button) =>
-		button.Action == MobileControlAction.EditCurrentPage || button.Launcher?.String("keycode") == "ACTION_EditCurrentPage";
-
-	private void DrawQuickEditor(SpriteBatch sb)
-	{
-		int width = PlayerInput.RealScreenWidth, height = PlayerInput.RealScreenHeight;
-		bool inventory = page == Page.InterfaceEditor;
-		var config = MobileJoystickConfig.Instance;
-		var preset = inventory ? MobileJoystickLayout.GetCustomPreset(config) : editorDraft;
-		RefreshEditorControls(config, preset, width, height);
-
-		// Keep the toggle anchored and above the draggable controls, including the bag.
-		// Only a new press and release on the same button can finish the edit.
-		if (pressed) {
-			quickExitId = null;
-			foreach (var button in editorControls.Values) {
-				if (!IsQuickEditButton(button) || !button.Contains(pressPosition)
-					|| inventory && !MobileJoystickInput.ShowOnInventoryOverlay(button)) continue;
-				quickExitId = button.Id;
-				break;
-			}
-		}
-		if (quickExitId != null) {
-			consumed = true;
-			if (released) {
-				bool apply = editorControls.TryGetValue(quickExitId, out var toggle)
-					&& toggle.Contains(clickPressPosition) && toggle.Contains(clickReleasePosition);
-				quickExitId = null;
-				if (apply) {
-					if (inventory) ApplyInterfaceLayout();
-					else ApplyCustomDraft();
-					return;
-				}
-			}
-		}
-		if (inventory) {
-			interfaceToolbarArea = Rectangle.Empty;
-			if (pressed) selectedElement = default;
-			UpdateInventoryElementGesture(width, height);
-		}
-		else {
-			editorLayoutChanged = false;
-			UpdateCustomEditorGestures(width, height);
-			if (editorLayoutChanged) RefreshEditorControls(config, preset, width, height);
-			DrawCustomPreview(sb, preset);
-			DrawSnapGuides(sb, width, height);
-		}
-		DrawCustomPreview(sb, preset, togglesOnly: true);
-	}
-
-	private void DrawTouchEditor(SpriteBatch sb)
-	{
-		InputDeviceHud.DrawEditorPreview(sb);
-		PollModName();
-		var normalLayout = layout;
-		int width = PlayerInput.RealScreenWidth;
-		int height = PlayerInput.RealScreenHeight;
-		if (touchEditorView == TouchEditorView.Properties && SelectedCustomControl() == null)
-			touchEditorView = TouchEditorView.Edit;
-		bool details = touchEditorView == TouchEditorView.Properties;
-		bool propertyInput = false, dragThresholdReached = false;
-		bool editingCustom = touchEditorTab == 2 && touchEditorView != TouchEditorView.Overview;
-		editorInputBlocked = touchEditorView is TouchEditorView.ActionPicker or TouchEditorView.CopyPicker or TouchEditorView.PanelColorPicker || presetPickerOpen;
-		bool modalBlocked = editorInputBlocked;
-		MobileJoystickConfig config = MobileJoystickConfig.Instance;
-		var drawnDraft = editorDraft;
-		editorLayoutChanged = false;
-		if (editingCustom) RefreshEditorControls(config, editorDraft, width, height);
-		var drawnHotbar = editorHotbarProfile;
-		int drawnHotbarVersion = drawnHotbar?.Version ?? 0;
-		if ((details || touchEditorView == TouchEditorView.Edit) && !modalBlocked && SelectedCustomControl() is { } propertyOwner) {
-			Rectangle panel = details ? DetailBounds(width, height, out float propertyScale) : CustomPropertyBounds(propertyOwner, out propertyScale);
-			Vector2 start = released ? clickPressPosition : pressPosition;
-			if (pressed && propertyDrag == PropertyDrag.None && panel.Contains(start.ToPoint())) {
-				propertyDrag = PropertyDrag.Pressed;
-				propertyStart = start;
-				propertyStartPanel = panel;
-			}
-			propertyInput = propertyDrag != PropertyDrag.None;
-			if (propertyInput) {
-				editorInputBlocked = true;
-				float threshold = Math.Max(4f, 8f * propertyScale);
-				dragThresholdReached = Vector2.DistanceSquared(propertyStart, PropertyPointer) >= threshold * threshold;
-				if (propertyDrag == PropertyDrag.Moving || propertyDrag == PropertyDrag.Pressed && !pressed && dragThresholdReached)
-					MovePropertyPanel(details, width, height);
-			}
-		}
-		LayoutTouchToolbar(width, height, editingCustom, editorInputBlocked);
-		layout = new MobileMenuLayout(normalLayout, toolbarPixels);
-		try {
-		DrawEditorPanel(sb, touchEditorPanel);
-		if (editingCustom) DrawToolbarAdjustment(sb);
-		Rectangle background = EditorAt(-120, 10, 114, 44), hud = EditorAt(-120, 60, 114, 44);
-		DrawEditorSwitch(sb, background, T("Background"), showEditorBackground,
-			showEditorBackground ? "MobileInventory/VisibilityOn" : "MobileInventory/VisibilityOff");
-		DrawEditorSwitch(sb, hud, T("Interface"), showTouchEditorHud, "MenuChrome/Tab1");
-		if (Hit(background)) showEditorBackground = !showEditorBackground;
-		if (Hit(hud)) showTouchEditorHud = !showTouchEditorHud;
-		bool onPreviewSwitch = background.Contains(pressPosition.ToPoint()) || hud.Contains(pressPosition.ToPoint());
-		if (editingCustom) {
-			var snap = EditorAt(-120, 110, 114, 44);
-			DrawEditorSwitch(sb, snap, T("EditorSnap"), config.EditorSnap, "MobileInventory/Grid");
-			if (Hit(snap)) {
-				config.EditorSnap = !config.EditorSnap;
-				modDirty = true;
-			}
-			onPreviewSwitch |= snap.Contains(pressPosition.ToPoint());
-		}
-		if (onPreviewSwitch && !editorInputBlocked) { editorInputBlocked = modalBlocked = true; }
-
-		if (!editingCustom) {
-			Rectangle simple = EditorAt(10, 10, 172, 44);
-			Rectangle advanced = EditorAt(182, 10, 172, 44);
-			Rectangle custom = EditorAt(354, 10, 172, 44);
-			DrawEditorTab(sb, simple, "EditorSimple", T("Simple"), touchEditorTab == 0);
-			DrawEditorTab(sb, advanced, "EditorAdvanced", T("Advanced"), touchEditorTab == 1);
-			DrawEditorTab(sb, custom, "EditorCustom", T("Custom"), touchEditorTab == 2);
-			if (Hit(simple)) SelectControlLayout(MobileControlLayoutMode.Simple);
-			if (Hit(advanced)) SelectControlLayout(MobileControlLayoutMode.Advanced);
-			if (Hit(custom) && touchEditorTab != 2) OpenCustomOverview();
-		}
-		else {
-			DrawCustomEditorHeader(sb);
-		}
-		} finally { layout = normalLayout; }
-		// Apply/discard and Edit change the draft while this frame is being drawn.
-		// Draw the new view on the next frame instead of using the previous view's state.
-		if (editingCustom != (touchEditorTab == 2 && touchEditorView != TouchEditorView.Overview)) return;
-
-		if (touchEditorTab == 2) {
-			if (editingCustom) {
-				layout = new MobileMenuLayout(normalLayout, toolbarPixels);
-				try { DrawCustomAddModes(sb, width, height); }
-				finally { layout = normalLayout; }
-				editorInputBlocked = modalBlocked || toolbarOwnsPointer || propertyInput;
-				UpdateCustomEditorGestures(width, height);
-				// The HUD already drew its slots for this frame. Advance both buttons with them on the next frame.
-				if ((editorLayoutChanged || drawnDraft != editorDraft) && drawnHotbar == editorHotbarProfile && drawnHotbarVersion == editorHotbarProfile.Version)
-					RefreshEditorControls(config, editorDraft, width, height);
-				DrawCustomPreview(sb, editorDraft);
-				DrawSnapGuides(sb, width, height);
-				// Only a stationary panel press may click a button. Sliders claim their own press as they draw.
-				editorInputBlocked = !propertyInput || modalBlocked || toolbarOwnsPointer || propertyDrag != PropertyDrag.Pressed || dragThresholdReached;
-				if (details && touchEditorView == TouchEditorView.Properties && SelectedCustomControl() is { } owner) {
-					Rectangle panel = DetailBounds(width, height, out float scale);
-					layout = new MobileMenuLayout(normalLayout, scale);
-					try { DrawMoreProperties(sb, owner, width, height, panel); }
-					finally { layout = normalLayout; }
-				} else DrawCustomProperties(sb, width, height);
-				if (propertyInput && propertyDrag == PropertyDrag.Pressed && dragThresholdReached)
-					MovePropertyPanel(details, width, height);
-				if (released) FinishPropertyDrag();
-				editorInputBlocked = false;
-				if (touchEditorView == TouchEditorView.ActionPicker) DrawActionPicker(sb, width, height);
-				else if (touchEditorView == TouchEditorView.CopyPicker) DrawCopyPicker(sb, width, height);
-				else if (touchEditorView == TouchEditorView.PanelColorPicker) DrawPanelColorPicker(sb, width, height);
-			}
-			else if (touchEditorView == TouchEditorView.Overview) {
-				DrawEditorPreset(sb);
-				if (touchEditorView != TouchEditorView.Overview) return;
-				var previewPreset = CustomOverviewPreset(config);
-				RefreshEditorControls(config, previewPreset, width, height);
-				DrawCustomPreview(sb, previewPreset);
-				DrawCustomOverviewFooter(sb);
-				Label(sb, T("TryTheseControlsAndMoveThemWhereTheyFeelComfortableOrEditYourOwnCustomLayout"),
-					EditorScreenAt(-80, 206, 696, 58), .7f, true);
-				if (presetPickerOpen) DrawCustomPresetPicker(sb);
-			}
-		}
-		else {
-			string description = touchEditorTab == 0
-				? T("UseTwoSticksToMoveAndAimWithSeparateShortcutButtons")
-				: T("UseTwoSticksToMoveAndAimSuitableForAdvancedPlay");
-			Label(sb, description, EditorAt(24, 66, 488, 48), .72f, true, new Color(220, 228, 246));
-			var controls = MobileJoystickLayout.CreateControlsLayout(config, width, height);
-			DrawTouchEditorControls(sb, controls, false);
-			Rectangle back = EditorAt(10, 145, 166, 44);
-			Rectangle move = EditorAt(360, 145, 166, 44);
-			DrawEditorFooterButton(sb, back, "Back", T("Back"));
-			DrawEditorFooterButton(sb, move, "EditorMove", T("Move"));
-			if (Hit(back)) Back();
-			if (Hit(move)) OpenCustomOverview();
-		}
-	}
-
-	private void DrawEditorPreset(SpriteBatch sb)
-	{
-		Rectangle preset = EditorAt(62, 66, 230, 44);
-		Rectangle edit = EditorAt(300, 66, 166, 44);
-		MobileJoystickConfig config = MobileJoystickConfig.Instance;
-		string name = CustomEditorPresetLabel(CustomOverviewPreset(config));
-		DrawEditorSurface(sb, preset);
-		Label(sb, name, new Rectangle(preset.X, preset.Y, preset.Width - (int)(30 * layout.Scale), preset.Height), .76f, true, display: true);
-		DrawEditorDropdownArrow(sb, preset);
-		if (Hit(preset)) presetPickerOpen = !presetPickerOpen;
-		DrawEditorToolSurface(sb, edit);
-		Texture2D gear = Texture("EditorGear");
-		if (gear != null) {
-			int size = Math.Max(20, (int)(27 * layout.Scale));
-			Rectangle icon = new(edit.X + (int)(12 * layout.Scale), edit.Center.Y - size / 2, size, size);
-			sb.Draw(gear, icon, Color.White);
-			Label(sb, T("Edit"), new Rectangle(icon.Right, edit.Y, edit.Right - icon.Right, edit.Height), .76f, true, display: true);
-		}
-		else Label(sb, T("Edit"), edit, .76f, true, display: true);
-		if (Hit(edit)) BeginCustomEdit();
-	}
-
-	private void DrawCustomPresetPicker(SpriteBatch sb)
-	{
-		editorInputBlocked = false;
-		MobileJoystickConfig config = MobileJoystickConfig.Instance;
-		for (int i = 0; i < MobileCustomControls.PresetCount; i++) {
-			Rectangle option = EditorAt(62, 112 + i * 38, 230, 36);
-			DrawEditorSurface(sb, option, i == selectedCustomPreset);
-			string optionName = config?.CustomPresets != null && i < config.CustomPresets.Count ? config.CustomPresets[i].Name : "Custom " + (i + 1);
-			Label(sb, CustomPresetLabel(i, optionName), option, .72f, true);
-			if (Hit(option)) {
-				selectedCustomPreset = i;
-				config.ActiveCustomPresetIndex = i;
-				SelectControlLayout(MobileControlLayoutMode.Custom);
-				modDirty = true;
-				presetPickerOpen = false;
-			}
-		}
-		if (released && !consumed) { presetPickerOpen = false; consumed = true; }
-	}
-
-	private void DrawCustomOverviewFooter(SpriteBatch sb)
-	{
-		Rectangle back = EditorAt(10, 145, 166, 44);
-		Rectangle move = EditorAt(360, 145, 166, 44);
-		DrawEditorFooterButton(sb, back, "Back", T("Back"));
-		DrawEditorFooterButton(sb, move, "EditorMove", T("Move"));
-		if (Hit(back)) Back();
-		if (Hit(move)) BeginCustomEdit();
-	}
-
-	private void DrawCustomEditorHeader(SpriteBatch sb)
-	{
-		Rectangle copy = EditorAt(10, 10, 52, 44);
-		Rectangle title = EditorAt(70, 10, 340, 44);
-		Rectangle undo = EditorAt(420, 10, 48, 44);
-		Rectangle redo = EditorAt(474, 10, 52, 44);
-		DrawEditorToolSurface(sb, copy);
-		Texture2D copyIcon = Texture("EditorCopy");
-		sb.Draw(copyIcon, new Rectangle(copy.Center.X - (int)(15 * layout.Scale), copy.Center.Y - (int)(15 * layout.Scale), (int)(30 * layout.Scale), (int)(30 * layout.Scale)), Color.White);
-		DrawEditorSurface(sb, title);
-		Texture2D titleIcon = Texture("WorldName");
-		sb.Draw(titleIcon, new Rectangle(title.X + (int)(10 * layout.Scale), title.Center.Y - (int)(15 * layout.Scale), (int)(30 * layout.Scale), (int)(30 * layout.Scale)), Color.White);
-		Label(sb, T("TouchControls") + "  ·  " + CustomEditorPresetLabel(editorDraft), new Rectangle(title.X + (int)(45 * layout.Scale), title.Y, title.Width - (int)(50 * layout.Scale), title.Height), .82f, true, display: true);
-		DrawEditorToolSurface(sb, undo, editorHistory?.CanUndo == true);
-		DrawEditorToolSurface(sb, redo, editorHistory?.CanRedo == true);
-		Texture2D undoIcon = Texture("EditorUndo");
-		Texture2D redoIcon = Texture("EditorRedo");
-		sb.Draw(undoIcon, new Rectangle(undo.Center.X - (int)(14 * layout.Scale), undo.Center.Y - (int)(14 * layout.Scale), (int)(28 * layout.Scale), (int)(28 * layout.Scale)), Color.White * (editorHistory?.CanUndo == true ? 1f : .45f));
-		sb.Draw(redoIcon, new Rectangle(redo.Center.X - (int)(14 * layout.Scale), redo.Center.Y - (int)(14 * layout.Scale), (int)(28 * layout.Scale), (int)(28 * layout.Scale)), Color.White * (editorHistory?.CanRedo == true ? 1f : .45f));
-		if (Hit(copy)) { pickerReturnView = touchEditorView; touchEditorView = TouchEditorView.CopyPicker; }
-		if (editorHistory?.CanUndo == true && Hit(undo)) RestoreEditorHistory(editorHistory.Undo());
-		if (editorHistory?.CanRedo == true && Hit(redo)) RestoreEditorHistory(editorHistory.Redo());
-
-		Rectangle discard = EditorAt(10, 66, 184, 48);
-		Rectangle defaults = EditorAt(201, 66, 134, 48);
-		Rectangle apply = EditorAt(342, 66, 184, 48);
-		DrawEditorFooterButton(sb, discard, "EditorDiscard", T("Discard"));
-		DrawEditorSurface(sb, defaults, EditorPressed(defaults));
-		Label(sb, T("Defaults"), defaults, .68f, true);
-		DrawEditorFooterButton(sb, apply, "EditorApply", T("Apply"));
-		if (Hit(discard)) DiscardCustomDraft();
-		if (Hit(defaults)) RestoreCustomDefaults();
-		if (Hit(apply)) ApplyCustomDraft();
-	}
-
-	private void DrawCustomAddModes(SpriteBatch sb, int width, int height)
-	{
-		Rectangle panel = EditorScreenAt(-86, 184, 708, 60);
-		DrawEditorPanel(sb, panel);
-		Rectangle joystick = EditorScreenAt(-76, 193, 172, 44);
-		Rectangle button = EditorScreenAt(96, 193, 172, 44);
-		Rectangle radial = EditorScreenAt(268, 193, 172, 44);
-		Rectangle pad = EditorScreenAt(440, 193, 172, 44);
-		DrawControlModeTab(sb, pad, UiTextureAssets.UseMobileTextures ? "EditorPlainButton" : "EditorMultitouch",
-			T("Touchpad"), addControlKind == MobileCustomControlKind.Touchpad);
-		if (Hit(pad)) SelectCustomAddTool(MobileCustomControlKind.Touchpad);
-		DrawControlModeTab(sb, joystick, "EditorJoystick", T("Joystick"), addControlKind == MobileCustomControlKind.Joystick);
-		DrawControlModeTab(sb, button, "EditorPlainButton", T("Button"), addControlKind == MobileCustomControlKind.Button);
-		DrawControlModeTab(sb, radial, "EditorRadial", T("RadialMenu"), addControlKind == MobileCustomControlKind.RadialMenu);
-		if (Hit(joystick)) SelectCustomAddTool(MobileCustomControlKind.Joystick);
-		if (Hit(button)) SelectCustomAddTool(MobileCustomControlKind.Button);
-		if (Hit(radial)) SelectCustomAddTool(MobileCustomControlKind.RadialMenu);
-		string instruction = addControlKind switch {
-			MobileCustomControlKind.Joystick => T("TapAnywhereToAddANewJoystick"),
-			MobileCustomControlKind.Button => T("TapAnywhereToAddANewButton"),
-			MobileCustomControlKind.RadialMenu => T("TapAnywhereToAddANewRadialMenu"),
-			MobileCustomControlKind.Touchpad => T("TapAnywhereToAddANewTouchpad"),
-			_ => T("TapAnyControlToEditItOrHoldAndDragToMoveIt")
-		};
-		Label(sb, instruction,
-			EditorScreenAt(-80, 250, 696, 38), .7f, true);
-	}
-
-	private void SelectCustomAddTool(MobileCustomControlKind kind)
-	{
-		addControlKind = kind;
-		selectedControlId = null;
-		selectedRadialSlot = -1;
-		editorDragging = editorGestureChanged = false;
-	}
-
-	private void DrawControlModeTab(SpriteBatch sb, Rectangle bounds, string iconName, string text, bool active)
-	{
-		DrawEditorSurface(sb, bounds, active);
-		int size = Math.Max(20, (int)(28 * layout.Scale));
-		Texture2D icon = Texture(iconName);
-		Rectangle iconBounds = new((int)(bounds.X + 8 * layout.Scale), bounds.Center.Y - size / 2, size, size);
-		sb.Draw(icon, iconBounds, Color.White);
-		Label(sb, text, new Rectangle(bounds.X + (int)(42 * layout.Scale), bounds.Y, bounds.Width - (int)(46 * layout.Scale), bounds.Height), .68f, true);
-	}
-
-	private void RefreshEditorControls(MobileJoystickConfig config, MobileCustomPreset preset, int width, int height)
-	{
-		editorControls.Clear();
-		if (preset == null) return;
-		var layout = MobileJoystickLayout.CreateControlsLayout(config, width, height, preset);
-		foreach (var button in layout.Buttons)
-			if (button.Id != null) editorControls[button.Id] = button;
-		foreach (var stick in layout.Sticks)
-			if (stick.Id != null) editorControls[stick.Id] = new(MobileControlAction.Unbound, stick.TextureName, stick.Center, stick.Radius, stick.Id);
-		// Hidden launcher controls are absent from the HUD but must remain editable to restore visibility.
-		if (quickEditing || touchEditorView != TouchEditorView.Edit || preset.UseMobileLayoutPositions) return;
-		foreach (var control in preset.Controls) {
-			if (control.Launcher == null || control.Launcher.Flag("isVisible", true)) continue;
-			var dimensions = MobileJoystickLayout.GetCustomControlDimensions(control, config, width, height);
-			var center = MobileJoystickLayout.GetCustomControlCenter(control, width, height, dimensions);
-			editorControls[control.Id] = new(control.Action, control.TextureName, center, Math.Max(dimensions.X, dimensions.Y) * .5f, control.Id,
-				launcher: control.Launcher, dimensions: dimensions, customTexture: control.CustomTexture, name: control.Name);
-		}
-	}
-
-	private void DrawCustomPreview(SpriteBatch sb, MobileCustomPreset preset, bool togglesOnly = false)
-	{
-		if (preset == null) return;
-		foreach (MobileCustomControl control in preset.Controls) {
-			if (!editorControls.TryGetValue(control.Id, out var button)) continue;
-			float opacity = MobileJoystickConfig.Instance?.Opacity ?? .78f;
-			float radius = button.Radius;
-			Vector2 center = button.Center;
-			if (quickEditing && (togglesOnly != IsQuickEditButton(button)
-				|| page == Page.InterfaceEditor && !MobileJoystickInput.ShowOnInventoryOverlay(button))) continue;
-			bool selected = quickEditing ? togglesOnly : touchEditorView == TouchEditorView.Edit && control.Id == selectedControlId;
-			bool held = !quickEditing && touchEditorView == TouchEditorView.Overview && PreviewControlHeld(button);
-			if (control.Launcher?.Flag("isVisible", true) == false) {
-				if (touchEditorView == TouchEditorView.Overview) continue;
-				opacity *= .25f;
-			}
-			Color color = Color.White;
-			if (held) opacity = 1f;
-			if (control.Kind == MobileCustomControlKind.Button && LauncherControlArtwork.DrawModButton(sb, button, color * opacity, held || selected)) continue;
-			if (button.Launcher != null) {
-				LauncherControlArtwork.Draw(sb, button, color * opacity, selected || held && button.Launcher.Type == "radialmenu");
-				continue;
-			}
-			if (button.ToolbarFace.Width > 0 && button.Appearance == null && MobileHudArtwork.DrawToolbar(sb, button, held || selected)) continue;
-			if ((control.Kind == MobileCustomControlKind.Button || control.Kind == MobileCustomControlKind.RadialMenu && !(selected || held))
-				&& LauncherControlArtwork.DrawGameButton(sb, button, color * opacity, held || selected)) continue;
-			if (!(control.Kind == MobileCustomControlKind.Button && MobileControlArtwork.ShowLockedTarget(control.Action))
-				&& CustomControlTextures.Draw(sb, control.CustomTexture, center, new Vector2(radius * 2), LauncherControlArtwork.TextureTint(control.Appearance, color * opacity))) continue;
-			if (control.Appearance is { } appearance) {
-				if (control.Kind == MobileCustomControlKind.Joystick)
-					LauncherControlArtwork.DrawStyledStick(sb, appearance, center, radius, PreviewStickOffset(center, radius), color * opacity, held, control.JoystickRole, control.TextureName);
-				else if (!quickEditing && control.Kind == MobileCustomControlKind.RadialMenu && appearance.GameSurface)
-					DrawEditorRadialPreview(sb, control, center, radius, selected);
-				else LauncherControlArtwork.DrawStyledButton(sb, new(control.Action, control.TextureName, center, radius, control.Id, appearance: appearance, name: control.Name, keyboardKey: control.KeyboardKey), color * opacity, held);
-				continue;
-			}
-			if (control.Kind == MobileCustomControlKind.Joystick) {
-                NativeControlTheme.Stick(sb, control.JoystickRole, center, radius,
-                    PreviewStickOffset(center, radius), color * opacity, held, selected, control.TextureName);
-                continue;
-            }
-			if (control.Kind == MobileCustomControlKind.RadialMenu && (selected || held)) {
-				DrawEditorRadialPreview(sb, control, center, radius, selected);
-				continue;
-			}
-			if (control.Kind == MobileCustomControlKind.RadialMenu && MobileControlArtwork.DrawButton(sb, MobileControlAction.RadialMenu, center, radius, color * opacity, textureName: control.TextureName)) continue;
-			if (control.Kind == MobileCustomControlKind.Button && control.Action == MobileControlAction.KeyboardKey) {
-				string keyTexture = string.IsNullOrWhiteSpace(control.TextureName) ? MobileJoystickLayout.GetDefaultTexture(control.Action) : control.TextureName;
-				DrawControlTexture(sb, keyTexture, center, radius * 2f, color * opacity);
-				LauncherControlArtwork.DrawFittedButtonLabel(sb, MobileKeyboardBindings.Label(control.KeyboardKey), center, new Vector2(radius * 2), color * opacity);
-				continue;
-			}
-			if (control.Kind == MobileCustomControlKind.Button && MobileControlArtwork.DrawButton(sb, control.Action, center, radius,
-				color * opacity, selected || held, textureName: control.TextureName)) continue;
-			string texture = string.IsNullOrWhiteSpace(control.TextureName)
-				? MobileJoystickLayout.GetDefaultTexture(control.Kind == MobileCustomControlKind.RadialMenu ? MobileControlAction.RadialMenu : control.Action)
-				: control.TextureName;
-			if (control.Action == MobileControlAction.AimModeToggle) texture = MobileJoystickInput.AimAndUseMode ? "AimUseMode" : "PhoneInteractGlyph";
-			if (control.Action == MobileControlAction.SmartCursor) texture = MobileJoystickInput.SmartCursorEnabled ? "SmartCursorOff" : "SmartCursor";
-			if (control.Action is MobileControlAction.Interact or MobileControlAction.UseItem) texture = "ItemButtonFrame";
-			DrawControlTexture(sb, texture, center, radius * 2f, color * opacity);
-			if (selected || held) DrawSelectedEditorButton(sb, control.Action, center, radius);
-			if (control.Action is MobileControlAction.Interact or MobileControlAction.UseItem)
-				MobileJoystickSystem.DrawButtonItemIcon(sb, control.Action == MobileControlAction.Interact
-					? MobileJoystickInput.GetPriorityRightClickOrHeldItem() : MobileJoystickInput.GetHeldItem(), center, radius * 1.35f, color * opacity);
-		}
-	}
-
-	private void DrawEditorSprite(SpriteBatch sb, string name, Vector2 center, float size, Color color)
-	{
-		NativeControlTheme.Legacy(sb, name, center, size, color);
-	}
-
-	private bool PreviewControlHeld(MobileControlButton button)
-		=> down && !waitForRelease && !editorInputBlocked && !presetPickerOpen
-			&& !touchEditorPanel.Contains(pressPosition.ToPoint()) && button.Contains(pressPosition);
-
-	private Vector2 PreviewStickOffset(Vector2 center, float radius)
-	{
-		if (touchEditorView != TouchEditorView.Overview || !PreviewControlHeld(new(MobileControlAction.Unbound, null, center, radius)) || radius <= 0f) return Vector2.Zero;
-		Vector2 offset = (pointer - center) / radius;
-		return offset.LengthSquared() > 1f ? Vector2.Normalize(offset) : offset;
-	}
-
-	private void DrawSelectedEditorButton(SpriteBatch sb, MobileControlAction action, Vector2 center, float radius)
-	{
-        MobileControlArtwork.DrawButton(sb, action, center, radius, Color.White, true);
-	}
-
-	private static Vector2 EditorRadialDirection(int slot) => slot switch {
-		0 => -Vector2.UnitY, 1 => Vector2.UnitX, 2 => Vector2.UnitY, _ => -Vector2.UnitX
-	};
-
-	private static float EditorRadialOrbit => RadialArtwork.Available ? RadialArtwork.FourWayOrbit : 2.05f;
-
-	private void DrawEditorRadialPreview(SpriteBatch sb, MobileCustomControl control, Vector2 center, float radius, bool selected)
-	{
-		var frameColor = Color.White * .8f;
-		if (control.Appearance?.GameSurface == true) frameColor = LauncherControlArtwork.ArtworkTint(control.Appearance, frameColor);
-		MobileControlArtwork.DrawRadialFrame(sb, center, radius, frameColor);
-		for (int slot = 0; slot < 4; slot++) {
-			Vector2 position = center + EditorRadialDirection(slot) * radius * EditorRadialOrbit;
-			MobileControlAction action = control.RadialActions[slot];
-			if (action == MobileControlAction.KeyboardKey)
-				MobileKeyboardBindings.DrawLabel(sb, control.RadialKeyboardKeys.ElementAtOrDefault(slot), position, radius * 1.5f, .65f * layout.Scale, Color.White);
-			else if (action == MobileControlAction.ModKeybind) {
-				string modKey = control.RadialModKeybinds.ElementAtOrDefault(slot);
-				if (!ModKeybindArtwork.DrawRadialIcon(sb, modKey, position, radius, Color.White) && !control.HideModKeybindLabel)
-					MobileModKeybinds.DrawLabel(sb, modKey, position, radius * 1.6f, .65f * layout.Scale, Color.White);
-			}
-			else if (!MobileControlArtwork.DrawActionIcon(sb, action, position, radius, Color.White))
-				DrawControlTexture(sb, MobileJoystickLayout.GetDefaultTexture(action), position, radius, Color.White);
-			Vector2 numberCenter = center + EditorRadialDirection(slot) * radius * 1.25f;
-			if (action != MobileControlAction.ModKeybind || !control.HideModKeybindLabel)
-				Label(sb, (slot + 1).ToString(), new Rectangle((int)(numberCenter.X - radius / 2), (int)(numberCenter.Y - radius / 2),
-				(int)radius, (int)radius), .6f, true);
-			Rectangle hit = new((int)(position.X - radius * .6f), (int)(position.Y - radius * .6f), (int)(radius * 1.2f), (int)(radius * 1.2f));
-			if (selected && Hit(hit)) OpenBindingPicker(slot);
-		}
-	}
-
-	private Rectangle EditorScreenAt(float x, float y, float width, float height)
-	{
-		return new(touchEditorPanel.X + (int)(x * toolbarPixels), touchEditorPanel.Y + (int)(y * toolbarPixels),
-			Math.Max(1, (int)(width * toolbarPixels)), Math.Max(1, (int)(height * toolbarPixels)));
-	}
-
-	private MobileCustomControl SelectedCustomControl()
-		=> editorDraft?.Controls?.FirstOrDefault(control => control.Id == selectedControlId);
-
-	private Vector2? propertyPosition;
-
-	private static MobileControlAction? DevicePanelAction(MobileCustomControl control)
-	{
-		if (control.Kind != MobileCustomControlKind.Button) return null;
-		var action = EditorBinding(control, -1).Action;
-		return action is MobileControlAction.KeyboardPanel or MobileControlAction.MousePanel ? action : null;
-	}
-
-	private Rectangle CustomPropertyBounds(MobileCustomControl control) => CustomPropertyBounds(control, out _);
-
-	private Rectangle CustomPropertyBounds(MobileCustomControl control, out float s)
-	{
-		int rowsHeight = control.Launcher != null ? (control.Launcher.Type == "button" ? 156 : 108)
-			: control.Kind == MobileCustomControlKind.RadialMenu ? 284 : 156;
-		rowsHeight += 48; // Per-control inventory visibility.
-		if (DevicePanelAction(control) is { } device) rowsHeight += device == MobileControlAction.MousePanel ? 192 : 144;
-		if (ModNameKey(control) != null) rowsHeight += 48;
-		if (ModNameKey(control) != null || control.Kind == MobileCustomControlKind.RadialMenu) rowsHeight += 48;
-		const int designWidth = 440;
-		int designHeight = rowsHeight + 48;
-		int gap = PropertyEdgeGap();
-		int availableWidth = Math.Max(1, PlayerInput.RealScreenWidth - 2 * gap);
-		int availableHeight = Math.Max(1, PlayerInput.RealScreenHeight - 2 * gap);
-		s = Math.Min(layout.Scale, Math.Min(availableWidth / (float)designWidth, availableHeight / (float)designHeight));
-		int width = Math.Clamp((int)(designWidth * s), 1, availableWidth);
-		int height = Math.Clamp((int)(designHeight * s), 1, availableHeight);
-		if (editorSizing) return propertyStartPanel;
-		if (!editorControls.TryGetValue(control.Id, out var button)) return Rectangle.Empty;
-		float radius = button.Radius * (control.Kind == MobileCustomControlKind.RadialMenu ? 2.8f : 1f);
-		Vector2 center = button.Center;
-		float cx = center.X;
-		float cy = center.Y;
-		if (propertyPosition is Vector2 location) {
-			int travelX = Math.Max(0, PlayerInput.RealScreenWidth - width - 2 * gap);
-			int travelY = Math.Max(0, PlayerInput.RealScreenHeight - height - 2 * gap);
-			return new Rectangle(gap + (int)MathF.Round(location.X * travelX), gap + (int)MathF.Round(location.Y * travelY), width, height);
-		}
-		int left = cx < PlayerInput.RealScreenWidth * .5f ? (int)(cx + radius + gap) : (int)(cx - radius - gap - width);
-		left = Math.Clamp(left, gap, Math.Max(gap, PlayerInput.RealScreenWidth - width - gap));
-		int top = Math.Clamp((int)(cy - height * .5f), gap, Math.Max(gap, PlayerInput.RealScreenHeight - height - gap));
-		return new Rectangle(left, top, width, height);
-	}
-
-	private Rectangle PropertyAt(Rectangle panel, float x, float y, float width, float height)
-		=> PropertyAt(panel, x, y, width, height, layout.Scale);
-
-	private static Rectangle PropertyAt(Rectangle panel, float x, float y, float width, float height, float scale) => new(
-		panel.X + (int)(x * scale), panel.Y + (int)(y * scale),
-		Math.Max(1, (int)(width * scale)), Math.Max(1, (int)(height * scale)));
-
-	private int PropertyEdgeGap() => Math.Min(Math.Max(4, (int)(8 * layout.Scale)),
-		Math.Max(0, (Math.Min(PlayerInput.RealScreenWidth, PlayerInput.RealScreenHeight) - 1) / 2));
-
-	private static string JoystickRoleLabel(MobileJoystickRole role) => role switch {
-		MobileJoystickRole.Move => T("Move"), MobileJoystickRole.Aim => T("Aim"),
-		MobileJoystickRole.Grapple => T("GrappleAim"), _ => T("Unbound") };
-
-	private void DrawCustomProperties(SpriteBatch sb, int width, int height)
-	{
-		MobileCustomControl control = SelectedCustomControl();
-		if (control == null || touchEditorView != TouchEditorView.Edit) return;
-		Rectangle panel = CustomPropertyBounds(control, out float propertyScale);
-		var normalLayout = layout;
-		layout = new MobileMenuLayout(normalLayout, propertyScale);
-		try { DrawCustomPropertyPanel(sb, width, height, control, panel); }
-		finally { layout = normalLayout; }
-	}
-
-	private float DrawPropertyTrack(SpriteBatch sb, Rectangle panel, int y, string key, float value, float min, float max)
-	{
-		Rectangle track = PropertyAt(panel, 122, y, 214, 32);
-		Rectangle rail = new(track.X, track.Center.Y - (int)(7 * layout.Scale), track.Width, (int)(14 * layout.Scale));
-		MobileMenuFrame.Draw(sb, Texture("EditorSliderTrack"), rail, Color.White, layout.Scale, 6);
-		int w = Math.Max(1, (int)(25 * layout.Scale)), h = Math.Max(1, (int)(32 * layout.Scale));
-		float amount = max > min ? Math.Clamp((value - min) / (max - min), 0f, 1f) : 0f;
-		Rectangle knob = new(track.X + (int)(amount * track.Width) - w / 2, track.Center.Y - h / 2, w, h);
-		if (PropertySliderHeld(key, track, knob)) {
-			amount = Math.Clamp((PropertyPointer.X - track.X) / track.Width, 0f, 1f);
-			value = MathHelper.Lerp(min, max, amount);
-			knob.X = track.X + (int)(amount * track.Width) - w / 2;
-			consumed = true;
-		}
-		sb.Draw(Texture("PlayerSliderKnob"), knob, Color.White);
-		return value;
-	}
-
-	private int DrawPercentPropertyRow(SpriteBatch sb, Rectangle panel, int y, string key, int value, int min, int max)
-	{
-		DrawEditorSurface(sb, PropertyAt(panel, 10, y, 420, 42), true);
-		int next = (int)MathF.Round(DrawPropertyTrack(sb, panel, y + 5, key, value, min, max));
-		Label(sb, T(key), PropertyAt(panel, 10, y, 102, 42), .68f, true);
-		Label(sb, $"{next}%", PropertyAt(panel, 350, y, 80, 42), .68f, true);
-		if (next != value) propertyValueChanged = true;
-		return next;
-	}
-
-	private void DrawCustomPropertyPanel(SpriteBatch sb, int width, int height, MobileCustomControl control, Rectangle panel)
-	{
-		DrawEditorPanel(sb, panel);
-		DrawEditorSurface(sb, PropertyAt(panel, 10, 8, 420, 46), true);
-		var (value, minimum, maximum) = EditorSizeRange(control, width, height);
-		Rectangle doubleSize = PropertyAt(panel, 350, 8, 80, 46);
-		DrawEditorSurface(sb, doubleSize, EditorPressed(doubleSize));
-		Label(sb, "1× / 2×", doubleSize, .65f, true);
-		if (Hit(doubleSize)) {
-			float target = Math.Clamp(value < 1.99f ? 2f : 1f, minimum, maximum);
-			if (MobileJoystickLayout.IsHotbarButton(editorDraft, control)) {
-				PlaceEditorHotbar(MobileJoystickLayout.CreateHotbarLayout(MobileJoystickConfig.Instance, width, height).Center, target, width, height);
-			} else control.Size = target;
-			ConstrainCustomControl(control, width, height);
-			RecordCustomEdit();
-		}
-		bool wasSizing = editorSizing;
-		float size = DrawPropertyTrack(sb, panel, 15, "Size", value, minimum, maximum);
-		bool hotbar = MobileJoystickLayout.IsHotbarButton(editorDraft, control);
-		if (!wasSizing && editorSizing) editorControlStartCenter = hotbar
-			? MobileJoystickLayout.CreateHotbarLayout(MobileJoystickConfig.Instance, width, height).Center : editorControls[control.Id].Center;
-		if (Math.Abs(value - size) > .001f) {
-			if (hotbar) PlaceEditorHotbar(editorControlStartCenter, size, width, height);
-			else {
-				control.Size = size;
-				MobileJoystickLayout.SetCustomControlCenter(MobileJoystickConfig.Instance, editorDraft, control, width, height, editorControlStartCenter);
-			}
-			propertyValueChanged = true;
-			value = size;
-		}
-		Label(sb, T("SizeLabel") + $" {value:0.##}×", PropertyAt(panel, 10, 8, 102, 46), .68f, true);
-
-		int rowOffset = 0;
-		if (DevicePanelAction(control) is { } device) {
-			bool keyboard = device == MobileControlAction.KeyboardPanel;
-			string key = keyboard ? "KeyboardPanelSize" : "MousePanelSize";
-			float current = InputDeviceHud.GetPanelScale(editorDraft, keyboard);
-			DrawEditorSurface(sb, PropertyAt(panel, 10, 58, 420, 42), true);
-			float next = DrawPropertyTrack(sb, panel, 63, key, current, minimum, maximum);
-			Label(sb, T(key), PropertyAt(panel, 10, 58, 102, 42), .68f, true);
-			Label(sb, $"{next:0.##}×", PropertyAt(panel, 350, 58, 80, 42), .68f, true);
-			if (Math.Abs(next - current) > .001f) {
-				if (keyboard) editorDraft.KeyboardPanelScale = next;
-				else editorDraft.MousePanelScale = next;
-				propertyValueChanged = true;
-			}
-			if (keyboard) {
-				editorDraft.KeyboardPanelOpacity = DrawPercentPropertyRow(sb, panel, 106, "KeyboardPanelOpacity", editorDraft.KeyboardPanelOpacity, 0, 100);
-			} else {
-				editorDraft.MousePanelSensitivity = DrawPercentPropertyRow(sb, panel, 106, "MousePanelSensitivity", editorDraft.MousePanelSensitivity, 1, 200);
-				rowOffset += 48;
-				editorDraft.MousePanelOpacity = DrawPercentPropertyRow(sb, panel, 106 + rowOffset, "MousePanelOpacity", editorDraft.MousePanelOpacity, 0, 100);
-			}
-			var panelColor = editorDraft.GetPanelColor(keyboard);
-			int colorY = 154 + rowOffset;
-			Rectangle colorRow = PropertyAt(panel, 10, colorY, 420, 42);
-			DrawPropertyRow(sb, panel, colorY, 42, T(keyboard ? "KeyboardPanelColor" : "MousePanelColor"));
-			Label(sb, PanelColorLabel(panelColor), PropertyAt(panel, 212, colorY, 160, 42), .68f, right: true);
-			DrawEditorDropdownArrow(sb, colorRow);
-			if (Hit(colorRow)) touchEditorView = TouchEditorView.PanelColorPicker;
-			rowOffset += 144;
-		}
-		string modKey = ModNameKey(control);
-		if (modKey != null) {
-			DrawModNameRow(sb, control, modKey, panel);
-			rowOffset += 48;
-		}
-		if (modKey != null || control.Kind == MobileCustomControlKind.RadialMenu) {
-			bool hide = DrawCustomToggleRow(sb, panel, 58 + rowOffset, "HideModKeybindLabel", "Settings", control.HideModKeybindLabel);
-			if (hide != control.HideModKeybindLabel) { control.HideModKeybindLabel = hide; RecordCustomEdit(); }
-			rowOffset += 48;
-		}
-		bool showInInventory = MobileJoystickInput.InventoryVisibilitySetting(control);
-		bool show = DrawCustomToggleRow(sb, panel, 58 + rowOffset, "ShowInInventory", "BackpackIcon", showInInventory);
-		if (show != showInInventory) {
-			control.ShowInInventory = show;
-			RecordCustomEdit();
-		}
-
-		int firstRow = 106 + rowOffset, secondRow = 154 + rowOffset;
-		if (control.Launcher != null) {
-			int deleteY = firstRow;
-			if (control.Launcher.Type == "button") {
-				var (action, key) = EditorBinding(control, -1);
-				Rectangle binding = PropertyAt(panel, 10, firstRow, 420, 42);
-				string label = action == MobileControlAction.LauncherControl ? key : CustomBindingLabel(action, key, key, control.AdditionalModKeybinds);
-				DrawPropertyActionRow(sb, binding, label, action);
-				if (Hit(binding)) OpenBindingPicker(-1);
-				deleteY = secondRow;
-			}
-			DrawCustomDeleteRow(sb, panel, deleteY, 42);
-		}
-		else if (control.Kind == MobileCustomControlKind.Button) {
-			Rectangle action = PropertyAt(panel, 10, firstRow, 420, 42);
-			DrawPropertyActionRow(sb, action, CustomBindingLabel(control.Action, control.ModKeybind, control.KeyboardKey, control.AdditionalModKeybinds), control.Action);
-			if (Hit(action)) OpenBindingPicker(-1);
-			DrawCustomDeleteRow(sb, panel, secondRow, 42);
-		}
-		else if (control.Kind == MobileCustomControlKind.Joystick) {
-			Rectangle role = PropertyAt(panel, 10, firstRow, 420, 42);
-			DrawPropertyRow(sb, panel, firstRow, 42, T("JoystickRole"));
-			Label(sb, JoystickRoleLabel(control.JoystickRole),
-				PropertyAt(panel, 260, firstRow, 158, 42), .7f, true, Color.White);
-			if (Hit(role)) {
-				bool usesDefaultKnob = NativeControlTheme.UsesDefaultKnob(control.JoystickRole, control.TextureName);
-				control.JoystickRole = (MobileJoystickRole)(((int)control.JoystickRole + 1) % Enum.GetValues<MobileJoystickRole>().Length);
-				if (usesDefaultKnob)
-					control.TextureName = control.JoystickRole == MobileJoystickRole.Move ? "JoystickKnob" : "AttackAimUse";
-				RecordCustomEdit();
-			}
-			DrawCustomDeleteRow(sb, panel, secondRow, 42);
-		}
-		else {
-			for (int i = 0; i < 4; i++) {
-				Rectangle action = PropertyAt(panel, 10, firstRow + i * 42, 420, 38);
-				MobileControlAction bound = control.RadialActions != null && i < control.RadialActions.Count ? control.RadialActions[i] : MobileControlAction.Unbound;
-				DrawPropertyActionRow(sb, action, CustomBindingLabel(bound, control.RadialModKeybinds.ElementAtOrDefault(i), control.RadialKeyboardKeys.ElementAtOrDefault(i), control.AdditionalKeys(i)), bound, i + 1);
-				if (Hit(action)) OpenBindingPicker(i);
-			}
-			int deleteY = firstRow + 176;
-			if (ImproveGameKeybinds.CanApplyImproveGameRadial(control)) {
-				Rectangle preset = PropertyAt(panel, 206, deleteY, 224, 42);
-				DrawEditorSurface(sb, preset);
-				Label(sb, T("ImproveGamePreset"), preset, .68f, true);
-				if (Hit(preset)) {
-					ImproveGameKeybinds.ApplyImproveGameRadial(control);
-					RecordCustomEdit();
-				}
-				DrawCustomDeleteRow(sb, panel, deleteY, 42, 190);
-			}
-			else DrawCustomDeleteRow(sb, panel, deleteY, 42);
-		}
-		var more = new Rectangle(panel.X + (int)(10 * layout.Scale), panel.Bottom - (int)(50 * layout.Scale),
-		    (int)(420 * layout.Scale), (int)(42 * layout.Scale));
-		var neighbor = FindMergeableButton(control, width, height);
-		if (neighbor != null) {
-			more.Width = (int)(204 * layout.Scale);
-			var merge = PropertyAt(panel, 222, (panel.Height / layout.Scale) - 50, 208, 42);
-			DrawEditorSurface(sb, merge);
-			Label(sb, T("MergeDoubleSize"), merge, .68f, true);
-			if (Hit(merge)) {
-				control.Size = Math.Min(MobileCustomControls.MaximumSize, control.Size * 2);
-				editorDraft.Controls.Remove(neighbor);
-				ConstrainCustomControl(control, width, height);
-				RecordCustomEdit();
-			}
-		}
-		DrawEditorSurface(sb, more);
-		Label(sb, T("MoreControlProperties"), more, .7f, true);
-		if (Hit(more)) {
-			Vector2 center = MobileJoystickLayout.GetCustomControlCenter(control, width, height, EditorDimensions(control, width, height));
-			detailPosition = new Vector2(center.X < width * .5f ? 1f : 0f, 1f);
-			propertyPage = propertyVertex = 0;
-			modIconChoices = null;
-			touchEditorView = TouchEditorView.Properties;
-		}
-
-	}
-
-	private MobileCustomControl FindMergeableButton(MobileCustomControl control, int width, int height)
-	{
-		if (control.Kind != MobileCustomControlKind.Button) return null;
-		var binding = EditorBinding(control, -1);
-		if (binding.Action == MobileControlAction.Unbound) return null;
-		(Vector2 Center, Vector2 HalfSize) Bounds(MobileCustomControl button) {
-			var size = EditorDimensions(button, width, height);
-			return (MobileJoystickLayout.GetCustomControlCenter(button, width, height, size), size * .5f);
-		}
-		var selected = Bounds(control);
-		foreach (var other in editorDraft.Controls) {
-			if (other == control || other.Kind != MobileCustomControlKind.Button || EditorBinding(other, -1) != binding
-				|| !(control.AdditionalKeys(-1) ?? new()).SequenceEqual(other.AdditionalKeys(-1) ?? new())
-				|| control.ShowInInventory != other.ShowInInventory
-				|| binding.Action == MobileControlAction.ModKeybind && !(control.AdditionalModKeybinds ?? new()).ToHashSet().SetEquals(other.AdditionalModKeybinds ?? new())
-				|| (control.Launcher?.Flag("isToggle") == true) != (other.Launcher?.Flag("isToggle") == true)) continue;
-			var candidate = Bounds(other);
-			var range = selected.HalfSize + candidate.HalfSize;
-			if (Math.Abs(selected.Center.X - candidate.Center.X) <= range.X && Math.Abs(selected.Center.Y - candidate.Center.Y) <= range.Y) return other;
-		}
-		return null;
-	}
-
-	private bool DrawCustomToggleRow(SpriteBatch sb, Rectangle panel, int y, string label, string glyph, bool enabled)
-	{
-		Rectangle row = PropertyAt(panel, 10, y, 420, 42);
-		DrawEditorSurface(sb, row, true);
-		NativeControlTheme.Glyph(sb, glyph, new Vector2(row.X + 24 * layout.Scale, row.Center.Y), 28 * layout.Scale, Color.White);
-		Label(sb, T(label), PropertyAt(panel, 54, y, 220, 42), .68f);
-		MobileMenuFrame.ToggleBounds(row, layout.Scale, out Rectangle off, out Rectangle on);
-		MobileMenuFrame.Draw(sb, Texture("EditorButton"), new Rectangle(off.X, off.Y, off.Width + on.Width, off.Height), Color.White, layout.Scale, 8);
-		MobileMenuFrame.Draw(sb, Texture(enabled ? "ToggleOn" : "ToggleOff"), enabled ? on : off, Color.White, layout.Scale, 8);
-		Label(sb, T("Off"), off, .65f, true, enabled ? Color.Gray : Color.White);
-		Label(sb, T("On"), on, .65f, true, enabled ? Color.White : Color.Gray);
-		if (Hit(off)) return false;
-		if (Hit(on)) return true;
-		return enabled;
-	}
-
-	private void DrawPropertyRow(SpriteBatch sb, Rectangle panel, int y, int height, string text)
-	{
-		Rectangle row = PropertyAt(panel, 10, y, 420, height);
-		DrawEditorSurface(sb, row, true);
-		Label(sb, text, PropertyAt(panel, 22, y, 180, height), .68f, false);
-	}
-
-	private void DrawPropertyActionRow(SpriteBatch sb, Rectangle row, string text, MobileControlAction action, int slot = -1)
-	{
-		DrawEditorSurface(sb, row, true);
-		Texture2D icon = action == MobileControlAction.Unbound ? Texture("EditorUnbound") : ControlTexture(MobileJoystickLayout.GetDefaultTexture(action));
-		if (!MobileControlArtwork.DrawActionIcon(sb, action, new Vector2(row.X + 24 * layout.Scale, row.Center.Y), 28 * layout.Scale, Color.White) && icon != null) {
-			int size = Math.Max(18, (int)(28 * layout.Scale));
-			sb.Draw(icon, new Rectangle(row.X + (int)(10 * layout.Scale), row.Center.Y - size / 2, size, size), Color.White);
-		}
-		if (slot >= 0) Label(sb, slot.ToString(), new Rectangle(row.X + (int)(48 * layout.Scale), row.Y, (int)(40 * layout.Scale), row.Height), .66f);
-		int inset = slot >= 0 ? 88 : 44;
-		Label(sb, text, new Rectangle(row.X + (int)(inset * layout.Scale), row.Y, row.Width - (int)((inset + 56) * layout.Scale), row.Height), .66f, right: true);
-		DrawEditorDropdownArrow(sb, row);
-	}
-
-	private void DrawCustomDeleteRow(SpriteBatch sb, Rectangle panel, int y, int height, int width = 420)
-	{
-		Rectangle row = PropertyAt(panel, 10, y, width, height);
-		DrawEditorSurface(sb, row, true);
-		int size = Math.Max(20, (int)(28 * layout.Scale));
-		NativeControlTheme.Glyph(sb, "Trash", new Vector2(row.X + 14 * layout.Scale + size / 2f, row.Center.Y), size, Color.White);
-		Label(sb, T("DeleteControl"), new Rectangle(row.X + (int)(48 * layout.Scale), row.Y, row.Width - (int)(58 * layout.Scale), row.Height), .68f, true);
-		if (Hit(row)) DeleteSelectedControl();
-	}
-
-	private (float Value, float Minimum, float Maximum) EditorSizeRange(MobileCustomControl control, int width, int height)
-	{
-		if (!MobileJoystickLayout.IsHotbarButton(editorDraft, control))
-			return (control.Size, MobileCustomControls.MinimumSize, MobileCustomControls.MaximumSize);
-		var config = MobileJoystickConfig.Instance;
-		var group = MobileJoystickLayout.CreateHotbarLayout(config, width, height, false).Bounds;
-		float maximum = MobileInterfaceLayoutProfile.MaximumScaleFor(group, new Rectangle(0, 0, width, height));
-		return (Math.Min(maximum, editorHotbarProfile.Get(MobileInterfaceRegion.Hotbar).Scale), .5f, maximum);
-	}
-
-	private void PlaceEditorHotbar(Vector2 center, float scale, int width, int height)
-	{
-		var config = MobileJoystickConfig.Instance;
-		var group = MobileJoystickLayout.CreateHotbarLayout(config, width, height, false).Bounds;
-		var viewport = new Rectangle(0, 0, width, height);
-		var entry = new MobileInterfaceRegionLayout { CenterX = center.X / width, CenterY = center.Y / height, Scale = scale };
-		var placement = MobileInterfaceLayoutProfile.Placement(entry, group, viewport, viewport);
-		entry.CenterX = placement.Center.X / width;
-		entry.CenterY = placement.Center.Y / height;
-		entry.Scale = placement.Scale;
-		editorHotbarProfile.Set(MobileInterfaceRegion.Hotbar, entry);
-	}
-
-	private void UpdateCustomEditorGestures(int width, int height)
-	{
-		bool basicProperties = touchEditorView == TouchEditorView.Edit;
-		if ((!basicProperties && touchEditorView != TouchEditorView.Properties) || editorDraft == null) return;
-		MobileCustomControl selected = SelectedCustomControl();
-		if (!quickEditing && basicProperties && selected != null && editorControls.TryGetValue(selected.Id, out var selectedButton)) {
-			if (selected.Launcher == null && selected.Kind == MobileCustomControlKind.RadialMenu && pressed && !editorInputBlocked) {
-				float radius = selectedButton.Radius;
-				Vector2 center = selectedButton.Center;
-				for (int slot = 0; slot < 4; slot++) {
-					if (Vector2.DistanceSquared(pressPosition, center + EditorRadialDirection(slot) * radius * EditorRadialOrbit) <= radius * radius * .36f) {
-						consumed = true;
-						return;
-					}
-				}
-			}
-		}
-
-		Rectangle addPanel = EditorScreenAt(-86, 184, 708, 60);
-		if (pressed && !consumed && !editorInputBlocked && (quickEditing || !touchEditorPanel.Contains(pressPosition.ToPoint())
-			&& !addPanel.Contains(pressPosition.ToPoint()) && (!basicProperties || selected == null || !CustomPropertyBounds(selected).Contains(pressPosition.ToPoint())))) {
-			MobileCustomControl hit = FindCustomControlAt(pressPosition);
-			if (hit == null && touchHotbarDrawn && addControlKind == null) {
-				var hotbar = MobileJoystickLayout.CreateHotbarLayout(MobileJoystickConfig.Instance, width, height);
-				for (int slot = 0; slot < MobileHotbarLayout.SlotCount; slot++) {
-					if (!hotbar.GetSlot(slot).Contains(pressPosition.ToPoint())) continue;
-					hit = editorDraft.Controls.Find(control => MobileJoystickLayout.IsHotbarButton(editorDraft, control));
-					break;
-				}
-			}
-			if (hit != null) {
-				addControlKind = null;
-				if (DevicePanelAction(hit).HasValue) propertyPosition = null;
-				selectedControlId = hit.Id;
-				Vector2 center = MobileJoystickLayout.IsHotbarButton(editorDraft, hit)
-					? MobileJoystickLayout.CreateHotbarLayout(MobileJoystickConfig.Instance, width, height).Center
-					: editorControls[hit.Id].Center;
-				BeginEditorGesture(center, false);
-				consumed = true;
-			}
-			else {
-				MobileCustomControl added = CreateEditorControl();
-				selectedControlId = null;
-				if (added != null) {
-					addControlKind = null;
-					editorDraft.Controls.Add(added);
-					selectedControlId = added.Id;
-					BeginEditorGesture(pressPosition, true);
-					consumed = true;
-				}
-			}
-		}
-
-		if (!editorDragging) return;
-		MobileCustomControl moving = SelectedCustomControl();
-		if (moving == null) { editorDragging = editorGestureChanged = false; return; }
-		if (down || released) {
-			Vector2 delta = (released ? clickReleasePosition : pointer) - editorGestureStart;
-			if (editorGestureChanged || delta.LengthSquared() > 16f * layout.Scale * layout.Scale) {
-				Vector2 center = editorControlStartCenter + delta;
-				if (MobileJoystickLayout.IsHotbarButton(editorDraft, moving))
-					PlaceEditorHotbar(center, EditorSizeRange(moving, width, height).Value, width, height);
-				else {
-					var config = MobileJoystickConfig.Instance;
-					var dimensions = EditorDimensions(moving, width, height);
-					if (config.EditorSnap) center = SnapControl(moving, center, dimensions, width, height);
-					MobileJoystickLayout.SetCustomControlCenter(config, editorDraft, moving, width, height, center);
-					// Only toolbar joins and newly created controls need another layout pass.
-					if (!editorControls.TryGetValue(moving.Id, out var current) || current.ToolbarFace.Width > 0)
-						editorLayoutChanged = true;
-					else editorControls[moving.Id] = current with {
-						Center = MobileJoystickLayout.GetCustomControlCenter(moving, width, height, dimensions)
-					};
-				}
-				editorGestureChanged = true;
-			}
-			consumed = true;
-		}
-		if (released || !down) {
-			if (editorGestureChanged) RecordCustomEdit();
-			editorDragging = editorGestureChanged = false;
-		}
-	}
-
-	private Vector2 SnapControl(MobileCustomControl moving, Vector2 center, Vector2 dimensions, int width, int height)
-	{
-		var half = MobileControlViewport.RotatedSize(dimensions, moving.Launcher?.Number("rotation") ?? 0) * .5f;
-		float range = Math.Clamp(5f * layout.Scale, 3f, 14f);
-		snapX.Begin(center.X, half.X, width, range);
-		snapY.Begin(center.Y, half.Y, height, range);
-		foreach (var other in editorControls.Values) {
-			if (other.Id == moving.Id || other.Launcher?.Flag("isVisible", true) == false) continue;
-			var size = other.Launcher == null ? new Vector2(other.Radius * 2) :
-				MobileControlViewport.RotatedSize(other.Dimensions, other.Launcher.Number("rotation"));
-			var span = size * .5f + half;
-			snapX.Align(other.Center.X, size.X * .5f, Math.Abs(center.Y - other.Center.Y) <= span.Y + range);
-			snapY.Align(other.Center.Y, size.Y * .5f, Math.Abs(center.X - other.Center.X) <= span.X + range);
-		}
-		return new Vector2(snapX.Position, snapY.Position);
-	}
-
-	private void DrawSnapGuides(SpriteBatch sb, int width, int height)
-	{
-		if (!editorDragging || !editorGestureChanged || !MobileJoystickConfig.Instance.EditorSnap) return;
-		int stroke = Math.Max(1, (int)MathF.Round(layout.Scale));
-		Color tint = new Color(111, 234, 255) * .75f;
-		if (snapX.Guide is float x) sb.Draw(TextureAssets.MagicPixel.Value,
-			new Rectangle(Math.Clamp((int)MathF.Round(x), 0, width - stroke), 0, stroke, height), tint);
-		if (snapY.Guide is float y) sb.Draw(TextureAssets.MagicPixel.Value,
-			new Rectangle(0, Math.Clamp((int)MathF.Round(y), 0, height - stroke), width, stroke), tint);
-	}
-
-	private MobileCustomControl FindCustomControlAt(Vector2 position)
-	{
-		for (int i = editorDraft.Controls.Count - 1; i >= 0; i--) {
-			MobileCustomControl control = editorDraft.Controls[i];
-			if (editorControls.TryGetValue(control.Id, out var button) && button.Contains(position)) return control;
-		}
-		return null;
-	}
-
-	private MobileCustomControl CreateEditorControl()
-	{
-		if (addControlKind is not { } kind) return null;
-		MobileCustomControl control = new() {
-			Id = "control-" + Guid.NewGuid().ToString("N"),
-			Kind = kind,
-			Action = MobileControlAction.Unbound,
-			TextureName = addControlKind == MobileCustomControlKind.RadialMenu ? "DirectionalArrowsOriginal" : "ItemButtonFrame",
-			Size = 1f,
-			Multitouch = true
-		};
-		if (kind == MobileCustomControlKind.Touchpad) {
-			control.Action = MobileControlAction.LauncherControl;
-			control.Launcher = new() { Data = MobileLauncherControl.Defaults("touchpad") };
-			control.Launcher.Data["name"] = T("Touchpad");
-			control.Launcher.InvalidateCache();
-		}
-		if (addControlKind == MobileCustomControlKind.Joystick) {
-			HashSet<MobileJoystickRole> roles = editorDraft.Controls
-				.Where(existing => existing.Kind == MobileCustomControlKind.Joystick)
-				.Select(existing => existing.JoystickRole).ToHashSet();
-			control.JoystickRole = Enum.GetValues<MobileJoystickRole>().FirstOrDefault(role => !roles.Contains(role), MobileJoystickRole.Unbound);
-			control.TextureName = control.JoystickRole == MobileJoystickRole.Move ? "JoystickKnob" : "AttackAimUse";
-		}
-		if (addControlKind == MobileCustomControlKind.RadialMenu)
-			control.RadialActions = Enumerable.Repeat(MobileControlAction.Unbound, 4).ToList();
-		return control;
-	}
-
-	private void BeginEditorGesture(Vector2 center, bool added)
-	{
-		snapX = snapY = default;
-		editorGestureStart = pressPosition;
-		editorControlStartCenter = center;
-		editorGestureChanged = added;
-		editorDragging = true;
-	}
-
-	private void RecordCustomEdit()
-	{
-		if (editorDraft == null || editorHistory == null) return;
-		MobileCustomControls.Validate(editorDraft);
-		editorHistory.Record(editorDraft, pendingPresetCopies, editorHotbarProfile);
-	}
-
-	private void RestoreCustomDefaults()
-	{
-		MobileJoystickConfig config = MobileJoystickConfig.Instance;
-		if (config == null || editorDraft == null) return;
-		string presetName = editorDraft.Name;
-		if (editingBuiltIn is { } mode) {
-			var defaults = config.ForDefaultLayout();
-			defaults.ControlLayout = mode;
-			editorDraft = MobileCustomControls.Snapshot(defaults, PlayerInput.RealScreenWidth, PlayerInput.RealScreenHeight);
-		} else editorDraft = MobileCustomControls.CreateDefaults(config)[selectedCustomPreset];
-		editorDraft.Name = presetName;
-		editorHotbarProfile.Reset(MobileInterfaceRegion.Hotbar);
-		selectedControlId = null;
-		selectedRadialSlot = -1;
-		addControlKind = null;
-		RecordCustomEdit();
-	}
-
-	private void RestoreEditorHistory(MobileCustomPreset restored)
-	{
-		editorDraft = restored;
-		editorHotbarProfile = editorHistory.CurrentHotbarProfile;
-		pendingPresetCopies.Clear();
-		foreach (KeyValuePair<int, MobileCustomPreset> pair in editorHistory.CurrentCopies) pendingPresetCopies[pair.Key] = pair.Value;
-		if (SelectedCustomControl() == null) selectedControlId = null;
-	}
-
-	private void DeleteSelectedControl()
-	{
-		MobileCustomControl selected = SelectedCustomControl();
-		if (selected == null) return;
-		editorDraft.Controls.Remove(selected);
-		selectedControlId = null;
-		RecordCustomEdit();
-	}
-
-	private static (MobileControlAction Action, string Key) EditorBinding(MobileCustomControl control, int slot)
-	{
-		if (control.Launcher != null) {
-			var data = control.Launcher.Data;
-			string code = slot < 0 ? control.Launcher.String("keycode", "UNKNOWN")
-				: control.Launcher.Type == "joystick" ? data["joystickKeys"]?.ElementAtOrDefault(slot)?.ToString()
-				: data["sectors"]?.ElementAtOrDefault(slot)?["keycode"]?.ToString();
-			code ??= "UNKNOWN";
-			if (code.StartsWith("ACTION_", StringComparison.Ordinal) && Enum.TryParse(code[7..], out MobileControlAction bound)) return (bound, "");
-			if (MobileModKeybinds.IsModTrigger(code)) return (MobileControlAction.ModKeybind, code[8..]);
-			if (code.StartsWith(MobileKeyboardBindings.LauncherPrefix, StringComparison.Ordinal)) return (MobileControlAction.KeyboardKey, code[MobileKeyboardBindings.LauncherPrefix.Length..]);
-			if (code.StartsWith("KEYBOARD_", StringComparison.Ordinal) && LauncherControlBindings.InputName(code) is string name) return (MobileControlAction.KeyboardKey, name);
-			return code == "UNKNOWN" ? (MobileControlAction.Unbound, "") : (MobileControlAction.LauncherControl, code);
-		}
-		MobileControlAction action = slot < 0 ? control.Action : control.RadialActions[slot];
-		return (action, action switch {
-			MobileControlAction.KeyboardKey => slot < 0 ? control.KeyboardKey : control.RadialKeyboardKeys.ElementAtOrDefault(slot),
-			MobileControlAction.ModKeybind => slot < 0 ? control.ModKeybind : control.RadialModKeybinds.ElementAtOrDefault(slot),
-			_ => ""
-		});
-	}
-
-	private static List<List<BindingCell>> GroupBindingPages(IEnumerable<string> keys, Func<string, string> displayName)
-	{
-		var pages = new List<List<BindingCell>> { new() };
-		int row = 0;
-		var groups = keys.Where(key => !string.IsNullOrEmpty(key)).Distinct(StringComparer.Ordinal)
-			.OrderBy(key => key, StringComparer.Ordinal).GroupBy(key => key.Split('/', 2)[0], StringComparer.Ordinal);
-		foreach (var group in groups) {
-			string heading = displayName(group.Key);
-			using var entries = group.GetEnumerator();
-			bool hasKey = entries.MoveNext();
-			while (hasKey) {
-				// Keep the heading and its first row together, including on continuation pages.
-				if (BindingRows - row < 2) { pages.Add(new()); row = 0; }
-				var page = pages[^1];
-				page.Add(new(row++, 0, null, heading));
-				while (hasKey && row < BindingRows) {
-					for (int column = 0; column < 2 && hasKey; column++) {
-						page.Add(new(row, column, entries.Current, null));
-						hasKey = entries.MoveNext();
-					}
-					row++;
-				}
-			}
-		}
-		return pages;
-	}
-
-	private List<List<BindingCell>> ModBindingPages => modBindingPages ??= GroupBindingPages(
-		MobileModKeybinds.Registered.Concat(selectedModKeys), name => ModLoader.TryGetMod(name, out var mod) ? ModDisplayName(mod) : name);
-
-	private void OpenBindingPicker(int radialSlot)
-	{
-		selectedRadialSlot = radialSlot;
-		modBindingPages = null;
-		bindingCategory = BindingCategory.Basic;
-		bindingPage = 0;
-		selectedModKeys.Clear();
-		StartKeyboardDraft(null);
-		if (SelectedCustomControl() is { } selected) {
-			var (action, key) = selected.Launcher == null && selected.Kind == MobileCustomControlKind.Joystick && radialSlot >= 0
-				? (MobileControlAction.Unbound, "") : EditorBinding(selected, radialSlot);
-			if (action == MobileControlAction.KeyboardKey) {
-				bindingCategory = BindingCategory.Keyboard;
-				StartKeyboardDraft(key);
-			}
-			else if (action == MobileControlAction.ModKeybind) {
-				bindingCategory = BindingCategory.Mod;
-				if (!string.IsNullOrEmpty(key)) selectedModKeys.Add(key);
-				if (selected.AdditionalKeys(radialSlot) is { } additional) selectedModKeys.AddRange(additional);
-				bindingPage = Math.Max(0, ModBindingPages.FindIndex(page => page.Any(cell => cell.Key != null && cell.Key == key)));
-			}
-			else bindingPage = Math.Max(0, Array.IndexOf(BindingActions, action)) / BindingsPerPage;
-		}
-		pickerReturnView = touchEditorView;
-		touchEditorView = TouchEditorView.ActionPicker;
-	}
-
-	private void SetCustomBinding(MobileControlAction action, string key)
-	{
-		MobileCustomControl selected = SelectedCustomControl();
-		if (selected == null) return;
-		if (selected.Kind == MobileCustomControlKind.Joystick && selectedRadialSlot >= 0) {
-			var launch = EditableLauncher(selected, PlayerInput.RealScreenWidth, PlayerInput.RealScreenHeight);
-			launch.Data["mode"] = "KEYBOARD";
-			if (launch.Data["joystickKeys"] is not JArray { Count: 4 })
-				launch.Data["joystickKeys"] = MobileLauncherControl.Defaults("joystick")["joystickKeys"];
-			launch.InvalidateCache();
-		}
-		if (selectedRadialSlot < 0 && EditorBinding(selected, -1) != (action, key))
-			selected.ModIconItem = string.Empty;
-		selected.SetAdditionalKeys(selectedRadialSlot, action == MobileControlAction.ModKeybind ? selectedModKeys.Skip(1).ToList() : new());
-		if (selected.Launcher != null) {
-			var data = selected.Launcher.Data;
-			string code = PropertyKey(action, key);
-			if (selectedRadialSlot >= 0 && selected.Launcher.Type == "joystick")
-				data["joystickKeys"][selectedRadialSlot] = code;
-			else if (selectedRadialSlot >= 0 && selected.Launcher.Type == "radialmenu")
-				data["sectors"][selectedRadialSlot]["keycode"] = code;
-			else {
-				bool native = code.StartsWith("ACTION_", StringComparison.Ordinal) && !selected.Launcher.Flag("isToggle");
-				selected.Action = native ? action : MobileControlAction.LauncherControl;
-				data["nativeButton"] = native;
-				data["keycode"] = code;
-			}
-			selected.Launcher.InvalidateCache();
-		}
-		else if (selectedRadialSlot >= 0) {
-			selected.RadialActions ??= new List<MobileControlAction>();
-			while (selected.RadialActions.Count < 4) selected.RadialActions.Add(MobileControlAction.Unbound);
-			selected.RadialActions[selectedRadialSlot] = action;
-			selected.RadialModKeybinds ??= new();
-			while (selected.RadialModKeybinds.Count < 4) selected.RadialModKeybinds.Add(string.Empty);
-			selected.RadialModKeybinds[selectedRadialSlot] = action == MobileControlAction.ModKeybind ? key : string.Empty;
-			selected.RadialKeyboardKeys ??= new();
-			while (selected.RadialKeyboardKeys.Count < 4) selected.RadialKeyboardKeys.Add(string.Empty);
-			selected.RadialKeyboardKeys[selectedRadialSlot] = action == MobileControlAction.KeyboardKey ? key : string.Empty;
-		}
-		else {
-			if (selected.Action != action) selected.TextureName = MobileJoystickLayout.GetDefaultTexture(action);
-			selected.Action = action;
-			selected.ModKeybind = action == MobileControlAction.ModKeybind ? key : string.Empty;
-			selected.KeyboardKey = action == MobileControlAction.KeyboardKey ? key : string.Empty;
-		}
-		RecordCustomEdit();
-		selectedRadialSlot = -1;
-		touchEditorView = pickerReturnView;
-	}
-
-	private static string CustomBindingLabel(MobileControlAction action, string modKey, string keyboardKey, IReadOnlyList<string> additional = null) => action switch {
-		MobileControlAction.KeyboardKey => MobileKeyboardBindings.Label(keyboardKey),
-		MobileControlAction.ModKeybind => MobileModKeybinds.Label(modKey) + (additional is { Count: > 0 } ? " +" + additional.Count : ""),
-		MobileControlAction.Unbound => T("Unbound"),
-		_ => ActionLabel(action)
-	};
-
-	private void DrawActionPicker(SpriteBatch sb, int width, int height)
-	{
-		if (bindingCategory == BindingCategory.Keyboard) { DrawKeyboardPicker(sb, width, height); return; }
-		Rectangle panel = new((width - (int)(590 * layout.Scale)) / 2, (height - (int)(450 * layout.Scale)) / 2,
-			(int)(590 * layout.Scale), (int)(450 * layout.Scale));
-		sb.Draw(TextureAssets.MagicPixel.Value, new Rectangle(0, 0, width, height), Color.Black * .28f);
-		DrawEditorPanel(sb, panel);
-		Label(sb, T("ChooseAction"), PropertyAt(panel, 8, 4, 574, 38), .82f, true, display: true);
-		DrawBindingCategory(sb, panel, BindingCategory.Basic, "BasicActions");
-		DrawBindingCategory(sb, panel, BindingCategory.Mod, "ModKeybinds");
-		DrawBindingCategory(sb, panel, BindingCategory.Keyboard, "FullKeyboard");
-		var modPages = bindingCategory == BindingCategory.Mod ? ModBindingPages : null;
-		if (bindingCategory == BindingCategory.Keyboard) return;
-		// The last action needs its own button so it remains tappable while editing.
-		int total = bindingCategory == BindingCategory.Basic ? BindingActions.Length - (selectedRadialSlot >= 0 ? 1 : 0) : 0;
-		int pages = modPages?.Count ?? Math.Max(1, (total + BindingsPerPage - 1) / BindingsPerPage);
-		if (released && !consumed && pages > 1 && panel.Contains(clickPressPosition.ToPoint())) {
-			Vector2 swipe = clickReleasePosition - clickPressPosition;
-			if (Math.Abs(swipe.Y) > 32 * layout.Scale && Math.Abs(swipe.Y) > Math.Abs(swipe.X)) {
-				bindingPage += swipe.Y > 0 ? 1 : -1;
-				consumed = true;
-			}
-		}
-		bindingPage = Math.Clamp(bindingPage, 0, pages - 1);
-		const int gridWidth = 566, columnGap = 7;
-		int offset = bindingPage * BindingsPerPage;
-		var cells = modPages?[bindingPage];
-		int count = cells?.Count ?? Math.Min(BindingsPerPage, total - offset);
-		if (bindingCategory == BindingCategory.Mod && count == 0) Label(sb, T("NoModKeybindsAreLoaded"), PropertyAt(panel, 10, 110, 570, 60), .75f, true);
-		MobileCustomControl selected = SelectedCustomControl();
-		if (selected == null) return;
-		var (selectedAction, selectedKey) = EditorBinding(selected, selectedRadialSlot);
-		int columns = BindingColumns;
-		float columnStep = (gridWidth + columnGap) / (float)columns;
-		for (int i = 0; i < count; i++) {
-			int row = cells?[i].Row ?? i / columns;
-			int column = cells?[i].Column ?? i % columns;
-			if (cells?[i].Heading is string heading) {
-				Label(sb, heading, PropertyAt(panel, 8, 83 + row * 40, gridWidth, 36), .73f, true, Color.Gold);
-				continue;
-			}
-			Rectangle option = PropertyAt(panel, 8 + column * columnStep, 83 + row * 40, columnStep - columnGap, 36);
-			MobileControlAction action = bindingCategory == BindingCategory.Mod ? MobileControlAction.ModKeybind : BindingActions[offset + i];
-			string key = cells?[i].Key ?? string.Empty;
-			bool active = action == MobileControlAction.ModKeybind ? selectedModKeys.Contains(key) : selectedAction == action && key == selectedKey;
-			string material = action is MobileControlAction.Grapple or MobileControlAction.QuickMount ? "EditorActionGreen"
-				: action == MobileControlAction.Unbound ? "EditorActionUnbound"
-				: column == 0 ? UiTextureAssets.UseMobileTextures ? "EditorSelected" : "EditorButton" : "EditorActionTeal";
-			MobileMenuFrame.Draw(sb, Texture(active || EditorPressed(option) ? "EditorPressed" : material), option, Color.White, layout.Scale, 8,
-				UiTextureAssets.UseMobileTextures || MobileInterfaceSkin.Active ? new Color(185, 185, 215) : null);
-			if (action == MobileControlAction.KeyboardKey) Label(sb, MobileKeyboardBindings.Label(key), option, .67f, true);
-			else {
-				Texture2D icon = ControlTexture(MobileJoystickLayout.GetDefaultTexture(action));
-				if (!MobileControlArtwork.DrawActionIcon(sb, action, new Vector2(option.X + 20 * layout.Scale, option.Center.Y), 27 * layout.Scale, Color.White) && icon != null) {
-					int size = Math.Max(17, (int)(27 * layout.Scale));
-					sb.Draw(icon, new Rectangle(option.X + (int)(7 * layout.Scale), option.Center.Y - size / 2, size, size), Color.White);
-				}
-				Label(sb, action == MobileControlAction.ModKeybind ? MobileModKeybinds.FunctionName(key) : ActionLabel(action),
-					new Rectangle(option.X + (int)(38 * layout.Scale), option.Y, option.Width - (int)(48 * layout.Scale), option.Height), .64f, right: true);
-			}
-			if (Hit(option)) {
-				if (action == MobileControlAction.ModKeybind) {
-					if (!selectedModKeys.Remove(key)) selectedModKeys.Add(key);
-				} else SetCustomBinding(action, key);
-				return;
-			}
-		}
-		if (bindingCategory == BindingCategory.Mod) {
-			Rectangle apply = PropertyAt(panel, 142, 405, 120, 34);
-			DrawEditorSurface(sb, apply, EditorPressed(apply));
-			Label(sb, T("Apply") + " (" + selectedModKeys.Count + ")", apply, .68f, true);
-			if (Hit(apply)) {
-				SetCustomBinding(selectedModKeys.Count == 0 ? MobileControlAction.Unbound : MobileControlAction.ModKeybind,
-					selectedModKeys.FirstOrDefault() ?? string.Empty);
-				return;
-			}
-		}
-		if (pages > 1) {
-			Rectangle previous = PropertyAt(panel, 268, 405, 84, 34), next = PropertyAt(panel, 498, 405, 84, 34);
-			DrawEditorSurface(sb, previous, EditorPressed(previous));
-			DrawEditorSurface(sb, next, EditorPressed(next));
-			Label(sb, "<", previous, .7f, true, bindingPage == 0 ? Color.Gray : Color.White);
-			Label(sb, ">", next, .7f, true, bindingPage == pages - 1 ? Color.Gray : Color.White);
-			Label(sb, $"{bindingPage + 1} / {pages}", PropertyAt(panel, 354, 405, 142, 34), .7f, true);
-			if (Hit(previous)) bindingPage = Math.Max(0, bindingPage - 1);
-			if (Hit(next)) bindingPage = Math.Min(pages - 1, bindingPage + 1);
-		}
-		Rectangle cancel = PropertyAt(panel, 8, 405, 130, 34);
-		DrawEditorFooterButton(sb, cancel, "Back", T("Back"));
-		if (Hit(cancel)) { selectedRadialSlot = -1; touchEditorView = pickerReturnView; }
-	}
-
-	private void DrawBindingCategory(SpriteBatch sb, Rectangle panel, BindingCategory category, string labelKey)
-	{
-		Rectangle tab = PropertyAt(panel, 8 + (int)category * 191, 43, 184, 35);
-		DrawEditorSurface(sb, tab, category == bindingCategory);
-		Label(sb, T(labelKey), tab, .66f, true);
-		if (Hit(tab) && category != bindingCategory) {
-			bindingCategory = category;
-			bindingPage = 0;
-		}
-	}
-
-	private static readonly InputPanelColor[] PanelColors = { InputPanelColor.Black, InputPanelColor.Rgb, InputPanelColor.Transparent };
-
-	private static string PanelColorLabel(InputPanelColor color) => T(color switch {
-		InputPanelColor.Rgb => "PanelColorRgb", InputPanelColor.Transparent => "PanelColorTransparent",
-		_ => "PanelColorBlack"
-	});
-
-	private void DrawPanelColorPicker(SpriteBatch sb, int width, int height)
-	{
-		if (SelectedCustomControl() is not { } control || DevicePanelAction(control) is not { } device) {
-			touchEditorView = TouchEditorView.Edit;
-			return;
-		}
-		bool keyboard = device == MobileControlAction.KeyboardPanel;
-		var current = editorDraft.GetPanelColor(keyboard);
-		int w = (int)(360 * layout.Scale), h = (int)(220 * layout.Scale);
-		Rectangle panel = new((width - w) / 2, (height - h) / 2, w, h);
-		sb.Draw(TextureAssets.MagicPixel.Value, new Rectangle(0, 0, width, height), Color.Black * .28f);
-		Nine(sb, "Panel", panel, Color.White, 12);
-		Label(sb, T(keyboard ? "KeyboardPanelColor" : "MousePanelColor"), PropertyAt(panel, 10, 6, 340, 40), .82f, true, display: true);
-		for (int i = 0; i < PanelColors.Length; i++) {
-			var color = PanelColors[i];
-			Rectangle option = PropertyAt(panel, 12 + (i % 2) * 172, 52 + (i / 2) * 54, i == 2 ? 336 : 164, 46);
-			DrawEditorSurface(sb, option, current == color);
-			Label(sb, PanelColorLabel(color), option, .76f, true);
-			if (!Hit(option)) continue;
-			if (color != current) {
-				editorDraft.SetPanelColor(keyboard, color);
-				RecordCustomEdit();
-			}
-			touchEditorView = TouchEditorView.Edit;
-			return;
-		}
-		Rectangle back = PropertyAt(panel, 100, 164, 160, 44);
-		DrawEditorFooterButton(sb, back, "Back", T("Back"));
-		if (Hit(back) || (released && !consumed && !panel.Contains(clickPressPosition.ToPoint()) && !panel.Contains(clickReleasePosition.ToPoint()))) {
-			touchEditorView = TouchEditorView.Edit;
-			consumed = true;
-		}
-	}
-
-	private void DrawCopyPicker(SpriteBatch sb, int width, int height)
-	{
-		Rectangle panel = new((width - (int)(380 * layout.Scale)) / 2, (height - (int)(230 * layout.Scale)) / 2,
-			(int)(380 * layout.Scale), (int)(230 * layout.Scale));
-		sb.Draw(TextureAssets.MagicPixel.Value, new Rectangle(0, 0, width, height), Color.Black * .28f);
-		Nine(sb, "Panel", panel, Color.White, 12);
-		Label(sb, T("CopyToPreset"), PropertyAt(panel, 8, 4, 364, 38), .82f, true, display: true);
-		for (int i = 0; i < MobileCustomControls.PresetCount; i++) {
-			Rectangle option = PropertyAt(panel, 10 + (i % 2) * 181, 48 + (i / 2) * 60, 174, 52);
-			DrawEditorSurface(sb, option, i == selectedCustomPreset);
-			Texture2D icon = Texture("WorldName");
-			sb.Draw(icon, new Rectangle(option.X + (int)(8 * layout.Scale), option.Center.Y - (int)(14 * layout.Scale), (int)(28 * layout.Scale), (int)(28 * layout.Scale)), Color.White);
-			MobileJoystickConfig config = MobileJoystickConfig.Instance;
-			string name = config?.CustomPresets != null && i < config.CustomPresets.Count ? config.CustomPresets[i].Name : "Custom " + (i + 1);
-			Label(sb, CustomPresetLabel(i, name), new Rectangle(option.X + (int)(40 * layout.Scale), option.Y, option.Width - (int)(44 * layout.Scale), option.Height), .68f, true);
-			if (!Hit(option)) continue;
-			if (i != selectedCustomPreset && editorDraft != null) {
-				MobileCustomPreset copy = MobileCustomControls.Clone(editorDraft);
-				copy.Name = name;
-				pendingPresetCopies[i] = copy;
-				RecordCustomEdit();
-			}
-			touchEditorView = pickerReturnView;
-			return;
-		}
-		Rectangle cancel = PropertyAt(panel, 125, 176, 130, 36);
-		DrawEditorFooterButton(sb, cancel, "Back", T("Cancel"));
-		if (Hit(cancel)) touchEditorView = pickerReturnView;
-	}
-
-	internal static string ActionLabel(MobileControlAction action) => action switch {
-		MobileControlAction.Interact => T("MouseRightClick"),
-		MobileControlAction.SwapUseInteract => T("SwapUseInteract"),
-		MobileControlAction.SmartCursor => T("SmartCursor"),
-		MobileControlAction.SmartInteract => T("SmartInteract"),
-		MobileControlAction.AimModeToggle => T("AimMode"),
-		MobileControlAction.Jump => T("Jump"),
-		MobileControlAction.UseItem => T("UseItem"),
-		MobileControlAction.Inventory => T("InventorySlots"),
-		MobileControlAction.TargetLockToggle => T("Lock"),
-		MobileControlAction.Buff => T("QuickBuff"),
-		MobileControlAction.Settings => T("Menu"),
-		MobileControlAction.CycleUseProfile => T("CycleUseProfile"),
-		MobileControlAction.Heal => T("QuickHeal"),
-		MobileControlAction.Grapple => T("Grapple"),
-		MobileControlAction.Loadout1 => T("Loadout1"),
-		MobileControlAction.Mana => T("QuickMana"),
-		MobileControlAction.QuickMount => T("QuickMount"),
-		MobileControlAction.Loadout2 => T("Loadout2"),
-		MobileControlAction.AutoSelect => T("AutoSelect"),
-		MobileControlAction.ZoomIn => T("ZoomIn"),
-		MobileControlAction.Loadout3 => T("Loadout3"),
-		MobileControlAction.Unbound => T("Unbind"),
-		MobileControlAction.ZoomOut => T("ZoomOut"),
-		MobileControlAction.SwitchLoadout => T("SwitchLoadout"),
-		MobileControlAction.PreviousHotbarSlot => T("PreviousHotbarSlot"),
-		MobileControlAction.NextHotbarSlot => T("NextHotbarSlot"),
-		MobileControlAction.ToggleGameControls => T("ToggleGameControls"),
-		MobileControlAction.TogglePointerMode => T("TogglePointerMode"),
-		MobileControlAction.PerformanceDisplay => T("PerformanceDisplay"),
-		MobileControlAction.ShowKeyboard => T("ShowKeyboard"),
-		MobileControlAction.KeyboardPanel => T("KeyboardPanel"),
-		MobileControlAction.MousePanel => T("MousePanel"),
-		MobileControlAction.EditCurrentPage => T("EditCurrentPage"),
-		MobileControlAction.MouseMiddle => T("MouseMiddleClick"),
-		MobileControlAction.MouseLeftAndRight => T("MouseLeftAndRightClick"),
-		MobileControlAction.Dash => T("Dash"),
-		MobileControlAction.Mount => T("QuickMount"),
-		MobileControlAction.QuickPotions => T("QuickPotions"),
-		MobileControlAction.Zoom => T("Zoom"),
-		MobileControlAction.Map => T("Map"),
-		MobileControlAction.MapStyle => T("MapStyle"),
-		MobileControlAction.Chat => T("Chat"),
-		MobileControlAction.ModKeybind => T("ModKeybind"),
-		MobileControlAction.LauncherControl => T("LauncherControl"),
-		MobileControlAction.MapAlphaCycle => T("MapAlphaCycle"),
-		MobileControlAction.KeyboardKey => T("FullKeyboard"),
-		MobileControlAction.RadialMenu => T("RadialMenuAction"),
-		_ => action.ToString()
-	};
-
-	private void ApplyCustomDraft()
-	{
-		MobileJoystickConfig config = MobileJoystickConfig.Instance;
-		if (config == null || editorDraft == null) return;
-		MobileCustomControls.Validate(editorDraft);
-		Dictionary<int, MobileCustomPreset> originals = new();
-		foreach (int index in pendingPresetCopies.Keys.Append(selectedCustomPreset).Distinct())
-			originals[index] = MobileCustomControls.Clone(config.CustomPresets[index]);
-		MobileControlLayoutMode oldMode = config.ControlLayout;
-		int oldIndex = config.ActiveCustomPresetIndex;
-		bool wasDirty = modDirty;
-		foreach (KeyValuePair<int, MobileCustomPreset> pair in pendingPresetCopies)
-			config.CustomPresets[pair.Key] = MobileCustomControls.Clone(pair.Value);
-		var previousBuiltIn = config.EditedLayout(oldMode);
-		if (editingBuiltIn is { } mode) config.SetEditedLayout(mode, MobileCustomControls.Clone(editorDraft));
-		else {
-			config.CustomPresets[selectedCustomPreset] = MobileCustomControls.Clone(editorDraft);
-			config.ActiveCustomPresetIndex = selectedCustomPreset;
-			config.ControlLayout = MobileControlLayoutMode.Custom;
-		}
-		// Compare against the destination slot, including its inherited hotbar.
-		var previousOverride = config.InterfaceOverride;
-		var profile = config.InterfaceLayout;
-		const MobileInterfaceRegion region = MobileInterfaceRegion.Hotbar;
-		var before = profile?.Has(region) == true ? profile.Get(region) : null;
-		var after = editorHotbarProfile.Has(region) ? editorHotbarProfile.Get(region) : null;
-		if (before?.CenterX != after?.CenterX || before?.CenterY != after?.CenterY || before?.Scale != after?.Scale) {
-			var updated = profile?.Clone() ?? new MobileInterfaceLayoutProfile();
-			if (after == null) updated.Reset(region);
-			else updated.Set(region, after);
-			config.InterfaceLayout = updated;
-		}
-		modDirty = true;
-		if (!Save()) {
-			config.InterfaceLayout = previousOverride;
-			foreach (KeyValuePair<int, MobileCustomPreset> pair in originals) config.CustomPresets[pair.Key] = pair.Value;
-			config.ActiveCustomPresetIndex = oldIndex;
-			config.ControlLayout = oldMode;
-			if (editingBuiltIn.HasValue) config.SetEditedLayout(oldMode, previousBuiltIn);
-			modDirty = wasDirty;
-			return;
-		}
-		ResetCustomEditor();
-		FinishToolballEditor();
-	}
-
-	private void FinishToolballEditor()
-	{
-		if (!returnEditorToGame) return;
-		returnEditorToGame = false;
-		MobileInventorySystem.EndEditorInventory();
-		page = Page.Pause;
-		IngameOptions.Close();
-	}
-
-	private void DiscardCustomDraft()
-	{
-		addControlKind = null;
-		editorDraft = null;
-		editorHotbarProfile = null;
-		editorControls.Clear();
-		editorHistory = null;
-		pendingPresetCopies.Clear();
-		selectedControlId = null;
-		selectedRadialSlot = -1;
-		editorDragging = editorGestureChanged = false;
-		touchEditorView = TouchEditorView.Overview;
-		ClickSound();
-		FinishToolballEditor();
-	}
-
-	private MobileCustomPreset CustomOverviewPreset(MobileJoystickConfig config)
-		=> config?.CustomPresets?.ElementAtOrDefault(selectedCustomPreset);
-
-	private string CustomEditorPresetLabel(MobileCustomPreset preset)
-		=> editingBuiltIn is { } mode ? T(mode.ToString())
-			: CustomPresetLabel(selectedCustomPreset, preset?.Name ?? "Custom " + (selectedCustomPreset + 1));
-
-	private void OpenCustomOverview()
-	{
-		ResetCustomEditor();
-		SelectControlLayout(MobileControlLayoutMode.Custom);
-	}
-
-	private MobileControlLayoutMode? editingBuiltIn;
-
-	private void BeginCustomEdit(MobileCustomPreset current = null)
-	{
-		MobileJoystickConfig config = MobileJoystickConfig.Instance;
-		if (config == null) return;
-		MobileCustomControls.EnsureInitialized(config);
-		selectedCustomPreset = Math.Clamp(selectedCustomPreset, 0, MobileCustomControls.PresetCount - 1);
-		propertyPosition = null;
-		FinishPropertyDrag();
-		editorHotbarProfile = config.InterfaceLayoutFor(editingBuiltIn ?? MobileControlLayoutMode.Custom, selectedCustomPreset)?.Clone() ?? new();
-		editorDraft = MobileCustomControls.Clone(current ?? CustomOverviewPreset(config));
-		if (editorDraft.UseMobileLayoutPositions) {
-			int width = PlayerInput.RealScreenWidth, height = PlayerInput.RealScreenHeight;
-			RefreshEditorControls(config, editorDraft, width, height);
-			editorDraft.UseMobileLayoutPositions = false;
-			foreach (var control in editorDraft.Controls)
-				if (!MobileJoystickLayout.IsHotbarButton(editorDraft, control) && editorControls.TryGetValue(control.Id, out var button))
-					MobileJoystickLayout.SetCustomControlCenter(config, editorDraft, control, width, height, button.Center);
-		}
-		editorHistory = new MobileControlEditorHistory(editorDraft, editorHotbarProfile);
-		pendingPresetCopies.Clear();
-		selectedControlId = null;
-		selectedRadialSlot = -1;
-		addControlKind = null;
-		presetPickerOpen = false;
-		touchEditorView = TouchEditorView.Edit;
-		ClickSound();
-	}
-
-	private void ResetCustomEditor()
-	{
-		editingBuiltIn = null;
-		FinishPropertyDrag();
-		propertyTextureRequest = null;
-		propertyTextureOwner = null;
-		FinishModName(false);
-		addControlKind = null;
-		MobileJoystickConfig config = MobileJoystickConfig.Instance;
-		touchEditorView = TouchEditorView.Overview;
-		pickerReturnView = TouchEditorView.Overview;
-		selectedCustomPreset = Math.Clamp(config?.ActiveCustomPresetIndex ?? 0, 0, MobileCustomControls.PresetCount - 1);
-		selectedRadialSlot = -1;
-		selectedControlId = null;
-		editorDraft = null;
-		editorHotbarProfile = null;
-		editorControls.Clear();
-		editorHistory = null;
-		pendingPresetCopies.Clear();
-		presetPickerOpen = false;
-		editorDragging = editorGestureChanged = false;
-	}
-
-	private void SelectControlLayout(MobileControlLayoutMode mode)
-	{
-		touchEditorTab = mode switch { MobileControlLayoutMode.Custom => 2, MobileControlLayoutMode.Advanced => 1, _ => 0 };
-		MobileJoystickConfig config = MobileJoystickConfig.Instance;
-		if (config != null && config.ControlLayout != mode) {
-			config.ControlLayout = mode;
-			modDirty = true;
-		}
-	}
-
-	private Rectangle EditorAt(float x, float y, float width, float height) => new(
-		touchEditorPanel.X + (int)(x * layout.Scale), touchEditorPanel.Y + (int)(y * layout.Scale),
-		Math.Max(1, (int)(width * layout.Scale)), Math.Max(1, (int)(height * layout.Scale)));
-
-	private bool EditorPressed(Rectangle bounds)
-		=> !editorInputBlocked && down && !waitForRelease && !scrolling && bounds.Contains(pressPosition.ToPoint()) && bounds.Contains(pointer.ToPoint());
-
-	internal static string CustomPresetLabel(int slot, string name)
-	{
-		for (int i = 1; i <= MobileCustomControls.PresetCount; i++)
-			if (name == "Custom " + i) return MobileSettingsCatalog.Text("CustomPresetName", i);
-		// The launcher assigns stable IDs to shipped packs. Imported copies get their own IDs.
-		if (slot == 0) {
-			return (MobileJoystickConfig.Instance?.ActiveLayoutPackId, name) switch {
-				(MobileJoystickConfig.DefaultLayoutPackId, "默认布局") => T("DefaultLayoutName"),
-				("5455188a-9162-3731-801d-a71107b44bf9", "灾厄实用简洁布局") => T("CalamityLayoutName"),
-				("1bd16ab0-b88d-3a75-919f-cb0646ea8329", "玩家自创") => T("PlayerLayoutName"),
-				_ => name
-			};
-		}
-		return name;
-	}
-
-	private void DrawEditorDropdownArrow(SpriteBatch sb, Rectangle row)
-	{
-		MobileMenuFrame.DropdownDivider(sb, row, layout.Scale);
-		Texture2D arrow = Texture("WorldDropdown");
-		sb.Draw(arrow, new Vector2(row.Right - 22 * layout.Scale, row.Center.Y), null, Color.White, -MathHelper.PiOver2,
-			arrow.Size() * .5f, 20 * layout.Scale / Math.Max(arrow.Width, arrow.Height), SpriteEffects.None, 0f);
-	}
-
-	private void DrawEditorSurface(SpriteBatch sb, Rectangle bounds, bool selected = false, bool enabled = true)
-	{
-		bool held = enabled && EditorPressed(bounds);
-		string texture = held ? "EditorPressed" : selected ? "EditorSelected" : "EditorButton";
-		MobileMenuFrame.Draw(sb, Texture(texture), bounds, enabled ? Color.White : Color.White * .5f, layout.Scale, 8,
-			UiTextureAssets.UseMobileTextures || MobileInterfaceSkin.Active ? new Color(185, 185, 215) * (enabled ? 1f : .5f) : null);
-	}
-
-	private void DrawEditorSwitch(SpriteBatch sb, Rectangle bounds, string label, bool active, string glyph)
-	{
-		DrawEditorSurface(sb, bounds, active);
-		if (!UiTextureAssets.UseMobileTextures) {
-			int side = Math.Max(1, (int)(24 * layout.Scale));
-			int inset = (int)(8 * layout.Scale);
-			sb.Draw(UiTextureAssets.Request(glyph).Value,
-				new Rectangle(bounds.X + inset, bounds.Center.Y - side / 2, side, side), Color.White * (active ? 1f : .7f));
-			bounds = new Rectangle(bounds.X + inset + side, bounds.Y, bounds.Width - side - inset * 2, bounds.Height);
-		}
-		Label(sb, label, bounds, .64f, true);
-	}
-
-	private void DrawEditorToolSurface(SpriteBatch sb, Rectangle bounds, bool enabled = true)
-	{
-		MobileMenuFrame.Draw(sb, Texture(enabled && EditorPressed(bounds) ? "EditorPressed" : "EditorToolButton"),
-			bounds, Color.White, layout.Scale, 8);
-	}
-
-	private void DrawEditorPanel(SpriteBatch sb, Rectangle bounds)
-	{
-		if (UiTextureAssets.UseMobileTextures)
-			MobileMenuFrame.Draw(sb, Texture("EditorSelected"), bounds, new Color(130, 150, 120, 205), layout.Scale, 8);
-		else
-			MobileMenuFrame.Draw(sb, Texture("Panel"), bounds, Color.White * .96f, layout.Scale, 20);
-	}
-
-	private void DrawEditorTab(SpriteBatch sb, Rectangle bounds, string icon, string text, bool active)
-	{
-		DrawEditorSurface(sb, bounds, active);
-		Texture2D tabIcon = EditorTabTexture(icon);
-		int size = Math.Max(20, (int)(30 * layout.Scale));
-		Rectangle iconBounds = new(bounds.X + (int)(8 * layout.Scale), bounds.Center.Y - size / 2, size, size);
-		sb.Draw(tabIcon, iconBounds, active ? Color.White : Color.White * .65f);
-		Label(sb, text, new Rectangle(iconBounds.Right, bounds.Y, bounds.Right - iconBounds.Right - (int)(5 * layout.Scale), bounds.Height), .75f, true, display: true);
-	}
-
-	private Texture2D EditorTabTexture(string name)
-	{
-		string menuPath = $"MobileJoystick/Assets/MobileMenu/{name}";
-		if (UiTextureAssets.HasAsset(menuPath)) return Texture(name);
-		string inventoryPath = $"MobileJoystick/Assets/MobileInventory/{name}";
-		if (UiTextureAssets.HasAsset(inventoryPath))
-			return UiTextureAssets.Request(inventoryPath, AssetRequestMode.ImmediateLoad).Value;
-		return ControlTexture(name);
-	}
-
-	private void DrawEditorFooterButton(SpriteBatch sb, Rectangle bounds, string icon, string text)
-	{
-		if (icon == "EditorApply" && !UiTextureAssets.UseMobileTextures && !EditorPressed(bounds))
-			MobileMenuFrame.Draw(sb, Texture("EditorActionGreen"), bounds, Color.White, layout.Scale, 8);
-		else DrawEditorSurface(sb, bounds);
-		Texture2D buttonIcon = UiTextureAssets.HasAsset($"MobileJoystick/Assets/MobileMenu/{icon}") ? Texture(icon) : ControlTexture(icon);
-		if (buttonIcon != null) {
-			int size = Math.Max(20, (int)(28 * layout.Scale));
-			Rectangle iconBounds = new(bounds.X + (int)(10 * layout.Scale), bounds.Center.Y - size / 2, size, size);
-			sb.Draw(buttonIcon, iconBounds, Color.White);
-			Label(sb, text, new Rectangle(iconBounds.Right, bounds.Y, bounds.Right - iconBounds.Right - (int)(8 * layout.Scale), bounds.Height), .76f, true, display: true);
-		}
-		else Label(sb, text, bounds, .76f, true, display: true);
-	}
-
-	private void DrawEditorPresetLegacy(SpriteBatch sb)
-	{
-		Rectangle preset = EditorAt(62, 66, 230, 44);
-		Rectangle edit = EditorAt(300, 66, 226, 44);
-		Nine(sb, "Button", preset, new Color(119, 132, 172));
-		Label(sb, T("CustomFirst"), new Rectangle(preset.X, preset.Y, preset.Width - (int)(30 * layout.Scale), preset.Height), .76f, true);
-		Label(sb, ">", new Rectangle(preset.Right - (int)(30 * layout.Scale), preset.Y, (int)(25 * layout.Scale), preset.Height), .9f, true, Color.White * .85f);
-		Nine(sb, "Button", edit, new Color(130, 190, 211));
-		Texture2D gear = ControlTexture("Settings");
-		if (gear != null) {
-			int size = Math.Max(20, (int)(27 * layout.Scale));
-			Rectangle icon = new(edit.X + (int)(12 * layout.Scale), edit.Center.Y - size / 2, size, size);
-			sb.Draw(gear, icon, Color.White);
-			Label(sb, T("Edit"), new Rectangle(icon.Right, edit.Y, edit.Right - icon.Right, edit.Height), .76f, true, display: true);
-		}
-		else Label(sb, T("Edit"), edit, .76f, true, display: true);
-	}
-
-	private void DrawTouchEditorControls(SpriteBatch sb, MobileControlLayout controls, bool editable)
-	{
-		Color color = Color.White * (MobileJoystickConfig.Instance?.Opacity ?? .78f);
-        NativeControlTheme.Stick(sb, MobileJoystickRole.Move, controls.JoystickCenter,
-            controls.JoystickRadius, PreviewStickOffset(controls.JoystickCenter, controls.JoystickRadius), color);
-        if (controls.AttackRadius > 0f)
-            NativeControlTheme.Stick(sb, MobileJoystickRole.Aim, controls.AttackCenter,
-                controls.AttackRadius, PreviewStickOffset(controls.AttackCenter, controls.AttackRadius), color);
-        foreach (MobileControlButton button in controls.Buttons) {
-            if (button.Action is MobileControlAction.Inventory or MobileControlAction.Settings) continue;
-            MobileControlArtwork.DrawButton(sb, button.Action, button.Center, button.Radius, color,
-                PreviewControlHeld(button), textureName: button.TextureName);
-        }
-		if (editable) {
-			DrawControlLabel(sb, T("Move"), controls.JoystickCenter, controls.JoystickRadius);
-			if (controls.AttackRadius > 0f) DrawControlLabel(sb, T("Aim"), controls.AttackCenter, controls.AttackRadius);
-		}
-	}
-
-	private void DrawControlLabel(SpriteBatch sb, string text, Vector2 center, float radius)
-	{
-		Rectangle bounds = new((int)(center.X - radius), (int)(center.Y - radius), (int)(radius * 2f), (int)(radius * 2f));
-		Label(sb, text, bounds, .55f, true, Color.White * .9f);
-	}
-
-	private void DrawControlTexture(SpriteBatch sb, string name, Vector2 center, float maxSize, Color color)
-        => NativeControlTheme.Legacy(sb, name, center, maxSize, color);
-
-    private static Texture2D ControlTexture(string name) => NativeControlTheme.Texture(name);
-
-	private void UpdateTouchEditorDrag(MobileControlLayout controls)
-	{
-		MobileJoystickConfig config = MobileJoystickConfig.Instance;
-		if (config == null) return;
-		if (pressed && !consumed) {
-			if (Vector2.DistanceSquared(pointer, controls.JoystickCenter) <= controls.JoystickRadius * controls.JoystickRadius) {
-				draggingLeftStick = true;
-				dragStartPointer = pointer;
-				dragStartOffset = new Vector2(config.LeftStickOffsetX, config.LeftStickOffsetY);
-				consumed = true;
-			}
-			else if (Vector2.DistanceSquared(pointer, controls.AttackCenter) <= controls.AttackRadius * controls.AttackRadius) {
-				draggingRightStick = true;
-				dragStartPointer = pointer;
-				dragStartOffset = new Vector2(config.RightStickOffsetX, config.RightStickOffsetY);
-				consumed = true;
-			}
-		}
-
-		if (draggingLeftStick || draggingRightStick) {
-			float resolution = MobileControlViewport.Resolution(PlayerInput.RealScreenWidth, PlayerInput.RealScreenHeight);
-			if (resolution <= 0f) return;
-			Vector2 offset = dragStartOffset + (pointer - dragStartPointer) / resolution;
-			if (draggingLeftStick) {
-				config.LeftStickOffsetX = Math.Clamp(offset.X, -800f, 800f);
-				config.LeftStickOffsetY = Math.Clamp(offset.Y, -800f, 800f);
-			}
-			else {
-				config.RightStickOffsetX = Math.Clamp(offset.X, -800f, 800f);
-				config.RightStickOffsetY = Math.Clamp(offset.Y, -800f, 800f);
-			}
-			modDirty = true;
-			consumed = true;
-			if (released || !down) {
-				draggingLeftStick = draggingRightStick = false;
-				Save();
-			}
-		}
-	}
 
 	private void DrawSettings(SpriteBatch sb)
 	{

@@ -1,7 +1,9 @@
 package app.com.tmlpocket.core.runtime
 
-import app.com.tmlpocket.feature.launcher.resolveLauncherThemeStyle
-import app.com.tmlpocket.feature.launcher.resolveLauncherThemeMode
+import app.com.tmlpocket.core.localization.localeFixture
+import app.com.tmlpocket.core.config.DotnetRuntime
+import app.com.tmlpocket.feature.settings.resolveLauncherThemeStyle
+import app.com.tmlpocket.feature.settings.resolveLauncherThemeMode
 import java.io.BufferedInputStream
 import java.io.File
 import java.security.MessageDigest
@@ -135,10 +137,11 @@ class AssetArchiveTest {
         }
         assertTrue(text.startsWith("{\"k\":["))
         assertTrue(text.contains("\"en\":["))
+        assertTrue(text.contains("\"zh\":["))
         assertTrue(text.contains("\"ru\":["))
         assertTrue(text.contains("\"es\":["))
         assertTrue(text.contains("\"pt\":["))
-        assertTrue(text.contains("\"设置\""))
+        assertTrue(text.contains(localeFixture("settings")))
         assertTrue(text.contains("\"Settings\""))
         assertTrue(text.contains("PerformanceFixes"))
         assertTrue(text.contains("Download .NET Runtime"))

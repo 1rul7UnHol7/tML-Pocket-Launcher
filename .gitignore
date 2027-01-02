@@ -23,6 +23,7 @@ local-content/
 # Local tooling, generated diagnostics and imported games
 local.properties
 **/.kotlin/
+/scripts/design/node_modules/
 hs_err_*.log
 replay_*.log
 *.7z

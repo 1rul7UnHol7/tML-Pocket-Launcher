@@ -1,23 +1,37 @@
 #include "jni_entry.hpp"
 
+#include <array>
 #include <atomic>
-#include <deque>
+#include <cstddef>
 #include <mutex>
 #include <pthread.h>
 
 #include "logger.hpp"
 
 namespace {
-std::atomic<bool> g_hardware_input{false};
+// Return values shared with HardwareMouse.Read. A keyboard never supplies mouse buttons.
+enum MouseSource { Touch = 0, Absolute = 1, AbsoluteChanged = 2, Relative = 3, Keyboard = 4 };
+bool keyboard_active = false;
+bool relative_mouse = false;
 struct MouseSample {
     float x, y;
     int buttons;
 };
 std::mutex mouse_mutex;
 MouseSample latest_mouse{};
-std::deque<MouseSample> mouse_edges;
+constexpr std::size_t kMouseEdgeCapacity = 64;
+std::array<MouseSample, kMouseEdgeCapacity> mouse_edges{};
+std::size_t mouse_edge_head = 0;
+std::size_t mouse_edge_count = 0;
 bool mouse_available = false;
 bool mouse_changed = false;
+std::atomic<bool> g_hw_input_active{false};
+
+inline void update_hw_input_fast_flag() {
+    g_hw_input_active.store(
+        keyboard_active || relative_mouse || mouse_available || mouse_edge_count > 0,
+        std::memory_order_release);
+}
 std::atomic<JavaVM*> g_vm{nullptr};
 pthread_key_t g_detach_key{};
 std::atomic<bool> g_detach_key_ready{false};
@@ -84,19 +98,21 @@ extern "C" void rs_bridge_detach_current_thread() {
 }
 
 extern "C" JNIEXPORT void JNICALL
-Java_app_com_tmlpocket_feature_game_GameHostActivity_nativeSetHardwareInput(JNIEnv*, jobject, jboolean active) {
+Java_app_com_tmlpocket_feature_game_GameHostActivity_nativeSetHardwareKeyboard(JNIEnv*, jobject, jboolean active) {
     std::lock_guard lock(mouse_mutex);
-    mouse_available = false;
-    mouse_edges.clear();
-    g_hardware_input.store(active == JNI_TRUE, std::memory_order_relaxed);
+    keyboard_active = active == JNI_TRUE;
+    update_hw_input_fast_flag();
 }
 
 extern "C" JNIEXPORT void JNICALL
 Java_app_com_tmlpocket_feature_game_GameHostActivity_nativeSurfaceMouse(JNIEnv*, jobject, jfloat x, jfloat y, jint buttons) {
     std::lock_guard lock(mouse_mutex);
+    relative_mouse = buttons == -1;
     if (buttons < 0) {
-        mouse_available = false;
-        mouse_edges.clear();
+        mouse_available = mouse_changed = false;
+        mouse_edge_head = 0;
+        mouse_edge_count = 0;
+        update_hw_input_fast_flag();
         return;
     }
     const int previous = mouse_available ? latest_mouse.buttons : 0;
@@ -104,26 +120,32 @@ Java_app_com_tmlpocket_feature_game_GameHostActivity_nativeSurfaceMouse(JNIEnv*,
     mouse_available = mouse_changed = true;
     if (previous != buttons) {
         // Only button transitions need replay. Bound the backlog across long game stalls.
-        if (mouse_edges.size() >= 64) mouse_edges.clear();
-        mouse_edges.push_back(latest_mouse);
+        if (mouse_edge_count >= kMouseEdgeCapacity) {
+            mouse_edge_head = 0;
+            mouse_edge_count = 0;
+        }
+        mouse_edges[(mouse_edge_head + mouse_edge_count) % kMouseEdgeCapacity] = latest_mouse;
+        ++mouse_edge_count;
     }
+    update_hw_input_fast_flag();
 }
 
 extern "C" JNIEXPORT int tml_pocket_read_surface_mouse(float* x, float* y, int* buttons) {
-    if (!g_hardware_input.load(std::memory_order_relaxed)) return 0;
+    if (!g_hw_input_active.load(std::memory_order_acquire)) return Touch;
     std::lock_guard lock(mouse_mutex);
-    if (!mouse_available) return 0;
-    const bool edge = !mouse_edges.empty();
-    const auto sample = edge ? mouse_edges.front() : latest_mouse;
-    if (edge) mouse_edges.pop_front();
+    if (relative_mouse) return Relative;
+    if (!mouse_available) return keyboard_active ? Keyboard : Touch;
+    const bool edge = mouse_edge_count > 0;
+    MouseSample sample = latest_mouse;
+    if (edge) {
+        sample = mouse_edges[mouse_edge_head];
+        mouse_edge_head = (mouse_edge_head + 1) % kMouseEdgeCapacity;
+        --mouse_edge_count;
+    }
     *x = sample.x;
     *y = sample.y;
     *buttons = sample.buttons;
     const bool changed = edge || mouse_changed;
     if (!edge) mouse_changed = false;
-    return changed ? 2 : 1;
-}
-
-extern "C" JNIEXPORT int tml_pocket_hardware_input_active() {
-    return g_hardware_input.load(std::memory_order_relaxed) ? 1 : 0;
+    return changed ? AbsoluteChanged : Absolute;
 }

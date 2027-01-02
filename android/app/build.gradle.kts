@@ -5,7 +5,18 @@ plugins {
     alias(libs.plugins.compose.compiler)
 }
 
-val arm32 = providers.gradleProperty("arm32").isPresent
+fun gradleFlag(name: String): Boolean? =
+    providers.gradleProperty(name).orNull?.trim()?.lowercase()?.let { it.isEmpty() || it == "true" || it == "1" }
+
+val arm32 = gradleFlag("arm32") == true
+val deckDistribution = rootDir.resolve("../build/deck-pocket-zink")
+val deckPocket = !arm32 && (gradleFlag("deckPocket") ?: deckDistribution.resolve("assets/steam/tool/launch").isFile)
+val deckAssets = listOf(
+    "steam/MaliBridge-LICENSE.txt", "steam/MaliBridge-NOTICE.txt",
+    "wayland/keymap.xkb", "steam/Deck-Pocket-LICENSE.txt", "steam/libddnatv-hook.so",
+    "steam/libdeck_sysv.so", "steam/steam-lsof", "steam/taskset", "steam/tool/launch",
+    "steam/tool/compatibilitytool.vdf", "steam/tool/toolmanifest.vdf",
+)
 val inferTester = providers.gradleProperty("inferTester").isPresent
 abstract class DotnetRuntimeAssets : Exec() {
     @get:OutputDirectory
@@ -25,7 +36,7 @@ val prepareDotnet11Runtime by tasks.registering(DotnetRuntimeAssets::class) {
     }
 }
 
-abstract class MobileControlAssets : Sync() {
+abstract class GeneratedAssets : Sync() {
     @get:OutputDirectory
     abstract val assetsDirectory: DirectoryProperty
 }
@@ -65,7 +76,16 @@ val prepareLauncherAssets by tasks.registering(Exec::class) {
     }
 }
 
-val prepareMobileControlAssets by tasks.registering(MobileControlAssets::class) {
+val prepareDeckAssets by tasks.registering(GeneratedAssets::class) {
+    assetsDirectory.set(layout.buildDirectory.dir("generated/deckAssets"))
+    from(deckDistribution.resolve("assets")) {
+        // Older staging directories can also contain an entire Linux runtime.
+        include(deckAssets)
+    }
+    into(assetsDirectory)
+}
+
+val prepareMobileControlAssets by tasks.registering(GeneratedAssets::class) {
     assetsDirectory.set(layout.buildDirectory.dir("generated/mobileControlAssets"))
     from("../../managed/MobileLauncher.Gameplay/Assets/APK-SPRITES.json") {
         into("mobile-controls")
@@ -83,15 +103,10 @@ val prepareMobileControlAssets by tasks.registering(MobileControlAssets::class) 
     }
     into(assetsDirectory)
 }
-val preparePatchCatalog by tasks.registering(MobileControlAssets::class) {
+val preparePatchCatalog by tasks.registering(GeneratedAssets::class) {
     from("../../external/tML-Pocket-Patches") {
         include("Game/manifest.json", "Mods/*/manifest.json")
         into("patches")
-    }
-    for (name in listOf("Calamity", "Fargo", "Wrath")) {
-        from(zipTree(file("../../plugins/BossEffects/$name.tmlpatch"))) {
-            into("patches/BossEffects/$name")
-        }
     }
     into(assetsDirectory)
     assetsDirectory.set(layout.buildDirectory.dir("generated/patchCatalog"))
@@ -99,6 +114,7 @@ val preparePatchCatalog by tasks.registering(MobileControlAssets::class) {
 
 androidComponents {
     onVariants(selector().all()) { variant ->
+        if (deckPocket) variant.sources.assets?.addGeneratedSourceDirectory(prepareDeckAssets) { it.assetsDirectory }
         variant.sources.assets?.addGeneratedSourceDirectory(preparePatchCatalog) { it.assetsDirectory }
         variant.sources.assets?.addGeneratedSourceDirectory(prepareMobileControlAssets) { it.assetsDirectory }
         if (arm32) variant.sources.assets?.addGeneratedSourceDirectory(prepareDotnet11Runtime) { it.assetsDirectory }
@@ -120,6 +136,7 @@ android {
 
     defaultConfig {
         applicationId = "app.com.tmlpocket"
+        testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         val antutuCompat = providers.gradleProperty("antutuCompat").isPresent
         val previewBuild = !antutuCompat && providers.gradleProperty("previewBuild").map { it != "false" }.getOrElse(true)
         val localProps = Properties().apply {
@@ -163,10 +180,14 @@ android {
             "DISCORD_LARGE_IMAGE",
             "\"${discordLargeImage.replace("\\", "\\\\").replace("\"", "\\\"")}\""
         )
+        buildConfigField("boolean", "DECK_POCKET", deckPocket.toString())
+        val fullClient = gradleFlag("deckFullClient") == true
+        buildConfigField("boolean", "DECK_COMPACT_CLIENT", (deckPocket && !fullClient).toString())
+        buildConfigField("boolean", "DECK_RESTORE_CLIENT", fullClient.toString())
         minSdk = if (arm32) 25 else 28
         targetSdk = 37
-        versionCode = if (previewBuild) 1040504 else 1040431
-        versionName = if (previewBuild) "0.2.1.56" else "0.2.1.5"
+        versionCode = if (previewBuild) 1040509 else 1040438
+        versionName = "0.2.2.1"
 
         externalNativeBuild {
             cmake {
@@ -176,6 +197,17 @@ android {
                     "-DCMAKE_CXX_STANDARD=20"
                 )
                 arguments += "-DTML_MOBILE_TERRARIA_CONVERTER=ON"
+                providers.gradleProperty("cargoExecutable").orNull?.let { executable ->
+                    arguments += "-DTML_CARGO_EXECUTABLE=$executable"
+                }
+                providers.gradleProperty("rustcExecutable").orNull?.let { executable ->
+                    arguments += "-DTML_RUSTC_EXECUTABLE=${file(executable).absolutePath}"
+                }
+                providers.gradleProperty("nativeLinkerFlags").orNull?.let { flags ->
+                    arguments += "-DCMAKE_EXE_LINKER_FLAGS=$flags"
+                    arguments += "-DCMAKE_SHARED_LINKER_FLAGS=$flags"
+                    arguments += "-DCMAKE_MODULE_LINKER_FLAGS=$flags"
+                }
                 for (dependency in listOf("MOBILE_VGMSTREAM", "MOBILE_OGG", "MOBILE_VORBIS", "MOBILE_LZ4", "SDL2_COMPAT", "ARM_ASTCENC", "THEORAFILE", "ADRENOTOOLS")) {
                     val key = "FETCHCONTENT_SOURCE_DIR_$dependency"
                     providers.gradleProperty(key).orNull?.let { arguments += "-D$key=${file(it).absolutePath}" }
@@ -269,7 +301,20 @@ android {
     }
 
 
+    sourceSets["main"].resources.srcDir("../../shared/controls")
     if (!arm32) sourceSets["main"].assets.directories.add("src/arm64/assets")
+
+    if (deckPocket) {
+        require(deckAssets.all { deckDistribution.resolve("assets/$it").isFile } &&
+            listOf("libddexec.so", "libvkbridge_server.so", "libvulkan_droidbridge.so").all {
+                deckDistribution.resolve("jniLibs/arm64-v8a/$it").isFile
+            }) {
+            "Run build_deck_bridge.py and prepare_deck_pocket.py before building Deck Pocket."
+        }
+        sourceSets["main"].apply {
+            jniLibs.srcDir(deckDistribution.resolve("jniLibs"))
+        }
+    }
 
     packaging {
         dex {
@@ -277,6 +322,10 @@ android {
         }
         jniLibs {
             useLegacyPackaging = true
+            if (deckPocket) {
+                keepDebugSymbols += deckDistribution.resolve("jniLibs/arm64-v8a")
+                    .listFiles().orEmpty().map { "**/" + it.name }
+            }
         }
         resources {
             excludes += listOf(
@@ -308,8 +357,12 @@ dependencies {
     implementation(libs.games.frame.pacing)
     implementation(libs.commons.compress)
     implementation(libs.xz)
+    implementation("com.google.code.gson:gson:2.11.0")
     val discordSdk = file("libs/discord_partner_sdk.aar")
     if (discordSdk.isFile) implementation(files(discordSdk))
     testImplementation("junit:junit:4.13.2")
     testImplementation("org.json:json:20251224")
+    androidTestImplementation("androidx.test:core:1.6.1")
+    androidTestImplementation("androidx.test:runner:1.6.2")
+    androidTestImplementation("androidx.test.ext:junit:1.2.1")
 }

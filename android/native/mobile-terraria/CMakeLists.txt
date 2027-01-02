@@ -161,7 +161,7 @@ add_dependencies(terraria_converter tml_converter_rs_build)
 target_compile_features(terraria_converter PRIVATE cxx_std_20)
 set_source_files_properties("${mobile_lz4_SOURCE_DIR}/lib/lz4.c" PROPERTIES COMPILE_DEFINITIONS "LZ4LIB_VISIBILITY=")
 # Debug APKs also transcode the full soundtrack on the device; Release strips unused codecs/sections.
-foreach(target IN ITEMS terraria_converter libvgmstream vorbis ogg)
+foreach(target IN ITEMS terraria_converter libvgmstream vorbis vorbisfile ogg)
     target_compile_options(${target} PRIVATE
         "$<$<CONFIG:Debug>:-O2>"
         "$<$<NOT:$<CONFIG:Debug>>:-Os;-ffunction-sections;-fdata-sections;-flto=thin>"

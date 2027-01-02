@@ -11,11 +11,27 @@ namespace MobileJoystick;
 // Pack sprites replace individual artwork layers; game items remain dynamic.
 internal static class MobileControlArtwork
 {
+	internal static bool PeArtwork => UiTextureAssets.UseMobileTextures;
+	internal static SamplerState ControlSampler => PeArtwork ? SamplerState.PointClamp : SamplerState.LinearClamp;
+
 	internal static string AimKnobTexture => MobileJoystickInput.AimAndUseMode && MobileJoystickInput.GetHeldItem() is { IsAir: false }
 		? "AttackAimUse" : "AttackAimOnly";
 
 	internal static bool ShowLockedTarget(MobileControlAction action)
 		=> action == MobileControlAction.TargetLockToggle && MobileJoystickInput.TargetLockEnabled;
+
+	// A saved layout gives even the default grapple an ID. Only explicit artwork replaces the pad.
+	internal static MobileControlButton? GrappleKnob(MobileControlButton button, Vector2 offset)
+	{
+		if (button.Action != MobileControlAction.Grapple || button.Launcher != null
+			|| (button.Appearance ?? button.CustomControl?.Appearance) is { GameSurface: false }
+			|| !string.IsNullOrWhiteSpace(button.CustomTexture)) return null;
+		string texture = button.CustomControl?.TextureName ?? button.TextureName;
+		if (!UsesDefaultTexture(texture, "GrappleHook") && !(button.CustomControl?.Kind == MobileCustomControlKind.Joystick
+			&& NativeControlTheme.UsesDefaultKnob(MobileJoystickRole.Grapple, texture))) return null;
+		float radius = button.Radius * ControlLayoutRules.Shared.GrappleFace;
+		return button with { Center = button.Center + offset * button.Radius, Radius = radius, Dimensions = new Vector2(radius * 2f) };
+	}
 
 	private static uint cachedActionTick = uint.MaxValue;
 	private static int cachedActionPlayer = -1;
@@ -37,7 +53,8 @@ internal static class MobileControlArtwork
 			return null;
 		}
 		Player player = Main.LocalPlayer;
-		if (action is MobileControlAction.UseItem) return player.HeldItem;
+		if (action is MobileControlAction.UseItem)
+			return Main.playerInventory ? MobileInventorySystem.HighlightedQueryItem ?? player.HeldItem : player.HeldItem;
 		if (action is MobileControlAction.Interact) return MobileJoystickInput.GetPriorityRightClickOrHeldItem();
 		if (action is MobileControlAction.Mount or MobileControlAction.QuickMount) return player.miscEquips[3];
 		if (action is not (MobileControlAction.Grapple or MobileControlAction.Heal or MobileControlAction.Mana)) return null;
@@ -77,15 +94,8 @@ internal static class MobileControlArtwork
 	}
 
 	internal static bool DrawButton(SpriteBatch batch, MobileControlAction action, Vector2 center,
-		float radius, Color color, bool highlighted = false, Item itemOverride = null, string textureName = null, bool resolveItem = true)
+		float radius, Color color, bool highlighted = false, Item itemOverride = null, string textureName = null)
 	{
-		if (action == MobileControlAction.TogglePointerMode) {
-			NativeControlTheme.Legacy(batch, highlighted ? "PhonePressedCircle" : "PhoneTealCircle",
-				center, radius * 2f, highlighted ? Color.White : color);
-			DrawPointerModeIcon(batch, center, radius * 1.35f,
-				MobileTrackpad.Enabled ? new Color(244, 218, 106) * (color.A / 255f) : color);
-			return true;
-		}
 		string defaultTexture = MobileJoystickLayout.GetDefaultTexture(action);
 		bool custom = !UsesDefaultTexture(textureName, defaultTexture) && textureName != "HeldItem";
 		ControlTextureEntry entry = custom ? DefaultControlTextures.FindTexture(textureName) : null;
@@ -104,28 +114,43 @@ internal static class MobileControlArtwork
 		if (!gamePotionArtwork && !ShowLockedTarget(action) && entry != null && entry.Category != "surface"
 			&& DefaultControlTextures.TryDraw(batch, textureName, center, radius * 2f, color)) return true;
 		string background = entry?.Category == "surface" ? textureName : GetButtonBackground(action);
-		if (background == null && UiTextureAssets.UseCalamityTextures && action is
+		bool pe = PeArtwork && !custom;
+		if (pe && action == MobileControlAction.Zoom) background = "PhoneTealCircle";
+		if (background == null && UiTextureAssets.UseOrnateTextures && action is
 			MobileControlAction.AutoSelect or MobileControlAction.CycleUseProfile or MobileControlAction.MapAlphaCycle)
 			background = "PhoneTealCircle";
 		if (background == null && action == MobileControlAction.AutoSelect)
 			return DrawActionIcon(batch, action, center, radius * 2f, color);
 		if (background == null) {
+			if (!custom && action is MobileControlAction.Inventory or MobileControlAction.Settings)
+				radius *= ControlLayoutRules.Shared.HotbarFace * (highlighted ? 1.1f : 1f);
 			NativeControlTheme.Legacy(batch, defaultTexture, center, radius * 2f, highlighted ? Color.White : color);
 			return true;
 		}
-		Item item = itemOverride ?? (resolveItem ? GetActionItem(action) : null);
+		Item item = itemOverride ?? GetActionItem(action);
 		if (UiTextureAssets.UseMobileTextures && !highlighted && entry == null &&
 			action is (MobileControlAction.Grapple or MobileControlAction.Mount or MobileControlAction.QuickMount)
 			&& item is not { IsAir: false }) color *= .52f;
 		if (entry?.Category != "surface" || !DefaultControlTextures.TryDraw(batch, background, center, radius * 2f, highlighted ? Color.White : color))
 			NativeControlTheme.Legacy(batch, highlighted && entry == null ? "PhonePressedCircle" : background,
 				center, radius * 2f, highlighted ? Color.White : color);
-		if (action == MobileControlAction.Interact && MobileInteractionArtwork.DrawTarget(batch, center, radius * 1.35f, color)) return true;
+		if (pe && action == MobileControlAction.Zoom) {
+			Vector2 shift = new(radius * .51f, 0);
+			DefaultControlTextures.TryDraw(batch, "PhoneZoomOutGlyph", center - shift, radius * .76f, color);
+			DefaultControlTextures.TryDraw(batch, "PhoneZoomInGlyph", center + shift, radius * .76f, color);
+			return true;
+		}
+		float iconSize = radius * (pe ? action switch {
+			MobileControlAction.TargetLockToggle => 1.35f,
+			MobileControlAction.UseItem or MobileControlAction.Grapple => 1.2f,
+			_ => 1.1f
+		} : 1.35f);
+		if (action == MobileControlAction.Interact && MobileInteractionArtwork.DrawTarget(batch, center, iconSize, color)) return true;
 		if (item is { IsAir: false })
-			MobileJoystickSystem.DrawButtonItemIcon(batch, item, center, radius * 1.35f, color);
+			MobileJoystickSystem.DrawButtonItemIcon(batch, item, center, iconSize, color);
 		else {
-			float insetScale = !UiTextureAssets.UseMobileTextures && entry == null ? 4f / 3f : 1.35f;
-			DrawDefaultActionIcon(batch, action, center, radius * insetScale, color);
+			if (!UiTextureAssets.UseMobileTextures && entry == null) iconSize = radius * (4f / 3f);
+			DrawDefaultActionIcon(batch, action, center, iconSize, color);
 		}
 		return true;
 	}
@@ -149,6 +174,16 @@ internal static class MobileControlArtwork
 	internal static void DrawQuickPotions(SpriteBatch batch, Vector2 center, float radius, Color color)
 	{
 		NativeControlTheme.Legacy(batch, "PhoneTealCircle", center, radius * 2f, color);
+		if (PeArtwork && !Main.gameMenu && Main.myPlayer >= 0 && Main.myPlayer < Main.maxPlayers) {
+			float size = radius * .66f;
+			var player = Main.LocalPlayer;
+			DrawPotionItemIcon(batch, MobileControlAction.Heal, center - Vector2.UnitY * radius * .5f,
+				size, player.statLife < player.statLifeMax2 ? color : color * .36f);
+			DrawPotionItemIcon(batch, MobileControlAction.Mana, center + Vector2.UnitX * radius * .5f,
+				size, player.statMana < player.statManaMax2 ? color : color * .36f);
+			DrawItemTypeIcon(batch, ItemID.SpelunkerPotion, center + Vector2.UnitY * radius * .5f, size, color);
+			return;
+		}
 		DrawPotionIcons(batch, center, radius, color);
 	}
 
@@ -197,7 +232,7 @@ internal static class MobileControlArtwork
 			or MobileControlAction.SmartCursor or MobileControlAction.ToggleGameControls or MobileControlAction.PerformanceDisplay or MobileControlAction.ShowKeyboard
 			or MobileControlAction.KeyboardPanel or MobileControlAction.MousePanel or MobileControlAction.EditCurrentPage
 			or MobileControlAction.PreviousHotbarSlot or MobileControlAction.NextHotbarSlot or MobileControlAction.MouseMiddle or MobileControlAction.MouseLeftAndRight
-			or MobileControlAction.Dash => "PhoneTealCircle",
+			or MobileControlAction.Dash or MobileControlAction.ToggleTouchpad => "PhoneTealCircle",
 		MobileControlAction.Grapple or MobileControlAction.Mount or MobileControlAction.QuickMount => "PhoneGreenCircle",
 		MobileControlAction.Interact or MobileControlAction.UseItem or MobileControlAction.Heal
 			or MobileControlAction.Mana or MobileControlAction.Buff or MobileControlAction.Unbound
@@ -207,6 +242,7 @@ internal static class MobileControlArtwork
 
 	internal static string GetActionGlyph(MobileControlAction action) => action switch {
 		MobileControlAction.EditCurrentPage => "EditCurrentPageGlyph",
+		MobileControlAction.ToggleTouchpad => "TrackpadGlyph",
 		MobileControlAction.Jump => "PhoneJumpGlyph",
 		MobileControlAction.Grapple => "PhoneEmptyGrappleGlyph",
 		MobileControlAction.Mount or MobileControlAction.QuickMount => "PhoneMountGlyph",
@@ -302,10 +338,6 @@ internal static class MobileControlArtwork
 			return DefaultControlTextures.TryDrawDefault(batch, "KeyboardGlyph", center, size, color);
 		if (action == MobileControlAction.PerformanceDisplay)
 			return DefaultControlTextures.TryDrawDefault(batch, "PerformanceGlyph", center, size, color);
-		if (action == MobileControlAction.TogglePointerMode) {
-			DrawPointerModeIcon(batch, center, size, color);
-			return true;
-		}
 		if ((UiTextureAssets.Source != UiTextureSource.Pc ||
 			action is MobileControlAction.Grapple or MobileControlAction.Mount or MobileControlAction.QuickMount)
 			&& DefaultControlTextures.TryDraw(batch, GetActionGlyph(action), center, size, color)) return true;
@@ -323,13 +355,4 @@ internal static class MobileControlArtwork
 		return DefaultControlTextures.TryDrawDefault(batch, GetActionGlyph(action), center, size, color);
 	}
 
-	private static void DrawPointerModeIcon(SpriteBatch batch, Vector2 center, float size, Color color)
-		=> DefaultControlTextures.TryDrawDefault(batch, MobileTrackpad.Enabled ? "TrackpadGlyph" : "DirectTouchGlyph",
-			center, size, color);
-
-	internal static void DrawRadialFrame(SpriteBatch batch, Vector2 center, float radius, Color color)
-	{
-		if (RadialArtwork.Available) RadialArtwork.Draw(batch, center, radius * 5.6f, color, RadialPose.Expanded);
-		else NativeControlTheme.Radial(batch, center, radius, color);
-	}
 }

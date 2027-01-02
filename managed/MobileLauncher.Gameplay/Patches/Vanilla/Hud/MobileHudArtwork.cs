@@ -12,69 +12,6 @@ internal static class MobileHudArtwork
 	internal static Texture2D Texture(string name) => UiTextureAssets.Request(
 		"MobileJoystick/Assets/MobileHud/" + name, AssetRequestMode.ImmediateLoad).Value;
 
-	private static bool StockButton(MobileControlButton b) =>
-		b.Launcher == null && (b.Appearance == null || b.Appearance.GameSurface) && string.IsNullOrEmpty(b.CustomTexture)
-		&& MobileJoystickLayout.IsToolbarButton(b) && DefaultFace(b.Action, b.TextureName);
-
-	private static bool DefaultFace(MobileControlAction action, string name) =>
-		MobileControlArtwork.UsesDefaultTexture(name, MobileJoystickLayout.GetDefaultTexture(action))
-		|| action == MobileControlAction.Chat && MobileControlArtwork.UsesDefaultTexture(name, "Chat");
-
-	private static int ToolbarSlot(MobileControlAction action) => action switch {
-		MobileControlAction.PerformanceDisplay => 0,
-		MobileControlAction.Chat => 1,
-		MobileControlAction.MapStyle => 2,
-		MobileControlAction.Map => 3,
-		_ => -1
-	};
-
-	// Derive shared edges from each layout, without changing the saved anchors.
-	internal static void JoinToolbar(MobileControlButton[] buttons)
-	{
-		Span<int> row = stackalloc int[4] { -1, -1, -1, -1 };
-		for (int i = 0; i < buttons.Length; i++) {
-			var button = buttons[i];
-			if (!StockButton(button)) continue;
-			int slot = ToolbarSlot(button.Action);
-			if (slot >= 0) row[slot] = row[slot] == -1 ? i : -2;
-			Rectangle r = button.Bounds;
-			int left = r.Left, right = r.Right;
-			bool joinLeft = false, joinRight = false;
-			for (int j = 0; j < buttons.Length; j++) {
-				if (i == j || !StockButton(buttons[j])) continue;
-				Rectangle other = buttons[j].Bounds;
-				if (Math.Abs(r.Top - other.Top) > 2 || Math.Abs(r.Bottom - other.Bottom) > 2) continue;
-				int gap = Math.Min(r.Width, other.Width) * 2 / 5;
-				if (other.Left - r.Right >= -2 && other.Left - r.Right <= gap) {
-					right = (r.Right + other.Left) / 2;
-					joinRight = true;
-				}
-				if (r.Left - other.Right >= -2 && r.Left - other.Right <= gap) {
-					left = (other.Right + r.Left) / 2;
-					joinLeft = true;
-				}
-			}
-			buttons[i] = button with { ToolbarFace = new Rectangle(left, r.Y, right - left, r.Height),
-				JoinLeft = joinLeft, JoinRight = joinRight };
-		}
-
-		// Older layouts can have gaps. Keep the outside edges and the centre seam
-		// fixed, letting only the end caps absorb spacing between the four buttons.
-		foreach (int index in row) if (index < 0) return;
-		for (int i = 1; i < row.Length; i++) {
-			var prev = buttons[row[i - 1]];
-			var next = buttons[row[i]];
-			if (!prev.JoinRight || !next.JoinLeft || prev.ToolbarFace.Right != next.ToolbarFace.Left ||
-				prev.Bounds.Height != next.Bounds.Height || prev.Bounds.Top != next.Bounds.Top) return;
-		}
-		Rectangle first = buttons[row[0]].ToolbarFace, last = buttons[row[3]].ToolbarFace;
-		int seam = buttons[row[1]].ToolbarFace.Right, side = first.Height;
-		if (seam - side <= first.Left || seam + side >= last.Right) return;
-		Span<int> edges = stackalloc int[5] { first.Left, seam - side, seam, seam + side, last.Right };
-		for (int i = 0; i < row.Length; i++)
-			buttons[row[i]] = buttons[row[i]] with { ToolbarFace = new Rectangle(edges[i], first.Top, edges[i + 1] - edges[i], side) };
-	}
-
 	internal static bool DrawToolbar(MobileControlButton button, bool pressed = false) =>
 		DrawToolbar(Main.spriteBatch, button, pressed);
 
@@ -97,20 +34,25 @@ internal static class MobileHudArtwork
 		bool opacityButton = action is MobileControlAction.MapAlphaDown or MobileControlAction.MapAlphaUp;
 		if (glyph == null && !opacityButton) return false;
 		// Saved default layouts use Chat, while new action bindings use ChatBubble.
-		if (!DefaultFace(action, textureName)) return false;
+		if (!MobileToolbarLayout.DefaultFace(action, textureName)) return false;
 		Rectangle face = button.ToolbarFace.Width > 0 ? button.ToolbarFace : bounds;
 		if (!glyphOnly && !MobileInterfaceSkin.DrawPanel(batch, face, tint, pressed || selected)) {
-			if (UiTextureAssets.UseCalamityTextures)
+			if (UiTextureAssets.UseOrnateTextures)
 				batch.Draw(Texture(pressed || selected ? "ToolbarSelected" : "Toolbar"), face, tint);
 			else {
-				bool daylight = Main.dayTime && button.ToolbarFace.Width > 0 && ToolbarSlot(action) >= 0;
-				DrawSegment(batch, face, button.JoinLeft, button.JoinRight, tint, pressed, daylight);
+				// A saved slot and a transient map key can both have an ID on the same PE toolbar.
+				if (MobileControlArtwork.PeArtwork && (button.Id == null || button.ToolbarFace.Width > 0))
+					DrawPeSegment(batch, face, button.JoinLeft, button.JoinRight, tint, pressed);
+				else {
+					bool daylight = Main.dayTime && button.ToolbarFace.Width > 0 && MobileToolbarLayout.ToolbarSlot(action) >= 0;
+					DrawSegment(batch, face, button.JoinLeft, button.JoinRight, tint, pressed, daylight);
+				}
 			}
 		}
 		Color ink = action == MobileControlAction.PerformanceDisplay && selected ? tint.MultiplyRGB(new Color(255, 207, 104))
 			: pressed ? tint : tint * .95f;
 		Vector2 center = MobileHotbarLayout.ButtonCenter(face);
-		float size = Math.Min(face.Width, face.Height) * (UiTextureAssets.UseCalamityTextures && !glyphOnly ? 2f / 3f : .72f);
+		float size = Math.Min(face.Width, face.Height) * (UiTextureAssets.UseOrnateTextures && !glyphOnly ? 2f / 3f : .72f);
 		if (opacityButton || !DefaultControlTextures.TryDraw(batch, glyph, center, size, ink))
 			MobileControlArtwork.DrawActionIcon(batch, action, center, size, selected ? tint.MultiplyRGB(new Color(244, 218, 106)) : ink);
 		return true;
@@ -147,6 +89,27 @@ internal static class MobileHudArtwork
 		return new Rectangle(cap, rim, width - 2 * cap, height - 3 * rim);
 	}
 
+	private static void DrawPeSegment(SpriteBatch batch, Rectangle rect, bool left, bool right, Color tint, bool pressed)
+	{
+		int rim = Math.Max(1, (int)MathF.Round(rect.Height / 16f));
+		if (rect.Width <= 2 * rim || rect.Height <= 2 * rim) return;
+		var pixel = TextureAssets.MagicPixel.Value;
+		Color edge = tint.MultiplyRGB(new Color(21, 31, 42)) * .9f;
+		batch.Draw(pixel, new Rectangle(rect.X, rect.Y + rim, rect.Width, rect.Height - 2 * rim), edge);
+		var inner = rect;
+		inner.Inflate(-rim, 0);
+		batch.Draw(pixel, inner, edge);
+		inner.Inflate(0, -rim);
+		if (left) { inner.X -= rim / 2; inner.Width += rim / 2; }
+		if (right) inner.Width += rim / 2;
+		Color paint = tint.MultiplyRGB(pressed ? new Color(67, 101, 121) : new Color(105, 132, 151));
+		batch.Draw(pixel, inner, paint);
+		batch.Draw(pixel, new Rectangle(inner.X, inner.Y, inner.Width, rim), Color.White * .22f);
+		batch.Draw(pixel, new Rectangle(inner.X, inner.Y + rim, rim, inner.Height - rim), Color.White * .15f);
+		batch.Draw(pixel, new Rectangle(inner.X, inner.Bottom - rim, inner.Width, rim), Color.Black * .18f);
+		batch.Draw(pixel, new Rectangle(inner.Right - rim, inner.Y + rim, rim, inner.Height - 2 * rim), Color.Black * .12f);
+	}
+
 	private static void DrawSegment(SpriteBatch batch, Rectangle rect, bool left, bool right, Color tint, bool pressed, bool daylight)
 	{
 		if (UiTextureAssets.UseMobileTextures && !daylight) {
@@ -179,7 +142,7 @@ internal static class MobileHudArtwork
 			var toolbar = Texture("Toolbar");
 			batch.Draw(toolbar, interior, DayToolbarSource(toolbar.Width, toolbar.Height), pressed ? tint * .75f : tint);
 		} else {
-			Panel(interior, tint.MultiplyRGB(pressed ? new Color(114, 163, 182) : new Color(77, 111, 132)));
+			Panel(interior, tint.MultiplyRGB(pressed ? new Color(77, 173, 188) : new Color(69, 144, 163)));
 		}
 	}
 
@@ -194,7 +157,10 @@ internal static class MobileHudArtwork
 	{
 		if (MobileInterfaceSkin.DrawPanel(Main.spriteBatch, bounds, color, name == "EmoteHeader")) return;
 		// Chat tabs stretch horizontally. Keep the square ruby clasp on the HUD buttons.
-		Texture2D texture = Texture(name == "Toolbar" && UiTextureAssets.UseCalamityTextures ? "EmoteSlot" : name);
+		const string chatToolbar = "MenuIcons/MobileHud/Toolbar";
+		Texture2D texture = name == "Toolbar" && PcUiPalette.Active && UiTextureAssets.HasAsset(chatToolbar)
+			? UiTextureAssets.Request(chatToolbar).Value
+			: Texture(name == "Toolbar" && UiTextureAssets.UseOrnateTextures ? "EmoteSlot" : name);
 		// Corners follow the UI scale, never the stretched panel dimensions.
 		MobileMenuFrame.Draw(Main.spriteBatch, texture, bounds, color, scale, 10);
 	}

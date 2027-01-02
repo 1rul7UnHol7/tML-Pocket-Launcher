@@ -126,7 +126,7 @@ uint32_t HostingException::error_code() const {
     return HostingResult::from_error(error_).value();
 }
 
-// 错误码描述
+// Descriptions for host error codes.
 
 std::string hosting_error_to_string(HostingError error) {
     switch (error) {

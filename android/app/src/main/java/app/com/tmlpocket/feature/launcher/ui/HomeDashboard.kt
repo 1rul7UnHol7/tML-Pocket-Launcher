@@ -56,16 +56,17 @@ internal fun LauncherPanel(modifier: Modifier = Modifier, content: @Composable C
 }
 
 internal val quickDetails = linkedMapOf(
-    "mods" to "启停与依赖",
-    "browse" to "浏览与更新",
-    "packs" to "保存启用清单",
-    "patches" to "适配与扩展",
-    "controls" to "按键与输入",
-    "storage" to "资源与存档",
-    "tasks" to "进度与队列",
+    "mods" to "Activation and dependencies",
+    "browse" to "Browse and update",
+    "packs" to "Save enabled mods",
+    "patches" to "Compatibility and extensions",
+    "controls" to "Controls and input",
+    "hoster" to "tML Pocket Hoster",
+    "storage" to "Assets and saves",
+    "tasks" to "Progress and queue",
     "accounts" to "Steam / GOG",
-    "logs" to "启动与排错",
-    "activity" to "本次使用记录",
+    "logs" to "Launch and troubleshooting",
+    "activity" to "Current session",
 )
 
 @Composable
@@ -74,14 +75,14 @@ internal fun ShortcutPicker(ui: LauncherUi, close: () -> Unit) {
     val liquid = LocalLauncherSkin.current == "liquid"
     val colors = MaterialTheme.colorScheme
     val dark = colors.background.luminance() < .45f
-    val tools = ui.preferences.optJSONArray("quickTools")?.libraryStrings() ?: listOf("mods", "browse", "controls", "storage")
+    val tools = ui.preferences.optJSONArray("quickTools")?.libraryStrings() ?: listOf("mods", "browse", "controls", "hoster")
     val draft = remember { mutableStateListOf<String>().apply { addAll(tools) } }
     var full by remember { mutableStateOf(false) }
     val saveLayout = {
         ui.run {
             ui.request("settings.save", params("preferences" to params("quickTools" to JSONArray(draft.toList()))))
             close()
-            ui.notify("已保存首页快捷入口。", "配置")
+            ui.notify("Home shortcuts saved.", "Setup")
         }
     }
     LauncherPopup(close, LauncherPopupKind.Sheet) {
@@ -95,8 +96,8 @@ internal fun ShortcutPicker(ui: LauncherUi, close: () -> Unit) {
             Column(Modifier.fillMaxSize().padding(if (narrow) 20.dp else 24.dp)) {
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                        Text(ui.t("自定义常用工具"), style = MaterialTheme.typography.headlineSmall)
-                        Text(ui.t("选择四项放在首页；显示顺序按选择顺序排列。"), style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
+                        Text(ui.t("Customize shortcuts"), style = MaterialTheme.typography.headlineSmall)
+                        Text(ui.t("Choose four shortcuts for Home. They appear in the order you select them."), style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
                     }
                     Box(
                         Modifier.size(36.dp).clip(CircleShape)
@@ -105,7 +106,7 @@ internal fun ShortcutPicker(ui: LauncherUi, close: () -> Unit) {
                             .clickable(remember { MutableInteractionSource() }, null, role = Role.Button, onClick = close),
                         contentAlignment = Alignment.Center,
                     ) {
-                        Icon(painterResource(R.drawable.launcher_close), ui.t("关闭"), Modifier.size(16.dp), tint = colors.onSurface)
+                        Icon(painterResource(R.drawable.launcher_close), ui.t("Close"), Modifier.size(16.dp), tint = colors.onSurface)
                     }
                 }
                 Spacer(Modifier.height(12.dp))
@@ -115,7 +116,7 @@ internal fun ShortcutPicker(ui: LauncherUi, close: () -> Unit) {
                             .padding(horizontal = 12.dp, vertical = 5.dp),
                     ) {
                         Text(
-                            if (full) ui.t("已满 4 项，请先取消一项") else ui.t("已选择 {count} / 4").replace("{count}", draft.size.toString()),
+                            if (full) ui.t("Deselect a shortcut to add another") else ui.t("{count} / 4 selected").replace("{count}", draft.size.toString()),
                             style = MaterialTheme.typography.labelMedium,
                             fontWeight = FontWeight.SemiBold,
                             color = countTextColor,
@@ -208,7 +209,7 @@ internal fun ShortcutPicker(ui: LauncherUi, close: () -> Unit) {
                 Spacer(Modifier.height(10.dp))
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text(
-                        ui.t("先取消一项，即可替换。取消或关闭不会保存。"),
+                        ui.t("Deselect a shortcut to replace it. Save the layout to apply your changes."),
                         Modifier.weight(1f),
                         style = MaterialTheme.typography.bodySmall,
                         color = colors.onSurfaceVariant,
@@ -221,7 +222,7 @@ internal fun ShortcutPicker(ui: LauncherUi, close: () -> Unit) {
                             .padding(horizontal = 16.dp),
                         contentAlignment = Alignment.Center,
                     ) {
-                        Text(ui.t("取消"), fontSize = 12.5.sp, fontWeight = FontWeight.Medium, color = colors.onSurface)
+                        Text(ui.t("Cancel"), fontSize = 12.5.sp, fontWeight = FontWeight.Medium, color = colors.onSurface)
                     }
                     val canSave = draft.size == 4
                     Box(
@@ -234,21 +235,21 @@ internal fun ShortcutPicker(ui: LauncherUi, close: () -> Unit) {
                             .padding(horizontal = 18.dp),
                         contentAlignment = Alignment.Center,
                     ) {
-                        Text(ui.t("保存布局"), fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold, color = Color.White)
+                        Text(ui.t("Save layout"), fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold, color = Color.White)
                     }
                 }
             }
         } else {
             Column(Modifier.fillMaxSize().padding(if (narrow) 20.dp else 30.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(ui.t("自定义常用工具"), Modifier.weight(1f), style = MaterialTheme.typography.headlineSmall)
-                    IconButton(onClick = close) { Icon(painterResource(R.drawable.launcher_close), ui.t("关闭"), Modifier.size(18.dp)) }
+                    Text(ui.t("Customize shortcuts"), Modifier.weight(1f), style = MaterialTheme.typography.headlineSmall)
+                    IconButton(onClick = close) { Icon(painterResource(R.drawable.launcher_close), ui.t("Close"), Modifier.size(18.dp)) }
                 }
                 HorizontalDivider(color = MaterialTheme.colorScheme.outline)
                 Column(Modifier.weight(1f).verticalScroll(rememberScrollState())) {
-                    Text(ui.t("选择四项放在首页；显示顺序按选择顺序排列。"), Modifier.padding(top = 8.dp), style = MaterialTheme.typography.bodySmall)
+                    Text(ui.t("Choose four shortcuts for Home. They appear in the order you select them."), Modifier.padding(top = 8.dp), style = MaterialTheme.typography.bodySmall)
                     Text(
-                        if (full) ui.t("已满 4 项，请先取消一项") else ui.t("已选择 {count} / 4").replace("{count}", draft.size.toString()),
+                        if (full) ui.t("Deselect a shortcut to add another") else ui.t("{count} / 4 selected").replace("{count}", draft.size.toString()),
                         Modifier.padding(top = 20.dp, bottom = 12.dp),
                         style = MaterialTheme.typography.labelMedium,
                         color = MaterialTheme.colorScheme.primary,
@@ -277,10 +278,10 @@ internal fun ShortcutPicker(ui: LauncherUi, close: () -> Unit) {
                             if (pair.size == 1) Spacer(Modifier.weight(1f))
                         }
                     }
-                    Text(ui.t("先取消一项，即可替换。取消或关闭不会保存。"), Modifier.padding(vertical = 12.dp), style = MaterialTheme.typography.bodySmall)
+                    Text(ui.t("Deselect a shortcut to replace it. Save the layout to apply your changes."), Modifier.padding(vertical = 12.dp), style = MaterialTheme.typography.bodySmall)
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End)) {
-                        LauncherButton(onClick = close) { Text(ui.t("取消")) }
-                        LauncherButton(onClick = saveLayout, enabled = draft.size == 4, highlighted = true) { Text(ui.t("保存布局")) }
+                        LauncherButton(onClick = close) { Text(ui.t("Cancel")) }
+                        LauncherButton(onClick = saveLayout, enabled = draft.size == 4, highlighted = true) { Text(ui.t("Save layout")) }
                     }
                 }
             }

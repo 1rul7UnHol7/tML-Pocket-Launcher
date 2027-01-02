@@ -1,4 +1,4 @@
-"""Export the user-selected handheld artwork for Android and the launcher UI."""
+"""Export the user-selected handheld artwork for Android and the branding archive."""
 
 from pathlib import Path
 import argparse
@@ -57,7 +57,6 @@ def main():
         ((1024 - device_width) // 2, (1024 - device_height) // 2),
     )
     icon.convert("RGB").save(BRAND / "pocket-launcher-1024.png")
-    icon.resize((256, 256), Image.Resampling.NEAREST).save(ROOT / "ui/launcher/public/pocket-launcher.png")
 
     sheet = Image.new("RGB", (1000, 400), "#eef0ed")
     for index, kind in enumerate(["square", "round", "small"]):
@@ -75,7 +74,7 @@ def main():
         preview.putalpha(clip)
         sheet.paste(preview, (28 + index * 330, (360 - size) // 2), preview)
     sheet.save(BRAND / "android-icon-preview.png")
-    print("Exported original, cutout, adaptive foreground, UI icon and mask previews.")
+    print("Exported original, cutout, adaptive foreground and mask previews.")
 
 
 if __name__ == "__main__":

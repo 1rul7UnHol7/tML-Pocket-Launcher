@@ -160,7 +160,7 @@ public class MobileTitleSystem : MobileSystem
 			if (!titleFrame || Main.menuMode != 0) return value;
 			if (MobileTitleSettingsSystem.Active) return 0;
 			titleEditable = value == MobileTitleLayout.Regions.Length && MobileJoystickConfig.Instance?.EnableMobileControls == true
-				&& !PlayerInput.UsingGamepad;
+				&& !MobileJoystickInput.UseNativeInterface;
 			return value;
 		});
 		cursor.Emit(OpCodes.Stloc, count);
@@ -232,7 +232,7 @@ public class MobileTitleSystem : MobileSystem
 		} else orig(main, time);
 		if (titleFrame) CompletedDraws++;
 		if (!MobileMenuSystem.PreferOriginalSettings && UiTextureAssets.Available && fromTitle && Main.gameMenu && Main.menuMode == 11
-			&& MobileJoystickConfig.Instance?.EnableMobileControls == true && !PlayerInput.UsingGamepad)
+			&& MobileJoystickConfig.Instance?.EnableMobileControls == true && !MobileJoystickInput.UseNativeInterface)
 			MobileTitleSettingsSystem.Open();
 		if (MobileTitleSettingsSystem.Active) {
 			MobileTitleSettingsSystem.DrawOverlay();

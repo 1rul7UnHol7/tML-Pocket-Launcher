@@ -19,16 +19,6 @@ Configs: {
 			Tooltip: 使用移动端背包、制作、装备、房屋和 PvP 页面。特殊编辑器与原版扩展入口继续保留。
 		}
 
-		EnableTouchInput: {
-			Label: 启用触摸输入
-			// Tooltip: ""
-		}
-
-		EnableMouseFallback: {
-			Label: 允许鼠标操作按钮
-			// Tooltip: ""
-		}
-
 		EnablePinchZoom: {
 			Label: 双指缩放
 			Tooltip: 在游戏画面空白处用两根手指张开或捏合，放大或缩小视野。
@@ -390,7 +380,7 @@ Configs: {
 
 		AimModeToggle: {
 			Label: 切换瞄准模式
-			Tooltip: 单击切换左右键，双击进入仅瞄准。再次单击恢复之前的左右键模式。
+			Tooltip: 单击切换“瞄准并使用”和“仅瞄准”。可在“游戏控制”设置中加入“右键”。
 		}
 
 		TargetLockToggle: {
@@ -573,15 +563,35 @@ Configs: {
 }
 
 UI: {
+	TextureEmptyManifest: "纹理包清单为空或过大"
+	TextureUnsupportedVersion: "不支持纹理包格式版本：{0}"
+	TextureInvalidId: "纹理包 ID 无效"
+	TextureLongAuthor: "作者名称过长"
+	TextureInvalidImages: "纹理包图片清单无效"
+	TextureInvalidName: "逻辑纹理名称无效：{0}"
+	TextureRelativePng: "纹理路径必须为相对 PNG 路径：{0}"
+	TextureInvalidPath: "纹理路径无效：{0}"
+	TextureOutsidePack: "纹理路径越界：{0}"
+	TextureMissingFile: "纹理文件不存在：{0}"
+	TextureInvalidOffset: "纹理偏移无效：{0}"
+	TextureInvalidScale: "纹理偏移或缩放超出范围：{0}"
+	TextureInvalidCrop: "纹理裁切区域无效：{0}"
+	TextureInvalidMapping: "纹理名称映射无效：{0}"
+	TextureDuplicateMapping: "纹理名称映射重复：{0}"
+	TextureInvalidField: "纹理包字段无效：{0}"
+	TextureMissingField: "纹理包缺少字段：{0}"
+	LegacyDashAliases: "冲刺|冲刺键|衝刺|衝刺鍵"
 	FargoMode: 模式切换
 	FargoAttributes: 属性
 	FargoSkillMenu: 主动技能
 	ControlCircle: 圆形
 	ControlRectangle: 矩形
 	StickCapSize: 摇杆帽
-	DefaultLayoutName: 默认布局
-	CalamityLayoutName: 灾厄实用简洁布局
-	PlayerLayoutName: 玩家自创
+	PcLayoutName: PC 布局
+	PeLayoutName: PE 布局
+	ClassicCalamityLayoutName: 灾厄布局
+	FargoLayoutName: Fargo 布局
+	CompactLayoutName: 简洁布局
 	FieldLabel: "{0}："
 	LauncherControl: "启动器控件操作"
 	MapAlphaCycle: "循环地图样式"
@@ -635,6 +645,7 @@ UI: {
 	ControlTextureSource: 界面与控件纹理
 	DefaultTextures: PC 纹理
 	CalamityTextures: 灾厄纹理
+	FargoTextures: Fargo 纹理
 	MobileTextures: PE 纹理
 	MobileTexturesUnavailable: PE 纹理（需先导入手机版资源）
 	LauncherControlPacks: 启动器控件包
@@ -657,15 +668,15 @@ UI: {
 	Advanced: 高级
 	Aim: 瞄准
 	AimAndUse: 瞄准并使用
-	AimByCategory: 按类别（独立放置键）
-	MouseLeftClick: 左键
+	AimByCategory: 按物品类别记忆
+	AimGlobal: 全局切换
 	MouseRightClick: 右键
 	MouseMiddleClick: 鼠标中键
 	MouseLeftAndRightClick: 鼠标左右键同按
 	Dash: 冲刺
-	MouseAimOnly: 仅瞄准
 	AimDistance: 瞄准距离
 	AimMode: 瞄准模式
+	IncludeRightClickInAimCycle: 瞄准模式加入右键
 	AimOnly: 仅瞄准
 	All: 全部
 	AllInputs: 所有输入
@@ -733,7 +744,7 @@ UI: {
 	Controls: 游戏控制
 	CopyToPreset: 复制到方案
 	Corruption: 腐化
-	Craft: 制造
+	Craft: 锻造
 	Crafting: 制作
 	CraftingArea: 制作区
 	CraftingIsProvidedByTheNativeInterface: 制作功能由原版界面提供
@@ -783,7 +794,7 @@ UI: {
 	EnterAValidIPAddressOrHostName: 请输入有效的 IP 地址或主机名。
 	EnterYourName: 输入您的名称……
 	Equip: 装备
-	Unequip: 摘下
+	Unequip: 移除
 	EquipmentVisibility: 装备可见性
 	Equipment: 装备
 	Dyes: 染料
@@ -807,7 +818,8 @@ UI: {
 	Hair: 头发
 	HairColor: 头发颜色
 	Hardcore: 硬核
-	HealthAndManaStyle: 生命与魔力样式
+	HealthAndManaStyle: 血条样式（含魔力）
+	FollowLayout: 跟随布局包
 	HeatDistortion: 热浪扭曲
 	HiddenSuffix: （已隐藏）
 	InfoPhoneEmpty: 当前没有可显示的信息
@@ -822,6 +834,8 @@ UI: {
 	HostLaunchFailedSeeTheLog: 启动失败，请查看日志。
 	Hotbar: 快捷栏
 	HotbarOrientation: 快捷栏方向
+	HotbarVertical: 竖向双列
+	HotbarHorizontal: 横向单排
 	MobileMinimap: 手机版小地图
 	Horizontal: 横向
 	Housing: 房屋
@@ -902,7 +916,7 @@ UI: {
 	MoreControlProperties: 更多属性
 	InterfaceLayoutEditor: 界面布局编辑器
 	InterfaceEditTitle: 界面编辑
-	InterfaceHudScene: 游戏中
+	VanillaUI: 原版 UI
 	InterfacePauseScene: 暂停
 	InventoryCameraShift: 打开背包或对话时移动镜头
 	InvasionProgress: 入侵进度条
@@ -913,6 +927,8 @@ UI: {
 	Invite: 邀请
 	InviteFriends: 邀请好友
 	InviteOnly: 仅限邀请
+	SteamFriends: Steam 好友
+	NoSteamLobbies: 暂无好友公开的 tModLoader 房间
 	InviteOnlyRequiresSteamNetworking: 仅限邀请需要启用 Steam 联机。
 	ItemGrid: 物品栏
 	ItemNames: 物品名称
@@ -961,14 +977,8 @@ UI: {
 	OverhaulQuestBook: 任务书
 	CalamityDifficulty: 灾厄 · 难度切换
 	CalamityFlightBar: 灾厄 · 剩余飞行
-	CalamitySummon: 灾厄 · 星流巨械召唤
 	CalamityEnchant: 灾厄 · 女巫注炼
 	ModdedEquipmentExtensionsAreUnavailable: 模组装备扩展暂不可用
-	MouseTouchSimulation: 鼠标模拟触摸
-	ShowMouseCursor: 显示鼠标光标（触控板模式）
-	TogglePointerMode: 切换触屏和鼠标
-	DirectTouchMode: 已切换到触屏模式
-	TrackpadMode: 已切换到鼠标模式
 	ShowKeyboard: 弹出输入法
 	PreviousHotbarSlot: 鼠标滚轮向上
 	NextHotbarSlot: 鼠标滚轮向下
@@ -976,6 +986,7 @@ UI: {
 	KeyboardPanel: 键盘面板
 	MousePanel: 鼠标面板
 	EditCurrentPage: 编辑当前页面
+	ToggleTouchpad: 显示/隐藏触控板
 	MousePanelSize: 鼠标大小
 	MousePanelSensitivity: 鼠标灵敏度
 	KeyboardPanelSize: 键盘大小
@@ -999,9 +1010,35 @@ UI: {
 	Multiplayer: 多人模式
 	MultitouchLabel: 多点触控：
 	ShowInInventory: 打开背包时显示
+	ModUiLayer: 模组 UI 层级
+	ModLayerDefault: 跟随默认
+	ModLayerAll: 所有模组 UI
+	ModLayerAbove: 上方
+	ModLayerBelow: 下方
+	ModLayerHint: 重叠时上层优先响应。要选择具体窗口，请先在游戏中打开一次。
+	ModLayerGroup: 整个图层
+	ModLayerCrafting: 合成窗口
+	ModLayerStorage: 存储窗口
+	ModLayerAllMods: 全部模组
+	ModLayerFilter: 筛选模组
+	ModLayerUnknown: 未识别模组
+	ModLayerEmpty: 未找到模组窗口。请先在游戏中打开一次。
+	PanelPriority: 界面层级策略
+	PrioritySmart: 智能避让
+	PriorityPanels: 模组界面优先
+	PriorityControls: 触控按键优先
+	PriorityHide: 打开背包时隐藏
+	HideCoveredControls: 自动隐藏被遮挡的按键
+	RestoreCoveredControls: 窗口关闭后自动恢复
+	ModLayerDefaultHint: 跟随界面层级策略
+	ModLayerSearch: 搜索模组、窗口或 ID
+	ModLayerAllAbove: 在所有模组 UI 上方
+	ModLayerAllBelow: 在所有模组 UI 下方
+	ModLayerWindows: 窗口与图层
+	ModLayerNoMatches: 没有匹配的结果，试试其他名称或 ID。
 	Music: 音乐
 	Name: 名字
-	NativeMinimapBorder: 原版小地图边框
+	NativeMinimapBorder: 小地图边框
 	New: 新建
 	NewPlayer: 新玩家
 	NewWorld: 新世界
@@ -1138,7 +1175,7 @@ UI: {
 	Open: 打开
 	OpenUse: 打开 / 使用
 	DepositSelected: 存放
-	TakeSelected: 拿走
+	TakeSelected: 拾取
 	Other: 其他
 	Pants: 裤子
 	Parallax: 背景视差
@@ -1237,7 +1274,6 @@ UI: {
 	TopShortcuts: 显示顶部快捷按钮
 	Touch: 触摸
 	TouchControls: 触摸控件
-	TouchInput: 触摸输入
 	TryTheseControlsAndMoveThemWhereTheyFeelComfortableOrEditYourOwnCustomLayout:
 		'''
 		试试这些控制键吧，哪里舒服挪到哪里，

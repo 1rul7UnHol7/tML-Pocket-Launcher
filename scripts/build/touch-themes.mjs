@@ -1,4 +1,4 @@
-// Compile both built-in interfaces in lockstep. Layout snapshots, user
+// Compile the built-in interfaces in lockstep. Layout snapshots, user
 // overrides and PE imports continue to address the original texture names.
 import { readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
@@ -8,6 +8,7 @@ import { interfaceFrame } from './interface-frames.mjs';
 import { interfaceSymbol } from './interface-symbols.mjs';
 import { settingsSymbol } from './settings-art.mjs';
 import { radialDial, radialDivider, radialFocus, radialGlyph, radialHub } from './radial-art.mjs';
+import { fargo } from './fargo-art.mjs';
 import { gold } from './pixel-tile.mjs';
 
 const stock=JSON.parse(readFileSync(0,'utf8'));
@@ -24,7 +25,7 @@ const layers={
   PhoneGrappleGlyph:'hook', PhoneEmptyGrappleGlyph:'hook', PhoneMountGlyph:'mount',
   PhoneZoomInGlyph:'zoomIn', PhoneZoomOutGlyph:'zoomOut', PhoneInventoryGlyph:'bag',
   PhoneMenuGlyph:'gear', PhoneAimCross:'aim', PhoneAimModeGlyph:'aimUse', PerformanceGlyph:'performance',
-  PhoneInteractGlyph:'hand', DirectTouchGlyph:'hand', PhoneTargetGlyph:'target', PhoneTargetLockedGlyph:'locked',
+  PhoneInteractGlyph:'hand', PhoneTargetGlyph:'target', PhoneTargetLockedGlyph:'locked',
   PhoneSmartCursorGlyph:'manual', PhoneSmartCursorOnGlyph:'smart', ChatBubble:'chat',
   MapStyle:'pin', RadialBuff:'buff', DirectionalArrowsOriginal:'move',
   PhoneSwapGlyph:'swap', DashGlyph:'dash', DashGlyphLeft:'dashLeft', TrackpadGlyph:'pointer', KeyboardGlyph:'keyboard'
@@ -34,13 +35,13 @@ const sizes=n=>[n,n];
 // interpolation at native game scale. Each complete button is a single tile.
 const art=(tile,scale=3)=>[sizes(tile.n*scale),sizes(tile.n),[tile.op()]];
 const fills={PhoneGreenCircle:'green',PhonePurpleCircle:'purple',PhoneTealCircle:'teal',
-  PhoneYellowCircle:'yellow',PhonePressedCircle:'pressed',ItemButtonFrame:'purple'};
+  PhoneYellowCircle:'yellow',PhonePressedCircle:'yellow',ItemButtonFrame:'purple'};
 const sticks=new Set(['JoystickPad','JoystickPadOriginal','JoystickFrame','JoystickBase',
   'PhoneGrapplePad','PhoneRadialRing','JoystickKnob','JoystickKnobBaseOriginal','AttackAimOnly','AttackAimUse']);
 
 function build(path,recipe,themed) {
   const [group,k]=path.split('/');
-  const [size,viewport,ops]=recipe;
+  const [size]=recipe;
   if(group==='Items') return art(icon(({Item_28:'heal',Item_110:'mana',Item_2349:'buff'})[k],themed));
   if(group==='MobileControls') {
     if(k==='PhoneRadialGlyph')return art(radialGlyph(themed));
@@ -51,6 +52,7 @@ function build(path,recipe,themed) {
     if(fills[k])return art(themed?button(/Pressed|Yellow/.test(k)):roundButton(fills[k]));
     if(actions[k]){
       const kind=actions[k],mark=icon(kind,themed);
+      if(!themed && (k==='BackpackIcon'||k==='Settings'))return art(mark);
       const fill=['hook','mount'].includes(kind)?'green':
         ['heal','mana','buff'].includes(kind)?'purple':'teal';
       const plate=themed?button(k==='TargetLockOn'):roundButton(fill);
@@ -59,7 +61,8 @@ function build(path,recipe,themed) {
   }
   if(group==='MobileHud' && k==='Toolbar' && themed)return art(button());
   if(group==='MobileHud' && /^(Map|Minimap|Chat)(Selected)?$/.test(k)) {
-    const tile=icon(k.startsWith('Chat')?'chat':k.startsWith('Map')?'map':'pin',themed);
+    const kind=k.startsWith('Chat')?'chat':k.startsWith('Map')?'map':'pin';
+    const tile=icon(kind,themed);
     if(k.endsWith('Selected')) {
       // A warm illuminated edge keeps the state legible on both backgrounds.
       tile.outline(gold[5],1);
@@ -72,14 +75,13 @@ function build(path,recipe,themed) {
   }
   if(group==='MobileControls' && layers[k])return art(icon(layers[k],themed));
   if(group==='MobileMenu' && k==='EditorRadialRing')return art(joystick(k,themed));
+  if(!themed&&path==='MobileHud/Toolbar')return [sizes(90),recipe[1],recipe[2]];
   const frame=interfaceFrame(group,k,size,themed);
   if(frame)return frame;
   const symbol=interfaceSymbol(group,k,themed);
   if(symbol)return art(symbol);
   // Nine-slice edges and sheet UVs reference absolute pixels.
-  const result=themed?calamity(path,recipe):[size,viewport,ops];
-  if(group==='MobileHud' && k==='Toolbar') result[0]=sizes(90);
-  return result;
+  return themed?calamity(path,recipe):recipe;
 }
 
 const pc={},mod={};
@@ -108,9 +110,17 @@ for(const name of ['Row','PreviewSelected','ToggleOff','CharacterVoice']) {
   pc[path]=build(path,recipe,false);
   mod[path]=build(path,recipe,true);
 }
+// Chat stretches the toolbar into a panel. Keep the gameplay button separate.
+pc['MenuIcons/MobileHud/Toolbar']=interfaceFrame('MobileHud','Toolbar',sizes(90),false);
 mod['MobileHud/Thorn']=art(thorn(),2);
 mod['MobileHud/ToolbarSelected']=art(button(true));
 for(const [name,id] of Object.entries({LootAllToBag:'LootAll',DepositAllToChest:'DepositAll',RestockBackpack:'Restock'}))
   mod['MobileInventory/'+name]=mod['MobileInventory/'+id];
 writeFileSync(target,JSON.stringify(pc));
 writeFileSync(join(dirname(target),'calamity-drawings.json'),JSON.stringify(mod));
+const souls={};
+for(const [path,recipe] of Object.entries(mod)) {
+  const [,key]=path.split('/');
+  souls[path]=fargo(path,recipe,actions[key]);
+}
+writeFileSync(join(dirname(target),'fargo-drawings.json'),JSON.stringify(souls));

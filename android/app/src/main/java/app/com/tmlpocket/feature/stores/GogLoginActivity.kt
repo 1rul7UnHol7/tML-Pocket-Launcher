@@ -1,5 +1,6 @@
 package app.com.tmlpocket.feature.stores
 
+import app.com.tmlpocket.core.localization.LocalizedInputs
 import android.content.res.ColorStateList
 import android.graphics.drawable.ColorDrawable
 import android.content.Intent
@@ -22,12 +23,12 @@ import android.widget.ProgressBar
 import android.widget.TextView
 import androidx.activity.ComponentActivity
 import androidx.activity.OnBackPressedCallback
-import app.com.tmlpocket.feature.launcher.LauncherSettings
-import app.com.tmlpocket.feature.launcher.LauncherStrings
+import app.com.tmlpocket.feature.settings.LauncherSettings
+import app.com.tmlpocket.core.localization.LauncherStrings
 import androidx.compose.material3.ColorScheme
 import androidx.compose.ui.graphics.toArgb
-import app.com.tmlpocket.feature.launcher.launcherThemeStyle
-import app.com.tmlpocket.feature.launcher.ui.launcherColors
+import app.com.tmlpocket.feature.settings.launcherThemeStyle
+import app.com.tmlpocket.core.ui.launcherColors
 import kotlin.math.roundToInt
 
 class GogLoginActivity : ComponentActivity() {
@@ -56,7 +57,7 @@ class GogLoginActivity : ComponentActivity() {
             setOnClickListener { finish() }
         })
         root.addView(header, -1, -2)
-        val retry = Button(this).apply { text = label("重试"); visibility = View.GONE }
+        val retry = Button(this).apply { text = label("Retry"); visibility = View.GONE }
         root.addView(retry, -1, -2)
         browser = WebView(this)
         val page = FrameLayout(this)
@@ -66,7 +67,7 @@ class GogLoginActivity : ComponentActivity() {
         }
         val progress = ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal).apply {
             isIndeterminate = true
-            contentDescription = label("加载中")
+            contentDescription = label("Loading")
         }
         loading.addView(progress, FrameLayout.LayoutParams(-1, (5 * resources.displayMetrics.density).roundToInt(), Gravity.TOP))
         page.addView(loading, -1, -1)
@@ -302,12 +303,7 @@ private fun loginLayout(colors: ColorScheme, inline: Boolean = false, english: B
         const form = document.querySelector('.js-modal-box[data-content-type="loginForm"]');
         if (form) {
             form.lang = 'en';
-            const labels = new Map([
-                ['电子邮件', 'Email address'], ['密码', 'Password'], ['登录', 'Sign in'],
-                ['现在登录', 'Sign in'], ['密码重置', 'Reset password'], ['立即注册', 'Sign up'],
-                ['错误的电子邮件地址', 'Invalid email address'], ['需要密码', 'Password is required'],
-                ['更改账户', 'Change account'], ['更改账号', 'Change account']
-            ]);
+            const labels = new Map(${LocalizedInputs.gogLabels});
             for (const node of form.querySelectorAll('label, .form__title--text, .btn--main, .footer__link, .field__msg')) {
                 for (const child of node.childNodes) {
                     if (child.nodeType !== Node.TEXT_NODE) continue;

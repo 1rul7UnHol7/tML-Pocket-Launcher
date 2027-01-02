@@ -13,7 +13,7 @@ import javax.crypto.SecretKey
 import javax.crypto.spec.GCMParameterSpec
 import org.json.JSONObject
 
-/** Only refresh tokens are retained; passwords and Guard codes are never persisted. */
+/** Stores the GOG refresh token. Steam manages its own profile. */
 internal class StoreCredentials(context: Context) {
     private val preferences =
         context.getSharedPreferences("store-credentials", Context.MODE_PRIVATE)
@@ -39,7 +39,7 @@ internal class StoreCredentials(context: Context) {
             .generateKey()
     }
 
-    fun hasSavedAccount() = preferences.contains("steam") || preferences.contains("gog")
+    fun hasSavedAccount() = preferences.contains("gog")
 
     fun read(platform: String): JSONObject? {
         synchronized(lock) {
@@ -87,7 +87,7 @@ internal class StoreCredentials(context: Context) {
                     .putString(platform, Base64.encodeToString(bytes, Base64.NO_WRAP))
                     .commit()
             ) {
-                "无法保存商店登录状态"
+                "Could not save the store sign-in state."
             }
         }
     }

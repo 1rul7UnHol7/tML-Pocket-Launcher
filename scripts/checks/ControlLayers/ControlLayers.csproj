@@ -1,0 +1,17 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <OutputType>Exe</OutputType>
+    <AssemblyName>MobileLauncher.ControlLayerChecks</AssemblyName>
+    <ImplicitUsings>enable</ImplicitUsings>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../../../managed/MobileLauncher.Gameplay/MobileLauncher.Gameplay.csproj" />
+    <Reference Include="../../../build/game-references/*.dll" />
+    <Reference Include="../../../external/monomod/*.dll" />
+  </ItemGroup>
+  <ItemGroup>
+    <None Update="Fixtures/control-bounds.json" CopyToOutputDirectory="PreserveNewest" />
+    <None Update="Fixtures/zh-CN.json" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+</Project>

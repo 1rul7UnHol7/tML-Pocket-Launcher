@@ -1,7 +1,8 @@
 [CmdletBinding()]
 param(
     [Parameter(Mandatory = $true)]
-    [string]$ApkPath
+    [string]$ApkPath,
+    [switch]$DeckOnDemand
 )
 
 $ErrorActionPreference = 'Stop'
@@ -21,6 +22,28 @@ if ($null -ne $jarCommand) {
     }
 }
 
+if ($entries -match '^assets/(steam/gamescope[^/]*\.tar\.(xz|sha256)|runtime/gamescope-.*\.pack)$') {
+    throw 'The Linux runtime must be downloaded on demand'
+}
+
+if ($DeckOnDemand -or $entries -contains 'assets/steam/tool/launch') {
+    if ($entries -match '^lib/arm64-v8a/lib(deck_turnip|deck_drm|gamescope_android|gamescope_reaper)\.so$') {
+        throw 'Deck must use only the system Vulkan bridge and Xwayland'
+    }
+    foreach ($entry in @(
+        'assets/steam/MaliBridge-LICENSE.txt', 'assets/steam/MaliBridge-NOTICE.txt',
+        'assets/steam/Deck-Pocket-LICENSE.txt', 'assets/steam/tool/launch',
+        'assets/steam/tool/compatibilitytool.vdf', 'assets/steam/tool/toolmanifest.vdf',
+        'assets/wayland/keymap.xkb', 'assets/steam/libddnatv-hook.so',
+        'assets/steam/libdeck_sysv.so', 'assets/steam/steam-lsof', 'assets/steam/taskset',
+        'steam/1793740892.txt', 'steam/1793740892.manifest',
+        'lib/arm64-v8a/libddexec.so', 'lib/arm64-v8a/libvkbridge_server.so',
+        'lib/arm64-v8a/libdeck_glibc_loader.so', 'lib/arm64-v8a/libvulkan_droidbridge.so'
+    )) {
+        if ($entries -notcontains $entry) { throw "Missing Deck runtime dependency: $entry" }
+    }
+}
+
 if ($entries -match '^assets/runtime/dotnet\.tar\.xz$') {
     throw 'APK contains a downloadable .NET 10 runtime archive'
 }
@@ -31,6 +54,10 @@ if ($entries -match '^assets/runtime-arm64-net11/dotnet\.tar\.xz$') {
 
 if ($entries -match '^lib/[^/]+/lib(SDL2_native|FNA3D_sdl2|FAudio_sdl2)\.so$') {
     throw 'APK contains the retired native SDL2 backend'
+}
+
+if ($entries -match '^lib/[^/]+/libFNA3D_[0-9]+[.]so$') {
+    throw 'APK contains a retired FNA3D engine'
 }
 
 $isArm32 = ($entries -contains 'lib/armeabi-v7a/libmain.so') -and -not ($entries -contains 'lib/arm64-v8a/libmain.so')
@@ -50,12 +77,25 @@ $runtimeRequired = if ($isArm32) {
 
 foreach ($required in @(
     "lib/$abi/libmain.so",
+    "lib/$abi/libtml_ui.so",
+    'assets/launcher-strings.xz',
+    'control-layout.json',
+    'compact-art.json',
+    'assets/mod-translation.html',
+    'assets/translation/NOTICE.txt',
+    'assets/translation/MPL-2.0',
+    'assets/translation/engine/translator-worker.js',
+    'assets/translation/engine/bergamot-translator-worker.js',
+    'assets/translation/engine/bergamot-translator-worker.wasm',
+    'i18n/gog-labels.json',
+    'i18n/legacy.properties',
+    'i18n/mod-headers.tsv',
+    'i18n/retired-layouts.txt',
+    'i18n/workshop-names.tsv',
     "lib/$abi/libtheorafile.so",
     "lib/$abi/libSDL3.so",
     "lib/$abi/libSDL2_compat.so",
     "lib/$abi/libFNA3D_sdl3.so",
-    "lib/$abi/libFNA3D_017.so",
-    "lib/$abi/libFNA3D_016.so",
     "lib/$abi/libFAudio_sdl3.so",
     "lib/$abi/libc++_shared.so",
     "lib/$abi/libterraria_converter.so",
@@ -64,10 +104,16 @@ foreach ($required in @(
     'assets/mobile-controls/asset-aliases.json',
     'assets/launcher/manifest.json',
     'assets/launcher/touch-drawings.json',
+    'assets/launcher/calamity-drawings.json',
+    'assets/launcher/fargo-drawings.json',
     'assets/launcher/payload.tar.xz',
     'assets/patches/Game/manifest.json',
     'assets/patches/Mods/NoxusBoss/manifest.json',
-    'assets/licenses/steamkit-license.txt'
+    'assets/licenses/steamkit-license.txt',
+    'assets/licenses/pixelarticons-license.txt',
+    'assets/licenses/uigenerator-license.txt',
+    'assets/licenses/liquidglass/LICENSE',
+    'assets/licenses/liquidglass/NOTICE'
 ) + $runtimeRequired) {
     if (-not ($entries -contains $required)) { throw "APK is missing $required" }
     Write-Output "Found $required"

@@ -3,25 +3,16 @@ package app.com.tmlpocket.feature.launcher.ui
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.BasicTextField
-import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.*
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.graphics.vector.PathParser
-import androidx.compose.ui.platform.LocalConfiguration
-import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.*
-import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.input.*
 import androidx.compose.ui.unit.*
-import app.com.tmlpocket.R
 
 internal val steamBlue = Color(0xff66c0f4)
 private val steamPanel = Color(0xff192634)
@@ -98,11 +89,11 @@ internal fun StoreDialog(
                         modifier = Modifier.size(36.dp),
                         contentPadding = PaddingValues(0.dp),
                     ) {
-                        StoreIcon("close", label = ui.t("关闭"))
+                        StoreIcon("close", label = ui.t("Close"))
                     }
                 } else {
                     IconButton(onClick = close, modifier = Modifier.size(36.dp)) {
-                        StoreIcon("close", label = ui.t("关闭"))
+                        StoreIcon("close", label = ui.t("Close"))
                     }
                 }
             }
@@ -182,189 +173,4 @@ internal fun StoreCard(content: @Composable ColumnScope.() -> Unit) {
     }
 }
 
-@Composable
-internal fun SteamSurface(content: @Composable () -> Unit) {
-    MaterialTheme(colorScheme = steamTheme, typography = MaterialTheme.typography) {
-        CompositionLocalProvider(LocalContentColor provides steamText) {
-            Box(Modifier.fillMaxSize().clip(RoundedCornerShape(16.dp)).background(steamPanel)) {
-                content()
-            }
-        }
-    }
-}
-
 internal val gogColors = steamTheme.copy(background = Color(0xff181f29), surfaceVariant = Color(0xff303945), onBackground = steamText)
-
-@Composable
-internal fun GogSurface(content: @Composable () -> Unit) {
-    val colors = gogColors
-    MaterialTheme(colorScheme = colors, typography = MaterialTheme.typography) {
-        CompositionLocalProvider(LocalContentColor provides colors.onBackground) {
-            Box(Modifier.fillMaxSize().clip(RoundedCornerShape(16.dp)).background(colors.background)) { content() }
-        }
-    }
-}
-
-@Composable
-internal fun SteamBrand() {
-    Row(
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(10.dp),
-    ) {
-        Icon(
-            painterResource(R.drawable.steam_icon),
-            null,
-            Modifier.size(30.dp),
-            tint = Color(0xffe6edf5),
-        )
-        Text(
-            "STEAM",
-            fontSize = 18.sp,
-            letterSpacing = 2.sp,
-            fontWeight = FontWeight.SemiBold,
-            color = Color(0xffe6edf5),
-        )
-    }
-}
-
-@Composable
-internal fun StoreLoginFrame(ui: LauncherUi, gog: Boolean = false, content: @Composable ColumnScope.() -> Unit) {
-    BoxWithConstraints(Modifier.fillMaxSize()) {
-        val portrait = LocalConfiguration.current.screenWidthDp <= 560
-        val authWidth =
-            minOf(LocalConfiguration.current.screenWidthDp.dp * .55f, 620.dp, maxWidth * .7f)
-        val auth: @Composable ColumnScope.() -> Unit = {
-            Column(
-                Modifier.fillMaxWidth()
-                    .background(Color(0xff181f29))
-                    .padding(horizontal = 24.dp, vertical = 16.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp),
-                content = content,
-            )
-        }
-        val intro: @Composable ColumnScope.() -> Unit = {
-            if (gog) Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                Icon(painterResource(R.drawable.library_gog_brand), null, Modifier.size(30.dp))
-                Text("GOG", fontSize = 18.sp, letterSpacing = 2.sp, fontWeight = FontWeight.SemiBold)
-            } else SteamBrand()
-            if (!portrait) Spacer(Modifier.weight(1f))
-            Text(ui.t("你的游戏，随时继续"), fontSize = 10.sp, color = if (gog) MaterialTheme.colorScheme.primary else steamBlue, letterSpacing = 1.2.sp)
-            Text(if (gog) ui.t("登录") + " GOG" else ui.t("登录 Steam"), fontSize = 26.sp, fontWeight = FontWeight.SemiBold)
-            Text(
-                ui.t("连接你的游戏库，") +
-                    if (portrait) ui.t("把 Terraria 带到这里。") else "\n" + ui.t("把 Terraria 带到这里。"),
-                color = if (gog) MaterialTheme.colorScheme.onSurfaceVariant else steamMuted,
-                fontSize = 13.sp,
-                lineHeight = 21.sp,
-            )
-            if (!portrait) {
-                Spacer(Modifier.weight(1f))
-                Row(
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Image(
-                        painterResource(R.drawable.launcher_terraria),
-                        null,
-                        Modifier.size(36.dp)
-                            .border(1.dp, Color.White.copy(alpha = .12f), RoundedCornerShape(8.dp))
-                            .padding(5.dp),
-                    )
-                    Column {
-                        Text("Terraria", fontSize = 13.sp)
-                        Text(ui.t("已购游戏资源"), fontSize = 10.sp, color = if (gog) MaterialTheme.colorScheme.onSurfaceVariant else steamMuted)
-                    }
-                }
-            }
-        }
-        val introBackground = Modifier.background(Brush.linearGradient(listOf(
-            if (gog) Color(0xff452d54) else Color(0xff21384e), steamPanel
-        )))
-        if (portrait) {
-            Column(Modifier.fillMaxSize().then(if (gog) Modifier else Modifier.verticalScroll(rememberScrollState()))) {
-                Column(
-                    Modifier.fillMaxWidth().then(introBackground).padding(20.dp),
-                    verticalArrangement = Arrangement.spacedBy(5.dp),
-                    content = intro,
-                )
-                if (gog) {
-                    Column(Modifier.fillMaxWidth().weight(1f).background(MaterialTheme.colorScheme.background), content = content)
-                } else auth()
-            }
-        } else {
-            Row(Modifier.fillMaxSize(), verticalAlignment = Alignment.CenterVertically) {
-                Column(
-                    Modifier.weight(1f).fillMaxHeight().then(introBackground).padding(20.dp),
-                    verticalArrangement = Arrangement.spacedBy(6.dp),
-                    content = intro,
-                )
-                if (gog) {
-                    Column(Modifier.width(authWidth).fillMaxHeight().background(MaterialTheme.colorScheme.background), content = content)
-                } else Column(
-                    Modifier.width(authWidth)
-                        .fillMaxHeight()
-                        .background(Color(0xff181f29))
-                        .verticalScroll(rememberScrollState()),
-                    verticalArrangement = Arrangement.Center,
-                    content = auth,
-                )
-            }
-        }
-    }
-}
-
-@Composable
-internal fun SteamField(
-    value: String,
-    change: (String) -> Unit,
-    label: String,
-    password: Boolean = false,
-) {
-    Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
-        Text(label, color = if (password) steamMuted else steamBlue, fontSize = 11.sp)
-        BasicTextField(
-            value,
-            change,
-            modifier =
-                Modifier.fillMaxWidth()
-                    .height(42.dp)
-                    .background(Color(0xff303945), RoundedCornerShape(4.dp))
-                    .semantics { contentDescription = label },
-            textStyle =
-                MaterialTheme.typography.bodyMedium.copy(fontSize = 16.sp, color = Color.White),
-            singleLine = true,
-            cursorBrush = SolidColor(steamBlue),
-            keyboardOptions =
-                KeyboardOptions(
-                    keyboardType = if (password) KeyboardType.Password else KeyboardType.Text
-                ),
-            visualTransformation =
-                if (password) PasswordVisualTransformation() else VisualTransformation.None,
-            decorationBox = { field ->
-                Box(
-                    Modifier.fillMaxSize().padding(horizontal = 13.dp),
-                    contentAlignment = Alignment.CenterStart,
-                ) {
-                    field()
-                }
-            },
-        )
-    }
-}
-
-@Composable
-internal fun SteamPrimary(label: String, enabled: Boolean, onClick: () -> Unit) {
-    val shape = RoundedCornerShape(5.dp)
-    val gradient = Brush.horizontalGradient(listOf(Color(0xff087bbd), Color(0xff215dea)))
-    Box(
-        Modifier.fillMaxWidth()
-            .heightIn(min = 44.dp)
-            .clip(shape)
-            .background(gradient, alpha = if (enabled) 1f else .5f)
-            .clickable(enabled = enabled, role = Role.Button, onClick = onClick)
-            .padding(horizontal = 14.dp, vertical = 8.dp),
-        contentAlignment = Alignment.Center,
-    ) {
-        Text(label, fontSize = 13.sp, color = Color.White, fontWeight = FontWeight.Medium)
-    }
-}

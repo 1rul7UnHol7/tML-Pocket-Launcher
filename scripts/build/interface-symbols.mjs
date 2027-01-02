@@ -1,15 +1,27 @@
 // Symbols for selection cards, the bag and the in-game control editor.
 // The same 20 unit inset as the action buttons, with room for a one-unit keyline.
 import { Tile, clear, ramp } from './pixel-tile.mjs';
-import { icon } from './touch-glyphs.mjs';
+import { menuGlyph } from './touch-glyphs.mjs';
 
-const frost=ramp('142035 2b4862 4e829e 80b8ca b5e0df e1f4e2');
 const bronze=ramp('260f20 5c2630 96442e c97a31 f1b54b ffe39a');
 const mist=ramp('221629 493248 77556a af8584 e0baa1 fce4bd');
 const tide=ramp('152442 164d65 197e8a 29aea7 60dcbe c6f5d5');
 const fire=ramp('290e20 6d172d a52032 d03b3c f3654c ffb776');
 const sky=ramp('121e42 253872 33569d 4b8bd2 73c7e1 c1f7ef');
 const moss=ramp('182333 234538 34724e 52a564 8fd270 daed95');
+const blue=ramp('1d1d40 303069 515193 7c8ccd bbd7eb e3e8f2');
+const accent=ramp('1d1d40 303069 47539c 7285cf 9dc4e3 def5fd');
+const steel=ramp('24242c 47475e 6e6d85 a1a1ba d4d4e6 f5f5ff');
+const editor=ramp('2d1f42 303069 7285cf 78a6d7 b8d4e8 e3e8f2');
+const keycap=ramp('161625 454553 787888 b7b7c2 e3e3ec ffffff');
+const green=ramp('1d1d40 0c301d 328c41 60d34e 86ed61 b2f18c');
+const red=ramp('390003 660f14 a31920 e2000b ff555d ffb7ae');
+const metals={
+  plate:steel,helmet:steel,boots:steel,tools:steel,cart:steel,anvil:steel,shield:steel,
+  copy:editor,undo:editor,redo:editor,touchpad:editor,joystick:editor,wheel:editor,
+  back:red,key:keycap
+};
+const jewels={shirt:steel,shield:steel,kit:red};
 
 const menuSymbols={
   MobilePlay:'play',PauseResume:'play',MobileAdd:'plus',MobileRename:'quill',WorldName:'quill',
@@ -36,13 +48,14 @@ const inventorySymbols={
 const categories=['hat','chair','shield','heal','crystal','tools','blocks','misc','ring','grid','sword','helmet'];
 const shared=new Set(['bag','hook','mount','gear','star','trash','ruler','search','pvp','sort','stack','heal','aim','jump','move']);
 
-export function interfaceSymbol(group,key,red) {
+export function interfaceSymbol(group,key,themed) {
   let name;
   if(group==='MobileInventory')name=/^Category\d+$/.test(key)?categories[Number(key.slice(8))]:inventorySymbols[key];
   if(group==='MobileMenu'||group==='MenuChrome')name=menuSymbols[key];
   if(!name)return null;
-  if(shared.has(name))return icon(name,red);
-  const t=new Tile(20),m=red?bronze:frost,j=red?fire:tide,s=red?mist:frost,b=bronze;
+  if(shared.has(name))return menuGlyph(name,themed);
+  const t=new Tile(20),m=themed?bronze:metals[name]??blue,s=themed?mist:m,b=bronze;
+  const j=themed?fire:jewels[name]??accent;
   const ink=m[0];
   const stamp=(x,y,rows,p=m)=>t.stamp(x,y,rows,p);
   const line=(x,y,u,v,c,w=1)=>t.line(x,y,u,v,c,w);
@@ -56,10 +69,10 @@ export function interfaceSymbol(group,key,red) {
   switch(name) {
     case 'play':
       stamp(5,2,['5..........','54.........','5443.......','54333......','5433322....','54333322...',
-        '5433333222.','54333332221','54333332221','5433332221.','54333221...','5433221....','54321......','5321.......','31.........','1..........'],red?bronze:tide);
+        '5433333222.','54333332221','54333332221','5433332221.','54333221...','5433221....','54321......','5321.......','31.........','1..........'],themed?bronze:green);
       break;
     case 'plus':case 'cancel':case 'accept': {
-      const c=name==='cancel'?fire:name==='accept'?moss:m;
+      const c=themed ? (name==='cancel'?fire:name==='accept'?moss:m) : (name==='cancel'?red:green);
       const bars=name==='cancel'?[[4,4,14,14],[4,14,14,4]]:
         name==='accept'?[[2,9,7,14],[7,14,15,4]]:[[9,3,9,15],[3,9,15,9]];
       for(const [x,y,u,v] of bars)line(x-1,y-1,u-1,v-1,c[1],4);
@@ -123,7 +136,10 @@ export function interfaceSymbol(group,key,red) {
         t.oval(13,5,4,3,j[1]);t.oval(12,4,3,2,j[3]);rect(11,3,2,1,j[4]);
       }else if(name==='knob'){
         t.oval(10,9,7,7,m[2]);t.oval(10,8,6,6,m[4]);t.oval(10,8,5,5,m[1]);jewel(8,6,j);
-      }else{t.oval(10,8,5,4,j[1]);t.oval(10,7,5,3,j[3]);rect(7,5,5,1,j[4]);}
+      }else{
+        const [rim,face,shine]=!themed&&name==='key'?[m[3],m[5],m[4]]:[j[1],j[3],j[4]];
+        t.oval(10,8,5,4,rim);t.oval(10,7,5,3,face);rect(7,5,5,1,shine);
+      }
       break;
     }
     case 'wheel':case 'unbound':
@@ -247,7 +263,7 @@ export function interfaceSymbol(group,key,red) {
       if(name==='hide')line(3,15,15,3,fire[4],2);
       break;
     case 'unfavorite':case 'returnBag':{
-      const base=icon(name==='unfavorite'?'star':'bag',red);
+      const base=menuGlyph(name==='unfavorite'?'star':'bag',themed);
       t.p=base.p.slice();
       if(name==='unfavorite'){line(3,15,15,3,ink,3);line(3,15,15,3,fire[4],2);}
       else stamp(5,8,['....55....','...5443...','..544333..','.54433333.','...4333...','...4333...','...3222...'],s);

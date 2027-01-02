@@ -1,9 +1,21 @@
 package app.com.tmlpocket.feature.launcher
 
+import app.com.tmlpocket.feature.installation.platform.GameInstances
 import app.com.tmlpocket.feature.mods.ModRepository
 import java.io.File
 import org.json.JSONArray
 import org.json.JSONObject
+
+// HotbarOrientation is part of the pack. HotbarStyle belongs to the running instance.
+internal val JSONObject.hotbarOverride: String?
+    get() = when (optString("HotbarStyle")) {
+        "1", "Vertical" -> "Vertical"
+        "2", "Horizontal" -> "Horizontal"
+        else -> null
+    }
+
+internal val JSONObject.horizontalHotbar: Boolean
+    get() = hotbarOverride?.let { it == "Horizontal" } ?: (optString("HotbarOrientation") in listOf("Horizontal", "1"))
 
 // Select before reducing a preview to one custom preset. The runtime accepts both enum names and numbers.
 internal fun JSONObject.activeInterfaceLayout(): JSONObject? {
@@ -23,7 +35,7 @@ internal class MobileControlsSettings(val userData: File) {
     fun snapshot(): JSONObject {
         val file = if (target.isFile) target else legacy
         if (!file.isFile) return JSONObject()
-        require(file.length() <= MAX_BYTES) { "触控配置文件过大" }
+        require(file.length() <= MAX_BYTES) { "The touch configuration file is too large" }
         return JSONObject(file.readText().removePrefix("\uFEFF")).apply {
             remove("SingleTapLeftClick")
         }
@@ -37,9 +49,9 @@ internal class MobileControlsSettings(val userData: File) {
             "controls" -> CONTROL_FIELDS
             "interface" -> INTERFACE_FIELDS
             "layout" -> CONTROL_FIELDS + INTERFACE_FIELDS
-            else -> error("未知的触控设置类别")
+            else -> error("Unknown touch settings category")
         }
-        require(changes.keys().asSequence().all { it in allowed }) { "触控设置字段无效" }
+        require(changes.keys().asSequence().all { it in allowed }) { "Invalid touch settings fields" }
         changes.keys().forEach { key -> current.put(key, changes.get(key)) }
         withoutRemovedControls(current)
         ControlLayoutArchive.validateTextures(current)
@@ -47,19 +59,41 @@ internal class MobileControlsSettings(val userData: File) {
         return current
     }
 
-    fun clearActivePack(settings: JSONObject) {
-        settings.remove(ACTIVE_PACK)
-        ModRepository.write(target, boundedJson(settings))
+    fun backupRetiredLayout(settings: JSONObject) {
+        val backup = File(userData, "MobileControls.retired.json")
+        val json = boundedJson(settings)
+        if (!backup.exists()) ModRepository.write(backup, json)
+        else if (backup.length() > MAX_BYTES || backup.readText() != json) {
+            val extra = File(userData, "MobileControls.retired-${java.util.UUID.randomUUID()}.json")
+            ModRepository.write(extra, json)
+        }
     }
 
-    fun applyPack(profile: JSONObject, id: String) {
+    fun applyPack(profile: JSONObject, id: String, textureSource: String? = null, automatic: Boolean = false) {
         val settings = snapshot()
         for (key in LAYOUT_FIELDS) {
             if (profile.has(key)) settings.put(key, profile.get(key)) else settings.remove(key)
         }
         // The managed config preserves extension data when the in-game editor saves.
         settings.put(ACTIVE_PACK, id)
-        ModRepository.write(target, boundedJson(settings))
+        settings.put(AUTOMATIC_LAYOUT, automatic)
+        val json = boundedJson(settings)
+        // Updates without an explicit theme keep the user's current in-game override.
+        if (textureSource == null) return ModRepository.write(target, json)
+        require(textureSource in GameInstances.CONTROL_TEXTURE_SOURCES)
+        val file = GameInstances.controlTextureSourceFile(userData)
+        val previous = file.takeIf { it.isFile && it.length() <= 64 }?.readText()
+        if (previous == textureSource) return ModRepository.write(target, json)
+        ModRepository.write(file, textureSource)
+        try {
+            ModRepository.write(target, json)
+        } catch (failure: Exception) {
+            runCatching {
+                if (previous == null) java.nio.file.Files.deleteIfExists(file.toPath())
+                else ModRepository.write(file, previous)
+            }.exceptionOrNull()?.let(failure::addSuppressed)
+            throw failure
+        }
     }
 
     private fun withoutRemovedControls(profile: JSONObject): JSONObject {
@@ -79,6 +113,12 @@ internal class MobileControlsSettings(val userData: File) {
                 if (kind !in SUPPORTED_KINDS) continue
                 val launcher = control.optJSONObject("Launcher")
                 val action = control.optString("Action")
+                if (action in RETIRED_ACTIONS) control.put("Action", 22)
+                control.optJSONArray("RadialActions")?.let { actions ->
+                    for (slot in 0 until actions.length()) {
+                        if (actions.optString(slot) in RETIRED_ACTIONS) actions.put(slot, 22)
+                    }
+                }
                 if (launcher == null && kind in setOf("1", "button") &&
                     when (control.optString("Id")) {
                         "button-KeyboardPanel" -> action == "KeyboardPanel" || action == "46"
@@ -127,30 +167,21 @@ internal class MobileControlsSettings(val userData: File) {
     companion object {
         const val MAX_BYTES = 2 * 1024 * 1024
         fun boundedJson(profile: JSONObject): String = profile.toString().also {
-            require(it.toByteArray(Charsets.UTF_8).size <= MAX_BYTES) { "触控配置文件过大（上限 2 MiB）" }
+            require(it.toByteArray(Charsets.UTF_8).size <= MAX_BYTES) { "The touch profile exceeds 2 MiB." }
         }
         private val SUPPORTED_TYPES = setOf("joystick", "button", "radialmenu", "touchpad")
         private val SUPPORTED_KINDS = SUPPORTED_TYPES + setOf("0", "1", "2", "4")
-        private val REMOVED_BINDINGS = emptySet<String>()
+        private val RETIRED_ACTIONS = setOf("36", "TogglePointerMode")
+        private val REMOVED_BINDINGS = setOf("SPECIAL_TOUCHPAD_RIGHT_BUTTON", "ACTION_TogglePointerMode")
         private val CONTROL_FIELDS = setOf(
-            "ControlMode",
             "ControlLayout", "ActiveCustomPresetIndex", "CustomPresets", "EditedSimple", "EditedAdvanced", "ControlScale",
             "LeftStickOffsetX", "LeftStickOffsetY", "RightStickOffsetX", "RightStickOffsetY",
             "Opacity", "JoystickDeadzone", "JoystickUpJumps", "MoveStickAim", "EnablePinchZoom", "ShowTopButtons",
-            "EnableTouchInput", "HideGameControls",
+            "EnableTouchInput", "EnableMouseFallback", "HideGameControls",
             "AutoHideControlsForKeyboardMouse", "ShowModHotkeyWheel", "ShowMouseCursor",
         )
-        fun normalizeControlMode(value: String?): String = when (value?.trim()?.lowercase()) {
-            "1", "ral" -> "Ral"
-            "2", "pc" -> "Pc"
-            else -> "Mobile"
-        }
-        fun controlModeIndex(profile: JSONObject?): Int = when (normalizeControlMode(profile?.optString("ControlMode"))) {
-            "Ral" -> 1
-            "Pc" -> 2
-            else -> 0
-        }
         private val INTERFACE_FIELDS = setOf("UIFontScale", "HotbarOrientation", "InterfaceLayout", "InterfaceLayouts", "EdgePadding")
+        const val AUTOMATIC_LAYOUT = "LauncherAutomaticLayout"
         const val ACTIVE_PACK = "LauncherActiveLayoutPack"
         private val LAYOUT_FIELDS = INTERFACE_FIELDS + setOf(
             "ControlLayout", "ActiveCustomPresetIndex", "CustomPresets", "EditedSimple", "EditedAdvanced", "ControlScale", "Opacity",

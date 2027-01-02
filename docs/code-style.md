@@ -2,9 +2,11 @@
 
 ## Names and file ownership
 
+Use [the source placement guide](../skills/project-source-placement/SKILL.md) before creating a file. Mirror Kotlin packages in JVM tests and put test data in `android/app/src/test/resources/`. The layout check includes new files before they are staged.
+
 - Kotlin packages follow their directory under `app.com.tmlpocket`. Keep feature code under `feature/<feature>` and shared runtime/platform adapters under `core`.
 - Kotlin classes use PascalCase, methods/properties use camelCase, enum constants and immutable compile-time constants use UPPER_SNAKE_CASE.
-- C# source and build settings live under `managed/`; Android source sets live under `android/app/src/`. Managed projects and namespaces use `MobileLauncher.<Component>`. Use one main public class per file and file-scoped namespaces.
+- C# source and build settings live under `managed/`; Android source sets live under `android/app/src/`. Managed projects and namespaces use `MobileLauncher.<Component>`. Gameplay keeps its `MobileJoystick` hook namespace. The SaveCore readers in Mods, Players and Worlds share `MobileLauncher.SaveCore`. Use one main public class per file and file-scoped namespaces.
 - Use names that describe behavior: `importPackage`, `loadReleases`, `prepareLauncher`. Avoid template names, numbered variants, generic helpers, and parallel implementations.
 
 ## Responsibilities
@@ -22,15 +24,15 @@
 
 Kotlin follows official Kotlin formatting. C# uses braces, file-scoped namespaces and deterministic builds. Comments explain compatibility contracts and non-obvious constraints; they do not narrate each line.
 
-The isolated Web UI in `ui/launcher` uses strict TypeScript, React components and
-two-space Prettier formatting. Keep shared primitive adapters in `components`,
-page/workflow components in `features`, pure metadata rules in `domain` and
-session/persistence logic in `state`. Prefer specific Animate UI primitive imports
-and controlled state. Run `npm run check`, `npm run format:check` and `npm run build`
-from that workspace for Web-only changes.
+Keep Compose screens and Rust rendering code focused on presentation. Route actions
+through the Kotlin launcher and keep the state format in `LauncherStateWriter.kt` aligned
+with the Rust reader. Check both renderers when a shared setting changes. See
+[Launcher UI](ui-framework.md) for test commands and device checks.
 
 ## Review and verification
 
-Run `scripts/checks/verify.ps1` before submitting changes. It checks package/namespace paths, dependency boundaries, managed formatting and compilation. Fix managed whitespace with `dotnet format whitespace MobileLauncher.slnx`. Run APK assembly and package inspection for build/layout changes. Native and gameplay behavior require an arm64 Android device and fresh logs.
+Run `scripts/checks/verify.ps1` before submitting changes. It checks package and namespace paths in both repositories, runs the Python checkers and their tests, builds the managed solution and runs the regression suites. The separate `python scripts/checks/check_managed_format.py` command checks C# whitespace across both repositories when needed.
+
+Use `-Android` to verify runtime metadata and run the Rust launcher UI and Android JVM tests, including the five-language catalog and XML checks. Use `-Assemble` to also build and inspect the ARM64 debug APK. Native and gameplay behavior require an ARM64 Android device and fresh logs.
 
 Keep structural refactors and behavior changes reviewable. Update references, manifest names, JNI symbols, scripts and documentation in the same change as a file move. Never commit credentials, machine paths, generated game assets, downloads, logs or APKs.

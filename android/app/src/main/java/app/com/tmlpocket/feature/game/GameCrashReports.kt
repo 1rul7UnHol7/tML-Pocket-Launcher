@@ -6,13 +6,11 @@ import android.content.ClipData
 import android.content.Intent
 import android.content.Context
 import android.net.Uri
+import app.com.tmlpocket.feature.installation.platform.GameStorage
+import app.com.tmlpocket.core.config.EngineEffectsConfig
+import app.com.tmlpocket.feature.settings.LauncherSettings
 import app.com.tmlpocket.core.runtime.GameRuntime
-import app.com.tmlpocket.feature.installation.GameStorage
-import app.com.tmlpocket.feature.launcher.EngineEffectsConfig
-import app.com.tmlpocket.feature.launcher.LauncherSettings
 import app.com.tmlpocket.feature.patches.PatchRepository
-import app.com.tmlpocket.feature.renderers.Fna3dVersion
-import app.com.tmlpocket.feature.renderers.RendererBackend
 import android.os.Build
 import android.os.Process
 import android.util.AtomicFile
@@ -26,13 +24,12 @@ import org.json.JSONObject
 /** The launcher reads this journal after :game dies; no fatal-signal handler is replaced. */
 internal object GameCrashReports {
     private const val TAG = "tMLPocketLauncher"
-    internal const val STAGE_RUNNING = "游戏运行中"
+    internal const val STAGE_RUNNING = "Game running"
     private const val LIMIT = 512 * 1024
 
-    internal fun rendererSupportsAstc(renderer: String, fna3dVersion: String): Boolean {
-        val backend = RendererBackend.fromId(renderer.substringAfterLast(':'))
-        return renderer == "native" || backend == RendererBackend.ANGLE ||
-            (renderer == "vulkan" && (Fna3dVersion.find(fna3dVersion) ?: Fna3dVersion.CURRENT).supportsVulkanAstc)
+    internal fun rendererSupportsAstc(renderer: String): Boolean {
+        val isAngle = renderer == "angle" || renderer.endsWith(":angle")
+        return renderer == "native" || isAngle || renderer == "vulkan"
     }
     private const val LOGCAT_FLUSH_BYTES = 4096
     private const val LOGCAT_FLUSH_INTERVAL_MS = 1000L
@@ -84,7 +81,7 @@ internal object GameCrashReports {
         check(diagnosticsState(context).edit().putBoolean("armed", enabled).commit())
     }
 
-    fun begin(context: Context, version: String, renderer: String, fna3dVersion: String): String {
+    fun begin(context: Context, version: String, renderer: String): String {
         stopCapture()
         val session = UUID.randomUUID().toString()
         val folder = directory(context, session).apply { mkdirs() }
@@ -135,7 +132,6 @@ internal object GameCrashReports {
                     .put("performanceProfile", prefs.optString("performanceProfile", "balanced"))
                     .put("gameFrameRateCap", prefs.optInt("gameFrameRateCap", 60))
                     .put("fna3dSdl", "sdl3")
-                    .put("fna3dVersion", fna3dVersion)
                     .put("vulkanDriver", prefs.optString("vulkanDriver", "system"))
                     .put("adpfEnabled", prefs.optBoolean("adpfEnabled", true))
                     .put("swappyEnabled", prefs.optBoolean("swappyEnabled", true))
@@ -145,16 +141,7 @@ internal object GameCrashReports {
                     .put("worldUpscaleFilter", prefs.optString("worldUpscaleFilter", "smooth"))
                     .put("shaderLowPrecision", prefs.optBoolean("shaderLowPrecision", false))
                     .put("highRefreshRate", prefs.optBoolean("highRefreshRate", true))
-                    .put(
-                        "astc",
-                        GameRuntime.resolveTextureMemorySaving(
-                            preferences = prefs,
-                            supportsAstc = rendererSupportsAstc(renderer, fna3dVersion),
-                            recommendedTier = recommendedTier,
-                            totalRamMiB = totalRamMiB,
-                            is64Bit = is64Bit,
-                        ).enabled,
-                    )
+                    .put("astc", prefs.optBoolean("textureMemorySaving", false) && rendererSupportsAstc(renderer))
                     .put("managedMemoryMode", prefs.optString("managedMemoryMode", "default"))
                     .put("managedHeapLimitMiB", prefs.optInt("managedHeapLimitMiB", 0))
                     .put("mobilePerfEnabled", mobilePerfEnabled)
@@ -303,7 +290,7 @@ internal object GameCrashReports {
         stages = StartupStageJournal(session) { write(file, it) }
         write(File(folder, "process.json"), JSONObject()
             .put("pid", Process.myPid()).put("started", System.currentTimeMillis()).toString())
-        stage(context, session, "正在加载 SDL、FNA3D 和原生运行库")
+        stage(context, session, "Loading SDL, FNA3D and native libraries…")
     }
 
     fun startGameLog(context: Context, session: String): Boolean {
@@ -414,30 +401,30 @@ internal object GameCrashReports {
             capturePostMortemLogcat(context, folder)
         }
         val summary = buildString {
-            appendLine(if (File(folder, "first-frame").exists()) "游戏进程异常退出" else "游戏启动失败：进程在首帧前退出")
-            appendLine("tML: ${metadata.optString("version", "未知")}；渲染器: ${metadata.optString("renderer", "未知")}")
-            if (metadata.has("device")) appendLine("设备: ${metadata.optString("device")}；启动器: ${metadata.optString("launcher")}")
-            appendLine("PID: $gamePid；启动时间: ${started?.let { java.util.Date(it) } ?: "未知"}")
-            appendLine("最后阶段: ${read(File(folder, "stage")).ifBlank { "正在创建游戏进程" }}")
+            appendLine(if (File(folder, "first-frame").exists()) "The game process exited unexpectedly." else "The game closed before showing its first frame.")
+            appendLine("tML: ${metadata.optString("version", "unknown")} / renderer: ${metadata.optString("renderer", "unknown")}")
+            if (metadata.has("device")) appendLine("Device: ${metadata.optString("device")} / launcher: ${metadata.optString("launcher")}")
+            appendLine("PID: $gamePid / started: ${started?.let { java.util.Date(it) } ?: "unknown"}")
+            appendLine("Last stage: ${read(File(folder, "stage")).ifBlank { "Starting the game process…" }}")
             if (Build.VERSION.SDK_INT >= 30 && exit != null) {
-                appendLine("退出时间: ${java.util.Date(exit.timestamp)}")
+                appendLine("Exited: ${java.util.Date(exit.timestamp)}")
                 val reason = when (exit.reason) {
-                    ApplicationExitInfo.REASON_CRASH_NATIVE -> "Native 崩溃（C/C++）"
-                    ApplicationExitInfo.REASON_CRASH -> "Java 未捕获异常"
-                    ApplicationExitInfo.REASON_SIGNALED -> "被信号终止"
-                    ApplicationExitInfo.REASON_LOW_MEMORY -> "系统内存不足"
-                    ApplicationExitInfo.REASON_ANR -> "游戏无响应（ANR）"
-                    ApplicationExitInfo.REASON_EXIT_SELF -> "进程自行退出"
-                    else -> "系统退出原因 ${exit.reason}"
+                    ApplicationExitInfo.REASON_CRASH_NATIVE -> "Native crash (C/C++)"
+                    ApplicationExitInfo.REASON_CRASH -> "Uncaught Java exception"
+                    ApplicationExitInfo.REASON_SIGNALED -> "Terminated by signal"
+                    ApplicationExitInfo.REASON_LOW_MEMORY -> "Low system memory"
+                    ApplicationExitInfo.REASON_ANR -> "Application not responding (ANR)"
+                    ApplicationExitInfo.REASON_EXIT_SELF -> "Process exited voluntarily"
+                    else -> "System exit reason ${exit.reason}"
                 }
-                appendLine("$reason；状态/信号: ${exit.status}")
+                appendLine("$reason / status or signal: ${exit.status}")
                 if (exit.reason in setOf(
                         ApplicationExitInfo.REASON_LOW_MEMORY,
                         ApplicationExitInfo.REASON_SIGNALED,
                         ApplicationExitInfo.REASON_OTHER,
                     )) {
-                    if (exit.pss > 0) appendLine("系统最近采样的进程 PSS: ${exit.pss / 1024} MiB")
-                    if (exit.rss > 0) appendLine("系统最近采样的进程 RSS: ${exit.rss / 1024} MiB")
+                    if (exit.pss > 0) appendLine("Last system PSS sample: ${exit.pss / 1024} MiB")
+                    if (exit.rss > 0) appendLine("Last system RSS sample: ${exit.rss / 1024} MiB")
                 }
                 if (exit.reason in setOf(ApplicationExitInfo.REASON_SIGNALED, ApplicationExitInfo.REASON_CRASH_NATIVE)) {
                     val signal = when (exit.status) {
@@ -449,13 +436,13 @@ internal object GameCrashReports {
                         11 -> "SIGSEGV"
                         else -> "signal ${exit.status}"
                     }
-                    appendLine("信号: $signal")
+                    appendLine("Signal: $signal")
                 }
                 appendLine(exit.description.orEmpty())
                 runCatching {
                     val trace = File(folder, "system-exit-trace.bin")
                     val input = exit.traceInputStream
-                    if (input == null) appendLine("系统没有提供崩溃 trace；以下保留进程日志。")
+                    if (input == null) appendLine("System trace unavailable. Process logs follow.")
                     input?.use {
                         trace.outputStream().use { output ->
                             val buffer = ByteArray(8192)
@@ -466,29 +453,29 @@ internal object GameCrashReports {
                                 output.write(buffer, 0, count)
                                 remaining -= count
                             }
-                            if (remaining == 0) appendLine("系统 trace 达到 4 MiB 保存上限，文件可能被截断。")
+                            if (remaining == 0) appendLine("System trace reached the 4 MiB limit and may be truncated.")
                         }
-                        appendLine("系统崩溃 trace 已保存为 system-exit-trace.bin。")
+                        appendLine("System trace saved as system-exit-trace.bin.")
                         if (exit.reason == ApplicationExitInfo.REASON_CRASH_NATIVE)
                             appendLine(NativeTombstone.describe(trace.readBytes()))
                         else if (exit.reason == ApplicationExitInfo.REASON_ANR) {
-                            appendLine("\n--- ANR 线程栈 ---")
+                            appendLine("\n--- ANR thread stacks ---")
                             appendLine(CrashDiagnostics.anrThreads(trace, gamePid))
                         }
                     }
-                }.onFailure { appendLine("系统未允许读取崩溃 trace: ${it.javaClass.simpleName}") }
+                }.onFailure { appendLine("Access to system trace denied: ${it.javaClass.simpleName}") }
             } else {
-                appendLine("系统未提供退出记录；无法确定是 native 崩溃、强制结束还是内存回收。")
+                appendLine("No system exit record. The cause of termination is unknown.")
             }
             if (exception.isNotBlank()) appendLine("\n$exception")
             val directLogs = listOf("game-process.log.1", "game-process.log").map { File(folder, it) }.filter { it.isFile }
             if (directLogs.isNotEmpty()) {
-                appendLine("\n--- 游戏进程直接记录 ---")
+                appendLine("\n--- Game process output ---")
                 appendLine(CrashDiagnostics.processLog(directLogs))
             }
-            appendLine("\n--- 游戏进程异常与近期日志 ---")
+            appendLine("\n--- Game process exceptions and recent logs ---")
             appendLine(CrashDiagnostics.gameLog(listOf(File(folder, "logcat-previous.log"), File(folder, "logcat.log"), File(folder, "logcat-postmortem.log")), gamePid))
-            appendLine("\n报告目录: ${folder.absolutePath}")
+            appendLine("\nReport directory: ${folder.absolutePath}")
         }
         write(File(folder, "report.log"), summary)
         if (capturedSession == session) stopCapture()
@@ -498,7 +485,7 @@ internal object GameCrashReports {
 
     fun mostRecentReport(context: Context): String =
         root(context).listFiles().orEmpty().filter { File(it, "report.log").isFile }
-            .maxByOrNull { File(it, "report.log").lastModified() }?.name ?: error("没有已保存的崩溃报告")
+            .maxByOrNull { File(it, "report.log").lastModified() }?.name ?: error("No saved crash report")
 
     fun archiveFile(context: Context, session: String): File {
         val folder = directory(context, session)
@@ -561,7 +548,7 @@ internal object GameCrashReports {
                 } catch (_: java.io.IOException) { null }
             }
             .joinToString("\n\n")
-            .ifBlank { "尚无启动日志。导入资源并启动游戏后可在这里查看。" }
+            .ifBlank { "Launch logs will appear here after you import game assets and start the game." }
     }
 
     fun shareIntent(uri: Uri, title: String): Intent {

@@ -1,18 +1,16 @@
 using System;
 using Terraria;
-using Terraria.Audio;
 using Terraria.ID;
 using Terraria.GameContent;
-using Terraria.ModLoader;
 
 namespace MobileJoystick;
 
 internal static partial class MobileJoystickInput
 {
 	private enum AimCategory { Other, Weapon, Tool, Placeable }
-	private static bool otherSmartCursor = true;
-	private static bool manualAimOnly;
-	private static MobileAimMode? lastAimSetting;
+	private static MobileAimCategory aimCategory;
+	private static AimStickMode aimStickMode;
+	public static bool SmartCursorEnabled { get; private set; }
 
 	// A modded holdout (e.g. Photon Ripper) can have axe power but use the mouse
 	// distance for its charged attack. Decide before the first use, not from player.channel.
@@ -34,51 +32,69 @@ internal static partial class MobileJoystickInput
 		}
 	}
 
-	// Tool and placement gestures retain their own activation distances.
-	private static float NonWeaponUseDeadZone(Item item)
-	{
-		if (item == null || item.IsAir) return .30f;
-		ContentSamples.ProjectilesByType.TryGetValue(item.shoot, out var shot);
-		if (shot?.aiStyle == ProjAIStyleID.Hook) return .425f;
-		if (item.fishingPole > 0) return .30f;
-		if (IsGridTool(item) || item.createTile >= 0 || item.createWall > 0 || item.tileWand >= 0) return 0f;
-		if (item.damage == 0 && shot == null && item.useStyle > 0 && !item.consumable) return 0f;
-		return .30f;
-	}
-
 	internal static bool CategoryPlacement => MobileJoystickConfig.Instance?.AimMode == MobileAimMode.ByCategory && HeldCategory == AimCategory.Placeable;
 	internal static bool PlaceButtonUsesLeft => CategoryPlacement;
-	public static bool AimOnlyMode => manualAimOnly;
 	internal static bool FullWeaponCursor => HeldCategory == AimCategory.Weapon;
 
-	public static bool SmartCursorEnabled => !AimOnlyMode && PreferredSmartCursor;
-	private static bool PreferredSmartCursor => HeldCategory switch {
-		AimCategory.Weapon => MobileJoystickConfig.Instance?.WeaponSmartCursor ?? true,
-		AimCategory.Tool => MobileJoystickConfig.Instance?.ToolSmartCursor ?? true,
-		AimCategory.Placeable => MobileJoystickConfig.Instance?.PlaceableSmartCursor ?? false,
-		_ => otherSmartCursor
-	};
+	private static MobileAimCategory AimKey(MobileJoystickConfig config, MobileAimCategory category)
+		=> config.AimMode == MobileAimMode.ByCategory ? category : MobileAimCategory.None;
 
-	private static void ToggleSmartCursor()
+	private static bool DefaultSmartCursor(MobileJoystickConfig config, MobileAimCategory category)
+	{
+		bool enabled = MobileAimCategories.Defaults(category).SmartCursor;
+		if (config.WeaponSmartCursor && config.ToolSmartCursor && !config.PlaceableSmartCursor) return enabled;
+		return HeldCategory switch {
+			AimCategory.Weapon => config.WeaponSmartCursor && enabled,
+			AimCategory.Tool => config.ToolSmartCursor && enabled,
+			AimCategory.Placeable => config.PlaceableSmartCursor || enabled,
+			_ => enabled
+		};
+	}
+
+	internal static void SyncAimMode(MobileJoystickConfig config, MobileAimCategory category)
+	{
+		var key = AimKey(config, category);
+		if (!config.AimModes.TryGetValue(key, out var next) || !Enum.IsDefined(next))
+			next = key == MobileAimCategory.None || MobileAimCategories.Defaults(category).AimAndUse
+				? AimStickMode.AimAndUse : AimStickMode.AimOnly;
+		if (next == AimStickMode.RightClick && !config.IncludeRightClickInAimCycle)
+			config.AimModes[key] = next = AimStickMode.AimAndUse;
+		if (!config.SmartCursors.TryGetValue(category, out bool smart)) smart = DefaultSmartCursor(config, category);
+		if (category == MobileAimCategory.NonFire) {
+			smart = false;
+			if (next == AimStickMode.AimAndUse) next = AimStickMode.AimOnly;
+		}
+		bool cursorChanged = aimCategory != category || SmartCursorEnabled != smart;
+		if (!cursorChanged && aimStickMode == next) return;
+		if (statusTextTime > 0 && StatusText == AimModeLabel && aimStickMode != next) statusTextTime = 0;
+		aimCategory = category;
+		aimStickMode = next;
+		SmartCursorEnabled = smart;
+		if (AimOnlyMode) MobileTargetLock.Suspend();
+		if (cursorChanged) ResetStickMotion();
+		else {
+			// Changing just the trigger must not move the stick or restart cursor smoothing.
+			weaponAim = default;
+			weaponOffset = null;
+		}
+	}
+
+	internal static void ToggleSmartCursor()
 	{
 		var config = MobileJoystickConfig.Instance;
-		bool enabled = !PreferredSmartCursor;
-		var category = HeldCategory;
-		switch (category) {
-			case AimCategory.Weapon: config.WeaponSmartCursor = enabled; break;
-			case AimCategory.Tool: config.ToolSmartCursor = enabled; break;
-			case AimCategory.Placeable: config.PlaceableSmartCursor = enabled; break;
-			default: otherSmartCursor = enabled; break;
+		if (aimCategory != MobileAimCategory.NonFire) {
+			config.SmartCursors[aimCategory] = !SmartCursorEnabled;
+			SyncAimMode(config, aimCategory);
 		}
-		if (category != AimCategory.Other) {
-			try { config.SaveFromMobileMenu(); }
-			catch (Exception error) when (error is System.IO.IOException or UnauthorizedAccessException) {
-				MobileControlsSession.Logger.Warn("Unable to save smart cursor setting", error);
-				ShowStatusText(MobileSettingsCatalog.Text("UnableToSaveSettings"));
-				return;
-			}
+		ShowStatusText(MobileSettingsCatalog.Text(SmartCursorEnabled ? "SmartCursorEnabled" : "SmartCursorDisabled"), aim: true);
+	}
+
+	private static void SaveAimPreferences()
+	{
+		try { MobileJoystickConfig.Instance.SaveFromMobileMenu(); }
+		catch (Exception error) when (error is System.IO.IOException or UnauthorizedAccessException) {
+			MobileControlsSession.Logger.Warn("Unable to save aim preferences", error);
+			ShowStatusText(MobileSettingsCatalog.Text("UnableToSaveSettings"));
 		}
-		ShowStatusText(MobileSettingsCatalog.Text(enabled ? "SmartCursorEnabled" : "SmartCursorDisabled"));
-		SoundEngine.PlaySound(SoundID.MenuTick);
 	}
 }

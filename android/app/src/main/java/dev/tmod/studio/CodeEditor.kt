@@ -157,11 +157,11 @@ internal fun CodeEditor(
                                     }
                                 }
                             }
-                            .semantics { contentDescription = labelText("源码编辑区") }.onFocusChanged { focused = it.isFocused }
+                            .semantics { contentDescription = labelText("Source editor") }.onFocusChanged { focused = it.isFocused }
                             .onPreviewKeyEvent {
                                 if (it.type != KeyEventType.KeyDown) false
                                 else when {
-                                    it.isCtrlPressed && it.key == Key.S -> { m.work { m.saveAll(); m.message = "已保存全部文件" }; true }
+                                    it.isCtrlPressed && it.key == Key.S -> { m.work { m.saveAll(); m.message = "All files saved" }; true }
                                     it.isCtrlPressed && it.key == Key.Spacebar -> { manualHints = true; true }
                                     it.isCtrlPressed && it.key == Key.Z -> { tab.history(!it.isShiftPressed); true }
                                     it.isCtrlPressed && it.key == Key.Slash -> { if (!m.busy) tab.editLines(LineEdit.COMMENT); true }
@@ -195,9 +195,9 @@ internal fun CodeEditor(
             Row(Modifier.fillMaxWidth().background(panel).avoidLeftCamera(camera), verticalAlignment = Alignment.CenterVertically) {
                 Row(Modifier.weight(1f).horizontalScroll(rememberScrollState()).padding(3.dp),
                     horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                for (key in listOf("补全", "←", "→", "↹", "{", "}", "(", ")", "[", "]", ";", ".", "=", "<", ">", "\"")) {
+                for (key in listOf("Complete", "←", "→", "↹", "{", "}", "(", ")", "[", "]", ";", ".", "=", "<", ">", "\"")) {
                     SymbolKey(key, !m.busy, press = { when (key) {
-                            "补全" -> manualHints = !manualHints
+                            "Complete" -> manualHints = !manualHints
                             "←", "→" -> tab.moveCursor(key == "→")
                             "↹" -> if (value.selection.collapsed) tab.insert("    ") else tab.editLines(LineEdit.INDENT)
                             else -> tab.symbol(key)
@@ -208,13 +208,13 @@ internal fun CodeEditor(
                 CursorPad(tab, !m.busy, layout)
                 val keyboard = LocalSoftwareKeyboardController.current
                 Box {
-                    Text(labelText("行操作"), Modifier.clickable(enabled = !m.busy) { actions = true }.padding(horizontal = 10.dp, vertical = 8.dp),
+                    Text(labelText("Line actions"), Modifier.clickable(enabled = !m.busy) { actions = true }.padding(horizontal = 10.dp, vertical = 8.dp),
                         color = accent, fontSize = 12.sp)
                     DropdownMenu(actions, { actions = false }) {
                         LineEdit.entries.forEach { command ->
                             DropdownMenuItem(text = { Text(labelText(command.title)) }, onClick = { actions = false; tab.editLines(command) })
                         }
-                        DropdownMenuItem(text = { Text(labelText("收起键盘")) }, onClick = { actions = false; keyboard?.hide() })
+                        DropdownMenuItem(text = { Text(labelText("Hide keyboard")) }, onClick = { actions = false; keyboard?.hide() })
                     }
                 }
             }
@@ -232,27 +232,27 @@ private fun FindBar(tab: Tab, writable: Boolean, feedback: (String) -> Unit) {
         if (query.isEmpty()) return
         val text = tab.value.text
         val next = text.indexOf(query, tab.value.selection.max).takeIf { it >= 0 } ?: text.indexOf(query)
-        if (next < 0) feedback("未找到匹配项")
+        if (next < 0) feedback("No matches found")
         else tab.edit(tab.value.copy(selection = TextRange(next, next + query.length)))
     }
     Column(Modifier.fillMaxWidth().background(panel).padding(horizontal = 7.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            SearchInput(query, { query = it }, labelText("查找文本"), Modifier.weight(1f))
-            TextButton(onClick = { find() }) { Text(labelText("下一个")) }
-            TextButton(onClick = { replacing = !replacing }) { Text(labelText("替换")) }
+            SearchInput(query, { query = it }, labelText("Find text"), Modifier.weight(1f))
+            TextButton(onClick = { find() }) { Text(labelText("Next item")) }
+            TextButton(onClick = { replacing = !replacing }) { Text(labelText("Replace")) }
         }
         if (replacing) Row(verticalAlignment = Alignment.CenterVertically) {
-            SearchInput(replacement, { replacement = it }, labelText("替换为"), Modifier.weight(1f))
+            SearchInput(replacement, { replacement = it }, labelText("Replace with"), Modifier.weight(1f))
             TextButton(enabled = writable, onClick = {
                 if (query.isNotEmpty() && tab.value.getSelectedText().text == query) tab.insert(replacement)
                 find()
-            }) { Text(labelText("替换当前")) }
+            }) { Text(labelText("Replace current match")) }
             TextButton(enabled = writable && query.isNotEmpty(), onClick = {
                 val source = tab.value.text
                 val changed = source.replace(query, replacement)
-                if (changed == source) feedback("没有需要替换的内容")
+                if (changed == source) feedback("Nothing to replace")
                 else tab.edit(TextFieldValue(changed, TextRange(tab.value.selection.min.coerceAtMost(changed.length))))
-            }) { Text(labelText("全部替换")) }
+            }) { Text(labelText("Replace all")) }
         }
     }
 }

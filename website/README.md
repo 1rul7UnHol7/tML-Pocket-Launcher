@@ -13,4 +13,4 @@ gh api --paginate --slurp 'repos/FireworkSky/tML-Pocket-Launcher/releases?per_pa
 node scripts/website/build.mjs "$env:TEMP/tml-launcher-site" "$env:TEMP/tml-launcher-releases.json"
 ```
 
-构建产物的中文和英文入口分别为 `tml-launcher-site/index.html` 和 `tml-launcher-site/en.html`。两页分别使用 `assets/launcher-home-zh.webp` 和 `assets/launcher-home-en.webp` 的真机截图，点击封面可放大对应语言的原图。
+The build renders the homepage from the shared template and the English and Simplified Chinese catalogs in website/i18n. Open index.html for English or zh-CN.html for Chinese. The en.html alias remains available. The root URL honors an explicit saved language choice.

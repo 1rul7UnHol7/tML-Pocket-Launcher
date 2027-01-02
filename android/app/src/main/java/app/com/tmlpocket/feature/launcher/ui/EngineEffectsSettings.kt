@@ -25,7 +25,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import app.com.tmlpocket.R
-import app.com.tmlpocket.feature.launcher.EngineEffectsConfig
+import app.com.tmlpocket.core.config.EngineEffectsConfig
 import kotlin.math.roundToInt
 import org.json.JSONObject
 
@@ -44,48 +44,48 @@ private data class EffectTierOption(
 private val effectTierOptions = listOf(
     EffectTierOption(
         id = "low",
-        name = "低配",
-        tag = "最流畅",
-        summary = "粒子更少，画面更流畅",
-        guide = "适合旧手机或大型模组包，减少多余火花与特效，让 Boss 战保持流畅。",
-        pairChips = listOf("60 FPS", "75% 分辨率", "节省纹理内存：开"),
+        name = "Low-End",
+        tag = "Best FPS",
+        summary = "Fewer particles, best FPS",
+        guide = "Made for older phones or heavy modpacks. Cuts extra sparks and effects so boss fights stay smooth.",
+        pairChips = listOf("60 FPS", "75% Resolution", "Save Texture Memory: ON"),
     ),
     EffectTierOption(
         id = "mid",
-        name = "中配",
-        tag = "均衡",
-        summary = "画面与流畅度兼顾",
-        guide = "最适合日常游玩，画面接近原版，同时明显减少大型模组战斗卡顿。",
-        pairChips = listOf("60 FPS", "均衡 / 高性能", "自动内存"),
+        name = "Mid-End",
+        tag = "Balanced",
+        summary = "Smooth & balanced",
+        guide = "Best all-around pick. Keeps the game looking normal while cutting lag in big modded fights.",
+        pairChips = listOf("60 FPS", "Balanced / High Profile", "Auto Memory"),
     ),
     EffectTierOption(
         id = "high",
-        name = "高配",
-        tag = "好看",
-        summary = "粒子更多，发热轻度保护",
-        guide = "适合性能较强的手机，保留丰富特效，仅在手机发烫时轻度削减。",
-        pairChips = listOf("60 FPS", "高性能模式", "100% 分辨率"),
+        name = "High-End",
+        tag = "Pretty",
+        summary = "More effects, light cooling",
+        guide = "Great for strong phones. Keeps rich effects and gently trims them only if your phone gets hot.",
+        pairChips = listOf("60 FPS", "High Profile", "100% Resolution"),
     ),
     EffectTierOption(
         id = "flagship",
-        name = "旗舰",
-        tag = "最高画质",
-        summary = "粒子与特效拉满",
-        guide = "适合旗舰游戏手机，保留完整原版粒子，同时享有世界图层缓存提速。",
-        pairChips = listOf("60–120 FPS", "高 / 极限性能", "100% 分辨率"),
+        name = "Flagship",
+        tag = "Max FX",
+        summary = "Full effects, max detail",
+        guide = "For top gaming phones. Keeps all vanilla particles while still speeding up world rendering.",
+        pairChips = listOf("60–120 FPS", "High / Max Profile", "100% Resolution"),
     ),
     EffectTierOption(
         id = "ultra",
-        name = "超极限",
-        tag = "极限",
-        summary = "粒子 250 · 4x 极限缓存 · 温控关 · 全开提速",
-        guide = "面向极限帧率与大型模组压测：粒子降至 250、光照更快、4x 极限图层缓存、关闭温控降负载并启用全部 24 项提速开关。",
-        pairChips = listOf("无限制 FPS", "超极限性能", "全开提速"),
+        name = "Ultra",
+        tag = "Extreme",
+        summary = "250 particles · 4× cache · thermal scaling off",
+        guide = "For frame rate tests with large mods. Caps particles at 250, uses 4× world caching, disables in-game thermal scaling and hides other players’ attack effects.",
+        pairChips = listOf("Uncapped FPS", "Extreme performance", "4x Max"),
     ),
 )
 
 private fun tierTitle(id: String): String =
-    effectTierOptions.find { it.id == id }?.name ?: "中配"
+    effectTierOptions.find { it.id == id }?.name ?: "Mid-End"
 
 private fun comfortDustCeiling(recommendedTier: String): Int = when (recommendedTier) {
     "low" -> 1200
@@ -218,21 +218,21 @@ internal fun EngineEffectsSettings(ui: LauncherUi) {
         ) {
             Row(
                 Modifier.weight(1f)
-                    .clickable(role = Role.Button, onClickLabel = ui.t(if (expanded) "收起详情" else "展开详情")) { expanded = !expanded }
+                    .clickable(role = Role.Button, onClickLabel = ui.t(if (expanded) "Hide details" else "Show details")) { expanded = !expanded }
                     .heightIn(min = 48.dp).padding(horizontal = 18.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 Icon(painterResource(R.drawable.launcher_chevron), null,
                     Modifier.size(16.dp).rotate(if (expanded) 90f else 0f), tint = colors.onSurfaceVariant)
-                Text(ui.t("游戏特效与流畅度"), fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                Text(ui.t("Game Effects & Speed"), fontSize = 13.sp, fontWeight = FontWeight.Bold)
             }
             Row(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Text(
-                    ui.t(if (mobilePerfEnabled) "开启" else "关"),
+                    ui.t(if (mobilePerfEnabled) "On" else "Off"),
                     fontSize = 11.sp,
                     fontWeight = FontWeight.SemiBold,
                     color = if (mobilePerfEnabled) colors.primary else colors.onSurfaceVariant,
@@ -265,7 +265,7 @@ internal fun EngineEffectsSettings(ui: LauncherUi) {
                         border = BorderStroke(1.dp, colors.primary.copy(alpha = 0.45f)),
                     ) {
                         Text(
-                            ui.t("最适合本机：{tier}").replace("{tier}", ui.t(tierTitle(recommendedTier))),
+                            ui.t("Best for your phone: {tier}").replace("{tier}", ui.t(tierTitle(recommendedTier))),
                             Modifier.padding(horizontal = 9.dp, vertical = 4.dp),
                             fontSize = 11.sp,
                             fontWeight = FontWeight.SemiBold,
@@ -279,7 +279,7 @@ internal fun EngineEffectsSettings(ui: LauncherUi) {
                             border = BorderStroke(1.dp, colors.outline),
                         ) {
                             Text(
-                                ui.t("自定义配置"),
+                                ui.t("Custom configuration"),
                                 Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
                                 fontSize = 11.sp,
                                 fontWeight = FontWeight.SemiBold,
@@ -290,11 +290,11 @@ internal fun EngineEffectsSettings(ui: LauncherUi) {
                 }
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     LauncherButton(onClick = { ui.action("engineEffects.applyRecommended") }) {
-                        Text(ui.t("一键应用本机推荐配置"), fontSize = 11.sp)
+                        Text(ui.t("Apply Recommended"), fontSize = 11.sp)
                     }
                     if (mobilePerfEnabled && activeTier != recommendedTier) {
                         LauncherButton(onClick = { saveTier(recommendedTier) }) {
-                            Text(ui.t("恢复推荐"), fontSize = 11.sp)
+                            Text(ui.t("Restore recommended"), fontSize = 11.sp)
                         }
                     }
                 }
@@ -302,7 +302,7 @@ internal fun EngineEffectsSettings(ui: LauncherUi) {
 
             if (!mobilePerfEnabled) {
                 Text(
-                    ui.t("当前已关闭（使用原版游戏特效）。打开右上角开关或点击下方任意档位即可启用。"),
+                    ui.t("Currently Off (using vanilla game effects). Flip the switch above or tap any preset below to turn it on."),
                     boxStyle,
                     fontSize = 11.sp,
                     lineHeight = 16.sp,
@@ -320,8 +320,8 @@ internal fun EngineEffectsSettings(ui: LauncherUi) {
                     verticalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
                     Text(
-                        ui.t("⚠ 检测到已启用「{mods}」模组，会与启动器内置的本地性能优化冲突。")
-                            .replace("{mods}", perfFixesConflict.modNames.joinToString("、")),
+                        ui.t("⚠ \"{mods}\" mod is enabled and conflicts with the launcher's local performance fixes.")
+                            .replace("{mods}", perfFixesConflict.modNames.joinToString(ui.t(", "))),
                         fontSize = 11.sp,
                         lineHeight = 16.sp,
                         color = warnColor,
@@ -331,7 +331,7 @@ internal fun EngineEffectsSettings(ui: LauncherUi) {
                         onClick = { ui.disablePerfFixesMod(perfFixesConflict.modIds, perfFixesConflict.modNames) },
                         highlighted = true,
                     ) {
-                        Text(ui.t("禁用模组"), fontSize = 11.sp)
+                        Text(ui.t("Disable Mod"), fontSize = 11.sp)
                     }
                 }
             }
@@ -340,7 +340,7 @@ internal fun EngineEffectsSettings(ui: LauncherUi) {
                 val modNames = detectedOptMods.joinToString(", ")
                 if (mobilePerfEnabled) {
                     Text(
-                        ui.t("⚠ 检测到已启用性能优化模组（{mods}）。同时开启本项可能导致重复挂钩并降低帧率，建议关闭本项或停用冲突模组。")
+                        ui.t("⚠ Optimization mod detected ({mods}). Stacking it with Game Effects & Speed can lower FPS — turn one off if FPS drops.")
                             .replace("{mods}", modNames),
                         Modifier
                             .fillMaxWidth()
@@ -354,7 +354,7 @@ internal fun EngineEffectsSettings(ui: LauncherUi) {
                     )
                 } else {
                     Text(
-                        ui.t("已检测到性能优化模组（{mods}），保持关闭可避免重复优化冲突。").replace("{mods}", modNames),
+                        ui.t("Optimization mod detected ({mods}) — keeping this off avoids double-optimization conflicts.").replace("{mods}", modNames),
                         boxStyle,
                         fontSize = 11.sp,
                         lineHeight = 16.sp,
@@ -406,7 +406,7 @@ internal fun EngineEffectsSettings(ui: LauncherUi) {
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis,
                                     )
-                                    val badgeLabel = if (isRecommended) ui.t("最适合") else ui.t(option.tag)
+                                    val badgeLabel = if (isRecommended) ui.t("Best") else ui.t(option.tag)
                                     Text(
                                         badgeLabel,
                                         Modifier
@@ -436,14 +436,14 @@ internal fun EngineEffectsSettings(ui: LauncherUi) {
             if (mobilePerfEnabled && (isAboveRecommendedTier || isCustomOverloaded)) {
                 val warnMessage = when {
                     isAboveRecommendedTier && recommendedTier == "low" ->
-                        ui.t("⚠ 本机最适合「低配」。选择「{selected}」可能导致游戏卡顿、掉帧或手机发烫。")
+                        ui.t("⚠ Your phone is best suited for Low-End. Picking {selected} may cause lag, frame drops, or overheating.")
                             .replace("{selected}", ui.t(tierTitle(activeTier)))
                     isAboveRecommendedTier ->
-                        ui.t("⚠ 本机推荐「{rec}」。选择「{selected}」会增加手机负担，可能降低帧率或更容易发烫。")
+                        ui.t("⚠ Your phone is recommended for {rec}. Picking {selected} works your phone harder and may lower FPS or run hotter.")
                             .replace("{rec}", ui.t(tierTitle(recommendedTier)))
                             .replace("{selected}", ui.t(tierTitle(activeTier)))
                     else ->
-                        ui.t("⚠ 当前自定义特效高于本机建议范围，战斗特效多时可能导致掉帧或发烫。")
+                        ui.t("⚠ Your custom effects are above your phone's comfort range and may cause lower FPS or heat in big fights.")
                 }
                 Text(
                     warnMessage,
@@ -464,7 +464,7 @@ internal fun EngineEffectsSettings(ui: LauncherUi) {
                     ?: effectTierOptions.find { it.id == recommendedTier }
                     ?: effectTierOptions[1]
                 val guideText = if (activeTier == "custom") {
-                    ui.t("当前为自定义设置。点击上方「{tier}」可随时一键恢复最稳妥的推荐配置。")
+                    ui.t("Custom settings active. Tap \"{tier}\" above anytime to jump back to the safest setup for your phone.")
                         .replace("{tier}", ui.t(tierTitle(recommendedTier)))
                 } else {
                     ui.t(guideTier.guide)
@@ -481,7 +481,7 @@ internal fun EngineEffectsSettings(ui: LauncherUi) {
                         verticalArrangement = Arrangement.spacedBy(6.dp),
                     ) {
                         Text(
-                            ui.t("建议搭配："),
+                            ui.t("Pairs best with:"),
                             Modifier.align(Alignment.CenterVertically),
                             fontSize = 11.sp,
                             color = colors.onSurfaceVariant,
@@ -506,22 +506,22 @@ internal fun EngineEffectsSettings(ui: LauncherUi) {
             }
 
             val lightingLabel = when (lightingBudget) {
-                1 -> "最顺滑"
-                2 -> "较快"
-                3 -> "更快"
-                else -> "最快"
+                1 -> "Smooth"
+                2 -> "Fast"
+                3 -> "Faster"
+                else -> "Fastest"
             }
             val rtLabel = when (rtCadence) {
-                0 -> "关"
-                1 -> "仅空图层"
-                2 -> "2x 均衡"
-                3 -> "3x 更快"
-                else -> "4x 极限"
+                0 -> "Off"
+                1 -> "Empty Skip"
+                2 -> "2x Balanced"
+                3 -> "3x Faster"
+                else -> "4x Max"
             }
             val thermalLabel = when (thermalMode) {
-                "on" -> "开启"
-                "light" -> "轻度"
-                else -> "关"
+                "on" -> "On"
+                "light" -> "Mild"
+                else -> "Off"
             }
 
             FlowRow(
@@ -530,7 +530,7 @@ internal fun EngineEffectsSettings(ui: LauncherUi) {
                 verticalArrangement = Arrangement.spacedBy(6.dp),
             ) {
                 Text(
-                    "${ui.t("粒子")} $effectiveDust · ${ui.t("光照")} ${ui.t(lightingLabel)} · ${ui.t("图层缓存")} ${ui.t(rtLabel)} · ${ui.t("温控")} ${ui.t(thermalLabel)}",
+                    "${ui.t("Particles")} $effectiveDust · ${ui.t("Lighting")} ${ui.t(lightingLabel)} · ${ui.t("World Cache")} ${ui.t(rtLabel)} · ${ui.t("Cooling")} ${ui.t(thermalLabel)}",
                     Modifier.align(Alignment.CenterVertically),
                     fontSize = 11.sp,
                     color = colors.onSurfaceVariant,
@@ -543,7 +543,7 @@ internal fun EngineEffectsSettings(ui: LauncherUi) {
                     contentAlignment = Alignment.Center,
                 ) {
                     Text(
-                        ui.t(if (customizeOpen) "收起自定义" else "自定义细节"),
+                        ui.t(if (customizeOpen) "Hide settings" else "Customize settings"),
                         fontSize = 11.sp,
                         color = colors.primary,
                         fontWeight = FontWeight.SemiBold,
@@ -564,9 +564,9 @@ internal fun EngineEffectsSettings(ui: LauncherUi) {
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
                             Column(Modifier.weight(1f)) {
-                                Text(ui.t("粒子数量上限"), fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                                Text(ui.t("Particle Limit"), fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
                                 Text(
-                                    ui.t("屏幕上同时能显示的火花、尘土与爆炸特效数量。"),
+                                    ui.t("How many sparks, dust, and spell effects show on screen at once."),
                                     fontSize = 10.5.sp,
                                     lineHeight = 15.sp,
                                     color = colors.onSurfaceVariant,
@@ -607,11 +607,11 @@ internal fun EngineEffectsSettings(ui: LauncherUi) {
                         ) {
                             listOf(
                                 250 to "250",
-                                600 to "${ui.t("低")} · 600",
+                                600 to "${ui.t("Low")} · 600",
                                 1500 to "1500",
-                                2000 to "${ui.t("中")} · 2000",
-                                3500 to "${ui.t("高")} · 3500",
-                                6000 to "${ui.t("最高")} · 6000",
+                                2000 to "${ui.t("Medium")} · 2000",
+                                3500 to "${ui.t("High")} · 3500",
+                                6000 to "${ui.t("Maximum")} · 6000",
                             ).forEach { (budget, label) ->
                                 LauncherButton(
                                     onClick = {
@@ -625,7 +625,7 @@ internal fun EngineEffectsSettings(ui: LauncherUi) {
                         }
                         if (effectiveDust > dustCeiling) {
                             Text(
-                                ui.t("⚠ 粒子上限超过本机建议范围，战斗特效多时可能导致掉帧。"),
+                                ui.t("⚠ Above your phone's comfort range — this option may result in lower performance in big fights."),
                                 fontSize = 10.5.sp,
                                 lineHeight = 15.sp,
                                 color = warnColor,
@@ -637,19 +637,19 @@ internal fun EngineEffectsSettings(ui: LauncherUi) {
 
                     // 2. Cool Down When Hot (On / Light / Off)
                     EffectChoiceGroup(
-                        title = ui.t("发烫自动降负载"),
-                        subtitle = ui.t("手机变热时自动减少部分特效，防止掉帧卡顿。"),
+                        title = ui.t("Cool Down When Hot"),
+                        subtitle = ui.t("Lowers some effects automatically if your phone gets hot to prevent lag."),
                         options = listOf(
-                            "on" to ui.t("开启"),
-                            "light" to ui.t("轻度"),
-                            "off" to ui.t("关"),
+                            "on" to ui.t("On"),
+                            "light" to ui.t("Mild"),
+                            "off" to ui.t("Off"),
                         ),
                         selectedId = thermalMode,
                         warning = when {
                             thermalMode == "off" && recommendedTier != "flagship" ->
-                                ui.t("⚠ 关闭温控保护可能导致手机发烫后严重掉帧。")
+                                ui.t("⚠ Turning this off may result in lower performance or overheating during long play.")
                             thermalMode == "light" && recommendedTier == "low" ->
-                                ui.t("⚠ 低配手机建议使用「开启」，避免长时间游玩发烫卡顿。")
+                                ui.t("⚠ Low-End phones work best with On so your phone stays smooth when warm.")
                             else -> null
                         },
                         warnColor = warnColor,
@@ -660,17 +660,17 @@ internal fun EngineEffectsSettings(ui: LauncherUi) {
 
                     // 3. Lighting Smoothness (1..4)
                     EffectChoiceGroup(
-                        title = ui.t("光照更新速度"),
-                        subtitle = ui.t("灯光和火把的刷新频率；更新越慢越省性能。"),
+                        title = ui.t("Lighting Smoothness"),
+                        subtitle = ui.t("How often torches and glow update. Slower updates give better FPS."),
                         options = listOf(
-                            "1" to ui.t("最顺滑"),
-                            "2" to ui.t("较快"),
-                            "3" to ui.t("更快"),
-                            "4" to ui.t("最快"),
+                            "1" to ui.t("Smooth"),
+                            "2" to ui.t("Fast"),
+                            "3" to ui.t("Faster"),
+                            "4" to ui.t("Fastest"),
                         ),
                         selectedId = lightingBudget.toString(),
                         warning = if (lightingBudget == 1 && recommendedTier == "low") {
-                            ui.t("⚠ 低配手机使用「最顺滑」光照可能导致帧率下降。")
+                            ui.t("⚠ Smooth lighting works harder on Low-End phones and may result in lower performance.")
                         } else null,
                         warnColor = warnColor,
                         onSelect = { id ->
@@ -682,18 +682,18 @@ internal fun EngineEffectsSettings(ui: LauncherUi) {
 
                     // 4. Smart World Layer Cache (RenderTargetCadence 0..4)
                     EffectChoiceGroup(
-                        title = ui.t("智能世界图层缓存"),
-                        subtitle = ui.t("跳过重绘空白或未变化的方块、背景墙与水面图层；所有手机大幅提速且无画面损失。"),
+                        title = ui.t("Smart World Layer Cache"),
+                        subtitle = ui.t("Skips rebuilding empty or unchanged tile, wall, and water layers. Huge FPS boost on every phone with no visual loss."),
                         options = listOf(
-                            "0" to ui.t("关"),
-                            "1" to ui.t("仅空图层"),
-                            "2" to ui.t("2x 均衡"),
-                            "3" to ui.t("3x 更快"),
-                            "4" to ui.t("4x 极限"),
+                            "0" to ui.t("Off"),
+                            "1" to ui.t("Empty Skip"),
+                            "2" to ui.t("2x Balanced"),
+                            "3" to ui.t("3x Faster"),
+                            "4" to ui.t("4x Max"),
                         ),
                         selectedId = rtCadence.toString(),
                         warning = if (rtCadence == 0) {
-                            ui.t("⚠ 关闭图层缓存会显著降低大型模组中的帧率。")
+                            ui.t("⚠ Turning off World Layer Cache drops FPS noticeably in modded worlds.")
                         } else null,
                         warnColor = warnColor,
                         onSelect = { id ->
@@ -705,15 +705,15 @@ internal fun EngineEffectsSettings(ui: LauncherUi) {
 
                     // 4. Off-Screen Effect Range
                     EffectChoiceGroup(
-                        title = ui.t("屏幕外特效范围"),
-                        subtitle = ui.t("离屏幕边缘多远的粒子继续计算。"),
+                        title = ui.t("Off-Screen Effect Range"),
+                        subtitle = ui.t("How far outside your screen particles stay active."),
                         options = listOf(
-                            "tight" to ui.t("较近（更省性能）"),
-                            "normal" to ui.t("正常"),
+                            "tight" to ui.t("Close (Less Lag)"),
+                            "normal" to ui.t("Regular"),
                         ),
                         selectedId = if (lowEndMargins) "tight" else "normal",
                         warning = if (!lowEndMargins && recommendedTier == "low") {
-                            ui.t("⚠ 低配手机使用「正常」范围会计算更多屏幕外特效，可能降低帧率。")
+                            ui.t("⚠ Normal range runs more off-screen effects and may result in lower performance on Low-End phones.")
                         } else null,
                         warnColor = warnColor,
                         onSelect = { id -> savePatch("LowEndCullMargins" to (id == "tight")) },
@@ -723,11 +723,11 @@ internal fun EngineEffectsSettings(ui: LauncherUi) {
 
                     // 5. Speed-boost switches
                     EffectToggleRow(
-                        title = ui.t("跳过屏幕外粒子"),
-                        subtitle = ui.t("不计算看不见的火花与碎片，大幅减少卡顿。"),
+                        title = ui.t("Skip Off-Screen Particles"),
+                        subtitle = ui.t("Stops running sparks and debris you can't see on screen."),
                         checked = skipOffscreenParticles,
                         warning = if (!skipOffscreenParticles && recommendedTier != "flagship") {
-                            ui.t("⚠ 关闭此项可能导致帧率下降或画面卡顿。")
+                            ui.t("⚠ Turning this off may result in lower performance.")
                         } else null,
                         warnColor = warnColor,
                         onCheckedChange = { checked ->
@@ -738,26 +738,26 @@ internal fun EngineEffectsSettings(ui: LauncherUi) {
                         },
                     )
                     EffectToggleRow(
-                        title = ui.t("跳过屏幕外视觉效果"),
-                        subtitle = ui.t("不绘制屏幕外的纯视觉元素（无画面变化）。"),
+                        title = ui.t("Skip Off-Screen Visuals"),
+                        subtitle = ui.t("Skips drawing visual-only effects outside your screen (no visual change)."),
                         checked = skipOffscreenVisuals,
-                        warning = if (!skipOffscreenVisuals) ui.t("⚠ 关闭此项可能导致帧率下降或画面卡顿。") else null,
+                        warning = if (!skipOffscreenVisuals) ui.t("⚠ Turning this off may result in lower performance.") else null,
                         warnColor = warnColor,
                         onCheckedChange = { savePatch("OffscreenVisualDrawCulling" to it) },
                     )
                     EffectToggleRow(
-                        title = ui.t("更快的方块绘制"),
-                        subtitle = ui.t("用更快的方式绘制方块和墙壁（无画面变化）。"),
+                        title = ui.t("Faster Block Drawing"),
+                        subtitle = ui.t("Draws blocks and walls faster (no visual change)."),
                         checked = tileBatching,
-                        warning = if (!tileBatching) ui.t("⚠ 关闭此项可能导致帧率下降或画面卡顿。") else null,
+                        warning = if (!tileBatching) ui.t("⚠ Turning this off may result in lower performance.") else null,
                         warnColor = warnColor,
                         onCheckedChange = { savePatch("TileBatching" to it) },
                     )
                     EffectToggleRow(
-                        title = ui.t("减少突然卡顿"),
-                        subtitle = ui.t("优化内存回收与复用，减少探索时的瞬间卡顿（无画面变化）。"),
+                        title = ui.t("Reduce Mini-Freezes"),
+                        subtitle = ui.t("Smooths out sudden stutter spikes while exploring (no visual change)."),
                         checked = reduceMiniFreezes,
-                        warning = if (!reduceMiniFreezes) ui.t("⚠ 关闭此项可能导致帧率下降或画面卡顿。") else null,
+                        warning = if (!reduceMiniFreezes) ui.t("⚠ Turning this off may result in lower performance.") else null,
                         warnColor = warnColor,
                         onCheckedChange = { checked ->
                             savePatch(
@@ -767,10 +767,10 @@ internal fun EngineEffectsSettings(ui: LauncherUi) {
                         },
                     )
                     EffectToggleRow(
-                        title = ui.t("更快的发光与光照"),
-                        subtitle = ui.t("加速火把发光与资源读取（无画面变化）。"),
+                        title = ui.t("Faster Glow & Lighting"),
+                        subtitle = ui.t("Speeds up torch glow and game asset loading (no visual change)."),
                         checked = fasterGlow,
-                        warning = if (!fasterGlow) ui.t("⚠ 关闭此项可能导致帧率下降或画面卡顿。") else null,
+                        warning = if (!fasterGlow) ui.t("⚠ Turning this off may result in lower performance.") else null,
                         warnColor = warnColor,
                         onCheckedChange = { checked ->
                             savePatch(
@@ -780,10 +780,10 @@ internal fun EngineEffectsSettings(ui: LauncherUi) {
                         },
                     )
                     EffectToggleRow(
-                        title = ui.t("多核处理器加速"),
-                        subtitle = ui.t("让手机的大核心更高效地分担游戏计算（无画面变化）。"),
+                        title = ui.t("Multi-Core Boost"),
+                        subtitle = ui.t("Helps your phone's fast CPU cores share work better (no visual change)."),
                         checked = multiCoreBoost,
-                        warning = if (!multiCoreBoost && recommendedTier != "flagship") ui.t("⚠ 关闭此项可能导致帧率下降或画面卡顿。") else null,
+                        warning = if (!multiCoreBoost && recommendedTier != "flagship") ui.t("⚠ Turning this off may result in lower performance.") else null,
                         warnColor = warnColor,
                         onCheckedChange = { savePatch("BigLittleParallelTuning" to it) },
                     )
@@ -792,54 +792,54 @@ internal fun EngineEffectsSettings(ui: LauncherUi) {
 
                     // 6. Memory & Asset Loading optimizations
                     Text(
-                        ui.t("内存与资源加载优化"),
+                        ui.t("Memory & Asset Loading"),
                         fontSize = 11.5.sp,
                         fontWeight = FontWeight.Bold,
                         color = colors.primary,
                     )
                     EffectToggleRow(
-                        title = ui.t("内存精简与对象池回收"),
-                        subtitle = ui.t("去重图鉴数据、自动修剪共享数组池并清理已卸载模组残留，降低大型模组包内存占用。"),
+                        title = ui.t("Compact Memory & Pool Trimming"),
+                        subtitle = ui.t("Deduplicates bestiary entries, trims shared array pools, and clears unloaded mod references to cut RAM usage in heavy modpacks."),
                         checked = compactMemory,
                         warning = null,
                         warnColor = warnColor,
                         onCheckedChange = { savePatch("CompactMemory" to it) },
                     )
                     EffectToggleRow(
-                        title = ui.t("资源解压缓冲区复用"),
-                        subtitle = ui.t("复用原图与 XNB 解压大缓冲区，减少加载与切图时的内存峰值与卡顿。"),
+                        title = ui.t("Pool Asset Buffers"),
+                        subtitle = ui.t("Reuses large raw-image and XNB decompression buffers to reduce RAM spikes and loading hitches."),
                         checked = poolAssetBuffers,
                         warning = null,
                         warnColor = warnColor,
                         onCheckedChange = { savePatch("PoolAssetBuffers" to it) },
                     )
                     EffectToggleRow(
-                        title = ui.t("音乐按需解码"),
-                        subtitle = ui.t("仅在播放时打开模组音乐流，静默一段时间后自动释放，大幅节省音乐包内存。"),
+                        title = ui.t("Lazy Music Decoding"),
+                        subtitle = ui.t("Opens modded music streams only when played and closes idle tracks automatically, saving significant RAM in music packs."),
                         checked = lazyMusic,
                         warning = null,
                         warnColor = warnColor,
                         onCheckedChange = { savePatch("LazyMusic" to it) },
                     )
                     EffectToggleRow(
-                        title = ui.t("精简挂钩 IL 缓存"),
-                        subtitle = ui.t("加载完成后释放 MonoMod 中间代码副本，节省数十 MB 托管内存（卸载前自动恢复）。"),
+                        title = ui.t("Trim Hook IL Memory"),
+                        subtitle = ui.t("Releases redundant MonoMod IL clone caches after mod load to save tens of MB of RAM (restored automatically before unload)."),
                         checked = trimHookMemory,
                         warning = null,
                         warnColor = warnColor,
                         onCheckedChange = { savePatch("TrimHookMemory" to it) },
                     )
                     EffectToggleRow(
-                        title = ui.t("纹理按需加载（实验）"),
-                        subtitle = ui.t("推迟加载模组纹理直到首次绘制，可显著降低显存与内存占用；首次绘制个别模组贴图时可能有短暂微卡顿。"),
+                        title = ui.t("Lazy Texture Loading (Experimental)"),
+                        subtitle = ui.t("Defers loading mod textures until first drawn to sharply cut RAM/VRAM usage; may cause a brief first-frame hitch on some mod sprites."),
                         checked = lazyTextures,
                         warning = null,
                         warnColor = warnColor,
                         onCheckedChange = { savePatch("LazyTextures" to it) },
                     )
                     EffectToggleRow(
-                        title = ui.t("后台预解压附近原版纹理（实验）"),
-                        subtitle = ui.t("探索时在后台提前解压附近原版 XNB 纹理（上限 24 MB），减少进入新区域时的首帧卡顿。"),
+                        title = ui.t("Background Vanilla Texture Preload (Experimental)"),
+                        subtitle = ui.t("Pre-decompresses nearby vanilla XNB textures in the background (24 MB cap) to reduce first-frame hitches when entering new areas."),
                         checked = backgroundXnbPreload,
                         warning = null,
                         warnColor = warnColor,
@@ -850,30 +850,30 @@ internal fun EngineEffectsSettings(ui: LauncherUi) {
 
                     // 7. Rendering, UI & Modpack Fixes
                     Text(
-                        ui.t("渲染、界面与大型模组专项优化"),
+                        ui.t("Rendering, UI & Modpack Fixes"),
                         fontSize = 11.5.sp,
                         fontWeight = FontWeight.Bold,
                         color = colors.primary,
                     )
                     EffectToggleRow(
-                        title = ui.t("大型模组包专项优化"),
-                        subtitle = ui.t("内置灾厄、Luminance、灾厄熵、灾厄大修、InnoVault、法狗、魔法存储、合成表浏览、真实天空等模组的高开销修复。"),
+                        title = ui.t("Heavy Modpack Optimizations"),
+                        subtitle = ui.t("Built-in targeted fixes for high-overhead hot paths in Calamity, Luminance, Calamity Entropy, Calamity Overhaul, InnoVault, Fargo's, Magic Storage, Recipe Browser, Realistic Sky, and more."),
                         checked = modPackFixes,
                         warning = null,
                         warnColor = warnColor,
                         onCheckedChange = { savePatch("ModPackFixes" to it) },
                     )
                     EffectToggleRow(
-                        title = ui.t("界面层列表复用与缓存"),
-                        subtitle = ui.t("复用每帧界面图层列表并按逻辑帧缓存模组界面修改，保持触控按钮实时响应。"),
+                        title = ui.t("Reuse & Cache UI Layer List"),
+                        subtitle = ui.t("Reuses the per-frame UI layer list and caches mod layer edits per tick while keeping mobile touch controls responsive."),
                         checked = interfaceListPerTick,
                         warning = null,
                         warnColor = warnColor,
                         onCheckedChange = { savePatch("InterfaceListPerTick" to it) },
                     )
                     EffectToggleRow(
-                        title = ui.t("探索时区块预构建"),
-                        subtitle = ui.t("按镜头移动方向每帧小预算提前构建附近未完成区块，消除高速跑图掉帧。"),
+                        title = ui.t("Pre-frame World Sections"),
+                        subtitle = ui.t("Pre-frames nearby unfinished tile sections along camera movement under a small per-tick budget to prevent exploration stutters."),
                         checked = preframeSections,
                         warning = null,
                         warnColor = warnColor,
@@ -884,38 +884,38 @@ internal fun EngineEffectsSettings(ui: LauncherUi) {
 
                     // 8. High-FPS Advanced Optimizations
                     Text(
-                        ui.t("高帧率进阶优化（>60 FPS）"),
+                        ui.t("High-FPS Optimizations (>60 FPS)"),
                         fontSize = 11.5.sp,
                         fontWeight = FontWeight.Bold,
                         color = colors.primary,
                     )
                     EffectToggleRow(
-                        title = ui.t("分散单人世界更新（实验）"),
-                        subtitle = ui.t("在高于 60 FPS 的单人游戏中将世界更新分散到渲染间隔执行，使帧时间更平稳。"),
+                        title = ui.t("Spread Singleplayer World Update (Experimental)"),
+                        subtitle = ui.t("Spreads singleplayer world updates into half-tick intervals above 60 FPS for smoother frame pacing."),
                         checked = spreadWorldUpdate,
                         warning = null,
                         warnColor = warnColor,
                         onCheckedChange = { savePatch("SpreadWorldUpdate" to it) },
                     )
                     EffectToggleRow(
-                        title = ui.t("后台线程光照模糊（实验）"),
-                        subtitle = ui.t("在后台线程并行执行光照模糊，减轻主线程压力。"),
+                        title = ui.t("Background Light Blur (Experimental)"),
+                        subtitle = ui.t("Runs lighting blur passes on a background thread to reduce main-thread frame time."),
                         checked = blurLightInBackground,
                         warning = null,
                         warnColor = warnColor,
                         onCheckedChange = { savePatch("BlurLightInBackground" to it) },
                     )
                     EffectToggleRow(
-                        title = ui.t("实体绘制帧间复用（实验）"),
-                        subtitle = ui.t("高帧率模式下在相邻渲染帧间复用未变化实体、玩家与粒子的绘制顶点，降低重复开销。"),
+                        title = ui.t("Replay Entity Draws Between Ticks (Experimental)"),
+                        subtitle = ui.t("Reuses unchanged NPC, projectile, player, and dust draw vertices between render frames above 60 FPS."),
                         checked = replayEntityDraws,
                         warning = null,
                         warnColor = warnColor,
                         onCheckedChange = { savePatch("ReplayEntityDraws" to it) },
                     )
                     EffectToggleRow(
-                        title = ui.t("拆分游戏刻更新（需 HighFPSSupport）"),
-                        subtitle = ui.t("启用 HighFPSSupport 运动插值时将单人世界更新拆分为 4 个子阶段以平滑帧间隔。"),
+                        title = ui.t("Split Tick Updates (HighFPSSupport)"),
+                        subtitle = ui.t("Splits singleplayer world updates into 4 sub-stages when HighFPSSupport motion interpolation is active."),
                         checked = splitTicks,
                         warning = null,
                         warnColor = warnColor,
@@ -926,46 +926,46 @@ internal fun EngineEffectsSettings(ui: LauncherUi) {
 
                     // 9. Multiplayer Optimizations
                     Text(
-                        ui.t("多人联机优化"),
+                        ui.t("Multiplayer Optimizations"),
                         fontSize = 11.5.sp,
                         fontWeight = FontWeight.Bold,
                         color = colors.primary,
                     )
                     EffectToggleRow(
-                        title = ui.t("拦截客户端幽灵刷怪"),
-                        subtitle = ui.t("联机破坏方块时拦截仅在客户端错误触发的 NPC 生成，避免出现幽灵怪。"),
+                        title = ui.t("Block Client Ghost Spawns"),
+                        subtitle = ui.t("Blocks stray client-side NPC spawns triggered when mining modded tiles in multiplayer, preventing ghost enemies."),
                         checked = blockClientTileSpawns,
                         warning = null,
                         warnColor = warnColor,
                         onCheckedChange = { savePatch("BlockClientTileSpawns" to it) },
                     )
                     EffectToggleRow(
-                        title = ui.t("联机区块流式预加载"),
-                        subtitle = ui.t("移动遇到未加载区块时平滑暂留速度防穿模，主机端按玩家速度提前发送前方区块。"),
+                        title = ui.t("Multiplayer Tile Streaming"),
+                        subtitle = ui.t("Holds velocity smoothly at unloaded section edges on clients and streams upcoming sections ahead of player velocity on hosts."),
                         checked = tileStreaming,
                         warning = null,
                         warnColor = warnColor,
                         onCheckedChange = { savePatch("TileStreaming" to it) },
                     )
                     EffectToggleRow(
-                        title = ui.t("平滑远程玩家位移"),
-                        subtitle = ui.t("平滑吸收联机其他玩家的服务器位置纠偏瞬移，让多人移动更自然。"),
+                        title = ui.t("Smooth Remote Players"),
+                        subtitle = ui.t("Smoothly blends server position corrections for other players in multiplayer so movement looks less jittery."),
                         checked = smoothOtherPlayers,
                         warning = null,
                         warnColor = warnColor,
                         onCheckedChange = { savePatch("SmoothOtherPlayers" to it) },
                     )
                     EffectToggleRow(
-                        title = ui.t("联机弱机降频模式"),
-                        subtitle = ui.t("联机时将远离屏幕的非 Boss 实体降至 1/6 更新频率，显著降低低配机联机卡顿。"),
+                        title = ui.t("Multiplayer Low-End Throttle"),
+                        subtitle = ui.t("Throttles far off-screen non-boss entities to 1/6 update rate in multiplayer to reduce client lag on lower-end phones."),
                         checked = weakPcMode,
                         warning = null,
                         warnColor = warnColor,
                         onCheckedChange = { savePatch("WeakPcMode" to it) },
                     )
                     EffectToggleRow(
-                        title = ui.t("隐藏其他玩家攻击弹幕"),
-                        subtitle = ui.t("联机时不更新也不绘制其他玩家的友方攻击弹幕（保留治疗、敌方攻击与 PvP 弹幕）。"),
+                        title = ui.t("Hide Other Players' Attacks"),
+                        subtitle = ui.t("Skips updating and drawing other players' friendly attack projectiles in multiplayer while keeping healing, enemy, and PvP projectiles."),
                         checked = hideOtherPlayersAttacks,
                         warning = null,
                         warnColor = warnColor,
@@ -975,7 +975,7 @@ internal fun EngineEffectsSettings(ui: LauncherUi) {
             }
 
             Text(
-                ui.t("仅调整游戏内的粒子、光照与提速项，不会改动分辨率、内存或性能模式。按实例保存到 userdata/PerfConfig.json，下次启动生效。"),
+                ui.t("Adjusts in-game particles, lighting, and speed tricks only — never changes resolution, RAM, or Performance Profile. Saved per instance to userdata/PerfConfig.json; applies on next launch."),
                 fontSize = 11.sp,
                 lineHeight = 16.sp,
                 color = colors.onSurfaceVariant,

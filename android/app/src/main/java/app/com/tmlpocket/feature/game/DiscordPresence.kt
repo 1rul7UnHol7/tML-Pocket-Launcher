@@ -8,8 +8,8 @@ import android.os.Looper
 import android.os.SystemClock
 import android.util.Log
 import app.com.tmlpocket.BuildConfig
-import app.com.tmlpocket.feature.installation.GameStorage
-import app.com.tmlpocket.feature.launcher.LauncherSettings
+import app.com.tmlpocket.feature.installation.platform.GameStorage
+import app.com.tmlpocket.feature.settings.LauncherSettings
 import app.com.tmlpocket.feature.mods.LegacyTouchMod
 import java.io.File
 import java.lang.ref.WeakReference

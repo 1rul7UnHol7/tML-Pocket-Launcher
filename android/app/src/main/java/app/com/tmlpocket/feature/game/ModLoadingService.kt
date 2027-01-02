@@ -20,8 +20,8 @@ class ModLoadingService : Service() {
         val title = getString(R.string.background_mod_loading)
         val channel = NotificationChannel("mod-loading", title, NotificationManager.IMPORTANCE_LOW)
         getSystemService(NotificationManager::class.java).createNotificationChannel(channel)
-        val iconRes = app.com.tmlpocket.feature.launcher.LauncherAppIcon.mipmapRes(
-            app.com.tmlpocket.feature.launcher.LauncherAppIcon.readSavedPreset(this)
+        val iconRes = app.com.tmlpocket.feature.settings.LauncherAppIcon.mipmapRes(
+            app.com.tmlpocket.feature.settings.LauncherAppIcon.readSavedPreset(this)
         )
         val notification = Notification.Builder(this, channel.id)
             .setSmallIcon(iconRes)

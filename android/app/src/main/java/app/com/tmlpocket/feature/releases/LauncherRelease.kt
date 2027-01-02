@@ -1,26 +1,24 @@
 package app.com.tmlpocket.feature.releases
 
-import android.os.Build
-import app.com.tmlpocket.BuildConfig
 import java.io.File
 import java.io.FileOutputStream
 import java.io.InterruptedIOException
 import java.net.HttpURLConnection
 import java.net.URL
+import java.nio.file.Files
+import java.nio.file.StandardCopyOption
+import java.util.UUID
+import java.util.zip.ZipFile
 import org.json.JSONArray
 import org.json.JSONObject
+
+internal enum class ReleaseRelation { CURRENT, NEWER, OLDER }
 
 internal object LauncherRelease {
     const val STABLE_REPOSITORY = "FireworkSky/tML-Pocket-Launcher"
     const val PREVIEW_REPOSITORY = "Khuraie/tML-Pocket-Launcher"
     const val STABLE_RELEASES_PAGE = "https://github.com/$STABLE_REPOSITORY/releases/latest"
     const val PREVIEW_RELEASES_PAGE = "https://github.com/$PREVIEW_REPOSITORY/releases"
-
-    val REPOSITORY: String
-        get() = repositoryFor(BuildConfig.IS_PREVIEW)
-
-    val RELEASES_PAGE: String
-        get() = releasesPageFor(BuildConfig.IS_PREVIEW)
 
     internal fun repositoryFor(isPreview: Boolean): String =
         if (isPreview) PREVIEW_REPOSITORY else STABLE_REPOSITORY
@@ -39,7 +37,9 @@ internal object LauncherRelease {
 
     fun latest(
         packageName: String = "",
-        isPreview: Boolean = BuildConfig.IS_PREVIEW,
+        supportedAbis: List<String> = emptyList(),
+        isPreview: Boolean = false,
+        isAntutuFlavor: Boolean = packageName == "com.antutu.ABenchMark",
     ): JSONObject {
         val url = URL(releaseApiUrl(isPreview))
         val connection = url.openConnection() as HttpURLConnection
@@ -51,10 +51,8 @@ internal object LauncherRelease {
             val status = connection.responseCode
             check(status == 200) { "GitHub HTTP $status" }
             val body = connection.inputStream.bufferedReader().use { it.readText() }
-            val abis = runCatching { Build.SUPPORTED_ABIS?.toList().orEmpty() }.getOrDefault(emptyList())
             val isInferFlavor = packageName.endsWith(".infer")
-            val isAntutuFlavor = packageName == "com.antutu.ABenchMark" || BuildConfig.ANTUTU_COMPAT
-            return parseReleaseResponse(body, isPreview, abis, isInferFlavor, isAntutuFlavor)
+            return parseReleaseResponse(body, isPreview, supportedAbis, isInferFlavor, isAntutuFlavor)
         } finally {
             connection.disconnect()
         }
@@ -69,7 +67,7 @@ internal object LauncherRelease {
     ): JSONObject {
         val repo = repositoryFor(isPreview)
         val release = if (isPreview) {
-            selectLatestPrerelease(JSONArray(body)) ?: error("未找到可用的预览版发布")
+            selectLatestPrerelease(JSONArray(body)) ?: error("No preview release found")
         } else {
             JSONObject(body).also {
                 check(!it.optBoolean("draft") && !it.optBoolean("prerelease"))
@@ -100,7 +98,7 @@ internal object LauncherRelease {
             if (!item.optBoolean("prerelease")) continue
             val tag = item.stringOrEmpty("tag_name").trim()
             if (tag.isEmpty()) continue
-            if (best == null || ChannelReleaseRepository.relationToInstalled(
+            if (best == null || relationToInstalled(
                     releaseTag = tag,
                     isPrerelease = true,
                     installedVersion = bestTag!!,
@@ -117,19 +115,78 @@ internal object LauncherRelease {
     private fun JSONObject.stringOrEmpty(key: String): String =
         if (isNull(key)) "" else optString(key)
 
+    internal fun relationToInstalled(
+        releaseTag: String,
+        isPrerelease: Boolean,
+        installedVersion: String,
+        installedIsPreview: Boolean,
+    ): ReleaseRelation {
+        val (releaseBase, releasePre) = splitVersionTag(releaseTag)
+        val (installedBase, installedPre) = splitVersionTag(installedVersion)
+        val cmp = compareSemver(releaseBase, installedBase)
+        return when {
+            cmp > 0 -> ReleaseRelation.NEWER
+            cmp < 0 -> ReleaseRelation.OLDER
+            isPrerelease != installedIsPreview -> ReleaseRelation.NEWER // Different channel, side-by-side install
+            !isPrerelease -> ReleaseRelation.CURRENT
+            else -> {
+                val preCmp = comparePrerelease(releasePre, installedPre)
+                when {
+                    preCmp > 0 -> ReleaseRelation.NEWER
+                    preCmp < 0 -> ReleaseRelation.OLDER
+                    else -> ReleaseRelation.CURRENT
+                }
+            }
+        }
+    }
+
+    private fun splitVersionTag(raw: String): Pair<String, String> {
+        val normalized = raw.trim().substringBefore('+').removePrefix("v").removePrefix("V")
+        val dash = normalized.indexOf('-')
+        return if (dash >= 0) {
+            normalized.substring(0, dash) to normalized.substring(dash + 1)
+        } else {
+            normalized to ""
+        }
+    }
+
+    private fun comparePrerelease(releasePre: String, installedPre: String): Int {
+        val rNums = releasePre.split('.', '-', '_').mapNotNull { it.toIntOrNull() }
+        val iNums = installedPre.split('.', '-', '_').mapNotNull { it.toIntOrNull() }
+        val maxNums = maxOf(rNums.size, iNums.size)
+        for (i in 0 until maxNums) {
+            val diff = (rNums.getOrNull(i) ?: 0) - (iNums.getOrNull(i) ?: 0)
+            if (diff != 0) return diff
+        }
+        if (releasePre.isNotEmpty() && installedPre.isNotEmpty()) {
+            return releasePre.compareTo(installedPre, ignoreCase = true)
+        }
+        return 0
+    }
+
+    private fun compareSemver(a: String, b: String): Int {
+        val pa = a.split('.').map { it.toIntOrNull() ?: 0 }
+        val pb = b.split('.').map { it.toIntOrNull() ?: 0 }
+        val maxLen = maxOf(pa.size, pb.size)
+        for (i in 0 until maxLen) {
+            val diff = (pa.getOrNull(i) ?: 0) - (pb.getOrNull(i) ?: 0)
+            if (diff != 0) return diff
+        }
+        return 0
+    }
+
     internal fun isNewerRelease(
         remoteTag: String,
         currentVersion: String,
-        isPrerelease: Boolean = BuildConfig.IS_PREVIEW,
-        installedIsPreview: Boolean = BuildConfig.IS_PREVIEW,
+        isPrerelease: Boolean = false,
+        installedIsPreview: Boolean = false,
     ): Boolean =
-        ChannelReleaseRepository.relationToInstalled(
+        relationToInstalled(
             releaseTag = remoteTag.trim().substringBefore('+'),
             isPrerelease = isPrerelease,
             installedVersion = currentVersion.trim().substringBefore('+'),
             installedIsPreview = installedIsPreview,
         ) == ReleaseRelation.NEWER
-
 
     internal fun selectApkAsset(
         assets: JSONArray?,
@@ -182,34 +239,50 @@ internal object LauncherRelease {
         return best
     }
 
+    internal fun verifyDownloadedApk(file: File, expectedBytes: Long = -1L) {
+        val size = if (file.isFile) file.length() else -1L
+        check(size > 1024L && (expectedBytes <= 0L || size == expectedBytes)) {
+            "Downloaded APK failed verification. Please retry."
+        }
+        val header = ByteArray(4)
+        val readHeader = file.inputStream().use { it.read(header) }
+        val validZipHeader = readHeader == 4 &&
+            header[0] == 0x50.toByte() &&
+            header[1] == 0x4B.toByte() &&
+            header[2] == 0x03.toByte() &&
+            header[3] == 0x04.toByte()
+        check(validZipHeader) { "Downloaded APK failed verification. Please retry." }
+        val hasManifest = runCatching {
+            ZipFile(file).use { zip -> zip.getEntry("AndroidManifest.xml") != null }
+        }.getOrDefault(false)
+        check(hasManifest) { "Downloaded APK failed verification. Please retry." }
+    }
+
     fun downloadApk(
         url: String,
         destFile: File,
         onProgress: (doneBytes: Long, totalBytes: Long) -> Unit,
         isCancelled: () -> Boolean,
+        expectedBytes: Long = -1L,
     ): File {
         require(url.startsWith("https://", ignoreCase = true)) { "Invalid APK download URL" }
         val parent = destFile.parentFile ?: error("Missing update directory")
         parent.mkdirs()
-        // Clean up older cached update APKs before downloading a fresh one.
-        parent.listFiles()?.forEach { existing ->
-            if (existing.isFile && existing != destFile) existing.delete()
-        }
-        val partFile = File(parent, "${destFile.name}.part")
-        if (partFile.exists()) partFile.delete()
+        val partFile = File(parent, "${destFile.name}.${UUID.randomUUID()}.part")
 
         var currentUrl = url
         var conn: HttpURLConnection? = null
         try {
             var redirects = 0
             while (true) {
-                if (isCancelled()) throw InterruptedIOException("已取消")
+                if (isCancelled()) throw InterruptedIOException("Cancelled")
                 val next = URL(currentUrl).openConnection() as HttpURLConnection
                 next.connectTimeout = 12_000
                 next.readTimeout = 20_000
                 next.instanceFollowRedirects = false
                 next.setRequestProperty("User-Agent", "tML-Pocket-Launcher")
                 next.setRequestProperty("Accept", "application/octet-stream")
+                next.setRequestProperty("Accept-Encoding", "identity")
                 val code = next.responseCode
                 if (code in setOf(301, 302, 303, 307, 308)) {
                     val loc = next.getHeaderField("Location").orEmpty()
@@ -226,15 +299,16 @@ internal object LauncherRelease {
                 break
             }
 
-            val activeConn = conn!!
+            val activeConn = checkNotNull(conn)
             val total = activeConn.contentLengthLong
+            val effectiveTotal = if (total > 0L) total else expectedBytes
             var done = 0L
             var lastEmitNs = 0L
             val buf = ByteArray(32 * 1024)
             activeConn.inputStream.use { input ->
                 FileOutputStream(partFile).use { output ->
                     while (true) {
-                        if (isCancelled()) throw InterruptedIOException("已取消")
+                        if (isCancelled()) throw InterruptedIOException("Cancelled")
                         val n = input.read(buf)
                         if (n == -1) break
                         output.write(buf, 0, n)
@@ -242,26 +316,29 @@ internal object LauncherRelease {
                         val now = System.nanoTime()
                         if (now - lastEmitNs >= 80_000_000L) {
                             lastEmitNs = now
-                            onProgress(done, total)
+                            onProgress(done, effectiveTotal)
                         }
                     }
                     output.flush()
                 }
             }
-            onProgress(done, if (total > 0L) total else done)
+            if (isCancelled()) throw InterruptedIOException("Cancelled")
+            if (total > 0L) {
+                check(done == total) { "Downloaded APK failed verification. Please retry." }
+            }
+            verifyDownloadedApk(partFile, expectedBytes = effectiveTotal)
+            onProgress(done, if (effectiveTotal > 0L) effectiveTotal else done)
 
-            // Verify APK ZIP magic header ("PK\x03\x04") and reasonable non-empty size.
-            val header = ByteArray(4)
-            val readHeader = partFile.inputStream().use { it.read(header) }
-            val validZip = readHeader == 4 &&
-                header[0] == 0x50.toByte() &&
-                header[1] == 0x4B.toByte() &&
-                header[2] == 0x03.toByte() &&
-                header[3] == 0x04.toByte()
-            check(validZip && partFile.length() > 1024L) { "安装包校验失败，请重试下载。" }
-
-            if (destFile.exists()) destFile.delete()
-            check(partFile.renameTo(destFile)) { "安装包校验失败，请重试下载。" }
+            if (!partFile.renameTo(destFile)) {
+                Files.move(partFile.toPath(), destFile.toPath(), StandardCopyOption.REPLACE_EXISTING)
+            }
+            check(destFile.isFile) { "Downloaded APK failed verification. Please retry." }
+            // Clean up superseded cached update APKs only after the new APK succeeds.
+            parent.listFiles()?.forEach { existing ->
+                if (existing.isFile && existing != destFile && !existing.name.endsWith(".part")) {
+                    existing.delete()
+                }
+            }
             return destFile
         } catch (t: Throwable) {
             partFile.delete()

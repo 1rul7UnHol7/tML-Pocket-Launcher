@@ -4,8 +4,8 @@ import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.input.TextFieldValue
 
 internal enum class LineEdit(val title: String) {
-    COMMENT("注释／取消注释"), DUPLICATE("复制行到下方"), UP("上移一行"), DOWN("下移一行"),
-    INDENT("增加缩进"), OUTDENT("减少缩进")
+    COMMENT("Toggle comment"), DUPLICATE("Duplicate line below"), UP("Move line up"), DOWN("Move line down"),
+    INDENT("Increase indent"), OUTDENT("Decrease indent")
 }
 
 internal fun Tab.editLines(action: LineEdit) {

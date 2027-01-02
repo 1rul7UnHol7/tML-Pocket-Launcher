@@ -1,0 +1,13 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <OutputType>Exe</OutputType>
+    <ImplicitUsings>enable</ImplicitUsings>
+  </PropertyGroup>
+  <ItemGroup>
+    <Reference Include="../../../build/game-references/FNA.dll" />
+    <Reference Include="../../../build/game-references/Newtonsoft.Json.dll" />
+    <Compile Include="../../../managed/MobileLauncher.Gameplay/UI/Common/ExternalUiTransform.cs" />
+    <Compile Include="../../../managed/MobileLauncher.Gameplay/UI/Common/MobileInterfaceLayoutProfile.cs" />
+  </ItemGroup>
+</Project>

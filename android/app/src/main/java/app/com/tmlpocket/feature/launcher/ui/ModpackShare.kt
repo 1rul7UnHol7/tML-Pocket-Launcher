@@ -33,7 +33,7 @@ private const val shareFlags = Base64.URL_SAFE or Base64.NO_WRAP or Base64.NO_PA
 
 private fun normalized(name: String, ids: List<String>): SharedPack {
     val mods = ids.map(String::trim).filter(String::isNotEmpty).distinct()
-    require(name.isNotBlank() && mods.size in 1..200 && mods.all(modId::matches)) { "模组包名称或清单无效" }
+    require(name.isNotBlank() && mods.size in 1..200 && mods.all(modId::matches)) { "Invalid mod pack name or list" }
     return SharedPack(name.trim().take(80), mods)
 }
 
@@ -48,14 +48,14 @@ private fun decode(raw: String): SharedPack {
     val token = when {
         input.startsWith("TMLP1:") -> try {
             Base64.decode(input.substring(6), shareFlags).toString(Charsets.UTF_8)
-        } catch (_: IllegalArgumentException) { error("分享码格式无效或已损坏") }
+        } catch (_: IllegalArgumentException) { error("Invalid or corrupted share code") }
         input.startsWith("{") || input.startsWith("[") -> input
-        else -> error("分享码应以 TMLP1: 开头或为模组 JSON 清单")
+        else -> error("Share code must start with TMLP1: or be a JSON mod list")
     }
     val data = try { JSONTokener(token).nextValue() }
-        catch (_: org.json.JSONException) { error("分享码格式无效或已损坏") }
+        catch (_: org.json.JSONException) { error("Invalid or corrupted share code") }
     val obj = data as? JSONObject
-    val mods = data as? JSONArray ?: obj?.optJSONArray("m") ?: obj?.optJSONArray("mods") ?: error("分享码缺少模组清单")
+    val mods = data as? JSONArray ?: obj?.optJSONArray("m") ?: obj?.optJSONArray("mods") ?: error("Share code is missing its mod list")
     val name = ((obj?.opt("n") as? String) ?: (obj?.opt("name") as? String)).orEmpty().ifBlank { "Shared Modpack" }
     return normalized(name, (0 until mods.length()).mapNotNull { mods.opt(it) as? String })
 }
@@ -75,28 +75,28 @@ private fun shareQr(code: String): ImageBitmap? {
 internal fun SharePackDialog(ui: LauncherUi, pack: SharedPack, close: () -> Unit) {
     val code = remember(pack) { runCatching { encode(pack) }.getOrNull() }
     if (code == null) {
-        LauncherAlertDialog(close, { LibraryButton(ui.t("关闭"), onClick = close) }, title = { Text(ui.t("无法生成分享码")) },
-            text = { Text(ui.t("模组包名称或清单无效")) })
+        LauncherAlertDialog(close, { LibraryButton(ui.t("Close"), onClick = close) }, title = { Text(ui.t("Could not generate share code")) },
+            text = { Text(ui.t("Invalid mod pack name or list")) })
         return
     }
     val bitmap = remember(code) { shareQr(code) }
     val clipboard = LocalContext.current.getSystemService(ClipboardManager::class.java)
-    LauncherAlertDialog(close, title = { Text(ui.t("分享模组包 · {name}").replace("{name}", pack.name)) }, text = {
+    LauncherAlertDialog(close, title = { Text(ui.t("Share mod pack · {name}").replace("{name}", pack.name)) }, text = {
         Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            Text(ui.t("好友粘贴分享码或扫码即可一键下载并同步相同模组清单"))
-            if (bitmap != null) Image(bitmap, ui.t("模组包分享二维码"), Modifier.size(196.dp)
+            Text(ui.t("Friends can paste this code or scan the QR to auto-download and enable the exact same mod list."))
+            if (bitmap != null) Image(bitmap, ui.t("Mod pack share QR code"), Modifier.size(196.dp)
                 .background(Color.White, RoundedCornerShape(10.dp)).padding(6.dp), filterQuality = FilterQuality.None)
-            else Text(ui.t("模组数量较多，二维码容量不足，请直接复制下方分享码发送给好友。"), fontSize = 12.sp)
+            else Text(ui.t("Too many mods for a compact QR code — copy the share code below and send it to your friends."), fontSize = 12.sp)
             SelectionContainer {
                 Text(code, Modifier.fillMaxWidth().heightIn(max = 96.dp).background(Color.Gray.copy(alpha = .14f), RoundedCornerShape(8.dp))
                     .verticalScroll(rememberScrollState()).padding(8.dp), fontFamily = FontFamily.Monospace, fontSize = 11.sp)
             }
         }
-    }, dismissButton = { LibraryButton(ui.t("关闭"), onClick = close) }, confirmButton = {
+    }, dismissButton = { LibraryButton(ui.t("Close"), onClick = close) }, confirmButton = {
         LauncherButton({
             clipboard.setPrimaryClip(ClipData.newPlainText(pack.name, code))
-            ui.notify("已复制模组包分享码")
-        }, highlighted = true) { Text(ui.t("复制分享码")) }
+            ui.notify("Mod pack share code copied")
+        }, highlighted = true) { Text(ui.t("Copy share code")) }
     })
 }
 
@@ -108,20 +108,20 @@ internal fun ImportShareCodeDialog(ui: LauncherUi, installed: Set<String>, close
     val result = remember(raw) { if (raw.isBlank()) null else runCatching { decode(raw) } }
     val pack = result?.getOrNull()
     val missing = pack?.mods.orEmpty().filterNot { it.lowercase() in installed }
-    LauncherAlertDialog({ if (!busy) close() }, fullScreenImport = true, title = { Text(ui.t("输入联机模组包分享码")) }, text = {
+    LauncherAlertDialog({ if (!busy) close() }, fullScreenImport = true, title = { Text(ui.t("Import multiplayer mod pack code")) }, text = {
         Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            Text(ui.t("粘贴好友发送的 TMLP1: 分享码，自动保存预设并下载缺失的工坊模组"))
+            Text(ui.t("Paste a TMLP1: share code from a friend to save the preset and auto-download any missing Workshop mods."))
             OutlinedTextField(raw, { raw = it }, Modifier.fillMaxWidth(), singleLine = true, enabled = !busy,
-                label = { Text(ui.t("分享码或 JSON")) }, placeholder = { Text(ui.t("粘贴 TMLP1:... 分享码")) })
+                label = { Text(ui.t("Share code or JSON")) }, placeholder = { Text(ui.t("Paste TMLP1:... share code")) })
             result?.exceptionOrNull()?.let { Text(ui.t(it.message.orEmpty()), color = MaterialTheme.colorScheme.error, fontSize = 12.sp) }
             if (pack != null) {
-                Text(pack.name + " · " + ui.t("{count} 个模组").replace("{count}", pack.mods.size.toString()))
-                Text(if (missing.isEmpty()) ui.t("全部模组已安装，导入后将立即启用该联机清单。")
-                    else ui.t("缺少 {count} 个模组，导入后将自动加入工坊下载队列：").replace("{count}", missing.size.toString()) +
+                Text(pack.name + " · " + ui.t("{count} mods").replace("{count}", pack.mods.size.toString()))
+                Text(if (missing.isEmpty()) ui.t("All mods are already installed — importing will enable this multiplayer list immediately.")
+                    else ui.t("{count} missing mod(s) will be queued from Workshop automatically: ").replace("{count}", missing.size.toString()) +
                         missing.take(8).joinToString(", ") + (if (missing.size > 8) " (+%d)".format(missing.size - 8) else ""), fontSize = 12.sp)
             }
         }
-    }, dismissButton = { LibraryButton(ui.t("取消"), !busy, close) }, confirmButton = {
+    }, dismissButton = { LibraryButton(ui.t("Cancel"), !busy, close) }, confirmButton = {
         LauncherButton({
             if (pack != null) {
                 busy = true
@@ -130,10 +130,10 @@ internal fun ImportShareCodeDialog(ui: LauncherUi, installed: Set<String>, close
                         ui.request("packs.save", params("name" to pack.name, "mods" to JSONArray(pack.mods)))
                         if (missing.isEmpty()) {
                             ui.request("packs.apply", params("name" to pack.name))
-                            ui.notify(ui.t("已导入并启用模组包 {name}").replace("{name}", pack.name))
+                            ui.notify(ui.t("Imported and enabled mod pack {name}").replace("{name}", pack.name))
                         } else {
-                            missing.forEach { id -> queue.enqueue("workshop.download", params("appId" to 1281930, "expectedMod" to id, "title" to id), id, ui.t("tModLoader 创意工坊")) }
-                            ui.notify(ui.t("已保存 {name}，正在下载 {count} 个缺失模组，完成后点击应用即可")
+                            missing.forEach { id -> queue.enqueue("workshop.download", params("appId" to 1281930, "expectedMod" to id, "title" to id), id, ui.t("tModLoader Workshop")) }
+                            ui.notify(ui.t("Saved {name} and queued {count} missing mod(s). Tap Apply once downloads finish.")
                                 .replace("{name}", pack.name).replace("{count}", missing.size.toString()))
                         }
                         close()
@@ -141,7 +141,7 @@ internal fun ImportShareCodeDialog(ui: LauncherUi, installed: Set<String>, close
                 }
             }
         }, enabled = pack != null && !busy, highlighted = true) {
-            Text(ui.t(if (missing.isEmpty()) "导入并立即启用" else "保存并下载缺失模组"))
+            Text(ui.t(if (missing.isEmpty()) "Import & enable now" else "Save & download missing"))
         }
     })
 }

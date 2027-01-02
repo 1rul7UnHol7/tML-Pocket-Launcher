@@ -22,6 +22,9 @@ object NativeCoreClr {
     external fun nativeSetEnv(name: String, value: String): Int
 
     @JvmStatic
+    external fun nativeTemporaryControlsHidden(toggle: Boolean): Boolean
+
+    @JvmStatic
     external fun nativeRequestControlEditor(editor: Int, waitForScene: Boolean): Boolean
 
     @JvmStatic

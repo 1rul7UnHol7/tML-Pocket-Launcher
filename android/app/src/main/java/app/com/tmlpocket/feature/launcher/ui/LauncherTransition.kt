@@ -1,6 +1,6 @@
 package app.com.tmlpocket.feature.launcher.ui
 
-import app.com.tmlpocket.feature.launcher.launcherThemeStyle
+import app.com.tmlpocket.feature.settings.launcherThemeStyle
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.animateFloatAsState
@@ -79,9 +79,7 @@ internal fun LoadingAnimation(
 
 @Composable
 internal fun GameLoadingScreen(ui: LauncherUi) {
-    BackHandler {
-        if (!ui.handoff) ui.action("cancel", params("operation" to "launch.check"))
-    }
+    BackHandler(onBack = ui::cancelLaunch)
     val context = androidx.compose.ui.platform.LocalContext.current
     val modLoad = ui.modLoad?.localized(ui::t)
     val description = if (modLoad?.active == true) modLoad.readableDetail() else ui.t(ui.launchDetail)
@@ -153,7 +151,7 @@ internal fun GameLoadingScreen(ui: LauncherUi) {
         ModLoadIconLoader.buildOrbitWindow(iconIndex, modLoad?.modId.orEmpty(), seenModIds, config.orbitIcons)
     }
 
-    val titleText = if (isModLoading) modLoad.displayTitle() else ui.t("正在加载 tML Pocket…")
+    val titleText = if (isModLoading) modLoad.displayTitle() else ui.t("Loading tML Pocket…")
     val counterText = if (isModLoading && modLoad.index > 0 && modLoad.total > 0) {
         "${modLoad.index}/${modLoad.total}"
     } else ""

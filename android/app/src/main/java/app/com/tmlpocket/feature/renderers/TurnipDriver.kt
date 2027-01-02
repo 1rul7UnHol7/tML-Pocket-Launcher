@@ -10,7 +10,7 @@ import android.system.Os
 import android.system.OsConstants
 import android.util.Log
 import app.com.tmlpocket.BuildConfig
-import app.com.tmlpocket.feature.launcher.EngineEffectsConfig
+import app.com.tmlpocket.core.config.EngineEffectsConfig
 import java.io.BufferedInputStream
 import java.io.File
 import java.io.IOException

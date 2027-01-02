@@ -22,25 +22,26 @@ import androidx.compose.ui.unit.sp
 import app.com.tmlpocket.BuildConfig
 import app.com.tmlpocket.R
 import app.com.tmlpocket.feature.game.GameCrashReports
-import app.com.tmlpocket.feature.launcher.LauncherSettings
+import app.com.tmlpocket.feature.settings.LauncherSettings
 import app.com.tmlpocket.feature.launcher.LoadingArtwork
-import app.com.tmlpocket.feature.releases.PreviewKeyManager
+import app.com.tmlpocket.feature.launcher.preview.PreviewKeyManager
 import org.json.JSONArray
 import org.json.JSONObject
 
 internal val destinations = linkedMapOf(
-    "home" to "首页", "games" to "游戏", "instances" to "游戏实例", "versions" to "tModLoader 版本", "installed-versions" to "版本管理",
-    "mods" to "模组", "manage" to "管理", "players" to "角色管理", "worlds" to "地图管理", "packs" to "模组包", "mod-projects" to "开发模组", "textures" to "资源包", "patches" to "游戏补丁",
-    "steam" to "Steam", "gog" to "GOG", "workshop" to "模组浏览器", "workshop-resources" to "创意工坊资源",
-    "downloads" to "下载任务", "controls" to "控制布局包", "files" to "文件浏览器", "backups" to "存档备份",
-    "settings" to "设置", "storage" to "游戏目录", "logs" to "诊断日志", "activity" to "操作记录",
-    "news" to "公告", "about" to "关于",
+    "home" to "Home", "games" to "Games", "instances" to "Game instances", "versions" to "tModLoader versions", "installed-versions" to "Manage versions",
+    "mods" to "Mods", "manage" to "Manage", "players" to "Characters", "worlds" to "Manage maps", "packs" to "Mod packs", "mod-projects" to "Develop mods", "textures" to "Resource packs", "patches" to "Game patches",
+    "steam" to "Steam", "gog" to "GOG", "workshop" to "Mod browser", "workshop-resources" to "Workshop resources",
+    "downloads" to "Download tasks", "controls" to "Control layout packs", "files" to "File browser", "backups" to "Save backups",
+    "settings" to "Settings", "storage" to "Game directory", "logs" to "Diagnostic logs", "activity" to "Activity",
+    "news" to "News", "about" to "About",
 )
 internal val quickRoutes = mapOf("mods" to "manage", "browse" to "mods", "tasks" to "downloads", "accounts" to "steam")
 internal fun quickLabel(id: String) = when (id) {
-    "mods" -> "模组管理"
-    "browse" -> "下载模组"
-    "accounts" -> "商店账户"
+    "mods" -> "Mod management"
+    "browse" -> "Get mods"
+    "accounts" -> "Store accounts"
+    "hoster" -> "Host server"
     else -> destinations[quickRoutes[id] ?: id].orEmpty()
 }
 
@@ -52,7 +53,6 @@ internal fun LauncherApp(
     rustOwnsScreen: Boolean = false,
     lib: RustLibraryState? = null,
     cfg: RustSettingsState? = null,
-    store: RustStoreState? = null,
 ) {
     val context = LocalContext.current
     val gateTick = PreviewGateState.gateVersion
@@ -66,16 +66,16 @@ internal fun LauncherApp(
             }
             return@LauncherTheme
         }
+        if (cfg != null) TranslationPackageHost(ui, cfg)
         val hasTransientOverlay = ui.rustOverlayCustomize ||
             ui.tmodExtractOptions != null ||
             ui.tmodExtractResult != null ||
             lib?.hasComposeOverlay == true ||
-            cfg?.hasComposeOverlay == true ||
-            store?.hasComposeOverlay == true
-        val launchingScreen = ui.launching && ui.launchError.isEmpty()
+            cfg?.hasComposeOverlay == true
+        val launchingScreen = ui.showingGameLoading
         Surface(
             Modifier.fillMaxSize(),
-            color = if (rustOwnsScreen || (hasTransientOverlay && !launchingScreen)) Color.Transparent else MaterialTheme.colorScheme.background,
+            color = if (!launchingScreen && (rustOwnsScreen || hasTransientOverlay)) Color.Transparent else MaterialTheme.colorScheme.background,
             contentColor = MaterialTheme.colorScheme.onBackground,
         ) {
             if (!accepted) {
@@ -88,19 +88,17 @@ internal fun LauncherApp(
                     val activeStoreTasks = storeDownloads.tasks.count { it.active }
                     LaunchedEffect(activeStoreTasks) { ui.activeStoreDownloadCount = activeStoreTasks }
                     when {
+                        launchingScreen -> GameLoadingScreen(ui)
                         rustOwnsScreen -> {
                             // 100% Native Rust OpenGL ES 3.0 engine owns the screen; keep Compose surface dormant.
                         }
-                        launchingScreen -> {
-                            GameLoadingScreen(ui)
-                        }
                         hasTransientOverlay -> {
                             // Render transient dialogs/pickers/sheets over the paused Rust OpenGL backdrop.
-                            RustTransientOverlays(ui, lib, cfg, store)
+                            RustTransientOverlays(ui, lib, cfg)
                         }
                         !RustUiBridge.isLoaded -> {
                             Box(Modifier.fillMaxSize().padding(24.dp), contentAlignment = Alignment.Center) {
-                                Text(ui.t("启动器图形引擎 (libtml_ui.so) 未加载。"), style = MaterialTheme.typography.bodyMedium)
+                                Text(ui.t("Launcher graphics engine (libtml_ui.so) failed to load."), style = MaterialTheme.typography.bodyMedium)
                             }
                         }
                     }
@@ -115,7 +113,6 @@ private fun RustTransientOverlays(
     ui: LauncherUi,
     lib: RustLibraryState?,
     cfg: RustSettingsState?,
-    store: RustStoreState?,
 ) {
     if (ui.rustOverlayCustomize) {
         ShortcutPicker(ui) { ui.rustOverlayCustomize = false }
@@ -136,22 +133,22 @@ private fun RustTransientOverlays(
                 val columns = ((maxWidth - padding * 2 + 8.dp) / 153.dp).toInt().coerceIn(1, 3)
                 Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(padding)) {
                     Row(Modifier.fillMaxWidth().heightIn(min = 40.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Text(ui.t("导入"), Modifier.weight(1f), fontSize = 21.sp, fontWeight = FontWeight.Bold)
+                        Text(ui.t("Import"), Modifier.weight(1f), fontSize = 21.sp, fontWeight = FontWeight.Bold)
                         IconButton(onClick = { lib.overlayImportMenu = false }, modifier = Modifier.size(40.dp)) {
-                            Icon(painterResource(R.drawable.launcher_close), ui.t("关闭"), Modifier.size(16.dp))
+                            Icon(painterResource(R.drawable.launcher_close), ui.t("Close"), Modifier.size(16.dp))
                         }
                     }
                     Text(
-                        ui.t("选择要导入的文件类型。"),
+                        ui.t("Choose the type of file to import."),
                         Modifier.padding(top = 15.dp, bottom = 3.dp),
                         fontSize = 12.sp,
                         lineHeight = 20.sp,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                     val options = listOf(
-                        Triple("mod", "导入模组", "本地 .tmod 文件，可多选"),
-                        Triple("texture", "导入材质", "Terraria 材质包 ZIP"),
-                        Triple("pack", "导入整合包", "启动器模组包清单 JSON"),
+                        Triple("mod", "Import mods", "Select one or more local .tmod files"),
+                        Triple("texture", "Import a resource pack", "Terraria resource pack ZIP"),
+                        Triple("pack", "Import a mod pack", "Launcher mod pack manifest (JSON)"),
                     )
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         options.chunked(columns).forEach { row ->
@@ -189,7 +186,6 @@ private fun RustTransientOverlays(
     lib.overlayImportKind?.let { kind ->
         LibraryImportPicker(ui, kind, { lib.overlayImportKind = null }) {
             when (kind) {
-                "terraria-steam" -> lib.overlaySteamImported = true
                 "tml" -> if (ui.guidedSetupStage == GuidedSetupStage.ChooseTml) ui.onGuidedTmlReady()
                 "backup-import" -> lib.loadBackups(ui)
                 "texture" -> lib.loadTextures(ui)
@@ -198,29 +194,14 @@ private fun RustTransientOverlays(
         }
     }
 
-    // 3. Steam resource imported follow-up dialog
-    if (lib.overlaySteamImported) {
-        LauncherAlertDialog(
-            onDismissRequest = { lib.overlaySteamImported = false },
-            title = { Text(ui.t("Steam 资源已导入")) },
-            text = { Text(ui.t("启动前需要登录拥有 Terraria 的 Steam 账户。每次启动都会在线验证游戏所有权。")) },
-            confirmButton = {
-                Button(onClick = {
-                    lib.overlaySteamImported = false
-                    ui.navigate("steam")
-                }) { Text(ui.t("前往 Steam")) }
-            },
-            dismissButton = { TextButton(onClick = { lib.overlaySteamImported = false }) { Text(ui.t("关闭")) } },
-        )
-    }
-
-    // 4. Adaptive Mod Detail Sheet (Overview, Workshop Comments, Changelogs, Config Editor & 2-tap Delete)
+    // 3. Adaptive Mod Detail Sheet (Overview, Workshop Comments, Changelogs, Config Editor & 2-tap Delete)
     lib.overlayModDetail?.let { activeTarget ->
         val mods = ui.state.optJSONArray("mods").objects()
         val freshLocal = mods.find { it.optString("id") == activeTarget.localMod?.optString("id") } ?: activeTarget.localMod
         ModDetailSheet(
             ui = ui,
             target = activeTarget.copy(localMod = freshLocal, updateMatch = lib.modsMatches[freshLocal?.optString("id")]),
+            dependencyMatches = lib.modsMatches,
             onToggleEnabled = { modId, next ->
                 ui.run {
                     ui.libraryCall {
@@ -234,14 +215,14 @@ private fun RustTransientOverlays(
         )
     }
 
-    // 5. Missing Mod Dependencies dialog (with 1-click Workshop download)
+    // 4. Missing Mod Dependencies dialog (with 1-click Workshop download)
     lib.overlayMissingDeps?.let { missing ->
         LauncherAlertDialog(
             onDismissRequest = { lib.overlayMissingDeps = null },
-            title = { Text(ui.t("缺少必需模组")) },
+            title = { Text(ui.t("Required mods are missing")) },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Text(ui.t("下载以下依赖后，再次启用模组。"))
+                    Text(ui.t("Download these dependencies, then enable the mods again."))
                     missing.keys().forEach { name ->
                         LibraryDependency(
                             ui,
@@ -250,11 +231,11 @@ private fun RustTransientOverlays(
                     }
                 }
             },
-            confirmButton = { TextButton(onClick = { lib.overlayMissingDeps = null }) { Text(ui.t("关闭")) } },
+            confirmButton = { TextButton(onClick = { lib.overlayMissingDeps = null }) { Text(ui.t("Close")) } },
         )
     }
 
-    // 6. Confirm bulk mod updates dialog
+    // 5. Confirm bulk mod updates dialog
     if (lib.overlayConfirmModUpdates) {
         val pending = lib.pendingModUpdates(ui)
         val queue = LocalStoreDownloads.current
@@ -264,10 +245,10 @@ private fun RustTransientOverlays(
         } else {
             LauncherAlertDialog(
                 onDismissRequest = { lib.overlayConfirmModUpdates = false },
-                title = { Text(ui.t("更新全部模组？")) },
+                title = { Text(ui.t("Update all mods?")) },
                 text = {
                     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        Text(ui.t("将下载并安装以下 {count} 个模组的兼容更新。").replace("{count}", pending.size.toString()))
+                        Text(ui.t("Compatible updates will be downloaded and installed for the following {count} mods.").replace("{count}", pending.size.toString()))
                         pending.forEach { (title, target) -> Text("$title · ${target.optString("expectedVersion")}") }
                     }
                 },
@@ -277,14 +258,14 @@ private fun RustTransientOverlays(
                             lib.overlayConfirmModUpdates = false
                             queue.enqueueModUpdates(pending)
                         }
-                    }) { Text(ui.t("确认更新")) }
+                    }) { Text(ui.t("Confirm update")) }
                 },
-                dismissButton = { TextButton(onClick = { lib.overlayConfirmModUpdates = false }) { Text(ui.t("取消")) } },
+                dismissButton = { TextButton(onClick = { lib.overlayConfirmModUpdates = false }) { Text(ui.t("Cancel")) } },
             )
         }
     }
 
-    // 7. Share Mod Pack QR / Code dialog & Import Share Code dialog
+    // 6. Share Mod Pack QR / Code dialog & Import Share Code dialog
     lib.overlaySharePack?.let { pack ->
         SharePackDialog(ui, pack) { lib.overlaySharePack = null }
     }
@@ -296,22 +277,22 @@ private fun RustTransientOverlays(
         ImportShareCodeDialog(ui, installedIds) { lib.overlayImportShareCode = false }
     }
 
-    // 8. Export Mod Pack JSON & Export Backup ZIP via LibraryFilePicker
+    // 7. Export Mod Pack JSON & Export Backup ZIP via LibraryFilePicker
     lib.overlayExportPack?.let { pack ->
         val filename = pack.optString("name").map { if (it in "\\/:*?\"<>|") '_' else it }.joinToString("").take(80) + ".json"
         LibraryFilePicker(ui, "export", { lib.overlayExportPack = null }, filename) { _, destination ->
             ui.request("files.export", destination.put("text", pack.getJSONArray("mods").toString(2)))
-            ui.notify(ui.t("模组包已保存。"))
+            ui.notify(ui.t("Mod pack saved."))
         }
     }
     lib.overlayExportBackup?.let { backup ->
         LibraryFilePicker(ui, "backup-export", { lib.overlayExportBackup = null }, backup.optString("name") + ".zip") { _, destination ->
             ui.request("backups.export", destination.put("id", backup.getString("id")))
-            ui.notify(ui.t("存档备份已导出。"))
+            ui.notify(ui.t("Backup exported."))
         }
     }
 
-    // 9. Patch Settings Dialog (including Performance Fixes / Engine Effects / Touch settings)
+    // 8. Patch Settings Dialog (including Performance Fixes / Engine Effects / Touch settings)
     lib.overlayPatchId?.let { patchId ->
         val patch = ui.state.optJSONArray("patches").objects().firstOrNull { it.optString("id") == patchId }
         if (patch != null) {
@@ -323,7 +304,7 @@ private fun RustTransientOverlays(
         }
     }
 
-    // 10. Terraria Edition Manage Dialog (Steam / GOG / Android PE)
+    // 9. Terraria Edition Manage Dialog (Steam / GOG / Android PE)
     lib.overlayEditionManage?.let { source ->
         RustEditionManageDialog(ui, lib, source) { lib.overlayEditionManage = null }
     }
@@ -410,9 +391,9 @@ private fun RustTransientOverlays(
         if (cfg.overlayNotice) {
             LauncherAlertDialog(
                 onDismissRequest = { cfg.overlayNotice = false },
-                title = { Text(ui.t("法律声明、注意事项与问题反馈")) },
+                title = { Text(ui.t("Legal notice, usage notes and issue reporting")) },
                 text = { NoticeScreen(ui, false) },
-                confirmButton = { TextButton(onClick = { cfg.overlayNotice = false }) { Text(ui.t("关闭")) } },
+                confirmButton = { TextButton(onClick = { cfg.overlayNotice = false }) { Text(ui.t("Close")) } },
             )
         }
         if (cfg.overlayChannelReleases) {
@@ -460,12 +441,6 @@ private fun RustTransientOverlays(
         }
     }
 
-    // ---- Phase 4 Transient Overlays (Steam Cloud Import) ----
-    if (store != null) {
-        if (store.overlaySteamCloudImport) {
-            SteamCloudImportSheet(ui) { store.overlaySteamCloudImport = false }
-        }
-    }
 }
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -490,24 +465,24 @@ private fun RustCustomResolutionDialog(ui: LauncherUi, onDismiss: () -> Unit) {
     val presets = listOf(640 to 480, 800 to 600, 854 to 480, 960 to 540, 1280 to 720, 1600 to 900, 1920 to 1080)
     LauncherAlertDialog(
         onDismissRequest = { if (!saving) onDismiss() },
-        title = { Text(ui.t("自定义分辨率")) },
+        title = { Text(ui.t("Custom resolution")) },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Text(ui.t("宽度 640–3840，高度 480–2160（横屏，宽度 ≥ 高度）。下次启动生效。"), fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text(ui.t("Width 640–3840, height 480–2160 (landscape, width ≥ height). Applies on next launch."), fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                    OutlinedTextField(draftW, { draftW = it.filter(Char::isDigit).take(4) }, Modifier.weight(1f), singleLine = true, label = { Text(ui.t("宽度")) }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number))
+                    OutlinedTextField(draftW, { draftW = it.filter(Char::isDigit).take(4) }, Modifier.weight(1f), singleLine = true, label = { Text(ui.t("Width")) }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number))
                     Text("×", fontSize = 16.sp)
-                    OutlinedTextField(draftH, { draftH = it.filter(Char::isDigit).take(4) }, Modifier.weight(1f), singleLine = true, label = { Text(ui.t("高度")) }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number))
+                    OutlinedTextField(draftH, { draftH = it.filter(Char::isDigit).take(4) }, Modifier.weight(1f), singleLine = true, label = { Text(ui.t("Height")) }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number))
                 }
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     for ((w0, h0) in presets) {
                         LauncherButton(onClick = { draftW = w0.toString(); draftH = h0.toString() }) { Text("${w0}×${h0}", fontSize = 11.sp) }
                     }
                 }
-                if (!valid) Text(ui.t("请输入有效的横屏分辨率（640×480 到 3840×2160，且宽度 ≥ 高度）。"), fontSize = 11.sp, color = MaterialTheme.colorScheme.error)
+                if (!valid) Text(ui.t("Enter a valid landscape resolution (640×480 to 3840×2160, width ≥ height)."), fontSize = 11.sp, color = MaterialTheme.colorScheme.error)
             }
         },
-        dismissButton = { TextButton(onClick = { if (!saving) onDismiss() }) { Text(ui.t("取消")) } },
+        dismissButton = { TextButton(onClick = { if (!saving) onDismiss() }) { Text(ui.t("Cancel")) } },
         confirmButton = {
             LauncherButton(
                 onClick = {
@@ -534,7 +509,7 @@ private fun RustCustomResolutionDialog(ui: LauncherUi, onDismiss: () -> Unit) {
                 },
                 enabled = valid && !saving,
                 highlighted = true,
-            ) { Text(ui.t("保存")) }
+            ) { Text(ui.t("Save")) }
         },
     )
 }
@@ -551,7 +526,7 @@ private fun RustEditionManageDialog(
     val label = when (source) {
         "steam" -> "Steam"
         "gog" -> "GOG"
-        else -> ui.t("Android 版")
+        else -> ui.t("Android edition")
     }
     val ready = !ui.state.optBoolean("busy")
     val resourceReady = ui.terrariaResourceReady
@@ -571,36 +546,41 @@ private fun RustEditionManageDialog(
             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 if (current != null) {
                     Text(current.optString("version"))
-                    if (current.optBoolean("hasPeTextures")) Text(ui.t("带 PE 纹理"))
-                    if (current.optBoolean("active")) Text(ui.t("当前使用"))
+                    if (current.optBoolean("hasPeTextures")) Text(ui.t("Includes PE textures"))
+                    if (current.optBoolean("active")) Text(ui.t("In use"))
                     else if (source != "android") {
-                        LibraryButton(ui.t("使用此版本"), ready) {
+                        LibraryButton(ui.t("Use this edition"), ready) {
                             ui.action("terraria.select", params("source" to source))
                             onDismiss()
                         }
                     }
-                    LibraryConfirm(ui, "卸载", label, ui.t("删除此版本的游戏资源。存档和模组会保留。"), ready) {
+                    LibraryConfirm(ui, "Uninstall", label, ui.t("Remove this edition’s game assets. Saves and mods are kept."), ready) {
                         ui.action("terraria.uninstall", params("source" to source))
                         onDismiss()
                     }
                 }
-                if (source != "android") {
-                    LibraryButton(ui.t("本地导入"), resourceReady) {
+                if (source == "steam") {
+                    LibraryButton(ui.t(LAUNCH_STEAM_CLIENT), ready) {
                         onDismiss()
-                        lib.overlayImportKind = "terraria-$source"
+                        ui.navigate("steam")
                     }
-                    LibraryButton(ui.t("登录并下载"), ready) {
+                } else if (source == "gog") {
+                    LibraryButton(ui.t("Local import"), resourceReady) {
                         onDismiss()
-                        ui.navigate(source)
+                        lib.overlayImportKind = "terraria-gog"
+                    }
+                    LibraryButton(ui.t("Sign in and download"), ready) {
+                        onDismiss()
+                        ui.navigate("gog")
                     }
                 } else {
                     if (packages.size > 1) {
                         LibraryChoice(
-                            ui.t("切换 Terraria 版本"),
+                            ui.t("Switch Terraria edition"),
                             selected?.optString("packageName").orEmpty(),
                             packages.map {
                                 it.getString("packageName") to (
-                                    ui.t(if (it.optString("channel") == "google-play-jp") "日版" else "国际版") +
+                                    ui.t(if (it.optString("channel") == "google-play-jp") "Japanese edition" else "International edition") +
                                         " · " + it.getString("version")
                                     )
                             },
@@ -608,19 +588,19 @@ private fun RustEditionManageDialog(
                     }
                     if (selected != null) {
                         Text(
-                            ui.t("已检测到 Terraria {version}，共 {count} 个 APK。")
+                            ui.t("Detected Terraria {version} · APK count {count}.")
                                 .replace("{version}", selected.optString("version"))
                                 .replace("{count}", selected.optInt("apkCount").toString()),
                         )
                     } else {
-                        Text(ui.t("本机未检测到支持的 Terraria 手机版。"))
+                        Text(ui.t("No supported Terraria mobile edition was found on this device."))
                     }
-                    LibraryButton(ui.t("重新检测"), ready && !lib.peInspectLoading) { lib.refreshPeInspection(ui) }
+                    LibraryButton(ui.t("Check again"), ready && !lib.peInspectLoading) { lib.refreshPeInspection(ui) }
                     if (packages.isEmpty()) {
-                        LibraryButton(ui.t("前往 Google Play")) { ui.action("terraria.mobile.openStore") }
+                        LibraryButton(ui.t("Open Google Play")) { ui.action("terraria.mobile.openStore") }
                     } else if (selected != null) {
                         LibraryButton(
-                            ui.t("使用 Android 版"),
+                            ui.t("Use Android edition"),
                             resourceReady && available && selected.optString("status") == "unity" && selected.optString("packageName") != activePackage,
                         ) {
                             onDismiss()
@@ -631,6 +611,6 @@ private fun RustEditionManageDialog(
                 }
             }
         },
-        confirmButton = { TextButton(onClick = onDismiss) { Text(ui.t("关闭")) } },
+        confirmButton = { TextButton(onClick = onDismiss) { Text(ui.t("Close")) } },
     )
 }

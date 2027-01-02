@@ -6,6 +6,6 @@
     <Nullable>enable</Nullable>
   </PropertyGroup>
   <ItemGroup>
-    <Compile Include="../../../managed/MobileLauncher.Stores/TmodConfigInspector.cs" Link="TmodConfigInspector.cs" />
+    <Compile Include="../../../managed/MobileLauncher.Stores/ModConfigs/TmodConfigInspector*.cs" Link="%(Filename)%(Extension)" />
   </ItemGroup>
 </Project>

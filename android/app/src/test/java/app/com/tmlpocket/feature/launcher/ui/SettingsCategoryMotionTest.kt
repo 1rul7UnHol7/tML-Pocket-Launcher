@@ -45,10 +45,10 @@ class SettingsCategoryMotionTest {
     }
 
     @Test fun firstEntryStartsOnePaneWidthToTheRight() = withFrames { frames ->
-        val pane = SettingsPaneMotion("外观", animate = true)
+        val pane = SettingsPaneMotion("Appearance", animate = true)
         assertEquals(380, pane.offsetPx(380))
         assertEquals(900, pane.offsetPx(900))
-        val enter = launch { pane.show("外观", true) }
+        val enter = launch { pane.show("Appearance", true) }
         frames.advance(20)
         assertTrue(pane.offsetPx(900) in 1..899)
         frames.advance(35)
@@ -58,14 +58,14 @@ class SettingsCategoryMotionTest {
     }
 
     @Test fun previousSectionFadesBeforeNextOneSlidesIn() = withFrames { frames ->
-        val pane = SettingsPaneMotion("游戏补丁", animate = false)
-        val change = launch { pane.show("存储", true) }
+        val pane = SettingsPaneMotion("Game patches", animate = false)
+        val change = launch { pane.show("Storage", true) }
         frames.advance(9)
-        assertEquals("游戏补丁", pane.section)
+        assertEquals("Game patches", pane.section)
         assertTrue(pane.alpha > 0f && pane.alpha < 1f)
         assertEquals(0, pane.offsetPx(600))
         frames.advance(15)
-        assertEquals("存储", pane.section)
+        assertEquals("Storage", pane.section)
         assertTrue(pane.offsetPx(600) in 1..599)
         frames.advance(48)
         assertTrue(change.isCompleted)
@@ -74,30 +74,30 @@ class SettingsCategoryMotionTest {
     }
 
     @Test fun rapidRetargetDuringFadeAndSlideSettlesOnLastRequest() = withFrames { frames ->
-        val pane = SettingsPaneMotion("外观", false)
-        val skipped = launch { pane.show("关于", true) }
+        val pane = SettingsPaneMotion("Appearance", false)
+        val skipped = launch { pane.show("About", true) }
         frames.advance(6)
         skipped.cancelAndJoin()
-        assertEquals("外观", pane.section)
-        val interim = launch { pane.show("游戏补丁", true) }
+        assertEquals("Appearance", pane.section)
+        val interim = launch { pane.show("Game patches", true) }
         frames.advance(28)
-        assertEquals("游戏补丁", pane.section)
+        assertEquals("Game patches", pane.section)
         assertTrue(pane.offsetPx(600) in 1..599)
         interim.cancelAndJoin()
-        val latest = launch { pane.show("触控与输入", true) }
+        val latest = launch { pane.show("Touch & Input", true) }
         frames.advance(75)
         assertTrue(latest.isCompleted)
-        assertEquals("触控与输入", pane.section)
+        assertEquals("Touch & Input", pane.section)
         assertEquals(0, pane.offsetPx(600))
     }
 
     @Test fun reducedMotionAndSameSectionDoNotRequireAnAnimationFrame() = runBlocking {
-        val pane = SettingsPaneMotion("外观", false)
+        val pane = SettingsPaneMotion("Appearance", false)
         pane.show(null, false) // The search results have their own pane identity.
         assertNull(pane.section)
-        pane.show("游戏补丁", false)
-        pane.show("游戏补丁", true)
-        assertEquals("游戏补丁", pane.section)
+        pane.show("Game patches", false)
+        pane.show("Game patches", true)
+        assertEquals("Game patches", pane.section)
         assertEquals(1f, pane.alpha, .001f)
         assertEquals(0, pane.offsetPx(900))
     }

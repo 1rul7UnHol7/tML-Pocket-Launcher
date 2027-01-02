@@ -1,0 +1,11 @@
+bar	血条
+ingot	锭
+repeat	Boss 血条 Boss 血条
+scoped	只修正当前工坊的血条。
+global	通用血条译文。
+valid	血条减少 15%。
+invalid	血条减少 51%。
+heading	功能介绍
+item	物品
+boss	首领
+ghost	残影条

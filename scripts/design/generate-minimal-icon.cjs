@@ -1,7 +1,9 @@
 // Original S1/S7 icon-design: a compact handheld silhouette and a geometric tree.
 const fs = require("node:fs/promises");
 const path = require("node:path");
-const { chromium } = require("../../ui/launcher/node_modules/playwright");
+const { chromium } = require("playwright-core");
+const locale = process.argv.includes("--zh-CN") ? "zh-CN" : "en";
+const copy = require("./i18n/" + locale + ".json");
 
 const root = path.resolve(__dirname, "../..");
 const output = path.join(root, "docs/branding/tml-pocket-launcher/minimal-v2");
@@ -13,16 +15,16 @@ const artwork = `<g fill="currentColor">
 </g>`;
 
 function svg({ background = false, monochrome = false } = {}) {
-    return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" color="${monochrome ? ink : mint}" role="img" aria-label="tML Pocket Launcher"><title>tML Pocket Launcher · 掌机与树</title>${background ? `<path fill="${ink}" d="M0 0h24v24H0z"/>` : ""}${artwork}</svg>`;
+    return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" color="${monochrome ? ink : mint}" role="img" aria-label="tML Pocket Launcher"><title>${copy.handheldTitle}</title>${background ? `<path fill="${ink}" d="M0 0h24v24H0z"/>` : ""}${artwork}</svg>`;
 }
 
-const html = `<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>tML Pocket Launcher · 简约图标</title><style>
+const html = `<!doctype html><html lang="${locale}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${copy.minimalTitle}</title><style>
 *{box-sizing:border-box}body{margin:0;background:#F3F3EC;color:#173D34;font:14px/1.6 'Segoe UI','Microsoft YaHei',sans-serif}main{max-width:1140px;padding:44px 40px;margin:auto}.eyebrow{font:11px Consolas,monospace;letter-spacing:2px;color:#57736a}h1{font-size:30px;letter-spacing:-1px;margin:12px 0 8px}.lead{color:#65736b;margin:0 0 30px}.hero{display:grid;grid-template-columns:1.2fr 1fr;border:1px solid #d6ddd2;border-radius:24px;overflow:hidden}.primary{display:flex;align-items:center;justify-content:center;background:#E8EBDD;padding:40px;min-height:380px}.icon{width:280px;height:280px;border-radius:62px;overflow:hidden;display:block;background:${ink}}svg{width:100%;height:100%;display:block}.detail{padding:34px;background:#fffef8}.detail h2{font-size:19px;margin:0 0 12px}.detail p{font-size:13px;color:#65736b}.sizes{display:flex;align-items:center;gap:24px;margin:28px 0}.sizes div{display:flex;flex-direction:column;gap:9px;font:10px Consolas,monospace;color:#65736b}.small{display:block;border-radius:22%;overflow:hidden;background:${ink}}.round{border-radius:50%}.downloads{display:flex;flex-wrap:wrap;gap:12px}a{min-height:44px;display:inline-flex;align-items:center;color:${ink};font-size:12px;padding:0 14px;border:1px solid #b7c8ad;border-radius:9px;text-decoration:none}a:focus-visible{outline:2px solid ${ink};outline-offset:3px}.comparison{display:grid;grid-template-columns:1fr 1fr;gap:16px;margin-top:22px}.sample{background:#e8b479;padding:24px;border-radius:18px;display:flex;align-items:center;gap:22px}.sample .small{flex-shrink:0}.sample p{font-size:12px;margin:4px 0;color:#624b36}.foot{font-size:11px;color:#65736b;margin-top:20px}.monochrome{display:flex;align-items:center;gap:12px;font-size:12px;margin-top:22px}.monochrome svg{width:48px;height:48px}
 @media(max-width:650px){main{padding:24px 18px}.hero,.comparison{grid-template-columns:1fr}.primary{min-height:300px;padding:30px}.icon{width:230px;height:230px;border-radius:50px}.detail{padding:24px}h1{font-size:25px}}
-</style></head><body><main><div class="eyebrow">TML POCKET / MINIMAL IDENTITY · 02</div><h1>一台掌机，一棵树。</h1><p class="lead">用清晰轮廓代替设备插画，让桌面上的小图标也能认出来。</p>
-<section class="hero"><div class="primary"><span class="icon">${svg({ background: true })}</span></div><div class="detail"><h2>tML Pocket Launcher</h2><p>竖向掌机对应 Pocket；屏幕中的几何树形呼应 Terraria。统一浅绿图形与深绿底色，保留树冠的像素阶梯。</p><div class="sizes">${[96, 48, 32, 24].map((size) => `<div><span class="small" style="width:${size}px;height:${size}px">${svg({ background: true })}</span>${size} PX</div>`).join("")}</div><div class="downloads"><a download href="icon-pocket-handheld.svg">SVG 源文件</a><a download href="pocket-handheld-1024.png">PNG · 1024</a><a download href="pocket-handheld-transparent-1024.png">透明 PNG</a></div><div class="monochrome">${svg({ monochrome: true })}<span>单色轮廓仍完整可辨</span></div></div></section>
-<section class="comparison" aria-label="桌面尺寸对比"><div class="sample"><img class="small" src="../selected/pocket-launcher-1024.png" width="80" height="80" alt="原掌机图标"><div><strong>原图 · 80px</strong><p>横向主体，屏幕套着小徽章</p></div></div><div class="sample"><span class="small" style="width:80px;height:80px">${svg({ background: true })}</span><div><strong>简约版 · 80px</strong><p>竖向主体，减少层级与细节</p></div></div></section>
-<p class="foot">按 icon-design 的 S1 现代极简 + S7 双色原则直接绘制 SVG。圆形裁切和 24–1024px 导出见同目录文件。当前为设计预览。</p></main></body></html>`;
+</style></head><body><main><div class="eyebrow">TML POCKET / MINIMAL IDENTITY · 02</div><h1>${copy.minimalHeading}</h1><p class="lead">${copy.minimalIntro}</p>
+<section class="hero"><div class="primary"><span class="icon">${svg({ background: true })}</span></div><div class="detail"><h2>tML Pocket Launcher</h2><p>${copy.minimalBody}</p><div class="sizes">${[96, 48, 32, 24].map((size) => `<div><span class="small" style="width:${size}px;height:${size}px">${svg({ background: true })}</span>${size} PX</div>`).join("")}</div><div class="downloads"><a download href="icon-pocket-handheld.svg">${copy.svg}</a><a download href="pocket-handheld-1024.png">PNG · 1024</a><a download href="pocket-handheld-transparent-1024.png">${copy.transparent}</a></div><div class="monochrome">${svg({ monochrome: true })}<span>${copy.monoBody}</span></div></div></section>
+<section class="comparison" aria-label="${copy.comparison}"><div class="sample"><img class="small" src="../selected/pocket-launcher-1024.png" width="80" height="80" alt="${copy.originalAlt}"><div><strong>${copy.original}</strong><p>${copy.originalBody}</p></div></div><div class="sample"><span class="small" style="width:80px;height:80px">${svg({ background: true })}</span><div><strong>${copy.minimal}</strong><p>${copy.minimalInfo}</p></div></div></section>
+<p class="foot">${copy.footnote}</p></main></body></html>`;
 
 async function main() {
     await fs.mkdir(output, { recursive: true });

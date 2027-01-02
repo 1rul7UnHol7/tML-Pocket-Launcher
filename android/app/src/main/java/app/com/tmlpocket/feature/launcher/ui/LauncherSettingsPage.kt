@@ -29,7 +29,8 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
-import app.com.tmlpocket.feature.launcher.LauncherAppIcon
+import app.com.tmlpocket.feature.settings.LauncherAppIcon
+import app.com.tmlpocket.feature.settings.hideSystemMousePointer
 import app.com.tmlpocket.feature.launcher.LoadingArtwork
 import app.com.tmlpocket.feature.launcher.SpritesheetAnalyzer
 import app.com.tmlpocket.feature.launcher.SpritesheetSpec
@@ -41,6 +42,7 @@ import kotlinx.coroutines.withContext
 import org.json.JSONObject
 
 internal const val projectSite = "https://github.com/FireworkSky/tML-Pocket-Launcher"
+internal const val hosterSite = "https://github.com/ItzOliverGuys/tML-Pocket-Hoster"
 
 @Composable
 internal fun LauncherAppIconBadge(ui: LauncherUi, modifier: Modifier = Modifier) {
@@ -87,8 +89,8 @@ internal fun SettingsHeading(label: String) {
 }
 
 private val settingDescriptions = mapOf(
-    "文本输入" to "游戏内使用 Android 系统键盘。",
-    "MobileJoystick" to "随启动器加载的游戏补丁，提供双摇杆、触屏背包、菜单与地图。",
+    "Text Input" to "Use the Android system keyboard in-game.",
+    "MobileJoystick" to "The launcher loads this game patch to provide dual joysticks and touch controls for the inventory, menus, and map.",
 )
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -192,7 +194,7 @@ internal fun SettingsSheet(
         Column(Modifier.fillMaxSize().padding(22.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(ui.t(title), Modifier.weight(1f), style = MaterialTheme.typography.titleLarge)
-                PackButton("×", accessibility = ui.t("关闭"), click = close)
+                PackButton("×", accessibility = ui.t("Close"), click = close)
             }
             if (description.isNotEmpty()) Text(ui.t(description), color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 13.sp)
             Column(
@@ -215,53 +217,28 @@ internal fun InputSettings(ui: LauncherUi) {
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (failure: Exception) {
-            ui.notify(failure.localizedMessage ?: "Android 操作失败")
+            ui.notify(failure.localizedMessage ?: "Android operation failed")
         }
     }
-    val modeIdx = app.com.tmlpocket.feature.launcher.MobileControlsSettings.controlModeIndex(profile)
     SettingsPanel {
-        SettingsHeading(ui.t("触控与输入"))
-        SettingsRow(ui, "控制模式", "移动界面与 PE 触控按键 / PC 界面 + 虚拟按键与 RAL 布局包 / 纯 PC 界面") {
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                for ((idx, id, label) in listOf(
-                    Triple(0, "Mobile", "移动版"),
-                    Triple(1, "Ral", "RAL / 直触"),
-                    Triple(2, "Pc", "PC"),
-                )) {
-                    FilterChip(
-                        selected = modeIdx == idx,
-                        enabled = profile != null && !saving,
-                        onClick = {
-                            saving = true
-                            ui.run {
-                                try {
-                                    profile = ui.request("controls.save", params("category" to "controls", "settings" to params("ControlMode" to id))) as JSONObject
-                                } finally {
-                                    saving = false
-                                }
-                            }
-                        },
-                        label = { Text(ui.t(label)) },
-                    )
-                }
-            }
+        SettingsHeading(ui.t("Touch & Input"))
+        SettingsRow(ui, "MobileJoystick") { SettingsBadge(ui.t("Built-in Touch Controls")) }
+        SettingsRow(ui, "Hide system mouse pointer", "Hide the Android pointer when using a physical mouse or trackpad in-game, keeping Terraria's own pointer. Applies on the next game launch.") {
+            LauncherSwitch(
+                checked = ui.preferences.hideSystemMousePointer,
+                onCheckedChange = { ui.save("hideSystemMousePointer", it) },
+            )
         }
-        SettingsRow(ui, "MobileJoystick") { SettingsBadge(ui.t("内置触控系统")) }
         for ((field, title, description) in listOf(
-            Triple("AutoHideControlsForKeyboardMouse", "键鼠自动隐藏触控", "使用实体键盘或鼠标时自动隐藏触控按键并切换为桌面快捷栏，轻触屏幕恢复触控。"),
-            Triple("ShowModHotkeyWheel", "模组快捷键轮盘", "在游戏内提供 4 向模组快捷轮盘，自动填充怒气、肾上腺素、冲刺与和谐法杖等常用模组键位。"),
-            Triple("ShowMouseCursor", "虚拟鼠标", "将触控屏用作触控板：滑动按相对位移移动虚拟光标，轻点单击左键，双击并按住拖动，双指轻点单击右键，双指捏合缩放。下次启动游戏时生效。"),
+            Triple("AutoHideControlsForKeyboardMouse", "Auto-hide touch controls (KBM)", "Automatically hide touch controls and switch to the desktop hotbar when using a physical keyboard or mouse. Tap the screen to restore touch."),
+            Triple("ShowModHotkeyWheel", "Mod Hotkey Wheel", "Show a 4-way in-game touch wheel auto-populated with popular mod hotkeys (Rage, Adrenaline, Dash, Rod of Harmony)."),
+            Triple("ShowMouseCursor", "Virtual Mouse", "Use the touchscreen as a trackpad: swipe to move the virtual cursor, tap to left-click, double-tap and hold to drag, two-finger tap to right-click, pinch to zoom. Applies on the next game launch."),
         )) {
-            val modeEnabled = when (field) {
-                "AutoHideControlsForKeyboardMouse" -> modeIdx != 2
-                "ShowModHotkeyWheel" -> modeIdx == 0
-                else -> true
-            }
             SettingsRow(ui, title, description) {
                 val default = field != "ShowMouseCursor"
                 LauncherSwitch(
                     checked = profile?.optBoolean(field, default) ?: default,
-                    enabled = profile != null && !saving && modeEnabled,
+                    enabled = profile != null && !saving,
                     onCheckedChange = { value ->
                         saving = true
                         ui.run {
@@ -275,7 +252,7 @@ internal fun InputSettings(ui: LauncherUi) {
                 )
             }
         }
-        SettingsRow(ui, "文本输入") { SettingsBadge(ui.t("系统键盘")) }
+        SettingsRow(ui, "Text Input") { SettingsBadge(ui.t("System Keyboard")) }
     }
 }
 
@@ -319,7 +296,7 @@ internal fun SpritesheetSettingsDialog(
 
     LauncherAlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text(ui.t("精灵图设置")) },
+        title = { Text(ui.t("Spritesheet settings")) },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Row(
@@ -362,20 +339,20 @@ internal fun SpritesheetSettingsDialog(
                         )
                         Text(
                             if (draft.isSpritesheet) {
-                                "${draft.columns}×${draft.rows} · ${draft.frameCount} ${ui.t("帧")} · ${draft.fps} FPS"
+                                "${draft.columns}×${draft.rows} · ${draft.frameCount} ${ui.t("frames")} · ${draft.fps} FPS"
                             } else {
-                                ui.t("单帧静态图片")
+                                ui.t("Single-frame static image")
                             },
                             fontSize = 11.sp,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                         if (draft.autoDetected && draft.isSpritesheet) {
-                            SettingsBadge(ui.t("自动识别"))
+                            SettingsBadge(ui.t("Auto-detect"))
                         }
                     }
                 }
                 SpritesheetStepperRow(
-                    label = ui.t("列数"),
+                    label = ui.t("Columns"),
                     valueText = draft.columns.toString(),
                     canDec = draft.columns > 1,
                     canInc = draft.columns < SpritesheetSpec.MAX_GRID,
@@ -383,7 +360,7 @@ internal fun SpritesheetSettingsDialog(
                     onInc = { updateGrid(draft.columns + 1, draft.rows) },
                 )
                 SpritesheetStepperRow(
-                    label = ui.t("行数"),
+                    label = ui.t("Rows"),
                     valueText = draft.rows.toString(),
                     canDec = draft.rows > 1,
                     canInc = draft.rows < SpritesheetSpec.MAX_GRID,
@@ -391,7 +368,7 @@ internal fun SpritesheetSettingsDialog(
                     onInc = { updateGrid(draft.columns, draft.rows + 1) },
                 )
                 SpritesheetStepperRow(
-                    label = ui.t("总帧数"),
+                    label = ui.t("Frame count"),
                     valueText = "${draft.frameCount} / $maxFrames",
                     canDec = draft.frameCount > 1,
                     canInc = draft.frameCount < maxFrames,
@@ -399,7 +376,7 @@ internal fun SpritesheetSettingsDialog(
                     onInc = { draft = draft.copy(frameCount = (draft.frameCount + 1).coerceAtMost(maxFrames), autoDetected = false) },
                 )
                 SpritesheetStepperRow(
-                    label = ui.t("帧率 (FPS)"),
+                    label = ui.t("Frame rate (FPS)"),
                     valueText = "${draft.fps} FPS",
                     canDec = draft.fps > SpritesheetSpec.MIN_FPS,
                     canInc = draft.fps < SpritesheetSpec.MAX_FPS,
@@ -412,9 +389,9 @@ internal fun SpritesheetSettingsDialog(
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Column(Modifier.weight(1f).padding(end = 8.dp)) {
-                        Text(ui.t("像素清晰缩放"), fontSize = 13.sp)
+                        Text(ui.t("Crisp pixel scaling"), fontSize = 13.sp)
                         Text(
-                            ui.t("关闭平滑插值，保持像素画边缘锐利。"),
+                            ui.t("Disable smoothing to keep pixel art sharp."),
                             fontSize = 11.sp,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
@@ -440,8 +417,8 @@ internal fun SpritesheetSettingsDialog(
                         }
                     }
                 },
-            ) { Text(ui.t("自动识别")) }
-            TextButton(enabled = !busy, onClick = onDismiss) { Text(ui.t("取消")) }
+            ) { Text(ui.t("Auto-detect")) }
+            TextButton(enabled = !busy, onClick = onDismiss) { Text(ui.t("Cancel")) }
         },
         confirmButton = {
             LauncherButton(
@@ -457,7 +434,7 @@ internal fun SpritesheetSettingsDialog(
                         }
                     }
                 },
-            ) { Text(ui.t("保存")) }
+            ) { Text(ui.t("Save")) }
         },
     )
 }
@@ -647,7 +624,7 @@ internal fun RendererPluginsSheet(
     val anyDownloading = plugins.any { it.optBoolean("downloading") }
     val anyMissing = plugins.any { !it.optBoolean("installed") }
     val colors = MaterialTheme.colorScheme
-    SettingsSheet(ui, "渲染器插件", "从官方仓库直接下载并校验渲染器插件，无需单独安装 APK。", close) {
+    SettingsSheet(ui, "Renderer Plugins", "Download and SHA-256 verify renderer plugins directly from official releases — no separate APK install needed.", close) {
         Row(
             Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -659,10 +636,10 @@ internal fun RendererPluginsSheet(
                     onClick = {
                         ui.run {
                             ui.request("renderers.download", params("all" to true))
-                            ui.notify(ui.t("开始下载全部渲染器插件。"))
+                            ui.notify(ui.t("Start downloading all renderer plugins."))
                         }
                     },
-                ) { Text(ui.t("下载全部"), fontSize = 12.sp) }
+                ) { Text(ui.t("Download All"), fontSize = 12.sp) }
             }
             TextButton(
                 enabled = !refreshing && !anyDownloading,
@@ -676,10 +653,10 @@ internal fun RendererPluginsSheet(
                         }
                     }
                 },
-            ) { Text(ui.t(if (refreshing) "刷新中…" else "刷新列表"), fontSize = 12.sp) }
+            ) { Text(ui.t(if (refreshing) "Refreshing…" else "Refresh list"), fontSize = 12.sp) }
         }
         if (plugins.isEmpty()) {
-            Text(ui.t("暂无可用渲染器插件，点击刷新列表重试。"), fontSize = 12.sp, color = colors.onSurfaceVariant)
+            Text(ui.t("No renderer plugins available. Tap refresh to try again."), fontSize = 12.sp, color = colors.onSurfaceVariant)
         }
         plugins.forEach { plugin ->
             val id = plugin.optString("id")
@@ -722,8 +699,8 @@ internal fun RendererPluginsSheet(
                         if (sizeBytes > 0L) {
                             Text(librarySize(sizeBytes), fontSize = 11.sp, color = colors.onSurfaceVariant)
                         }
-                        if (active) SettingsBadge(ui.t("使用中"))
-                        else if (externalInstalled && !downloaded) SettingsBadge(ui.t("外部安装"))
+                        if (active) SettingsBadge(ui.t("Currently active"))
+                        else if (externalInstalled && !downloaded) SettingsBadge(ui.t("Installed APK"))
                     }
                     if (note.isNotEmpty()) {
                         Text(ui.t(note), fontSize = 11.sp, color = colors.onSurfaceVariant)
@@ -739,22 +716,22 @@ internal fun RendererPluginsSheet(
                     downloading -> Text("${progress}%", fontSize = 12.sp, color = colors.primary)
                     installed -> {
                         if (!active) {
-                            SettingAction(ui, "使用") { ui.save("rendererPlugin", identity) }
+                            SettingAction(ui, "Use") { ui.save("rendererPlugin", identity) }
                         }
                         if (downloaded) {
-                            SettingAction(ui, "删除") {
+                            SettingAction(ui, "Delete") {
                                 ui.run {
                                     ui.request("renderers.delete", params("packageName" to pkg))
-                                    ui.notify(ui.t("开始删除渲染器插件") + "：$name")
+                                    ui.notify(ui.t("Start deleting renderer plugin") + "：$name")
                                 }
                             }
                         }
                     }
                     else -> {
-                        SettingAction(ui, "下载") {
+                        SettingAction(ui, "Downloads") {
                             ui.run {
                                 ui.request("renderers.download", params("id" to id))
-                                ui.notify(ui.t("开始下载渲染器插件") + "：$name")
+                                ui.notify(ui.t("Start downloading renderer plugin") + "：$name")
                             }
                         }
                     }
@@ -775,8 +752,8 @@ internal fun TurnipDriversSheet(
     val colors = MaterialTheme.colorScheme
     SettingsSheet(
         ui,
-        "开源 Turnip 驱动库",
-        "精选开源 Mesa Turnip（MIT）驱动，全部通过 16 KiB 页对齐与 SHA-256 校验，直连上游 GitHub Release。",
+        "Open-Source Turnip Drivers",
+        "Curated open-source Mesa Turnip (MIT) builds, 16 KiB page-aligned and SHA-256 verified directly from upstream GitHub releases.",
         close,
     ) {
         Row(
@@ -796,10 +773,10 @@ internal fun TurnipDriversSheet(
                         }
                     }
                 },
-            ) { Text(ui.t(if (refreshing) "刷新中…" else "刷新列表"), fontSize = 12.sp) }
+            ) { Text(ui.t(if (refreshing) "Refreshing…" else "Refresh list"), fontSize = 12.sp) }
         }
         if (drivers.isEmpty()) {
-            Text(ui.t("暂无可用 Turnip 驱动，点击刷新列表重试。"), fontSize = 12.sp, color = colors.onSurfaceVariant)
+            Text(ui.t("No Turnip drivers available. Tap Refresh list to retry."), fontSize = 12.sp, color = colors.onSurfaceVariant)
         }
         drivers.forEach { driver ->
             val id = driver.optString("id")
@@ -813,7 +790,7 @@ internal fun TurnipDriversSheet(
             val note = driver.optString("note")
             val translatedNote = if (note.isNotEmpty()) ui.t(note) else ""
             val subtitle = when {
-                translatedNote.isNotEmpty() && (translatedNote != note || ui.t("需要") == "需要" || tier.isEmpty()) -> translatedNote
+                translatedNote.isNotEmpty() -> translatedNote
                 else -> tier
             }
             val installed = driver.optBoolean("installed")
@@ -854,15 +831,15 @@ internal fun TurnipDriversSheet(
                         if (sizeBytes > 0L) {
                             Text(librarySize(sizeBytes), fontSize = 11.sp, color = colors.onSurfaceVariant)
                         }
-                        if (active) SettingsBadge(ui.t("使用中"))
-                        else if (installed) SettingsBadge(ui.t("已安装"))
+                        if (active) SettingsBadge(ui.t("In use"))
+                        else if (installed) SettingsBadge(ui.t("Installed"))
                     }
                     if (subtitle.isNotEmpty()) {
                         Text(subtitle, fontSize = 11.sp, color = colors.onSurfaceVariant)
                     }
                     if (!compatible) {
                         Text(
-                            "${ui.t("需要")} Android API $minApi+",
+                            "${ui.t("Requires")} Android API $minApi+",
                             fontSize = 11.sp,
                             color = colors.error,
                         )
@@ -878,20 +855,20 @@ internal fun TurnipDriversSheet(
                     downloading -> Text("${progress}%", fontSize = 12.sp, color = colors.primary)
                     installed -> {
                         if (!active) {
-                            SettingAction(ui, "使用") { ui.save("vulkanDriver", installedDriverId) }
+                            SettingAction(ui, "Use") { ui.save("vulkanDriver", installedDriverId) }
                         }
-                        SettingAction(ui, "删除") {
+                        SettingAction(ui, "Delete") {
                             ui.run {
                                 ui.request("turnip.delete", params("key" to installedDriverId))
-                                ui.notify(ui.t("已删除自定义驱动。"))
+                                ui.notify(ui.t("Custom driver deleted."))
                             }
                         }
                     }
                     compatible -> {
-                        SettingAction(ui, "下载") {
+                        SettingAction(ui, "Download") {
                             ui.run {
                                 ui.request("turnip.download", params("id" to id))
-                                ui.notify(ui.t("已下载并启用 Turnip 驱动") + "：$name")
+                                ui.notify(ui.t("Turnip driver downloaded and selected") + ": $name")
                             }
                         }
                     }

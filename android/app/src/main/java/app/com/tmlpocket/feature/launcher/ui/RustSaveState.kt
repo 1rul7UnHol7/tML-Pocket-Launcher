@@ -5,7 +5,7 @@ import android.graphics.Bitmap
 import android.graphics.Canvas
 import androidx.core.content.ContextCompat
 import app.com.tmlpocket.R
-import app.com.tmlpocket.feature.installation.LauncherSpriteSource
+import app.com.tmlpocket.feature.installation.conversion.LauncherSpriteSource
 import android.net.Uri
 import android.provider.OpenableColumns
 import android.provider.DocumentsContract
@@ -67,7 +67,7 @@ internal class RustSaveState(
         error = ""
         closeDetails()
         if (next == null) return
-        if (ui.state.optBoolean("gameRunning")) error = ui.t("请先关闭游戏和服务器，再管理存档。")
+        if (ui.state.optBoolean("gameRunning")) error = ui.t("Close the game and server before managing saves.")
         else run(ui, "list")
     }
 
@@ -151,9 +151,9 @@ internal class RustSaveState(
                         entries = response.getJSONArray("entries").objects()
                         favoritesUnavailable = response.optBoolean("favoritesUnavailable")
                         containerNames = response.optJSONArray("containers").libraryStrings()
-                        if (action == "import") ui.notify(ui.t("存档已导入。"))
+                        if (action == "import") ui.notify(ui.t("Saves imported."))
                         if (action == "rename" || action == "delete") {
-                            ui.notify(ui.t(if (action == "rename") "已重命名" else "已删除存档数") + " · 1")
+                            ui.notify(ui.t(if (action == "rename") "Renamed" else "Saves deleted") + " · 1")
                         }
                         if (entries.none { it.optString("file") == selected }) selected = ""
                     }
@@ -162,9 +162,9 @@ internal class RustSaveState(
                 throw e
             } catch (e: Exception) {
                 if (current == revision) error = ui.t(when {
-                    action != "details" -> e.localizedMessage ?: "无法读取当前实例。"
-                    key.second == "worlds" -> "无法读取地图，请检查存档。"
-                    else -> "读取物品失败"
+                    action != "details" -> e.localizedMessage ?: "Couldn’t read the current instance."
+                    key.second == "worlds" -> "Couldn’t read the map. Check the save file."
+                    else -> "Couldn’t read items"
                 })
             } finally {
                 if (current == revision) loading = false
@@ -301,7 +301,7 @@ internal class RustSaveState(
             return File(parent, name)
         }
         fun copy(uri: Uri, file: File) {
-            require(file.createNewFile()) { "已选择同名文件。" }
+            require(file.createNewFile()) { "A file with the same name is already selected." }
             resolver.openInputStream(uri)!!.use { input ->
                 file.outputStream().use { output ->
                     val bytes = ByteArray(65536)
@@ -309,7 +309,7 @@ internal class RustSaveState(
                         val count = input.read(bytes)
                         if (count == -1) break
                         remaining -= count
-                        require(remaining >= 0) { "存档总大小超过 512 MB。" }
+                        require(remaining >= 0) { "Saves exceed 512 MB in total." }
                         output.write(bytes, 0, count)
                     }
                 }
@@ -318,7 +318,7 @@ internal class RustSaveState(
         for (uri in uris) {
             val name = resolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use {
                 if (it.moveToFirst()) it.getString(0) else null
-            } ?: error("无法读取文件名。")
+            } ?: error("Cannot read filename.")
             copy(uri, child(folder, name))
         }
         if (tree == null) return

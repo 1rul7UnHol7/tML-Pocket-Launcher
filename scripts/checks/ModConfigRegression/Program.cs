@@ -1,5 +1,5 @@
 using System.Text.Json.Nodes;
-using MobileLauncher.Stores;
+using MobileLauncher.Stores.ModConfigs;
 
 var root = Directory.CreateTempSubdirectory("mod-config-");
 var archive = Path.Combine(root.FullName, "Example.tmod");

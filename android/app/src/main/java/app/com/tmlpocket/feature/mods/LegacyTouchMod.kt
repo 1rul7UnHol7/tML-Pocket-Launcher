@@ -13,16 +13,16 @@ internal object LegacyTouchMod {
     fun migrate(userData: File) {
         val mods = File(userData, "Mods")
         if (!mods.isDirectory) return
-        require(!Files.isSymbolicLink(mods.toPath())) { "模组目录不能是符号链接" }
+        require(!Files.isSymbolicLink(mods.toPath())) { "The mod directory cannot be a symbolic link." }
         val enabledFile = File(mods, "enabled.json")
-        require(!Files.isSymbolicLink(enabledFile.toPath())) { "模组清单不能是符号链接" }
+        require(!Files.isSymbolicLink(enabledFile.toPath())) { "The mod manifest cannot be a symbolic link." }
         mods.listFiles().orEmpty().filter { file ->
             file.isFile && !Files.isSymbolicLink(file.toPath()) && file.extension.equals("tmod", true) &&
                 (file.name.equals("$ID.tmod", true) || runCatching { TmodReader.read(file).name }.getOrNull() == ID)
         }.forEach { file ->
             val backup = File(mods, ".launcher-backup")
-            require(!Files.isSymbolicLink(backup.toPath())) { "模组备份目录不能是符号链接" }
-            check(backup.isDirectory || backup.mkdirs()) { "无法创建模组备份目录" }
+            require(!Files.isSymbolicLink(backup.toPath())) { "The mod backup directory cannot be a symbolic link." }
+            check(backup.isDirectory || backup.mkdirs()) { "Could not create the mod backup directory." }
             val target = File(backup, "$ID-${UUID.randomUUID()}.tmod.bak")
             Files.move(file.toPath(), target.toPath(), StandardCopyOption.ATOMIC_MOVE)
         }

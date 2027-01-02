@@ -2,7 +2,6 @@ using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using Microsoft.Xna.Framework;
-using Microsoft.Xna.Framework.Input.Touch;
 using Terraria;
 using Terraria.GameInput;
 
@@ -17,7 +16,7 @@ internal static partial class MobileJoystickInput
 	private static long mapPressStarted;
 	private static bool mapPressCanClick;
 	private static bool mapGestureWasOpen;
-	private static (int, int, int, int, int, int) mapGestureDimensions;
+	private static (int, int, int, int) mapGestureDimensions;
 	private static float mapPinchDistance;
 	private static Vector2 mapPinchCenter;
 	private static int mapPinchFirst = int.MinValue, mapPinchSecond = int.MinValue;
@@ -98,7 +97,7 @@ internal static partial class MobileJoystickInput
 		Rectangle minimap = MobileMinimapSystem.TouchBounds();
 		foreach (MobileTouchContact contact in touches) {
 			Point point = contact.Position.ToPoint();
-			if (contact.Id < 0 || contact.IsReleased || ButtonOwnsContact(contact.Id) || IsRadialContact(contact.Id) || minimap.Contains(point)
+			if (contact.Id < 0 || contact.Id == PadHudContact || contact.IsReleased || ButtonOwnsContact(contact.Id) || IsRadialContact(contact.Id) || minimap.Contains(point)
 				|| MobileInventorySystem.OwnsContact(contact.Id) || MobileInventorySystem.BlocksControl(contact.Position)
 				|| MobileExternalUiSystem.BlocksInventory(contact.Position) || contact.Id == joystickFingerId
 				|| contact.Id == attackFingerId || TouchesAnyControl(contact)) continue;
@@ -138,8 +137,7 @@ internal static partial class MobileJoystickInput
 	private static void UpdateFullscreenMapGesture(long timestamp)
 	{
 		if (!Main.mapFullscreen || !Main.hasFocus || MobileChatSystem.IsOpen) { ResetFullscreenMapGesture(); return; }
-		var dimensions = (TouchPanel.DisplayWidth, TouchPanel.DisplayHeight,
-			PlayerInput.RealScreenWidth, PlayerInput.RealScreenHeight, Main.screenWidth, Main.screenHeight);
+		var dimensions = (PlayerInput.RealScreenWidth, PlayerInput.RealScreenHeight, Main.screenWidth, Main.screenHeight);
 		// Do not compare drag or pinch samples taken in different coordinate spaces.
 		if (!mapGestureWasOpen || dimensions != mapGestureDimensions) {
 			ResetFullscreenMapGesture();
@@ -149,7 +147,7 @@ internal static partial class MobileJoystickInput
 		}
 		MobileTouchContact? first = null, second = null;
 		// Include fingers claimed by UI handlers before this pass when checking for a second touch.
-		int activeContacts = currentTouchFingerIds.Count + (mouseWasDown ? 1 : 0);
+		int activeContacts = currentTouchFingerIds.Count;
 		IReadOnlyList<MobileTouchContact> touches = MobileTrackpad.Enabled ? MobileTrackpad.PinchContacts : Contacts;
 		foreach (var contact in touches) {
 			if (contact.IsReleased) continue;
@@ -182,7 +180,7 @@ internal static partial class MobileJoystickInput
 			int previousContact = mapContact;
 			mapContact = int.MinValue;
 			foreach (var contact in Contacts) {
-				if (contact.Id != previousContact || contact.State == TouchLocationState.Invalid) continue;
+				if (contact.Id != previousContact || contact.State == TouchPhase.Invalid) continue;
 				mapPressCanClick &= activeContacts <= 1 && !TouchesMapButton(contact.Position)
 					&& Vector2.DistanceSquared(contact.Position, mapStartPosition) < MapClickSlopSquared;
 				bool longPress = Stopwatch.GetElapsedTime(mapPressStarted, timestamp).TotalMilliseconds >= MapLongPressMilliseconds;
@@ -200,7 +198,7 @@ internal static partial class MobileJoystickInput
 		}
 		if (activeContacts != 1) return;
 		foreach (var contact in Contacts) {
-			if (contact.State != TouchLocationState.Pressed || TouchesMapButton(contact.Position)) continue;
+			if (contact.State != TouchPhase.Pressed || TouchesMapButton(contact.Position)) continue;
 			mapContact = contact.Id;
 			mapLastPosition = mapStartPosition = contact.Position;
 			mapPressStarted = timestamp;
@@ -212,7 +210,7 @@ internal static partial class MobileJoystickInput
 
 	internal static bool CanPressMapFromTrackpad(Vector2 touchPosition)
 		=> mapGestureWasOpen && Main.mapFullscreen && !MobileChatSystem.IsOpen
-			&& !TouchesMapButton(ScaleTouchPosition(touchPosition)) && !TouchesMapButton(MobileTrackpad.ScreenPosition);
+			&& !TouchesMapButton(touchPosition) && !TouchesMapButton(MobileTrackpad.ScreenPosition);
 
 	private static bool TouchesMapButton(Vector2 position)
 	{

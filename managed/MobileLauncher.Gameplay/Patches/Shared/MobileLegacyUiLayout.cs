@@ -37,19 +37,17 @@ public sealed partial class MobileExternalUiSystem
 		internal bool TryTransform(out LegacyUiTransform transform)
 		{
 			transform = LegacyUiTransform.Identity;
-			if (!Transformed || MobileJoystickConfig.Instance?.EnableMobileControls != true || Main.UIScale <= 0f
+			if (!Transformed || MobileJoystickConfig.Instance?.EnableMobileControls != true || MobileJoystickInput.UseNativeInterface || Main.UIScale <= 0f
 				|| ExternalUiLayoutRegistry.Layout(Id) is not { } entry) return false;
 			Vector2 screen = new Vector2(PlayerInput.RealScreenWidth, PlayerInput.RealScreenHeight) / Main.UIScale;
 			if (screen.X <= 0 || screen.Y <= 0) return false;
-			float scale = Math.Clamp(entry.Scale, .5f, 2f);
 			Vector2 half = new Vector2(Api.Width(View), Api.Height(View)) * .5f;
 			Vector2 nativeCenter = Api.Position(View) - Api.Origin(View) + half;
 			// For sliding windows place the fully open pose; preserve the native animation relative to it.
 			Vector2 travel = shownPosition != null ? shownPosition(View) - Api.LocalPosition(View) : Vector2.Zero;
 			nativeCenter += travel;
-			Vector2 margin = Vector2.Min(half * scale, screen / 2f);
-			Vector2 center = Vector2.Clamp(new Vector2(entry.CenterX, entry.CenterY) * screen, margin, screen - margin);
-			transform = new(scale, center - nativeCenter * scale, ClipSlidingWindow: travel.LengthSquared() > .01f);
+			var mapping = ExternalUiTransform.ForLayout(entry, nativeCenter, half * 2f, screen);
+			transform = new(mapping.Scale, mapping.Offset, ClipSlidingWindow: travel.LengthSquared() > .01f);
 			return transform != LegacyUiTransform.Identity;
 		}
 
@@ -57,8 +55,7 @@ public sealed partial class MobileExternalUiSystem
 		{
 			Vector2 corner = Api.Position(View) - Api.Origin(View);
 			TryTransform(out var transform);
-			corner = transform.Place(corner);
-			Rectangle bounds = ScreenBounds(corner.X, corner.Y, Api.Width(View) * transform.Scale, Api.Height(View) * transform.Scale, Main.UIScale);
+			Rectangle bounds = transform.Placement.Bounds(corner, new Vector2(Api.Width(View), Api.Height(View)), Main.UIScale);
 			return transform.ClipSlidingWindow ? Rectangle.Intersect(bounds, transform.Clip(new Rectangle(0, 0,
 				PlayerInput.RealScreenWidth, PlayerInput.RealScreenHeight), Main.UIScale)) : bounds;
 		}
@@ -66,7 +63,8 @@ public sealed partial class MobileExternalUiSystem
 		internal void Apply()
 		{
 			if (Transformed) return;
-			var entry = MobileJoystickConfig.Instance?.EnableMobileControls == true ? ExternalUiLayoutRegistry.Layout(Id) : null;
+			var entry = MobileJoystickConfig.Instance?.EnableMobileControls == true && !MobileJoystickInput.UseNativeInterface
+				? ExternalUiLayoutRegistry.Layout(Id) : null;
 			if (entry == null) { Restore(); return; }
 			float ui = Main.UIScale;
 			Vector2 screen = new(PlayerInput.RealScreenWidth, PlayerInput.RealScreenHeight);
@@ -78,9 +76,8 @@ public sealed partial class MobileExternalUiSystem
 			}
 			if (CanScale) Api.SetScale(View, originalScale * entry.Scale);
 			Vector2 half = new Vector2(Api.Width(View), Api.Height(View)) / 2f;
-			Vector2 margin = Vector2.Min(half * ui, screen / 2f);
-			Vector2 center = Vector2.Clamp(new Vector2(entry.CenterX, entry.CenterY) * screen, margin, screen - margin);
-			Vector2 delta = center / ui - (Api.Position(View) - Api.Origin(View) + half);
+			Vector2 delta = ExternalUiTransform.ForLayout(entry, Api.Position(View) - Api.Origin(View) + half,
+				half * 2f, screen / ui, reflowed: true).Offset;
 			if (delta.LengthSquared() > .0001f) Api.SetPosition(View, Api.LocalPosition(View) + delta);
 		}
 

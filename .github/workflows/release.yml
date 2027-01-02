@@ -85,6 +85,27 @@ jobs:
         with:
           python-version: "3.12"
 
+      - name: Set up Rust Android target
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ "${{ matrix.variant }}" == "armeabi-v7a" ]]; then
+            rustup target add armv7-linux-androideabi
+          else
+            rustup target add aarch64-linux-android
+          fi
+
+      - name: Check source placement and launcher contracts
+        if: matrix.variant == 'standard-arm64-v8a'
+        shell: pwsh
+        run: |
+          ./scripts/checks/check-layout.ps1
+          python -m unittest discover -s scripts/checks -p 'test_*.py'
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          python -m unittest discover -s external/tML-Pocket-Patches/scripts/checks -p 'test_*.py'
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          cargo test --manifest-path android/native/perf-rs/Cargo.toml -p tml-launcher-ui-rs
+
       - name: Configure and verify release signing
         env:
           RELEASE_KEYSTORE_BASE64: ${{ secrets.RELEASE_KEYSTORE_BASE64 }}
@@ -179,7 +200,11 @@ jobs:
           set -euo pipefail
           chmod +x android/gradlew
           cd android
-          ./gradlew :app:assembleRelease ${{ matrix.gradle_args }} --no-daemon --stacktrace
+          tasks=(:app:assembleRelease)
+          if [[ "${{ matrix.variant }}" == "standard-arm64-v8a" ]]; then
+            tasks+=(:app:testDebugUnitTest)
+          fi
+          ./gradlew "${tasks[@]}" ${{ matrix.gradle_args }} --no-daemon --stacktrace
 
       - name: Verify signature and stage APK
         id: package
@@ -196,6 +221,10 @@ jobs:
 
           APKSIGNER="$(find "${ANDROID_HOME}/build-tools" -type f -name apksigner | sort -V | tail -n 1)"
           "${APKSIGNER}" verify --verbose --print-certs "${APK_SRC}"
+
+          if [[ "${{ matrix.variant }}" == "standard-arm64-v8a" ]]; then
+            pwsh -NoProfile -File scripts/checks/check-apk.ps1 -ApkPath "$APK_SRC"
+          fi
 
           mkdir -p build/release-apks
           APK_NAME="tML.Pocket.Launcher-${TAG}-${{ matrix.variant }}.apk"

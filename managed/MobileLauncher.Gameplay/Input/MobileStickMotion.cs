@@ -6,17 +6,17 @@ namespace MobileJoystick;
 // Advance once per fixed 60 Hz input update. Rendering and world use share the result.
 internal static class MobileStickMotion
 {
-	// Fixed tile distance, independent of the live hitbox. ToScreen uses Zoom.X on both axes.
-	private const float FireRadiusWorld = 4.7f * 16f;
+	// The mobile smart reticle gains or loses 0.05 opacity per input tick.
+	internal static float Fade(float opacity, bool active) =>
+		Math.Clamp(opacity + (active ? .05f : -.05f), 0f, 1f);
 
 	// Preserve facing on vertical aim, including a pixel of touch jitter.
 	internal static int Facing(float dx, int previous) => dx > 1f ? 1 : dx < -1f ? -1 : previous;
 
-	internal static bool BeyondFireRadius(Vector2 screenOffset, float worldZoom)
-	{
-		float radius = FireRadiusWorld * worldZoom;
-		return screenOffset.LengthSquared() > radius * radius;
-	}
+	// Fire depends on stick travel, before cursor sensitivity, zoom or reach limits.
+	internal static bool CanFire(Vector2 axis, MobileAimCategory category, AimStickMode mode) =>
+		mode != AimStickMode.AimOnly && (category != MobileAimCategory.NonFire || mode == AimStickMode.RightClick)
+		&& axis.Length() >= MobileAimCategories.Defaults(category).DeadZone;
 
 	// Use raw finger travel even past the visual knob rim, regardless of the held item.
 	internal static Vector2 Displacement(Vector2 fingerDelta, float sensitivity) =>
@@ -24,8 +24,24 @@ internal static class MobileStickMotion
 
 	internal static Vector2 Truncate(Vector2 value) => new((int)value.X, (int)value.Y);
 
-	internal static Vector2 TouchAxis(Vector2 finger, float radius) =>
-		Truncate(finger / radius * 1000f + new Vector2(.0005f)) / 1000f;
+	// Rebase only a press inside the central knob. Subsequent motion has no radial dead zone.
+	internal static Vector2 PressOffset(Vector2 press, float radius)
+	{
+		float knob = radius * .44f;
+		return press.LengthSquared() < knob * knob ? press : Vector2.Zero;
+	}
+
+	// Down events use rounded pixels while the latest motion sample is fractional.
+	internal static Vector2 DragDelta(Vector2 delta) =>
+		Math.Abs(delta.X) <= .5f && Math.Abs(delta.Y) <= .5f ? Vector2.Zero : delta;
+
+	internal static Vector2 TouchAxis(Vector2 finger, float radius)
+	{
+		Vector2 steps = Truncate(finger / radius * 1000f + new Vector2(.0005f));
+		// UpdateFireAxis divides each component directly. FNA's vector operator
+		// multiplies by a reciprocal and can cross the hook threshold diagonally.
+		return new Vector2(steps.X / 1000f, steps.Y / 1000f);
+	}
 
 	// A pad near the bottom-right screen corner has less travel to the right and down.
 	// Preserve fine motion near its center, then reach every edge before the finger runs out of room.
@@ -78,11 +94,8 @@ internal static class MobileStickMotion
 		max = last - min;
 	}
 
-	internal static Vector2 Recenter(Vector2 offset)
-	{
-		offset *= .90f;
-		return offset.LengthSquared() < .25f ? Vector2.Zero : offset;
-	}
+	internal static Vector2 Recenter(Vector2 offset, bool wholeScreen) =>
+		Truncate(offset * (wholeScreen ? .95f : .81f));
 }
 
 // Some holdouts sample the mouse after button-up. Retain just the last aiming

@@ -61,16 +61,16 @@ internal class ResumableReleaseDownload(
                     val code = connection.responseCode
                     checkCancelled()
                     if (code != HttpURLConnection.HTTP_PARTIAL) {
-                        throw DownloadException(DownloadError.HTTP, "运行时分段请求失败（HTTP $code），请切换网络或重试", code)
+                        throw DownloadException(DownloadError.HTTP, "Runtime range request failed (HTTP $code). Retry or change networks.", code)
                     }
-                    validate(connection.url.protocol == "https", "拒绝非 HTTPS 重定向")
+                    validate(connection.url.protocol == "https", "Blocked a redirect to a non-HTTPS URL.")
                     val encoding = header(connection, "Content-Encoding")
-                    validate(encoding == null || encoding.equals("identity", true), "分段响应编码无效")
+                    validate(encoding == null || encoding.equals("identity", true), "Invalid range response encoding")
                     val actual = parseRange(header(connection, "Content-Range"))
-                    validate(actual.start == start && actual.end <= end && actual.total == sourceSize, "运行时下载范围不符")
+                    validate(actual.start == start && actual.end <= end && actual.total == sourceSize, "Runtime download range mismatch")
                     val count = actual.end - start + 1
                     val declared = contentLength(connection)
-                    validate(declared < 0 || declared == count, "分段响应长度不符")
+                    validate(declared < 0 || declared == count, "Range response length mismatch")
                     appendResponse(connection, hash, received, total, count, append = true)
                     received += count
                 } finally {
@@ -112,7 +112,7 @@ internal class ResumableReleaseDownload(
         } catch (error: Cancelled) {
             throw error
         } catch (error: IOException) {
-            throw DownloadException(DownloadError.NETWORK, "下载中断，可重试继续下载", cause = error)
+            throw DownloadException(DownloadError.NETWORK, "Download interrupted. Retry to resume.", cause = error)
         } finally {
             activeCheckpoints.remove(checkpoint)
         }
@@ -120,14 +120,14 @@ internal class ResumableReleaseDownload(
 
     private fun transfer(): File {
         val expectedDigest = release.digest?.let {
-            validate(it.matches(Regex("sha256:[0-9a-fA-F]{64}")), "不支持的发行资产摘要")
+            validate(it.matches(Regex("sha256:[0-9a-fA-F]{64}")), "Unsupported release asset checksum.")
             it.substringAfter(':').lowercase()
         }
-        validate(release.size >= -1, "发行资产长度无效")
+        validate(release.size >= -1, "Invalid release asset length.")
         var state = readMetadata(expectedDigest)
         var received = if (state != null) partial.length() else 0L
         if (state != null && received > state.total) {
-            invalid("缓存长度超过发行资产长度")
+            invalid("The cached file exceeds the release asset length.")
         }
         // Without an If-Range validator, only a complete file authenticated by SHA-256 is reusable.
         if (state != null && state.validator == null && !(received == state.total && expectedDigest != null)) {
@@ -160,12 +160,12 @@ internal class ResumableReleaseDownload(
                 }
                 val code = connection.responseCode
                 checkCancelled()
-                validate(connection.url.protocol == "https", "拒绝非 HTTPS 重定向")
+                validate(connection.url.protocol == "https", "Blocked a redirect to a non-HTTPS URL.")
                 if (code == 416) {
-                    validate(resume && !restartedAfter416, "服务器返回了无效的范围响应")
+                    validate(resume && !restartedAfter416, "The server returned an invalid range response.")
                     val total = Regex("bytes \\*/([0-9]+)").matchEntire(header(connection, "Content-Range") ?: "")
                         ?.groupValues?.get(1)?.toLongOrNull()
-                    validate(total != null, "范围响应缺少有效的总长度")
+                    validate(total != null, "The range response has no valid total length.")
                     if (total == offset && total == previous!!.total && (release.size < 0 || total == release.size) &&
                         (expectedDigest != null || validatorMatches(connection, previous.validator!!))) {
                         return finish(hash, expectedDigest, total)
@@ -179,33 +179,33 @@ internal class ResumableReleaseDownload(
                     continue
                 }
                 if (code != 200 && code != 206) {
-                    if (code in 200..299) invalid("下载响应状态无效（HTTP $code）")
+                    if (code in 200..299) invalid("Invalid download response (HTTP $code).")
                     throw DownloadException(
                         DownloadError.HTTP,
-                        if (code == 403 || code == 429) "下载源请求受限，请稍后重试；仍可导入本地 ZIP"
-                        else "下载源请求失败（HTTP $code），请重试",
+                        if (code == 403 || code == 429) "The download source is rate-limiting requests. Try again later or import a local ZIP."
+                        else "Download source request failed (HTTP $code). Try again.",
                         httpStatus = code
                     )
                 }
                 val encoding = header(connection, "Content-Encoding")
-                validate(encoding == null || encoding.equals("identity", true), "下载响应使用了不支持的内容编码")
+                validate(encoding == null || encoding.equals("identity", true), "Unsupported content encoding in the download response.")
                 val contentLength = contentLength(connection)
                 val responseBytes: Long
                 if (code == 206) {
-                    validate(resume, "服务器返回了未请求的部分内容")
+                    validate(resume, "The server returned an unexpected partial response.")
                     val range = parseRange(header(connection, "Content-Range"))
                     validate(range.start == offset && range.total == previous!!.total &&
-                        (release.size < 0 || range.total == release.size), "下载范围与缓存或发行资产不符")
-                    validate(validatorMatches(connection, previous!!.validator!!), "下载验证标识已改变或缺失")
+                        (release.size < 0 || range.total == release.size), "The download range does not match the cache or release asset.")
+                    validate(validatorMatches(connection, previous!!.validator!!), "The download validator has changed or is missing.")
                     responseBytes = range.end - range.start + 1
-                    validate(contentLength < 0 || contentLength == responseBytes, "下载范围与响应长度不符")
+                    validate(contentLength < 0 || contentLength == responseBytes, "The download range and response length do not match.")
                     state = previous
                 } else {
-                    validate(header(connection, "Content-Range") == null, "完整响应含有部分内容范围")
+                    validate(header(connection, "Content-Range") == null, "A full response contained a partial content range.")
                     validate(contentLength < 0 || release.size < 0 || contentLength == release.size,
-                        "下载长度与发行资产不符")
+                        "The download length does not match the release asset.")
                     val total = if (release.size >= 0) release.size else contentLength
-                    validate(total >= 0, "下载响应缺少可验证的总长度")
+                    validate(total >= 0, "The download response has no verifiable total length.")
                     // Remove old metadata BEFORE replacing bytes, so a crash cannot mix representations.
                     discardPartial()
                     received = 0
@@ -220,7 +220,7 @@ internal class ResumableReleaseDownload(
                 received += responseBytes
                 if (received == total) return finish(hash, expectedDigest, total)
                 // Some servers cap a valid 206 response. Continue from its exact end.
-                if (state.validator == null) invalid("部分响应缺少可用于继续下载的验证标识")
+                if (state.validator == null) invalid("The partial response has no validator for resuming the download.")
             } finally {
                 connection.disconnect()
             }
@@ -247,7 +247,7 @@ internal class ResumableReleaseDownload(
                         checkCancelled()
                         if (count < 0) break
                         validate(count.toLong() <= responseBytes - bodyBytes && count.toLong() <= total - received,
-                            "下载数据超过发行资产或响应范围长度")
+                            "Downloaded data exceeds the asset or response range length.")
                         storage { output.write(buffer, 0, count) }
                         hash.update(buffer, 0, count)
                         bodyBytes += count
@@ -262,7 +262,7 @@ internal class ResumableReleaseDownload(
         }
         checkCancelled()
         if (bodyBytes != responseBytes) {
-            throw DownloadException(DownloadError.NETWORK, "下载不完整，可重试继续下载")
+            throw DownloadException(DownloadError.NETWORK, "Download incomplete. Retry to resume.")
         }
     }
 
@@ -280,10 +280,10 @@ internal class ResumableReleaseDownload(
 
     private fun finish(hash: MessageDigest, expectedDigest: String?, total: Long): File {
         checkCancelled()
-        validate(partial.length() == total, "下载文件长度校验失败")
+        validate(partial.length() == total, "Download file length verification failed.")
         val actual = hash.digest().joinToString("") { "%02x".format(it.toInt() and 255) }
         if (expectedDigest != null && actual != expectedDigest) {
-            throw DownloadException(DownloadError.DIGEST, "SHA-256 校验失败，请重试")
+            throw DownloadException(DownloadError.DIGEST, "SHA-256 verification failed. Try again.")
         }
         checkCancelled()
         return storage {
@@ -345,7 +345,7 @@ internal class ResumableReleaseDownload(
             .put("total", state.total.toString()).put("validatorHeader", state.validator?.header ?: "")
             .put("validatorValue", state.validator?.value ?: "")
         val bytes = json.toString().toByteArray(Charsets.UTF_8)
-        validate(bytes.size <= MAX_METADATA_BYTES, "下载元数据过大")
+        validate(bytes.size <= MAX_METADATA_BYTES, "Download metadata is too large.")
         FileOutputStream(pendingMetadata).use { output ->
             output.write(bytes)
             output.fd.sync()
@@ -355,7 +355,7 @@ internal class ResumableReleaseDownload(
 
     private fun discardPartial() = storage {
         for (file in listOf(metadata, partial, pendingMetadata)) {
-            if (file.exists() && !file.delete()) throw IOException("无法清理下载缓存：${file.name}")
+            if (file.exists() && !file.delete()) throw IOException("Could not clear the download cache for ${file.name}.")
         }
     }
 
@@ -385,23 +385,23 @@ internal class ResumableReleaseDownload(
 
     private fun contentLength(connection: HttpURLConnection): Long {
         val value = header(connection, "Content-Length") ?: return -1
-        validate(value.matches(Regex("[0-9]+")), "下载响应长度无效")
-        return value.toLongOrNull() ?: invalid("下载响应长度溢出")
+        validate(value.matches(Regex("[0-9]+")), "Invalid download response length.")
+        return value.toLongOrNull() ?: invalid("The download response length is too large to represent.")
     }
 
     private fun parseRange(value: String?): ContentRange {
         val match = Regex("bytes ([0-9]+)-([0-9]+)/([0-9]+)").matchEntire(value ?: "")
-            ?: invalid("下载响应范围无效")
-        val start = match.groupValues[1].toLongOrNull() ?: invalid("下载范围溢出")
-        val end = match.groupValues[2].toLongOrNull() ?: invalid("下载范围溢出")
-        val total = match.groupValues[3].toLongOrNull() ?: invalid("下载范围溢出")
-        validate(start <= end && end < total, "下载响应范围越界")
+            ?: invalid("Invalid download response range.")
+        val start = match.groupValues[1].toLongOrNull() ?: invalid("The download range is too large to represent.")
+        val end = match.groupValues[2].toLongOrNull() ?: invalid("The download range is too large to represent.")
+        val total = match.groupValues[3].toLongOrNull() ?: invalid("The download range is too large to represent.")
+        validate(start <= end && end < total, "The download range is out of bounds.")
         return ContentRange(start, end, total)
     }
 
     private fun header(connection: HttpURLConnection, name: String): String? {
         val value = connection.getHeaderField(name)?.trim() ?: return null
-        validate(value.length <= MAX_HEADER_LENGTH && '\r' !in value && '\n' !in value, "下载响应头无效")
+        validate(value.length <= MAX_HEADER_LENGTH && '\r' !in value && '\n' !in value, "Invalid download response headers.")
         return value
     }
 
@@ -409,7 +409,7 @@ internal class ResumableReleaseDownload(
         if (cancelled() || Thread.currentThread().isInterrupted) throw Cancelled()
     }
 
-    private class Cancelled : InterruptedIOException("已取消")
+    private class Cancelled : InterruptedIOException("Cancelled")
 
     private inline fun <T> storage(action: () -> T): T = try {
         action()
@@ -418,7 +418,7 @@ internal class ResumableReleaseDownload(
     } catch (error: Cancelled) {
         throw error
     } catch (error: IOException) {
-        throw DownloadException(DownloadError.STORAGE, "无法读写下载缓存", cause = error)
+        throw DownloadException(DownloadError.STORAGE, "Could not read or write the download cache.", cause = error)
     }
 
     private fun validate(valid: Boolean, message: String) {

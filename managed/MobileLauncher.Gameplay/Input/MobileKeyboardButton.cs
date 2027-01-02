@@ -19,18 +19,23 @@ internal static class MobileKeyboardButton
     internal static bool Hit(Vector2 normalized) {
         Vector2 point = normalized * new Vector2(PlayerInput.RealScreenWidth, PlayerInput.RealScreenHeight);
         foreach (var button in buttons)
-            if (IsVisible(button) && button.Contains(point)) return true;
+            if (IsVisible(button) && button.Contains(point) && !MobileExternalUiSystem.YieldsToPanel(button.Id, button.Center)
+                && !MobileExternalUiSystem.CoversControl(point, MobileExternalUiSystem.ControlOrder(button.Id, keyboard: true))) return true;
         return false;
     }
 
     internal static void Clear() => buttons.Clear();
 
-    internal static void Draw(SpriteBatch batch) {
+    private static bool prepared;
+    internal static void BeginFrame() => prepared = false;
+
+    private static void Prepare() {
+        if (prepared) return;
+        prepared = true;
         buttons.Clear();
         var config = MobileJoystickConfig.Instance;
-        if (config?.VirtualControlsEnabled != true || !config.EnableTouchInput || config.HideGameControls ||
-            MobileJoystickInput.AutoHiddenForKeyboardMouse ||
-            PlayerInput.UsingGamepad || !Main.hasFocus || MobileMenuSystem.UsesDirectEditorTouch) return;
+        if (config?.EnableMobileControls != true || MobileJoystickInput.ControlsHidden ||
+            MobileJoystickInput.UseNativeInterface || !Main.hasFocus || MobileMenuSystem.UsesDirectEditorTouch) return;
         var preset = MobileJoystickLayout.GetCustomPreset(config);
         if (preset?.Controls == null) return;
         int width = PlayerInput.RealScreenWidth, height = PlayerInput.RealScreenHeight;
@@ -47,17 +52,29 @@ internal static class MobileKeyboardButton
                 customTexture: control.CustomTexture, appearance: control.Appearance, showInInventory: control.ShowInInventory, customControl: control);
             if (IsVisible(button)) buttons.Add(button);
         }
+    }
+
+    internal static void Draw(SpriteBatch batch) {
+        Prepare();
         if (buttons.Count == 0) return;
         batch.Begin(SpriteSortMode.Deferred, BlendState.AlphaBlend, SamplerState.LinearClamp,
             DepthStencilState.None, RasterizerState.CullCounterClockwise);
-        try {
-            Color color = Color.White * config.Opacity;
-            foreach (var button in buttons) {
-                if (button.Launcher != null) LauncherControlArtwork.Draw(batch, button, color);
-                else if (!LauncherControlArtwork.DrawGameButton(batch, button, color, false) && !CustomControlTextures.Draw(batch, button.CustomTexture, button.Center, new Vector2(button.Radius * 2), LauncherControlArtwork.TextureTint(button.Appearance, color)))
-                    MobileControlArtwork.DrawButton(batch, button.Action, button.Center, button.Radius, color, textureName: button.TextureName);
-            }
-        }
+        try { DrawGroup(batch, ControlLayerPlan.Default); }
         finally { batch.End(); }
+    }
+
+    internal static void DrawGroup(SpriteBatch batch, int gap) {
+        Prepare();
+        if (buttons.Count == 0) return;
+        foreach (var button in buttons) {
+            if (MobileExternalUiSystem.ControlGap(button.Id) != gap) continue;
+            if (gap != ControlLayerPlan.Default) MobileExternalUiSystem.RecordLowered(button);
+            float opacity = MobileExternalUiSystem.ControlOpacity(button);
+            if (opacity == 0) continue;
+            Color color = Color.White * (MobileJoystickConfig.Instance.Opacity * opacity);
+            if (button.Launcher != null) LauncherControlArtwork.Draw(batch, button, color);
+            else if (!LauncherControlArtwork.DrawGameButton(batch, button, color, false) && !CustomControlTextures.Draw(batch, button.CustomTexture, button.Center, new Vector2(button.Radius * 2), LauncherControlArtwork.TextureTint(button.Appearance, color)))
+                MobileControlArtwork.DrawButton(batch, button.Action, button.Center, button.Radius, color, textureName: button.TextureName);
+        }
     }
 }

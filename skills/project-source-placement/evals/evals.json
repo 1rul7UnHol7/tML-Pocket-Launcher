@@ -1,0 +1,35 @@
+{
+  "skill_name": "project-source-placement",
+  "evals": [
+    {
+      "id": 1,
+      "prompt": "给启动器增加一个清理下载记录的按钮，Rust 和 Compose 都能操作，运行中的任务不能删。",
+      "expected_output": "Trace the existing download queue and views. Put Rust event dispatch in DownloadActions, keep the running-task policy with the queue owner, and share behavior with Compose. Test running and completed tasks in the matching JVM package and check all five locales."
+    },
+    {
+      "id": 2,
+      "prompt": "将后台存档恢复加入启动器。新文件可以直接放在 MainActivity 旁边吗？先说明放在哪里，不要改代码。",
+      "expected_output": "Answer without edits. Separate the page action from background request routing and game-stopped checks. Keep archive validation and rollback in installation/domain, Android sync in installation/platform, and mirror the owners in JVM tests."
+    },
+    {
+      "id": 3,
+      "prompt": "Add a field to the runtime download page shared by Kotlin and Rust and test malformed frames.",
+      "expected_output": "Check LauncherStateWriter and the page packer together with the Rust state model and decoder. Coordinate the wire version, update the shared fixture and exercise JVM and Rust tests including truncation."
+    },
+    {
+      "id": 4,
+      "prompt": "新增一个触控编辑器的按键绑定功能，再写回归测试。",
+      "expected_output": "Extend MobileTouchBindings or the specific binding owner under managed/MobileLauncher.Gameplay/UI/Menus. Retain the MobileJoystick namespace. Add coverage under scripts/checks/ControlLayers and run the managed build and control checks."
+    },
+    {
+      "id": 5,
+      "prompt": "把一个临时的 Kotlin 回归脚本放到仓库根目录，后续会自动运行吗？",
+      "expected_output": "Explain how discovery works. Use a JUnit test under android/app/src/test/java mirroring its existing production package and put fixture data in src/test/resources. Verify test discovery and layout without creating a root script."
+    },
+    {
+      "id": 6,
+      "prompt": "给某个模组添加独立的触控 UI 和性能补丁，两份代码应该放在哪？",
+      "expected_output": "Check both Git repositories. Choose Mods/<internal name>/Gameplay for touch and Runtime/Performance for the hook in the patch checkout. Verify the linked gameplay and patch runtime assemblies separately, then check both worktrees."
+    }
+  ]
+}

@@ -36,7 +36,7 @@ public static partial class Library
         var bytes = aes.DecryptCbc(File.ReadAllBytes(path), key);
         if (rename == null) return bytes;
         using var input = new BinaryReader(new MemoryStream(bytes));
-        if (input.ReadInt32() != 279) throw new InvalidDataException("此角色版本不支持重命名。");
+        if (input.ReadInt32() != 279) throw new InvalidDataException("This player version cannot be renamed.");
         FileMetadata.Read(input, FileType.Player);
         using var output = new MemoryStream();
         output.Write(bytes, 0, (int)input.BaseStream.Position);
@@ -53,7 +53,7 @@ public static partial class Library
         if (!player)
         {
             var w = WorldFile.GetAllMetadata(path, false);
-            if (w?.IsValid != true) throw new InvalidDataException("世界存档已损坏或格式不受支持。");
+            if (w?.IsValid != true) throw new InvalidDataException("World save is damaged or unsupported.");
             var world = new JsonObject {
                 ["canRename"] = w.Metadata != null && WorldVersion(path) == 279, ["name"] = w.Name, ["seed"] = w.SeedText, ["mode"] = w.GameMode,
                 ["icon"] = "UI/Icon" + (w.IsHardMode ? "Hallow" : "") +
@@ -79,8 +79,8 @@ public static partial class Library
                         if (key == "0header" && header != null)
                         {
                             var flags = header.GetCompound("modHeaders").GetCompound("CalamityMod/WorldSelectionDifficultySystem");
-                            if (flags.GetBool("DeathMode")) world["difficulty"] = "死亡";
-                            else if (flags.GetBool("RevengeanceMode")) world["difficulty"] = "复仇";
+                            if (flags.GetBool("DeathMode")) world["difficulty"] = "Death";
+                            else if (flags.GetBool("RevengeanceMode")) world["difficulty"] = "Revengeance";
                         }
                     }
                 }
@@ -93,11 +93,11 @@ public static partial class Library
         var p = new Player();
         using var input = new BinaryReader(new MemoryStream(PlayerBytes(path)));
         int version = input.ReadInt32();
-        if (version is < 135 or > 279) throw new InvalidDataException("不支持的角色存档版本。");
+        if (version is < 135 or > 279) throw new InvalidDataException("Unsupported player save version.");
         data.Metadata = FileMetadata.Read(input, FileType.Player);
         bool named = false;
         ReadPlayer(data, p, input, version, ref named);
-        if (!named || string.IsNullOrWhiteSpace(p.name)) throw new InvalidDataException("无法读取角色存档。");
+        if (!named || string.IsNullOrWhiteSpace(p.name)) throw new InvalidDataException("Cannot read the player save.");
         static int Rgb(Microsoft.Xna.Framework.Color color) => color.R << 16 | color.G << 8 | color.B;
         var result = new JsonObject {
             ["canRename"] = version == 279, ["female"] = !p.Male, ["variant"] = p.skinVariant, ["hair"] = p.hair, ["skinColor"] = Rgb(p.skinColor),
@@ -249,13 +249,13 @@ public static partial class Library
         {
             int slot = item["slot"]!.GetValue<int>(), pos = slot % 10;
             item["section"] = bank switch {
-                1 => slot >= 10 ? "时装" : slot < 3 ? "盔甲" : "饰品", 2 => "染料",
-                3 => "其他装备", 4 => "其他装备染料", 9 => "模组饰品", 10 => "模组时装", _ => "模组染料"
+                1 => slot >= 10 ? "Vanity" : slot < 3 ? "Armor" : "Accessories", 2 => "Dyes",
+                3 => "Misc. equipment", 4 => "Misc. equipment dyes", 9 => "Mod accessories", 10 => "Mod vanity items", _ => "Mod dyes"
             };
             item["location"] = bank switch {
-                3 or 4 => new[] { "宠物", "光宠", "矿车", "坐骑", "抓钩" }[slot],
-                >= 9 => $"额外槽 {slot + 1}",
-                _ => pos switch { 0 => "头部", 1 => "上身", 2 => "腿部", _ => $"饰品 {pos - 2}" }
+                3 or 4 => new[] { "Pet", "Light pet", "Minecart", "Mount", "Grappling hook" }[slot],
+                >= 9 => $"Extra slot {slot + 1}",
+                _ => pos switch { 0 => "Head", 1 => "Torso", 2 => "Legs", _ => $"Accessory {pos - 2}" }
             };
         }
         result["groups"] = groups;

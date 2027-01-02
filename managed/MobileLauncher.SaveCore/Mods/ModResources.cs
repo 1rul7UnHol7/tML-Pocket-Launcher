@@ -7,6 +7,12 @@ namespace MobileLauncher.SaveCore;
 
 internal static class ModResources
 {
+    private static readonly Lazy<string> TranslationMarker = new(() =>
+    {
+        using var reader = new StreamReader(typeof(ModResources).Assembly.GetManifestResourceStream("SaveCore.TranslationMarker")!);
+        return reader.ReadToEnd().Trim();
+    });
+
     private static readonly string[] Suffixes = ["", "_Head", "_Body", "_Legs", "_Arms", "_Back", "_Shoes",
         "_Waist", "_Neck", "_Face", "_Shield", "_Front", "_Wings_Real", "_Wings_Actual", "_Wings", "_Wings_Texture",
         "_Wing_Real", "_Wing_Actual", "_Wing", "_Wing_Texture"];
@@ -98,7 +104,7 @@ internal static class ModResources
     {
         string name = id.ToLowerInvariant();
         return name.Contains("chinese") || name.Contains("translat") || name.Contains("localiz") ||
-            name.Contains("zhcn") || name.Contains("zhhans") || name.Contains("汉化") || name.EndsWith("cn", StringComparison.Ordinal);
+            name.Contains("zhcn") || name.Contains("zhhans") || name.Contains(TranslationMarker.Value, StringComparison.Ordinal) || name.EndsWith("cn", StringComparison.Ordinal);
     }
 
     private static byte[] Enabled(string path)

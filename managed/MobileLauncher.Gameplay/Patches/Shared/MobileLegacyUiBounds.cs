@@ -24,7 +24,12 @@ public sealed partial class MobileExternalUiSystem
 		internal Func<IEnumerable<(string Name, object View)>> Roots;
 	}
 	private static readonly List<LegacyViewApi> legacyViews = new();
-	private static List<ExternalUiBounds> drawingLegacyBounds = new(), visibleLegacyBounds = new();
+	private readonly record struct LegacyBounds(string Name, Rectangle Bounds, string ModName,
+		object View, Func<object, bool> Visible)
+	{
+		internal bool Hit(Point point) => Bounds.Contains(point) && Visible(View);
+	}
+	private static List<LegacyBounds> drawingLegacyBounds = new(), visibleLegacyBounds = new();
 
 	private static void FindLegacyViews()
 	{
@@ -33,11 +38,11 @@ public sealed partial class MobileExternalUiSystem
 		RegisterCheatSheetViews();
 	}
 
-	private static void RegisterLegacyView(Mod mod, string typeName, string layer, Func<IEnumerable<(string Name, object View)>> roots,
+	private static LegacyViewApi RegisterLegacyView(Mod mod, string typeName, string layer, Func<IEnumerable<(string Name, object View)>> roots,
 		string containerRoot = null, Func<Type, LegacyViewApi, Func<object, Vector2>> shownPosition = null)
 	{
 		Type type = mod.Code.GetType(typeName);
-		if (type == null) return;
+		if (type == null) return null;
 		var api = new LegacyViewApi {
 			Layer = layer, ModName = mod.Name, BaseView = type,
 			Roots = roots, ContainerRoot = containerRoot, ShownPosition = shownPosition,
@@ -56,8 +61,10 @@ public sealed partial class MobileExternalUiSystem
 			InParent = CompileZeroArgMethod<bool>(type.GetMethod("InParent", Flags, null, Type.EmptyTypes, null)),
 			UpdateWhenOutOfBounds = CompilePropertyGetter<bool>(type.GetProperty("UpdateWhenOutOfBounds"))
 		};
-		if (api.Position != null && api.Origin != null && api.Width != null && api.Height != null
-			&& api.Visible != null && api.OverridesMouse != null && api.Children != null) legacyViews.Add(api);
+		if (api.Position == null || api.Origin == null || api.Width == null || api.Height == null
+			|| api.Visible == null || api.OverridesMouse == null || api.Children == null) return null;
+		legacyViews.Add(api);
+		return api;
 	}
 
 	private static bool HasSavedLegacyLayer(string layerName)
@@ -110,13 +117,15 @@ public sealed partial class MobileExternalUiSystem
 		}
 		if (inherited == null && TryLegacyTransform(view, out var placement)) inherited = placement;
 		if (inherited is { } transform) {
-			position = transform.Place(position);
-			bounds = ScreenBounds(position.X, position.Y, width * transform.Scale, height * transform.Scale, Main.UIScale);
+			bounds = transform.Placement.Bounds(position, new Vector2(width, height), Main.UIScale);
 			if (transform.ClipSlidingWindow) bounds = Rectangle.Intersect(bounds, transform.Clip(screen, Main.UIScale));
 		}
 		if (heroBar && heroServiceBar.IsInstanceOfType(view) && bounds.Intersects(screen)) heroBarSeen = observedFrame;
-		if (!containerOnly && api.OverridesMouse(view) && !viewport)
-			AddBounds(drawingLegacyBounds, name, bounds, screen, modName: api.ModName);
+		if (!containerOnly && api.OverridesMouse(view) && !viewport) {
+			var clipped = Rectangle.Intersect(bounds, screen);
+			if (clipped.Width > 1 && clipped.Height > 1 && !Covered(clipped, name, api.ModName))
+				drawingLegacyBounds.Add(new(name, clipped, api.ModName, view, api.Visible));
+		}
 		if (api.Children(view) is not IEnumerable children) return;
 		foreach (object child in children) {
 			if (child == null || (api.InParent != null && api.UpdateWhenOutOfBounds?.Invoke(child) != true && !api.InParent(child))) continue;
@@ -125,13 +134,20 @@ public sealed partial class MobileExternalUiSystem
 		}
 	}
 
-	private static ExternalUiBounds? FrontmostLegacyView(Vector2 point)
+	private static bool Covered(Rectangle bounds, string layer, string mod)
 	{
-		ExternalUiBounds? best = null;
+		foreach (var panel in drawingLegacyBounds)
+			if (panel.Name == layer && panel.ModName == mod && panel.Bounds.Contains(bounds)) return true;
+		return false;
+	}
+
+	private static LegacyBounds? FrontmostLegacyView(Vector2 point)
+	{
+		LegacyBounds? best = null;
 		int highest = -1;
-		void Check(List<ExternalUiBounds> panels, bool previous) {
+		void Check(List<LegacyBounds> panels, bool previous) {
 			foreach (var panel in panels) {
-				if (previous && finishedLayers.Contains(panel.Name) || !panel.Bounds.Contains(point.ToPoint())
+				if (previous && finishedLayers.Contains(panel.Name) || !panel.Hit(point.ToPoint())
 					|| !layerOrder.TryGetValue(panel.Name, out int order) || order < highest) continue;
 				best = panel;
 				highest = order;
@@ -139,12 +155,12 @@ public sealed partial class MobileExternalUiSystem
 		}
 		Check(visibleLegacyBounds, true);
 		Check(drawingLegacyBounds, false);
-		return best;
+		return best.HasValue && SpriteAbove(point, highest) ? null : best;
 	}
 
 	private static bool HitsLegacyView(Vector2 point, int minLayer = -1)
 	{
-		bool Hit(ExternalUiBounds panel) => layerOrder.TryGetValue(panel.Name, out int order) && order >= minLayer && panel.Bounds.Contains(point.ToPoint());
+		bool Hit(LegacyBounds panel) => layerOrder.TryGetValue(panel.Name, out int order) && order >= minLayer && panel.Hit(point.ToPoint());
 		foreach (var panel in drawingLegacyBounds) if (Hit(panel)) return true;
 		foreach (var panel in visibleLegacyBounds) if (!finishedLayers.Contains(panel.Name) && Hit(panel)) return true;
 		return false;

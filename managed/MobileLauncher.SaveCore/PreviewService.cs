@@ -24,7 +24,7 @@ public sealed class PreviewService(string privateRoot, string cacheRoot)
         var gate = method == "preview.v1.map" ? maps : small;
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(gate == maps ? 110 : 30));
         lock (jobs) {
-            if (jobs.Count >= 32 || !jobs.TryAdd(id, timeout)) throw new InvalidOperationException("预览任务过多");
+            if (jobs.Count >= 32 || !jobs.TryAdd(id, timeout)) throw new InvalidOperationException("Too many preview tasks");
         }
         try {
             await gate.WaitAsync(timeout.Token);
@@ -100,7 +100,7 @@ public sealed class PreviewService(string privateRoot, string cacheRoot)
         var extra = side == null ? null : companion;
         var result = player ? PlayerReader.Read(primary, extra, ct) : method == "preview.v1.world"
             ? WorldReader.Read(primary, extra, ct) : WorldReader.Map(primary, extra, cache, ct, args["modsHash"]?.GetValue<string>());
-        if (file != Stamp(primary, max, false) || side != Stamp(companion, max, true)) throw new IOException("存档已变化");
+        if (file != Stamp(primary, max, false) || side != Stamp(companion, max, true)) throw new IOException("Save changed");
         return result;
     }
 }

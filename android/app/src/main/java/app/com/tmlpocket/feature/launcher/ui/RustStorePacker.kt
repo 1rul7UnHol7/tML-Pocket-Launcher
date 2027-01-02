@@ -1,13 +1,14 @@
 package app.com.tmlpocket.feature.launcher.ui
 
 import android.content.Context
-import org.json.JSONObject
+import app.com.tmlpocket.feature.launcher.protocol.LauncherStateWriter
 import java.io.File
 import java.util.Locale
+import org.json.JSONObject
 
 /**
  * Binary packers for all Phase 4 screens:
- * Steam Workshop (`mods`/`workshop`/`workshop-resources`), Steam Account, GOG Account,
+ * Steam Workshop (`mods`/`workshop`/`workshop-resources`), GOG Account,
  * Downloads Manager, Mod Source Projects (`mod-projects`), and First-Run Notice.
  */
 internal object RustStorePacker {
@@ -19,7 +20,19 @@ internal object RustStorePacker {
     // 1. Steam Workshop Browser (Mods / Resource Packs / Worlds)
     // -----------------------------------------------------------------------
 
-    fun packWorkshop(w: RustUiBridge.BinWriter, ui: LauncherUi, store: RustStoreState) {
+    internal fun workshopTexts(item: JSONObject): List<String> = buildList {
+        val side = item.optString("modSide").ifBlank { item.wsTag("modside") }
+        add(side)
+        val tags = item.optJSONArray("tags").storeStrings()
+        val tagCount = when {
+            item.optString("author").ifBlank { item.wsTag("author") }.isBlank() -> 3
+            side.isBlank() && item.optInt("previewCount") <= 1 -> 1
+            else -> 0
+        }
+        addAll(tags.take(tagCount))
+    }
+
+    internal fun visibleWorkshop(ui: LauncherUi, store: RustStoreState): List<JSONObject> {
         val isMod = store.wsAppId == RustStoreState.MODS_APP_ID
         val instance = ui.state.optString("activeInstance")
         val queue = ui.storeDownloads
@@ -38,33 +51,39 @@ internal object RustStorePacker {
             store.wsInstalledResourceIds
         }
 
-        val visible = store.wsResults.filterNot {
+        return store.wsResults.filterNot {
             it.optString("id") in installedIds || (isMod && it.wsTag("name").lowercase(Locale.ROOT) in installedNames)
         }
+    }
+
+    fun packWorkshop(w: LauncherStateWriter, ui: LauncherUi, store: RustStoreState, translations: TranslationResult) {
+        val isMod = store.wsAppId == RustStoreState.MODS_APP_ID
+        val queue = ui.storeDownloads
+        val visible = visibleWorkshop(ui, store)
 
         val activeFilters = (if (store.wsCategory.isNotBlank()) 1 else 0) +
             (if (store.wsVersion.isNotBlank()) 1 else 0) +
             (if (store.wsLanguage.isNotBlank()) 1 else 0)
-        val filtersLabel = if (activeFilters > 0) "${ui.t("筛选")} · $activeFilters" else ui.t("筛选")
+        val filtersLabel = if (activeFilters > 0) "${ui.t("Filters")} · $activeFilters" else ui.t("Filters")
         val countText = when {
             store.wsLoading && visible.isEmpty() -> "…"
             store.wsError.isBlank() -> formatCompactCount(visible.size.toLong()) + if (store.wsHasMore) "+" else ""
             else -> ""
         }
 
-        val sortLabel = ui.t(RustStoreState.workshopSorts.find { it.first == store.wsSort }?.second ?: "最热门")
-        val daysLabel = ui.t(RustStoreState.workshopDays.find { it.first == store.wsDays }?.second ?: "3 个月")
+        val sortLabel = ui.t(RustStoreState.workshopSorts.find { it.first == store.wsSort }?.second ?: "Most popular")
+        val daysLabel = ui.t(RustStoreState.workshopDays.find { it.first == store.wsDays }?.second ?: "3 months")
         val filterChips = mutableListOf(
             Triple(sortLabel, "workshop.pick:sort", store.wsSort != "popular"),
             Triple(daysLabel, "workshop.pick:days", store.wsDays != "90"),
         )
         if (!isMod) {
-            filterChips.add(Triple(ui.t(if (store.wsResourceType == "worlds") "世界" else "资源包"), "workshop.pick:resourceType", store.wsResourceType != "packs"))
+            filterChips.add(Triple(ui.t(if (store.wsResourceType == "worlds") "Worlds" else "Resource packs"), "workshop.pick:resourceType", store.wsResourceType != "packs"))
         }
-        filterChips.add(Triple(store.wsCategory.ifBlank { ui.t("全部内容") }, "workshop.pick:category", store.wsCategory.isNotBlank()))
+        filterChips.add(Triple(store.wsCategory.ifBlank { ui.t("All content") }, "workshop.pick:category", store.wsCategory.isNotBlank()))
         if (isMod) {
-            filterChips.add(Triple(store.wsVersion.ifBlank { ui.t("全部版本") }, "workshop.pick:version", store.wsVersion.isNotBlank()))
-            filterChips.add(Triple(store.wsLanguage.ifBlank { ui.t("全部语言") }, "workshop.pick:language", store.wsLanguage.isNotBlank()))
+            filterChips.add(Triple(store.wsVersion.ifBlank { ui.t("All versions") }, "workshop.pick:version", store.wsVersion.isNotBlank()))
+            filterChips.add(Triple(store.wsLanguage.ifBlank { ui.t("All languages") }, "workshop.pick:language", store.wsLanguage.isNotBlank()))
         }
 
         w.bool(isMod)
@@ -74,15 +93,15 @@ internal object RustStorePacker {
         w.str(store.wsSearch)
         w.str(countText)
         w.str(if (store.wsError.isNotEmpty()) ui.t(store.wsError) else "")
-        w.str(ui.t("搜索名称或项目编号"))
+        w.str(ui.t("Search by name or item ID"))
         w.str(filtersLabel)
-        w.str(if (activeFilters > 0) ui.t("重置") else "")
-        w.str(ui.t("加载更多"))
-        w.str(ui.t("重试"))
-        w.str(ui.t("正在读取 Steam 创意工坊…"))
-        w.str(ui.t("没有找到项目"))
-        w.str(ui.t("试试其他关键词或分类。"))
-        w.str(ui.t("模组、世界与资源包会先下载到暂存区，再按工坊内容类型校验并安装。匿名访问受 Steam 项目权限限制。"))
+        w.str(if (activeFilters > 0) ui.t("Reset") else "")
+        w.str(ui.t("Load more"))
+        w.str(ui.t("Retry"))
+        w.str(ui.t("Loading Steam Workshop…"))
+        w.str(ui.t("No items found"))
+        w.str(ui.t("Try another search or category."))
+        w.str(ui.t("Mods, worlds, and resource packs are downloaded to a staging area, verified by content type, and installed. Steam item permissions limit anonymous access."))
 
         w.i32(filterChips.size)
         for ((lbl, act, sel) in filterChips) {
@@ -96,25 +115,27 @@ internal object RustStorePacker {
         w.i32(visible.size)
         for (item in visible) {
             val id = item.optString("id")
-            val rawName = item.optString("title").ifBlank { id }
-            val name = stripTerrariaAndBbCode(rawName).ifBlank { id }
-            val tags = item.optJSONArray("tags").storeStrings()
+            val title = item.workshopTitle(isMod)
+            val scope = title.pageScope(ui.page)
+            val name = stripTerrariaAndBbCode(translations.title(title)).ifBlank { id }
+            val tags = item.optJSONArray("tags").storeStrings().map { translations.text(scope, it) }
             val author = item.optString("author").ifBlank { item.wsTag("author") }
             val bannerUrl = item.optString("bannerUrl").ifBlank { item.optString("previewUrl") }
             val iconUrl = item.optString("previewUrl").ifBlank { bannerUrl }
             val comments = item.optLong("commentCount")
             val previews = item.optInt("previewCount")
-            val modSide = item.optString("modSide").ifBlank { item.wsTag("modside") }
+            val side = item.optString("modSide").ifBlank { item.wsTag("modside") }
+            val modSide = translations.text(scope, side)
 
             val votesBadge = "★ ${formatCompactCount(item.optLong("votesUp"))}"
             val commentsBadge = if (comments > 0L) "💬 ${formatCompactCount(comments)}" else ""
             val rightBadge = when {
-                previews > 1 -> "$previews ${ui.t("图")}"
+                previews > 1 -> "$previews ${ui.t("pics")}"
                 modSide.isNotBlank() -> modSide
                 else -> tags.firstOrNull().orEmpty()
             }
             val subtitle = author.ifBlank { tags.take(3).joinToString(" · ").ifBlank { "ID $id" } }
-            val footMeta = listOf("${formatCompactCount(item.optLong("subscriptions"))} ${ui.t("订阅")}", modSide)
+            val footMeta = listOf("${formatCompactCount(item.optLong("subscriptions"))} ${ui.t("subs")}", modSide)
                 .filter(String::isNotBlank).joinToString(" · ")
 
             // Determine install button state for mods (and also allow 1-tap download for resources!)
@@ -124,13 +145,13 @@ internal object RustStorePacker {
             val livePct = live?.optInt("progress", -1)?.takeIf { it >= 0 } ?: activeTask?.savedProgress ?: -1
             val (instLabel, instAct, instState, instEnabled) = when {
                 activeTask != null && activeTask.status == "running" ->
-                    Quad(if (livePct >= 0) "$livePct%" else ui.t("下载中"), "nav:downloads", 1, true)
+                    Quad(if (livePct >= 0) "$livePct%" else ui.t("Downloading"), "nav:downloads", 1, true)
                 activeTask != null && activeTask.status == "queued" ->
-                    Quad(ui.t("排队中"), "nav:downloads", 1, true)
+                    Quad(ui.t("Queued"), "nav:downloads", 1, true)
                 activeTask != null && activeTask.status == "paused" ->
-                    Quad(ui.t("继续"), "workshop.download:$id", 0, true)
+                    Quad(ui.t("Resume"), "workshop.download:$id", 0, true)
                 else ->
-                    Quad(ui.t("下载"), "workshop.download:$id", 0, true)
+                    Quad(ui.t("Downloads"), "workshop.download:$id", 0, true)
             }
 
             w.str(id)
@@ -152,77 +173,8 @@ internal object RustStorePacker {
     private data class Quad<A, B, C, D>(val a: A, val b: B, val c: C, val d: D)
 
     // -----------------------------------------------------------------------
-    // 2. Steam has its own Rust layout. Keep only display data and button state in this payload.
-    // -----------------------------------------------------------------------
-
-    fun packSteam(w: RustUiBridge.BinWriter, ui: LauncherUi, store: RustStoreState, widthDp: Int) {
-        val account = store.storeStatus?.optJSONObject("steam")
-        val phase = account?.optString("phase") ?: "loading"
-        val error = store.steamFailure.ifEmpty { store.storeConnectionError }
-        w.str(phase)
-        w.i32(widthDp)
-        w.i32(store.steamImeBottom)
-        w.bool(store.steamPending)
-        w.str(ui.t(error))
-        w.str(account?.libraryString("account").orEmpty())
-        if (phase == "ready") {
-            val details = store.steamDetails
-            val queued = ui.storeDownloads?.matching("store.steam.download", JSONObject()) != null
-            val owned = account?.optBoolean("owned") == true
-            w.bool(owned)
-            w.bool(queued)
-            w.bool(store.steamDetailsLoading)
-            w.u64(store.steamHeaderThumbId)
-            w.str(details?.libraryString("name").orEmpty().ifBlank { "Terraria" })
-            w.str(details?.libraryString("description").orEmpty().ifBlank { ui.t("从 Steam 下载已购 Terraria 的游戏资源。") })
-            val facts = buildList {
-                details?.optJSONArray("genres").storeStrings().takeIf { it.isNotEmpty() }?.let { add(it.joinToString(" · ")) }
-                for ((key, label) in listOf("developers" to "开发商", "publishers" to "发行商")) {
-                    val names = details?.optJSONArray(key).storeStrings()
-                    if (names.isNotEmpty()) add(ui.t(label) + " · " + names.joinToString(", "))
-                }
-                details?.libraryString("releaseDate")?.takeIf(String::isNotBlank)?.let { add(ui.t("发行日期") + " · " + it) }
-            }
-            w.str(facts.joinToString("\n"))
-            w.str(ui.t(store.steamDetailsError))
-            w.str(if (details?.optBoolean("stale") == true) ui.t("Steam 暂时不可用，显示已缓存的详情。") else "")
-            listOf("已连接", "退出登录", "你的游戏库", if (owned) "拥有 Terraria" else "未拥有游戏", "Steam 游戏资源",
-                "分支", "内容", "安装", "游戏资源 Content", "下载后自动校验",
-                if (queued) "查看下载进度" else "下载 Terraria 资源",
-                if (!ui.state.isNull("terraria")) "本机已有资源，重新下载将更新资源文件。模组与存档保留。"
-                else "下载完成后会自动安装到启动器。模组与存档保留。", "刷新详情", "查看下载").forEach { w.str(ui.t(it)) }
-            return
-        }
-        val message = account?.libraryString("message").orEmpty()
-        w.str(if (phase in setOf("idle", "signedOut", "loading")) "" else ui.t(message))
-        w.bool(account?.optBoolean("canReconnect") == true)
-        w.str(store.steamUsername)
-        w.i32(store.steamPassword.length)
-        w.str(if (phase == "email" || phase == "device") store.steamCode else "")
-        val probe = store.steamProbe
-        val diagnostics = account?.libraryString("diagnostics").orEmpty()
-        w.bool(probe != null || diagnostics.isNotBlank())
-        w.str(when {
-            !store.steamDiagOpen -> ""
-            probe == null -> diagnostics
-            else -> buildList {
-                probe.libraryString("message").takeIf(String::isNotBlank)?.let { add(ui.t(it)) }
-                probe.optJSONArray("attempts").objects().forEach { attempt ->
-                    val result = if (attempt.optBoolean("ok")) "已连接" else attempt.optString("reason", "网络连接失败")
-                    add(ui.t(attempt.optString("route")) + " · " + ui.t(result))
-                }
-            }.joinToString("\n")
-        })
-        listOf("你的游戏，随时继续", "登录 Steam", "连接你的游戏库，", "把 Terraria 带到这里。", "已购游戏资源",
-            "账户登录", "安全连接", "Steam 账户名", "Steam 密码", "密码不会保存，会话令牌在设备上加密保存。",
-            "测试 Steam 连接", "取消登录", "使用其他账户", "恢复 Steam 连接", "在 Steam 手机应用中确认",
-            if (phase == "email") "查看你的电子邮箱" else "输入 Steam Guard 动态码", "Steam Guard 验证码", "提交验证码",
-            "Steam 连接诊断").forEach { w.str(ui.t(it)) }
-    }
-
-    // -----------------------------------------------------------------------
     // 3. GOG. Only layout and public display state cross into the renderer.
-    fun packGog(w: RustUiBridge.BinWriter, ui: LauncherUi, store: RustStoreState, widthDp: Int) {
+    fun packGog(w: LauncherStateWriter, ui: LauncherUi, store: RustStoreState, widthDp: Int) {
         val account = store.gogAccount
         val ready = account?.optString("phase") == "ready"
         w.i32(widthDp)
@@ -232,7 +184,7 @@ internal object RustStorePacker {
         w.str(ui.t(store.gogError))
         if (!ready) {
             w.str(store.gogDomain)
-            listOf("你的游戏，随时继续", "登录", "连接你的游戏库，", "把 Terraria 带到这里。", "已购游戏资源", "重试")
+            listOf("Your games, ready when you are", "Sign in to", "Connect your library", "and bring Terraria here.", "Purchased game assets", "Retry")
                 .forEach { w.str(ui.t(it)) }
             return
         }
@@ -240,14 +192,14 @@ internal object RustStorePacker {
         w.str(ui.t(account.libraryString("message").orEmpty()))
         val owned = account.optBoolean("owned")
         w.bool(owned)
-        listOf(if (owned) "拥有 Terraria" else "未拥有游戏", "下载 Terraria 资源", "读取可下载版本", "退出登录",
-            "在独立的 GOG 官方页面完成授权；仅提取安装包中的游戏数据。密码不会保存；登录令牌由 Android Keystore 加密保存。")
+        listOf(if (owned) "Owns Terraria" else "Game not owned", "Download Terraria assets", "Load available versions", "Sign out",
+            "Authorize access on the official GOG page. The launcher extracts only game data from the installer. It does not save your password and uses Android Keystore to encrypt the sign-in token.")
             .forEach { w.str(ui.t(it)) }
         w.i32(store.gogInstallers.size)
         store.gogInstallers.forEach { ins ->
             val id = ins.optString("id")
             w.str(id)
-            w.str(listOf(ins.optString("version").ifBlank { ins.optString("name") }, ins.optString("language"),
+            w.str(listOf(ins.optString("version").ifBlank { ins.optString("name") }, ins.optString("language", "en"),
                 "${(ins.optLong("size") + 1048575L) / 1048576L} MB").joinToString(" · "))
             w.bool(id.isNotBlank() && id == store.gogSelectedInstallerId)
         }
@@ -258,29 +210,31 @@ internal object RustStorePacker {
     // -----------------------------------------------------------------------
 
     private val dlStatusLabels = mapOf(
-        "queued" to "等待下载",
-        "running" to "下载进行中",
-        "paused" to "已暂停",
-        "completed" to "安装完成",
-        "failed" to "下载未完成",
-        "cancelled" to "下载已取消",
+        "queued" to "Awaiting download",
+        "running" to "Download in progress",
+        "paused" to "Paused",
+        "completed" to "Installation complete",
+        "failed" to "Download incomplete",
+        "cancelled" to "Download cancelled",
     )
 
-    fun packDownloads(w: RustUiBridge.BinWriter, ui: LauncherUi) {
-        val queue = ui.storeDownloads
-        val all = queue?.tasks?.toList().orEmpty()
-        val ordered = all.filter { it.status == "running" } +
-            all.filter { it.status == "queued" } +
+    internal fun orderedDownloads(ui: LauncherUi) = ui.storeDownloads?.tasks.orEmpty().let { all ->
+        all.filter { it.status == "running" } + all.filter { it.status == "queued" } +
             all.asReversed().filter { !it.active }
+    }
+
+    fun packDownloads(w: LauncherStateWriter, ui: LauncherUi, translations: TranslationResult) {
+        val queue = ui.storeDownloads
+        val ordered = orderedDownloads(ui)
 
         w.u8(queue?.simultaneousDownloads ?: 3)
         w.bool(ordered.any { !it.active })
-        w.str(ui.t("下载任务"))
-        w.str(ui.t("同时下载数量"))
-        w.str(ui.t("删除所有记录"))
-        w.str(ui.t("清除已完成、失败、已取消和已暂停的记录？已安装文件会保留，正在下载和排队的任务会继续。"))
-        w.str(ui.t("还没有下载任务"))
-        w.str("${ui.t("浏览下载资源")}  →")
+        w.str(ui.t("Download tasks"))
+        w.str(ui.t("Simultaneous downloads"))
+        w.str(ui.t("Delete all records"))
+        w.str(ui.t("Clear completed, failed, cancelled and paused records? Installed files will be kept. Running and queued downloads will continue."))
+        w.str(ui.t("No download tasks yet"))
+        w.str("${ui.t("Browse available downloads")}  →")
 
         w.i32(ordered.size)
         for (task in ordered) {
@@ -299,7 +253,7 @@ internal object RustStorePacker {
             val btns = mutableListOf<BtnSpec>()
             val canCancel = task.status == "queued" || current?.optBoolean("canCancel") == true
             if (canCancel) {
-                btns.add(BtnSpec(ui.t(if (task.resumable) "暂停" else "取消任务"), "downloads.cancel:${task.id}", style = 3, enabled = task.id !in (queue?.cancelling ?: emptyMap())))
+                btns.add(BtnSpec(ui.t(if (task.resumable) "Pause" else "Cancel task"), "downloads.cancel:${task.id}", style = 3, enabled = task.id !in (queue?.cancelling ?: emptyMap())))
             }
             if (!task.active) {
                 if (task.status == "completed") {
@@ -309,14 +263,11 @@ internal object RustStorePacker {
                         task.args.optInt("appId") == 105600 -> "textures"
                         else -> "manage"
                     }
-                    btns.add(BtnSpec(ui.t("查看已安装资源"), "nav:$dest", style = 1))
+                    btns.add(BtnSpec(ui.t("View installed assets"), "nav:$dest", style = 1))
                 } else {
-                    btns.add(BtnSpec(ui.t(if (task.resumable) "继续下载" else "重新下载"), "downloads.retry:${task.id}", style = 1))
-                    if (task.method == "store.steam.download") {
-                        btns.add(BtnSpec(ui.t("管理 Steam 连接"), "nav:steam", style = 2))
-                    }
+                    btns.add(BtnSpec(ui.t(if (task.resumable) "Resume download" else "Download again"), "downloads.retry:${task.id}", style = 1))
                 }
-                btns.add(BtnSpec(ui.t("删除记录"), "downloads.remove:${task.id}"))
+                btns.add(BtnSpec(ui.t("Delete record"), "downloads.remove:${task.id}"))
             }
 
             // Check if completed mod task has dependencies to inspect / download
@@ -327,14 +278,14 @@ internal object RustStorePacker {
                 val deps = mod.optJSONArray("dependencies").objects()
                 val missingDeps = deps.filter { it.optString("status") in setOf("missing", "outdated") }
                 if (missingDeps.isNotEmpty()) {
-                    btns.add(BtnSpec("${ui.t("下载依赖")} (${missingDeps.size})", "downloads.deps:${task.modId}", style = 2))
+                    btns.add(BtnSpec("${ui.t("Download dependencies")} (${missingDeps.size})", "downloads.deps:${task.modId}", style = 2))
                 }
             }
 
             w.u64(task.id)
             w.u8(ico)
             w.str(ui.t(task.source))
-            w.str(task.name)
+            w.str(if (task.method == "workshop.download") translations.title(task.downloadTitle()) else task.name)
             w.str(ui.t(dlStatusLabels[task.status] ?: task.status))
             w.str(sizeStr)
             w.str(if (msg.isNotBlank()) ui.t(msg) else "")
@@ -353,19 +304,19 @@ internal object RustStorePacker {
     // 5. Mod Source Projects (ModSources)
     // -----------------------------------------------------------------------
 
-    fun packModProjects(w: RustUiBridge.BinWriter, context: Context, ui: LauncherUi, store: RustStoreState) {
+    fun packModProjects(w: LauncherStateWriter, context: Context, ui: LauncherUi, store: RustStoreState) {
         w.bool(store.modProjectsBusy)
         w.bool(File(context.filesDir, "editor-session.json").isFile)
         w.str(if (store.modProjectsError.isNotEmpty()) ui.t(store.modProjectsError) else "")
-        w.str(ui.t("源码项目"))
-        w.str(ui.t("当前实例 · ModSources"))
-        w.str(ui.t("新建项目"))
-        w.str(ui.t("导入源码目录"))
-        w.str(ui.t("提取 .tmod"))
-        w.str(ui.t("刷新"))
-        w.str(ui.t("还没有源码项目，可新建或导入含 build.txt 的目录。"))
-        w.str(ui.t("继续编辑旧版项目"))
-        w.str(ui.t("正在读取项目…"))
+        w.str(ui.t("Source projects"))
+        w.str(ui.t("Current instance · ModSources"))
+        w.str(ui.t("New project"))
+        w.str(ui.t("Import source folder"))
+        w.str(ui.t("Extract .tmod"))
+        w.str(ui.t("Refresh"))
+        w.str(ui.t("Create a source project or import a folder containing build.txt to get started."))
+        w.str(ui.t("Continue editing a legacy project"))
+        w.str(ui.t("Reading projects…"))
 
         w.i32(store.modProjects.size)
         for (dir in store.modProjects) {
@@ -380,43 +331,43 @@ internal object RustStorePacker {
     // 6. First-Run Legal Notice Screen
     // -----------------------------------------------------------------------
 
-    fun packNotice(w: RustUiBridge.BinWriter, ui: LauncherUi, store: RustStoreState) {
+    fun packNotice(w: LauncherStateWriter, ui: LauncherUi, store: RustStoreState) {
         w.bool(store.noticeSaving)
         w.bool(store.noticeFailed)
-        w.str(ui.t("使用前请阅读"))
-        w.str(ui.t("无法保存同意状态，请重试。"))
-        w.str(ui.t("退出启动器"))
-        w.str(ui.t(if (store.noticeSaving) "正在保存…" else "同意并进入"))
+        w.str(ui.t("Before you use the launcher"))
+        w.str(ui.t("Could not save your choice. Try again."))
+        w.str(ui.t("Exit launcher"))
+        w.str(ui.t(if (store.noticeSaving) "Saving changes…" else "Agree and continue"))
 
         val sections = listOf(
             Triple(
-                ui.t("法律声明"),
+                ui.t("Legal notice"),
                 listOf(
-                    ui.t("该项目为社区工具，与 Re-Logic、tModLoader、Valve、GOG 无官方隶属关系。"),
-                    ui.t("Terraria 及第三方素材和商标归各自权利人所有。请通过合法渠道取得游戏资源，并遵守相应的使用条款。"),
-                    ui.t("启动器自有代码采用 GPL-3.0-only 许可，第三方组件适用各自的许可条款。"),
+                    ui.t("This project is a community tool with no official affiliation with Re-Logic, tModLoader, Valve, or GOG."),
+                    ui.t("Terraria and third-party assets and trademarks belong to their respective owners. Obtain game assets through authorized channels and follow their terms of use."),
+                    ui.t("The original launcher code is licensed under GPL-3.0-only. Third-party components follow their own license terms."),
                 ).joinToString("\n\n"),
                 listOf(
-                    ui.t("开源许可证") to "$projectSite/blob/HEAD/LICENSE",
-                    ui.t("第三方声明") to "$projectSite/blob/HEAD/THIRD_PARTY_NOTICES.md",
+                    ui.t("Open-source license") to "$projectSite/blob/HEAD/LICENSE",
+                    ui.t("Third-party notices") to "$projectSite/blob/HEAD/THIRD_PARTY_NOTICES.md",
                 ),
             ),
             Triple(
-                ui.t("使用注意事项"),
+                ui.t("Usage notes"),
                 listOf(
-                    "• ${ui.t("导入游戏和模组前，请确认 Terraria、tModLoader 与模组的版本兼容。")}",
-                    "• ${ui.t("更新游戏、更换模组或清理应用数据前，请先备份角色和世界存档。")}",
+                    "• ${ui.t("Check that your Terraria, tModLoader, and mod versions are compatible before importing them.")}",
+                    "• ${ui.t("Export backups outside the launcher folder before reinstalling or clearing app data. Shared storage keeps saves, mods and mod settings.")}",
                 ).joinToString("\n"),
                 emptyList(),
             ),
             Triple(
-                ui.t("如何反馈问题"),
+                ui.t("How to report an issue"),
                 listOf(
-                    "1. ${ui.t("在项目的 GitHub Issues 搜索是否已有同类问题。找不到时，创建一个新 Issue。")}",
-                    "2. ${ui.t("写明手机型号、Android 版本、启动器和 tModLoader 版本，附上复现步骤、预期结果和实际结果。若问题与模组有关，请提供模组名称及版本。")}",
-                    "3. ${ui.t("可从「设置 → 关于 → 诊断日志」查看并导出日志。分享前请移除账号、令牌等个人信息，并避免上传游戏资源文件。")}",
+                    "1. ${ui.t("Search the project’s GitHub Issues for an existing report. If you cannot find one, open a new issue.")}",
+                    "2. ${ui.t("Include your phone model, Android version, launcher and tModLoader versions, steps to reproduce, and what you expected and observed. For mod-related issues, include the mod name and version.")}",
+                    "3. ${ui.t("View and export logs under Settings → About → Diagnostic logs. Before sharing, remove account details, tokens and other personal information. Share logs without including game assets.")}",
                 ).joinToString("\n"),
-                listOf(ui.t("查看 GitHub Issues") to "$projectSite/issues"),
+                listOf(ui.t("View GitHub Issues") to "$projectSite/issues"),
             ),
         )
         w.i32(sections.size)
@@ -431,50 +382,5 @@ internal object RustStorePacker {
         }
     }
 
-    // ---- Compact SettingPanel serializer helpers for Steam & GOG ----
-
     private data class BtnSpec(val label: String, val action: String, val style: Int = 0, val enabled: Boolean = true)
-
-    private class PanelSpec(val title: String, val subtitle: String = "") {
-        private val blocks = mutableListOf<(RustUiBridge.BinWriter) -> Unit>()
-
-        fun addBanner(text: String, tone: Int = 0, btnLabel: String = "", btnAction: String = "") {
-            blocks.add { w -> w.u8(0); w.str(text); w.u8(tone); w.str(btnLabel); w.str(btnAction) }
-        }
-
-        fun addAction(title: String, detail: String = "", icon: Int = 255, badge: String = "", buttons: List<BtnSpec> = emptyList()) {
-            blocks.add { w ->
-                w.u8(1); w.str(title); w.str(detail); w.u8(icon); w.str(badge)
-                w.i32(buttons.size)
-                for (b in buttons) { w.str(b.label); w.str(b.action); w.u8(b.style); w.bool(b.enabled) }
-            }
-        }
-
-        fun addChips(title: String, chips: List<Triple<String, String, Boolean>>) {
-            blocks.add { w ->
-                w.u8(3); w.str(title); w.str(""); w.str("")
-                w.i32(chips.size)
-                for ((lbl, act, sel) in chips) { w.str(lbl); w.str(act); w.bool(sel); w.bool(true); w.i32(-1) }
-            }
-        }
-
-        fun addKv(pairs: List<Pair<String, String>>) {
-            blocks.add { w ->
-                w.u8(6); w.i32(pairs.size)
-                for ((k, v) in pairs) { w.str(k); w.str(v) }
-            }
-        }
-
-        fun addHero(icon: Int, thumbId: Long, title: String, subtitle: String, badge: String) {
-            blocks.add { w -> w.u8(9); w.u8(icon); w.u64(thumbId); w.str(title); w.str(subtitle); w.str(badge) }
-        }
-
-        fun writeTo(w: RustUiBridge.BinWriter) {
-            w.str(title); w.str(subtitle)
-            w.bool(false); w.bool(true); w.str("")
-            w.bool(false); w.bool(false); w.str(""); w.str("")
-            w.i32(blocks.size)
-            for (b in blocks) b(w)
-        }
-    }
 }

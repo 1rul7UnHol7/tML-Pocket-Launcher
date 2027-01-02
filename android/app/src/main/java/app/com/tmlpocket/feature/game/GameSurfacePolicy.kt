@@ -1,6 +1,6 @@
 package app.com.tmlpocket.feature.game
 
-import app.com.tmlpocket.feature.launcher.LauncherSettings
+import app.com.tmlpocket.feature.settings.LauncherSettings
 import org.json.JSONObject
 
 internal object GameSurfacePolicy {

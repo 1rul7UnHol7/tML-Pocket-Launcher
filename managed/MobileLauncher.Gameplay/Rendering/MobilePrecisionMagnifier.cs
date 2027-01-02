@@ -225,7 +225,7 @@ internal sealed class MobilePrecisionMagnifier : MobileSystem
 		wasFiring = false;
 	}
 
-	private static void DrawItemAim(SpriteBatch batch, Vector2 point, float scale, Vector2 ratio, Vector2 offset)
+	private static void DrawItemAim(SpriteBatch batch, Vector2 point, float scale, Vector2 ratio, Vector2 offset, float fade = 1f)
 	{
 		var config = MobileJoystickConfig.Instance;
 		var player = Main.LocalPlayer;
@@ -255,17 +255,17 @@ internal sealed class MobilePrecisionMagnifier : MobileSystem
 		Vector2 screen = target == null ? point : MobileJoystickInput.ClampItemCursor(MobileWorldInteraction.ToScreen(world));
 		if (target != null && ratio == Vector2.One && offset == Vector2.Zero) DrawnLockCursor = screen;
 		MobileHeldItemReticle.Draw(batch, screen * ratio + offset, CursorDiameter(config.AimReticleSize, scale) * 2.4f,
-			false, red, currentRadius * Math.Max(ratio.X, ratio.Y), rotation, config.CursorOpacity);
+			false, red, currentRadius * Math.Max(ratio.X, ratio.Y), rotation, config.CursorOpacity * fade);
 	}
 
 	// Sample the same tick in the world, magnifier and menus. Never stack the host's cursorScale on top.
 	private static MobileCursorPulse Pulse => new(Main.GameUpdateCount);
 
-	private static void DrawCursorShape(SpriteBatch batch, Vector2 center, float diameter, bool ring)
+	private static void DrawCursorShape(SpriteBatch batch, Vector2 center, float diameter, bool ring, float fade = 1f)
 	{
 		var config = MobileJoystickConfig.Instance;
 		if (UsesHeldItemStyle) {
-			if (ring) MobileHeldItemReticle.Draw(batch, center, diameter, true, false, 0f, 0f, config.CursorOpacity);
+			if (ring) MobileHeldItemReticle.Draw(batch, center, diameter, true, false, 0f, 0f, config.CursorOpacity * fade);
 			else MobileFlameCross.Draw(batch, center, diameter, config.CursorOpacity);
 			return;
 		}
@@ -278,7 +278,7 @@ internal sealed class MobilePrecisionMagnifier : MobileSystem
 		} else {
 			border = Color.FromNonPremultiplied(border.R, border.G, border.B, border.A);
 		}
-		float opacity = config?.CursorOpacity ?? 1f;
+		float opacity = (config?.CursorOpacity ?? 1f) * fade;
 		var style = config?.CursorStyle ?? MobileCursorStyle.Vanilla;
 		// Keep subpixel strokes on a sample in the magnifier's point-filtered pass.
 		if (diameter < 8f && (!ring || style != MobileCursorStyle.Vanilla))
@@ -328,10 +328,10 @@ internal sealed class MobilePrecisionMagnifier : MobileSystem
 		MobileStickMotion.Viewport(new Vector2(PlayerInput.RealScreenWidth, PlayerInput.RealScreenHeight), inset, out min, out max);
 	}
 
-	internal static void DrawRing(SpriteBatch batch, Vector2 marker, float scale)
+	internal static void DrawRing(SpriteBatch batch, Vector2 marker, float scale, float fade = 1f)
 	{
 		float diameter = CursorDiameter(MobileJoystickConfig.Instance?.AimReticleSize, scale);
-		DrawCursorShape(batch, marker, diameter, ring: true);
+		DrawCursorShape(batch, marker, diameter, ring: true, fade: fade);
 	}
 
 	// Scene touches and the aim stick share one marker policy. Only the image is
@@ -343,10 +343,11 @@ internal sealed class MobilePrecisionMagnifier : MobileSystem
 		Vector2 offset = lens.HasValue ? lens.Value.Location.ToVector2() - sampled.Value.Location.ToVector2() * ratio : Vector2.Zero;
 		Vector2 marker = point * ratio + offset;
 		if (MobileJoystickInput.SmartCursorEnabled) {
+			float fade = lens.HasValue || LockedReticleTarget != null ? 1f : MobileJoystickInput.MarkerOpacity;
 			if (UsesHeldItemStyle) {
 				if (lens.HasValue || !replacesLockLayer || LockedReticleTarget == null)
-					DrawItemAim(batch, point, scale, ratio, offset);
-			} else DrawRing(batch, marker, scale);
+					DrawItemAim(batch, point, scale, ratio, offset, fade);
+			} else DrawRing(batch, marker, scale, fade);
 		} else {
 			if (UsesHeldItemStyle) ResetReticleTracking();
 			DrawPrecisionCross(batch, point, marker, scale, ratio, sampledGrid);

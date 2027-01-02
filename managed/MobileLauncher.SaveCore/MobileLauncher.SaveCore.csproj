@@ -1,5 +1,6 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <ItemGroup>
     <InternalsVisibleTo Include="SaveCoreChecks" />
+    <EmbeddedResource Include="Localization/zh-Hans/translation-marker.txt" LogicalName="SaveCore.TranslationMarker" />
   </ItemGroup>
 </Project>

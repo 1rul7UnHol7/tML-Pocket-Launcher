@@ -1,5 +1,4 @@
 using Microsoft.Xna.Framework;
-using Microsoft.Xna.Framework.Input.Touch;
 
 namespace MobileJoystick;
 
@@ -28,7 +27,7 @@ internal sealed class MobileGrappleControl
 	{
 		tap = false;
 		if (!Active || contact.Id != ContactId) return null;
-		if (contact.State == TouchLocationState.Invalid) { Reset(); return null; }
+		if (contact.State == TouchPhase.Invalid) { Reset(); return null; }
 		Vector2 delta = contact.Position - pressPosition;
 		float radius = System.Math.Max(1f, Button.Radius);
 		float dragThreshold = System.Math.Max(4f, radius * .2f);
@@ -39,7 +38,7 @@ internal sealed class MobileGrappleControl
 			KnobOffset = axis.LengthSquared() < dragThreshold * dragThreshold ? Vector2.Zero : MobileJoystickInput.StickOffset(axis, radius);
 			Direction = KnobOffset == Vector2.Zero ? Vector2.Zero : Vector2.Normalize(KnobOffset);
 		}
-		if (contact.State != TouchLocationState.Released) return null;
+		if (contact.State != TouchPhase.Released) return null;
 		tap = !Dragging;
 		Vector2? result = tap || Direction != Vector2.Zero ? Direction : null;
 		Reset();

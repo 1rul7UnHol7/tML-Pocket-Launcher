@@ -1,7 +1,9 @@
 // Original pixel artwork for tML Pocket Launcher. Run from any working directory.
 const fs = require("node:fs/promises");
 const path = require("node:path");
-const { chromium } = require("../../ui/launcher/node_modules/playwright");
+const { chromium } = require("playwright-core");
+const locale = process.argv.includes("--zh-CN") ? "zh-CN" : "en";
+const copy = require("./i18n/" + locale + ".json");
 
 const output = path.resolve(
     __dirname,
@@ -23,10 +25,10 @@ const play = (x, y, fill = light) =>
 const concepts = [
     {
         id: "01-pocket-world",
-        name: "口袋世界",
-        tag: "主推 · Pocket × Terraria",
+        name: copy.world,
+        tag: copy.worldTag,
         description:
-            "草地方块收进口袋，中央像素启动符号对应 Launcher。轮廓简洁，小尺寸仍能认出。",
+            copy.worldBody,
         art:
             shape("M20 36h60v28h-4v8h-8v4h-8v4H40v-4h-8v-4h-8v-8h-4z", teal) +
             shape(
@@ -44,10 +46,10 @@ const concepts = [
     },
     {
         id: "02-pocket-p",
-        name: "像素 P",
-        tag: "字母标 · Pocket",
+        name: copy.letter,
+        tag: copy.letterTag,
         description:
-            "用厚实的像素 P 形成口袋开口，字腔藏入启动符号。更接近独立工具品牌。",
+            copy.letterBody,
         art:
             shape("M24 20h40v4h8v4h4v28h-4v8h-8v4H40v12H24z", green) +
             shape("M40 32h20v4h4v16h-4v4H40z", background) +
@@ -57,10 +59,10 @@ const concepts = [
     },
     {
         id: "03-pocket-sapling",
-        name: "随身树苗",
-        tag: "生长 · 探索",
+        name: copy.sapling,
+        tag: copy.saplingTag,
         description:
-            "一棵方块树从蓝色口袋里生长，保留 Terraria 的自然气息，形象更亲切。",
+            copy.saplingBody,
         art:
             shape("M44 16h16v4h12v8h4v12h-8v4H36v-4h-8V28h4v-8h12z", green) +
             shape("M36 24h8v-4h12v4H44v8h-8z", light) +
@@ -74,10 +76,10 @@ const concepts = [
     },
     {
         id: "04-mod-tile",
-        name: "模组拼片",
-        tag: "模组 · 拼接",
+        name: copy.puzzle,
+        tag: copy.puzzleTag,
         description:
-            "阶梯式拼片与启动键合成一个图形，突出 tModLoader 的模组组合能力。",
+            copy.puzzleBody,
         art:
             shape(
                 "M24 24h20v-8h16v8h16v20h8v16h-8v16H56v8H40v-8H24V56h-8V40h8z",
@@ -89,10 +91,10 @@ const concepts = [
     },
     {
         id: "05-pocket-portal",
-        name: "像素传送门",
-        tag: "启动 · 进入世界",
+        name: copy.portal,
+        tag: copy.portalTag,
         description:
-            "像素门框围绕启动键，底部草地承接游戏世界。偏冒险感，紫绿配色更醒目。",
+            copy.portalBody,
         art:
             shape(
                 "M36 20h28v4h8v8h4v40H64V36h-4v-4H40v4h-4v36H24V32h4v-8h8z",
@@ -108,10 +110,10 @@ const concepts = [
     },
     {
         id: "06-mod-vault",
-        name: "口袋模组箱",
-        tag: "收藏 · 管理",
+        name: copy.chest,
+        tag: copy.chestTag,
         description:
-            "口袋化的像素收纳箱，容纳模组和版本。暖铜外框搭配青绿启动键，更有装备感。",
+            copy.chestBody,
         art:
             shape(
                 "M32 20h36v4h8v8h4v40h-4v8H24v-8h-4V32h4v-8h8z",
@@ -152,20 +154,20 @@ function showcase() {
                 c,
                 index,
             ) => `<article class="logo-card ${index === 0 ? "selected" : ""}" data-id="${c.id}">
-    <div class="card-top"><span class="number">0${index + 1} / PIXEL MARK</span><button class="pick" aria-pressed="${index === 0}">${index === 0 ? "当前主推" : "选择此款"}</button></div>
+    <div class="card-top"><span class="number">0${index + 1} / PIXEL MARK</span><button class="pick" aria-pressed="${index === 0}">${index === 0 ? copy.featured : copy.select}</button></div>
     <div class="logo-canvas"><span class="app-icon">${svg(c)}</span></div>
     <div class="size-previews"><span><span class="mini" style="width:48px;height:48px">${svg(c)}</span>48</span><span><span class="mini tiny" style="width:32px;height:32px">${svg(c)}</span>32</span></div>
     <h2>${c.name}</h2><p class="tag">${c.tag}</p><p class="rationale">${c.description}</p>
-    <div class="downloads"><a href="concepts/${c.id}.svg" download>SVG 源文件 ↗</a><a href="exports/${c.id}-1024.png" download>PNG · 1024 ↗</a><a href="concepts/${c.id}-mark.svg" download>透明图形 ↗</a></div>
+    <div class="downloads"><a href="concepts/${c.id}.svg" download>${copy.svgLink}</a><a href="exports/${c.id}-1024.png" download>PNG · 1024 ↗</a><a href="concepts/${c.id}-mark.svg" download>${copy.transparentLink}</a></div>
   </article>`,
         )
         .join("\n");
-    return `<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>tML Pocket Launcher · 像素图标提案</title><style>${styles}</style></head><body><main>
-  <header><div><p class="eyebrow">TML POCKET / IDENTITY EXPLORATION</p><h1>把游戏世界，装进口袋。</h1><p>tML Pocket Launcher · 六款原创像素图标 · 4 单位网格</p></div><nav class="controls" aria-label="预览样式"><button id="theme" aria-pressed="false">浅色背景</button><button id="mask" aria-pressed="false">圆形裁切</button><button id="mono" aria-pressed="false">单色对比</button></nav></header>
-  <section class="grid" aria-label="六款图标方案">${cards}</section><footer><span id="selection" role="status">推荐：01 口袋世界 · Pocket、像素草地与启动符号。</span><span>SVG + PNG / 离线预览 / 32–1024 px</span></footer></main>
+    return `<!doctype html><html lang="${locale}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${copy.pageTitle}</title><style>${styles}</style></head><body><main>
+  <header><div><p class="eyebrow">TML POCKET / IDENTITY EXPLORATION</p><h1>${copy.heading}</h1><p>${copy.subtitle}</p></div><nav class="controls" aria-label="${copy.preview}"><button id="theme" aria-pressed="false">${copy.light}</button><button id="mask" aria-pressed="false">${copy.circle}</button><button id="mono" aria-pressed="false">${copy.mono}</button></nav></header>
+  <section class="grid" aria-label="${copy.six}">${cards}</section><footer><span id="selection" role="status">${copy.recommendation}</span><span>${copy.offline}</span></footer></main>
   <script>
   for(const [id,cls] of [['theme','light'],['mask','round'],['mono','mono']])document.getElementById(id).addEventListener('click',function(){const active=document.body.classList.toggle(cls);this.setAttribute('aria-pressed',String(active))});
-  document.querySelectorAll('.pick').forEach(button=>button.addEventListener('click',()=>{document.querySelectorAll('.logo-card').forEach(card=>{const active=card.contains(button);card.classList.toggle('selected',active);card.querySelector('.pick').setAttribute('aria-pressed',String(active));card.querySelector('.pick').textContent=active?'已选中':'选择此款'});const card=button.closest('.logo-card');document.getElementById('selection').textContent='当前选择：'+card.querySelector('h2').textContent+' · 可下载 SVG 和 PNG。'}));
+  document.querySelectorAll('.pick').forEach(button=>button.addEventListener('click',()=>{document.querySelectorAll('.logo-card').forEach(card=>{const active=card.contains(button);card.classList.toggle('selected',active);card.querySelector('.pick').setAttribute('aria-pressed',String(active));card.querySelector('.pick').textContent=active?'${copy.selected}':'${copy.select}'});const card=button.closest('.logo-card');document.getElementById('selection').textContent='${copy.selection}'+card.querySelector('h2').textContent+'${copy.available}'}));
   </script></body></html>`;
 }
 
@@ -247,7 +249,7 @@ async function main() {
             !(await page
                 .locator("#selection")
                 .textContent()
-                .then((text) => text.includes("随身树苗")))
+                .then((text) => text.includes(copy.sapling)))
         )
             throw new Error("Concept selection failed");
     } finally {

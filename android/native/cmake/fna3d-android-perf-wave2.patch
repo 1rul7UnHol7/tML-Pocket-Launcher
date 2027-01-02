@@ -993,26 +993,6 @@ diff --git a/src/FNA3D_Driver_SDL.c b/src/FNA3D_Driver_SDL.c
 index 0dca232..3e2df20 100644
 --- a/src/FNA3D_Driver_SDL.c
 +++ b/src/FNA3D_Driver_SDL.c
-@@ -33,16 +33,9 @@
- #include "astc_texture.h"
- 
- #define MAX_FRAMES_IN_FLIGHT 3
--#define MAX_UPLOAD_CYCLE_COUNT 4
--
--/* Transfer buffer size - 可通过环境变量调整
-- * 移动设备建议: 8 MiB (内存受限)
-- * 桌面设备建议: 16-32 MiB (更大的纹理上传) */
--#ifdef __ANDROID__
--#define TRANSFER_BUFFER_SIZE 8388608 /* 8 MiB - 移动设备优化 */
--#else
--#define TRANSFER_BUFFER_SIZE 16777216 /* 16 MiB */
--#endif
-+#define MAX_UPLOAD_CYCLE_COUNT 2
-+#define TEXTURE_TRANSFER_BUFFER_SIZE 4194304 /* 4 MiB */
-+#define BUFFER_TRANSFER_BUFFER_SIZE 2097152 /* 2 MiB */
- 
- static inline SDL_GPUSampleCount XNAToSDL_SampleCount(int32_t sampleCount)
- {
 @@ -588,6 +581,8 @@ typedef struct SDLGPU_Renderer
  	uint8_t needNewGraphicsPipeline;
  	uint8_t dirtyUniformStages;
@@ -1311,29 +1291,6 @@ index 0dca232..3e2df20 100644
  
  	SDL_DrawGPUPrimitives(
  		renderer->renderPass,
-@@ -3886,7 +3985,7 @@ static void SDLGPU_INTERNAL_SetTextureData(
- 	);
- 	transferOffset = renderer->textureUploadBufferOffset;
- 
--	if (dataLength >= TRANSFER_BUFFER_SIZE)
-+	if (dataLength > TEXTURE_TRANSFER_BUFFER_SIZE)
- 	{
- 		/* Upload is too big, create a temporary transfer buffer */
- 		transferBufferCreateInfo.usage = SDL_GPU_TRANSFERBUFFERUSAGE_UPLOAD;
-@@ -3901,11 +4000,12 @@ static void SDLGPU_INTERNAL_SetTextureData(
- 		transferOffset = 0;
- 	}
- 	else if (
--		renderer->textureUploadBufferOffset + dataLength >= TRANSFER_BUFFER_SIZE
-+		renderer->textureUploadBufferOffset + dataLength > TEXTURE_TRANSFER_BUFFER_SIZE
- 	) {
- 		if (renderer->textureUploadCycleCount < MAX_UPLOAD_CYCLE_COUNT)
- 		{
- 			/* Cycle transfer buffer if necessary */
-+			SDLGPU_INTERNAL_UnmapTextureUploadBuffer(renderer);
- 			cycle = true;
- 			renderer->textureUploadCycleCount += 1;
- 			renderer->textureUploadBufferOffset = 0;
 @@ -3920,9 +4020,39 @@ static void SDLGPU_INTERNAL_SetTextureData(
  		}
  	}
@@ -1385,24 +1342,6 @@ index 0dca232..3e2df20 100644
  			}
  		}
  	}
-@@ -4533,7 +4672,7 @@ static void SDLGPU_INTERNAL_SetBufferData(
- 	bool usingTemporaryTransferBuffer = false;
- 	uint8_t *dst;
- 
--	if (dataLength >= TRANSFER_BUFFER_SIZE)
-+	if (dataLength > BUFFER_TRANSFER_BUFFER_SIZE)
- 	{
- 		/* Upload is too big, create a temporary transfer buffer */
- 		transferBufferCreateInfo.usage = SDL_GPU_TRANSFERBUFFERUSAGE_UPLOAD;
-@@ -4566,7 +4705,7 @@ static void SDLGPU_INTERNAL_SetBufferData(
- 	else
- 	{
- 		if (
--			renderer->bufferUploadBufferOffset + dataLength >= TRANSFER_BUFFER_SIZE
-+			renderer->bufferUploadBufferOffset + dataLength > BUFFER_TRANSFER_BUFFER_SIZE
- 		) {
- 			if (renderer->bufferUploadCycleCount < MAX_UPLOAD_CYCLE_COUNT)
- 			{
 @@ -5231,10 +5370,17 @@ static void SDLGPU_INTERNAL_FreeEffectHandle(
  				!obj->shader.is_preshader &&
  				obj->shader.shader != NULL
@@ -1466,21 +1405,3 @@ index 0dca232..3e2df20 100644
  	SDLGPU_INTERNAL_UnmapBufferUploadBuffer(renderer);
  	SDL_ReleaseGPUTransferBuffer(renderer->device, renderer->textureUploadBuffer);
  	SDL_ReleaseGPUTransferBuffer(renderer->device, renderer->bufferUploadBuffer);
-@@ -6007,7 +6168,7 @@ static FNA3D_Device* SDLGPU_CreateDevice(
- 	}
- 
- 	transferBufferCreateInfo.usage = SDL_GPU_TRANSFERBUFFERUSAGE_UPLOAD;
--	transferBufferCreateInfo.size = TRANSFER_BUFFER_SIZE;
-+	transferBufferCreateInfo.size = TEXTURE_TRANSFER_BUFFER_SIZE;
- 	transferBufferCreateInfo.props = 0;
- 	renderer->textureUploadBufferOffset = 0;
- 	renderer->textureUploadBuffer = SDL_CreateGPUTransferBuffer(
-@@ -6022,7 +6183,7 @@ static FNA3D_Device* SDLGPU_CreateDevice(
- 	}
- 
- 	transferBufferCreateInfo.usage = SDL_GPU_TRANSFERBUFFERUSAGE_UPLOAD;
--	transferBufferCreateInfo.size = TRANSFER_BUFFER_SIZE;
-+	transferBufferCreateInfo.size = BUFFER_TRANSFER_BUFFER_SIZE;
- 	transferBufferCreateInfo.props = 0;
- 	renderer->bufferUploadBufferOffset = 0;
- 	renderer->bufferUploadBuffer = SDL_CreateGPUTransferBuffer(

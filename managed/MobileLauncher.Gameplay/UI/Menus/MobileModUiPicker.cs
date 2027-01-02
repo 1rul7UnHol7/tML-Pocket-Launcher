@@ -49,6 +49,7 @@ public partial class MobileMenuSystem
 		int selected = Array.FindIndex(modChoices, choice => choice.Name == interfaceEditor.SelectedModName);
 		modPickerPage = Math.Max(0, selected) / ModsPerPage;
 		interfaceRegionDragging = interfaceRegionSizing = false;
+		ClearInterfaceControlSelection();
 	}
 
 	private void CloseModUiPicker() => modChoices = null;

@@ -15,26 +15,26 @@ internal object RalControlLayout {
     const val MAX_BYTES = 64 * 1024 * 1024
 
     fun read(file: File): ControlLayoutArchive.Pack = ZipFile(file).use { zip ->
-        require(file.length() <= MAX_BYTES && zip.size() <= 1026) { "布局包文件过大或过多" }
+        require(file.length() <= MAX_BYTES && zip.size() <= 1026) { "The layout pack contains an oversized file or too many files." }
         val entries = mutableMapOf<String, String>()
         var total = 0L
         for (entry in zip.entries()) {
             val path = entry.name.replace('\\', '/').removeSuffix("/")
             require(path.isNotEmpty() && path.split('/').none { it.isEmpty() || it == "." || it == ".." } &&
-                path.none { it == ':' || it.isISOControl() }) { "布局包文件路径无效" }
-            require(entry.size in 0..16L * 1024 * 1024) { "布局包文件过大" }
+                path.none { it == ':' || it.isISOControl() }) { "Invalid path in the layout pack." }
+            require(entry.size in 0..16L * 1024 * 1024) { "A layout pack file is too large." }
             total += entry.size
-            require(total <= MAX_BYTES && entries.put(path, entry.name) == null) { "布局包文件重复或过大" }
+            require(total <= MAX_BYTES && entries.put(path, entry.name) == null) { "A layout pack file is duplicated or too large." }
         }
         val manifestPath = entries.keys.singleOrNull { it.substringAfterLast('/') == "manifest.json" }
-            ?: error("布局包需包含唯一的 manifest.json")
+            ?: error("The layout pack must contain exactly one manifest.json.")
         val prefix = manifestPath.removeSuffix("manifest.json")
         fun json(path: String, limit: Int): JSONObject {
-            val entry = entries[prefix + path] ?: error("布局包缺少文件：$path")
+            val entry = entries[prefix + path] ?: error("Missing layout pack file: $path")
             return ControlLayoutArchive.readJson(ControlLayoutArchive.bytes(zip, entry, limit))
         }
         val manifest = json("manifest.json", 1024 * 1024)
-        require(!manifest.has("format")) { "不支持的布局包格式" }
+        require(!manifest.has("format")) { "Unsupported layout pack format." }
         val metadata = ControlLayoutArchive.metadata(manifest, "version")
         val layout = json("layout.json", 2_000_000)
         convert(layout, metadata) { path ->
@@ -55,9 +55,9 @@ internal object RalControlLayout {
         metadata: ControlLayoutArchive.Metadata,
         loadTexture: (String) -> String?,
     ): ControlLayoutArchive.Pack {
-        require(layout.optInt("version", 1) in 1..3) { "不支持的布局包版本" }
+        require(layout.optInt("version", 1) in 1..3) { "Unsupported layout pack version." }
         val raw = layout.getJSONArray("controls")
-        require(raw.length() in 1..256) { "布局包需要 1 至 256 个控件" }
+        require(raw.length() in 1..256) { "Layout packs must contain between 1 and 256 controls." }
         val controls = JSONArray()
         val textures = mutableMapOf<String, String?>()
         var embeddedLength = 0
@@ -101,14 +101,14 @@ internal object RalControlLayout {
                     val uri = textures.getOrPut(texturePath) { loadTexture(texturePath) }
                     if (uri != null) {
                         embeddedLength += uri.length
-                        require(embeddedLength <= MobileControlsSettings.MAX_BYTES) { "触控配置文件过大（上限 2 MiB）" }
+                        require(embeddedLength <= MobileControlsSettings.MAX_BYTES) { "The touch profile exceeds 2 MiB." }
                         control.put("CustomTexture", uri)
                     }
                 }
             }
             controls.put(control)
         }
-        require(controls.length() > 0) { "布局包中没有可用的键鼠控件" }
+        require(controls.length() > 0) { "No usable keyboard or mouse controls in this layout pack." }
         val preset = JSONObject().put("Name", metadata.name).put("Controls", controls)
         val profile = JSONObject().put("ControlLayout", "Custom").put("ActiveCustomPresetIndex", 0)
             .put("CustomPresets", JSONArray().put(preset))

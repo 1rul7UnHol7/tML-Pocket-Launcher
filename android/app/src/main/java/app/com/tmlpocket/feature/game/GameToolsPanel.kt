@@ -1,216 +1,297 @@
 package app.com.tmlpocket.feature.game
 
 import android.content.Context
-import android.content.res.ColorStateList
-import android.graphics.drawable.GradientDrawable
-import android.graphics.drawable.RippleDrawable
-import android.text.TextUtils
-import android.view.Gravity
-import android.view.View
-import android.view.View.MeasureSpec
-import android.view.ViewGroup.LayoutParams.MATCH_PARENT
-import android.view.ViewGroup.LayoutParams.WRAP_CONTENT
-import android.widget.Button
-import android.widget.FrameLayout
-import android.widget.ImageView
-import android.widget.LinearLayout
-import android.widget.Switch
-import android.widget.TextView
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.*
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.AbstractComposeView
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.dp
 import app.com.tmlpocket.R
-import kotlin.math.roundToInt
+import app.com.tmlpocket.core.ui.LauncherFont
+import app.com.tmlpocket.core.ui.LauncherSurfaceButton
+import app.com.tmlpocket.core.ui.TmlShape
+import app.com.tmlpocket.core.ui.launcherColors
+import app.com.tmlpocket.core.ui.launcherTypography
 
-/** Pass the launcher's localized context. The host positions and dismisses this view. */
-internal class GameToolsPanel(
+internal enum class GameTool(val label: Int) {
+    CONTROLS(R.string.game_tools_edit_controls),
+    INVENTORY(R.string.game_tools_edit_inventory),
+    HUD(R.string.game_tools_edit_hud),
+    TITLE(R.string.game_tools_edit_title),
+    TOGGLE_CONTROLS(R.string.game_tools_hide_controls),
+    HIDE_TOOLS(R.string.game_tools_hide_tools),
+    KEYBOARD(R.string.game_tools_keyboard),
+    SHARE(R.string.game_tools_share),
+}
+
+/** Compose only the visible controls. The game surface keeps touches outside their bounds. */
+internal class GameToolsView(
     context: Context,
+    private val font: String,
+    private val content: @Composable () -> Unit,
+) : AbstractComposeView(context) {
+    override val shouldCreateCompositionOnAttachedToWindow = false
+
+    @Composable
+    override fun Content() {
+        MaterialTheme(
+            colorScheme = remember { launcherColors("tml", dark = true) },
+            typography = remember { launcherTypography(LauncherFont.resolve(context, font)) },
+            shapes = Shapes(small = TmlShape),
+            content = content,
+        )
+    }
+}
+
+@Composable
+internal fun GameToolsHandle(
+    label: String,
+    expanded: Boolean,
+    motion: Boolean,
+    modifier: Modifier,
+    onClick: () -> Unit,
+) {
+    val colors = MaterialTheme.colorScheme
+    val shape = RoundedCornerShape(10.dp)
+    val face = animateColorAsState(
+        if (expanded) colors.primary else colors.surface,
+        tween(if (motion) 140 else 0), label = "Tools handle",
+    )
+    val ink = if (expanded) colors.onPrimary else colors.onSurface
+    val grip = if (expanded) colors.onPrimary else colors.primary
+    Box(
+        modifier.heightIn(min = 48.dp).clickable(role = Role.Button, onClick = onClick),
+        contentAlignment = Alignment.Center,
+    ) {
+        Row(
+            Modifier.background(colors.background.copy(alpha = .8f), shape)
+                .padding(bottom = 2.dp)
+                .background(face.value, shape)
+                .border(1.dp, colors.primary.copy(alpha = if (expanded) 1f else .55f), shape)
+                .padding(start = 10.dp, end = 14.dp, top = 8.dp, bottom = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                repeat(3) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(3.dp)) {
+                        repeat(2) {
+                            Spacer(Modifier.size(3.dp).background(grip.copy(alpha = .8f), CircleShape))
+                        }
+                    }
+                }
+            }
+            Text(label, color = ink, style = MaterialTheme.typography.titleMedium)
+        }
+    }
+}
+
+@Composable
+internal fun GameToolsPanel(
+    strings: Context,
+    motion: Boolean,
     onClose: () -> Unit,
-    onAction: (Action) -> Unit,
-    private val readVirtualMouse: () -> Boolean,
-    private val writeVirtualMouse: (Boolean) -> Unit,
-    private val tuckEnabled: Boolean = false,
-    private val onTuck: () -> Unit = {},
-) : LinearLayout(context) {
-    enum class Action(internal val label: Int, internal val icon: Int) {
-        CONTROLS(R.string.game_tools_edit_controls, R.drawable.game_tools_controls),
-        INVENTORY(R.string.game_tools_edit_inventory, R.drawable.game_tools_inventory),
-        HUD(R.string.game_tools_edit_hud, R.drawable.game_tools_hud),
-        TITLE(R.string.game_tools_edit_title, R.drawable.game_tools_title),
-        KEYBOARD(R.string.game_tools_keyboard, R.drawable.game_tools_keyboard),
-        SHARE(R.string.game_tools_share, R.drawable.game_tools_share),
-    }
-
-    private companion object {
-        val panelColor = 0xff192735.toInt()
-        val outlineColor = 0xff8496a3.toInt()
-        val tileColor = 0xff293b4b.toInt()
-        val tileStrokeColor = 0xff435a6b.toInt()
-        val textColor = 0xfff3f7fa.toInt()
-        val hintColor = 0xffc1d1da.toInt()
-    }
-
-    private var syncingVirtualMouse = false
-    private val virtualMouseSwitch = Switch(context).apply {
-        isFocusable = false
-        importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO
-        trackTintList = ColorStateList(
-            arrayOf(intArrayOf(android.R.attr.state_checked), intArrayOf()),
-            intArrayOf(0xff87d8bd.toInt(), tileStrokeColor),
-        )
-        thumbTintList = ColorStateList(
-            arrayOf(intArrayOf(android.R.attr.state_checked), intArrayOf()),
-            intArrayOf(textColor, hintColor),
-        )
-        setOnCheckedChangeListener { _, checked -> if (!syncingVirtualMouse) writeVirtualMouse(checked) }
-    }
-
-    fun syncVirtualMouse() {
-        syncingVirtualMouse = true
-        virtualMouseSwitch.isChecked = readVirtualMouse()
-        syncingVirtualMouse = false
-    }
-
-    init {
-        orientation = VERTICAL
-        setPadding(dp(10), 0, dp(10), dp(5))
-        background = rounded(panelColor, 12, outlineColor)
-        // Consume taps in the gutters before they can reach the game surface underneath.
-        isClickable = true
-        isFocusable = false
-        importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO
-
-        val header = LinearLayout(context).apply { gravity = Gravity.CENTER_VERTICAL }
-        header.addView(label(R.string.game_tools, 16f).apply {
-            setPadding(dp(3), 0, 0, 0)
-            maxLines = 1
-        }, LayoutParams(0, WRAP_CONTENT, 1f))
-        val close = object : FrameLayout(context) {
-            override fun getAccessibilityClassName(): CharSequence = Button::class.java.name
-        }.apply {
-            contentDescription = context.getString(R.string.close)
-            isFocusable = true
-            setOnClickListener { onClose() }
-            background = ripple(rounded(0x00000000, 22))
-            addView(icon(R.drawable.launcher_close).apply {
-                setPadding(dp(3), dp(3), dp(3), dp(3))
-                setColorFilter(textColor)
-                background = rounded(0xff324558.toInt(), 12)
-            }, FrameLayout.LayoutParams(dp(21), dp(21), Gravity.END or Gravity.CENTER_VERTICAL))
-        }
-        header.addView(close, LayoutParams(dp(48), MATCH_PARENT))
-        addView(header, LayoutParams(MATCH_PARENT, dp(48)))
-
-        for ((rowIndex, actions) in Action.values().toList().chunked(3).withIndex()) {
-            val row = LinearLayout(context).apply { isBaselineAligned = false }
-            for ((column, action) in actions.withIndex()) {
-                row.addView(tile(action, onAction), LayoutParams(0, MATCH_PARENT, 1f).apply {
-                    if (column != 0) marginStart = dp(4)
-                })
+    onAction: (GameTool) -> Unit,
+    onSteam: (() -> Unit)?,
+    controlsHidden: Boolean,
+    virtualMouse: Boolean,
+    onVirtualMouse: (Boolean) -> Unit,
+    tuckEnabled: Boolean,
+    onTuck: () -> Unit,
+) {
+    val colors = MaterialTheme.colorScheme
+    val width = 344.dp * LocalDensity.current.fontScale.coerceAtLeast(1f)
+    Surface(
+        modifier = Modifier.width(width).background(colors.background.copy(alpha = .8f), TmlShape)
+            .padding(bottom = 2.dp),
+        shape = TmlShape,
+        color = colors.surface,
+        border = BorderStroke(2.dp, colors.outline),
+    ) {
+        Column(Modifier.padding(2.dp)) {
+            Row(
+                Modifier.fillMaxWidth()
+                    .background(Brush.horizontalGradient(listOf(colors.primaryContainer, colors.surface)))
+                    .padding(start = 16.dp, end = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    strings.getString(R.string.game_tools),
+                    modifier = Modifier.weight(1f).semantics { heading() },
+                    style = MaterialTheme.typography.titleLarge,
+                )
+                TextButton(onClick = onClose, shape = TmlShape) {
+                    Text(strings.getString(R.string.close), style = MaterialTheme.typography.labelLarge)
+                }
             }
-            addView(row, LayoutParams(MATCH_PARENT, 0, 1f).apply {
-                if (rowIndex != 0) topMargin = dp(4)
-            })
-        }
-
-        val virtualMouseRow = object : LinearLayout(context) {
-            override fun getAccessibilityClassName(): CharSequence = Switch::class.java.name
-        }.apply {
-            orientation = HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            background = ripple(rounded(tileColor, 6, tileStrokeColor))
-            setPadding(dp(8), 0, dp(4), 0)
-            contentDescription = context.getString(R.string.game_tools_virtual_mouse)
-            isClickable = true
-            isFocusable = true
-            setOnClickListener { virtualMouseSwitch.toggle() }
-        }
-        virtualMouseRow.addView(label(R.string.game_tools_virtual_mouse, 12f), LayoutParams(0, WRAP_CONTENT, 1f))
-        virtualMouseRow.addView(virtualMouseSwitch, LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply { marginEnd = dp(4) })
-        addView(virtualMouseRow, LayoutParams(MATCH_PARENT, dp(44)).apply { topMargin = dp(4) })
-
-        addView(View(context).apply { setBackgroundColor(tileStrokeColor) },
-            LayoutParams(MATCH_PARENT, dp(0.6f).coerceAtLeast(1)).apply { topMargin = dp(6) })
-        val footer = object : LinearLayout(context) {
-            override fun getAccessibilityClassName(): CharSequence = Button::class.java.name
-        }.apply {
-            gravity = Gravity.CENTER_VERTICAL
-            minimumHeight = dp(24)
-            setPadding(dp(4), dp(2), dp(4), dp(2))
-            if (tuckEnabled) {
-                background = ripple(rounded(tileColor, 6, tileStrokeColor))
-                isClickable = true
-                isFocusable = true
-                contentDescription = context.getString(R.string.game_tools_tuck)
-                setOnClickListener { onTuck() }
+            HorizontalDivider(color = colors.outline)
+            Column(Modifier.verticalScroll(rememberScrollState())) {
+                Column(Modifier.padding(horizontal = 14.dp, vertical = 12.dp)) {
+                    SectionTitle(strings.getString(R.string.game_tools_quick))
+                    QuickRow(strings, motion, GameTool.KEYBOARD, GameTool.SHARE, onAction)
+                    Spacer(Modifier.height(8.dp))
+                    QuickRow(strings, motion, GameTool.TOGGLE_CONTROLS, GameTool.HIDE_TOOLS, onAction, controlsHidden)
+                    Spacer(Modifier.height(8.dp))
+                    SectionTitle(strings.getString(R.string.game_tools_layout))
+                    Column(
+                        Modifier.clip(TmlShape).background(colors.background.copy(alpha = .6f))
+                            .border(1.dp, colors.outline, TmlShape),
+                    ) {
+                        EditorRow(strings, GameTool.CONTROLS, GameTool.INVENTORY, onAction)
+                        HorizontalDivider(color = colors.outline.copy(alpha = .65f))
+                        EditorRow(strings, GameTool.HUD, GameTool.TITLE, onAction)
+                    }
+                }
+                HorizontalDivider(color = colors.outline)
+                Row(
+                    Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        strings.getString(R.string.game_tools_virtual_mouse),
+                        modifier = Modifier.weight(1f),
+                        style = MaterialTheme.typography.bodyLarge,
+                    )
+                    Switch(
+                        checked = virtualMouse,
+                        onCheckedChange = onVirtualMouse,
+                        modifier = Modifier.heightIn(min = 48.dp),
+                    )
+                }
+                HorizontalDivider(color = colors.outline)
+                if (tuckEnabled) {
+                    Row(
+                        Modifier.fillMaxWidth()
+                            .clickable(role = Role.Button, onClick = onTuck)
+                            .padding(horizontal = 14.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            strings.getString(R.string.game_tools_tuck),
+                            style = MaterialTheme.typography.bodyLarge,
+                            color = colors.onSurface,
+                        )
+                    }
+                } else {
+                    Text(
+                        strings.getString(R.string.game_tools_back_hint),
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = colors.onSurfaceVariant,
+                    )
+                }
+                if (onSteam != null) SteamRow(strings) {
+                    onClose()
+                    onSteam()
+                }
             }
         }
-        footer.addView(icon(R.drawable.launcher_arrow).apply {
-            rotation = 180f
-            setColorFilter(if (tuckEnabled) textColor else hintColor)
-        }, LayoutParams(dp(15), dp(15)))
-        val footerLabel = if (tuckEnabled) R.string.game_tools_tuck else R.string.game_tools_back_hint
-        footer.addView(label(footerLabel, 10f).apply {
-            setTextColor(if (tuckEnabled) textColor else hintColor)
-        }, LayoutParams(0, WRAP_CONTENT, 1f).apply { marginStart = dp(5) })
-        addView(footer, LayoutParams(MATCH_PARENT, WRAP_CONTENT))
     }
+}
 
-    private fun tile(action: Action, onAction: (Action) -> Unit): View {
-        val tile = object : LinearLayout(context) {
-            override fun getAccessibilityClassName(): CharSequence = Button::class.java.name
-        }.apply {
-            orientation = VERTICAL
-            gravity = Gravity.CENTER
-            background = ripple(rounded(tileColor, 6, tileStrokeColor))
-            setPadding(dp(2), 0, dp(2), 0)
-            contentDescription = context.getString(action.label)
-            isFocusable = true
-            setOnClickListener { onAction(action) }
+@Composable
+private fun QuickRow(
+    strings: Context,
+    motion: Boolean,
+    first: GameTool,
+    second: GameTool,
+    onAction: (GameTool) -> Unit,
+    controlsHidden: Boolean = false,
+) {
+    Row(
+        Modifier.fillMaxWidth().height(IntrinsicSize.Min),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        for (action in listOf(first, second)) {
+            LauncherSurfaceButton(
+                onClick = { onAction(action) },
+                modifier = Modifier.weight(1f).fillMaxHeight(),
+                tml = true,
+                motion = motion,
+                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 5.dp),
+            ) {
+                val label = if (action == GameTool.TOGGLE_CONTROLS && controlsHidden) {
+                    R.string.game_tools_restore_controls
+                } else action.label
+                Text(strings.getString(label), style = MaterialTheme.typography.bodyLarge, textAlign = TextAlign.Center)
+            }
         }
-        tile.addView(icon(action.icon), LayoutParams(dp(20), dp(20)))
-        tile.addView(label(action.label, 11f).apply {
-            gravity = Gravity.CENTER
-            importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO
-        }, LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply {
-            topMargin = dp(2)
-        })
-        return tile
     }
+}
 
-    private fun label(resource: Int, sizeSp: Float) = TextView(context).apply {
-        setText(resource)
-        textSize = sizeSp
-        setTextColor(textColor)
-        includeFontPadding = false
-        maxLines = 2
-        ellipsize = TextUtils.TruncateAt.END
+@Composable
+private fun SectionTitle(text: String) {
+    Text(
+        text, modifier = Modifier.padding(start = 2.dp, bottom = 6.dp).semantics { heading() },
+        style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+    )
+}
+
+@Composable
+private fun EditorRow(strings: Context, first: GameTool, second: GameTool, onAction: (GameTool) -> Unit) {
+    Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min), verticalAlignment = Alignment.CenterVertically) {
+        for (action in listOf(first, second)) {
+            if (action == second) {
+                VerticalDivider(Modifier.height(22.dp), color = MaterialTheme.colorScheme.outline)
+            }
+            Box(
+                Modifier.weight(1f).fillMaxHeight().heightIn(min = 48.dp)
+                    .clickable(role = Role.Button) { onAction(action) }.padding(8.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(strings.getString(action.label), style = MaterialTheme.typography.bodyLarge,
+                    textAlign = TextAlign.Center)
+            }
+        }
     }
+}
 
-    private fun icon(resource: Int) = ImageView(context).apply {
-        setImageResource(resource)
-        scaleType = ImageView.ScaleType.FIT_CENTER
-        importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO
-    }
-
-    private fun rounded(color: Int, radius: Int, stroke: Int? = null) = GradientDrawable().apply {
-        setColor(color)
-        cornerRadius = dp(radius).toFloat()
-        if (stroke != null) setStroke(dp(0.7f).coerceAtLeast(1), stroke)
-    }
-
-    private fun ripple(shape: GradientDrawable) =
-        RippleDrawable(ColorStateList.valueOf(0x4487d8bd), shape, null)
-
-    private fun dp(value: Int) = dp(value.toFloat())
-    private fun dp(value: Float) = (value * resources.displayMetrics.density).roundToInt()
-
-    override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
-        // WRAP_CONTENT has a useful size even inside a full-screen FrameLayout. Explicit sizes
-        // and tighter landscape bounds from the host still take precedence.
-        val fontScale = resources.configuration.fontScale.coerceAtLeast(1f)
-        val width = View.resolveSize(dp(288), widthMeasureSpec)
-        val height = View.resolveSize(dp(244 + (fontScale - 1) * 56), heightMeasureSpec)
-        super.onMeasure(
-            MeasureSpec.makeMeasureSpec(width, MeasureSpec.EXACTLY),
-            MeasureSpec.makeMeasureSpec(height, MeasureSpec.EXACTLY),
-        )
+@Composable
+private fun SteamRow(strings: Context, onClick: () -> Unit) {
+    val colors = MaterialTheme.colorScheme
+    HorizontalDivider(color = colors.outline)
+    Row(
+        Modifier.fillMaxWidth().background(colors.background.copy(alpha = .55f))
+            .padding(horizontal = 14.dp, vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+            Text(strings.getString(R.string.game_tools_steam_name), style = MaterialTheme.typography.titleMedium)
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                Spacer(Modifier.size(6.dp).background(Color(0xff89d7b3), CircleShape))
+                Text(strings.getString(R.string.game_tools_steam_connected),
+                    style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
+            }
+        }
+        Button(
+            onClick = onClick, shape = TmlShape,
+            modifier = Modifier.weight(1f).heightIn(min = 48.dp),
+            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp),
+        ) {
+            Text(strings.getString(R.string.game_tools_steam), style = MaterialTheme.typography.titleSmall,
+                textAlign = TextAlign.Center)
+        }
     }
 }

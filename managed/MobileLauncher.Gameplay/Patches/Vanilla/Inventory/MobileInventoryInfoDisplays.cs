@@ -59,8 +59,10 @@ public partial class MobileInventorySystem
 
 	private static void InfoFrame(Rectangle bounds, Color rim, Color fill, int edge)
 	{
-		InfoPlate(bounds, new Color(23, 29, 48), edge * 2);
-		bounds.Inflate(-edge, -edge);
+		if (!PcUiPalette.Active) {
+			InfoPlate(bounds, new Color(23, 29, 48), edge * 2);
+			bounds.Inflate(-edge, -edge);
+		}
 		InfoPlate(bounds, rim, edge);
 		bounds.Inflate(-edge, -edge);
 		InfoPlate(bounds, fill, edge);
@@ -77,7 +79,10 @@ public partial class MobileInventorySystem
 		if (mobile) InventoryButtonSurface(phone, "SlotGreen", Color.White * (enabled ? .86f : .52f));
 		else {
 			int edge = Math.Max(1, Math.Min(phone.Bounds.Width, phone.Bounds.Height) / 26);
-			InfoFrame(phone, infoPanelOpen ? InfoHighlight : InfoMuted,
+			if (PcUiPalette.Active)
+				InfoFrame(phone, infoPanelOpen ? PcUiPalette.Focus : new Color(78, 129, 74),
+					enabled ? new Color(50, 106, 46) : new Color(40, 75, 37), edge);
+			else InfoFrame(phone, infoPanelOpen ? InfoHighlight : InfoMuted,
 				infoPanelOpen ? new Color(47, 96, 101) : new Color(49, 66, 85), edge);
 		}
 		if (!DrawElement(phone, Color.White, "InfoPhone")) {
@@ -98,9 +103,10 @@ public partial class MobileInventorySystem
 	{
 		var element = layout.InfoPanel;
 		Rectangle panel = element;
+		bool pc = PcUiPalette.Active;
 		int edge = Math.Max(1, Math.Min(panel.Width, panel.Height) / 84);
 		if (!DrawElement(element, Color.White, "Tool"))
-			InfoFrame(panel, new Color(100, 151, 158), new Color(32, 45, 62), edge);
+			InfoFrame(panel, pc ? PcUiPalette.Trim : new Color(100, 151, 158), pc ? PcUiPalette.Panel : new Color(32, 45, 62), edge);
 		var active = ActiveInfoDisplays();
 		bool[] hidden = Main.LocalPlayer.hideInfo;
 		active.RemoveAll(info => (uint)info.Type >= hidden.Length);
@@ -122,20 +128,22 @@ public partial class MobileInventorySystem
 		for (int i = 0; i < InfoPageSize; i++) {
 			Rectangle r = new(left + i % InfoColumns * pitch, top + i / InfoColumns * pitch, cell, cell);
 			if (firstIndex + i >= active.Count) {
-				InfoFrame(r, new Color(55, 68, 88), new Color(42, 54, 72), edge);
+				InfoFrame(r, pc ? PcUiPalette.Row : new Color(55, 68, 88), pc ? PcUiPalette.Backdrop : new Color(42, 54, 72), edge);
 				continue;
 			}
 			var info = active[firstIndex + i];
 			bool off = hidden[info.Type];
 			bool pressed = pointerDown && Hover(r);
-			InfoFrame(r, pressed ? Color.Wheat : off ? InfoMuted : InfoHighlight,
+			if (pc) InfoFrame(r, pressed ? PcUiPalette.Focus : off ? PcUiPalette.Divider : PcUiPalette.Accent,
+				off ? PcUiPalette.Row : PcUiPalette.Selected, edge);
+			else InfoFrame(r, pressed ? Color.Wheat : off ? InfoMuted : InfoHighlight,
 				off ? new Color(52, 63, 82) : new Color(51, 89, 97), edge);
 			Texture2D icon = ModContent.Request<Texture2D>(info.Texture).Value;
 			float size = r.Width * .70f / Math.Max(icon.Width, icon.Height);
 			Main.spriteBatch.Draw(icon, r.Center.ToVector2(), null, off ? Color.Gray : Color.White, 0, icon.Size() / 2, size, SpriteEffects.None, 0);
 			int eyeSize = Math.Max(1, r.Width / 3);
 			var eye = new Rectangle(r.Right - eyeSize - edge, r.Top + edge, eyeSize, eyeSize);
-			InfoPlate(eye, off ? new Color(45, 43, 58) : new Color(36, 63, 71), edge);
+			InfoPlate(eye, pc ? PcUiPalette.Backdrop : off ? new Color(45, 43, 58) : new Color(36, 63, 71), edge);
 			InventoryGlyph(off ? "VisibilityOff" : "VisibilityOn", eye, Color.White, .85f);
 			Tooltip(r, info.DisplayName.Value + (off ? T("HiddenSuffix") : T("ShownSuffix")));
 			if (Click(r)) {
@@ -147,7 +155,7 @@ public partial class MobileInventorySystem
 			Text(T("InfoPhoneEmpty"), new Rectangle(left, top + pitch, gridWidth, cell));
 		if (pages > 1) {
 			Rectangle next = new(left, panel.Bottom - margin - footerHeight + edge, gridWidth, Math.Max(1, footerHeight - edge));
-			InfoFrame(next, InfoMuted, new Color(43, 62, 80), edge);
+			InfoFrame(next, pc ? PcUiPalette.Trim : InfoMuted, pc ? PcUiPalette.Button : new Color(43, 62, 80), edge);
 			Text($"{infoPage + 1}/{pages}  ›", next, .75f);
 			if (Click(next)) infoPage = (infoPage + 1) % pages;
 		}

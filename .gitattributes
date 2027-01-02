@@ -10,14 +10,15 @@
 *.cpp text eol=lf
 *.hpp text eol=lf
 *.cmake text eol=lf
+# A unified diff prefixes tab-indented context with a space.
+*.patch text eol=lf whitespace=-space-before-tab
 CMakeLists.txt text eol=lf
 *.ps1 text eol=lf
+scripts/build/build_deck_zink.sh text eol=lf
 *.md text eol=lf
 *.json text eol=lf
 *.js text eol=lf
 *.cjs text eol=lf
-*.ts text eol=lf
-*.tsx text eol=lf
 *.css text eol=lf
 *.svg text eol=lf
 *.xml text eol=lf

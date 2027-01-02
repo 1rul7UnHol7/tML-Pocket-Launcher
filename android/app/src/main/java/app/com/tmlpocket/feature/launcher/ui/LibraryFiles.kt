@@ -34,15 +34,15 @@ import kotlinx.coroutines.launch
 import org.json.JSONArray
 import org.json.JSONObject
 
-private val importKinds = listOf(
-    "terraria-steam" to "Steam ZIP", "terraria-gog" to "GOG Linux .sh", "tml" to "tModLoader ZIP",
-    "mod" to "游戏模组", "texture" to "材质包 · ZIP", "pack" to "模组包 · JSON", "patch" to "补丁 · JSON / CS / TMLPATCH",
-    "backup-import" to "导入备份",
+internal val importKinds = listOf(
+    "terraria-gog" to "GOG Linux .sh", "tml" to "tModLoader ZIP",
+    "mod" to "Game mods", "texture" to "Resource pack · ZIP", "pack" to "Mod pack · JSON", "patch" to "Patch · JSON / CS / TMLPATCH",
+    "backup-import" to "Import backup",
 )
 
-private fun isTerrariaImport(kind: String) = kind == "terraria" || kind == "terraria-steam" || kind == "terraria-gog"
+private fun isTerrariaImport(kind: String) = kind == "terraria-gog"
 
-private fun LauncherUi.fileOperationReady(kind: String) =
+internal fun LauncherUi.fileOperationReady(kind: String) =
     if (isTerrariaImport(kind)) terrariaResourceReady else !state.optBoolean("busy")
 
 @Composable
@@ -79,7 +79,7 @@ internal fun LibraryImportMenu(ui: LauncherUi) {
         ) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(7.dp)) {
                 Icon(painterResource(R.drawable.launcher_download), null, Modifier.size(15.dp), tint = colors.primary)
-                Text(t("导入"), fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = colors.primary)
+                Text(t("Import"), fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = colors.primary)
             }
         }
     } else {
@@ -87,7 +87,7 @@ internal fun LibraryImportMenu(ui: LauncherUi) {
             contentPadding = PaddingValues(horizontal = 16.dp)) {
             Icon(painterResource(R.drawable.launcher_download), null, Modifier.size(15.dp))
             Spacer(Modifier.width(7.dp))
-            Text(t("导入"), fontSize = 12.sp)
+            Text(t("Import"), fontSize = 12.sp)
         }
     }
     if (choosing) LauncherImportScreen({ choosing = false }) {
@@ -100,17 +100,17 @@ internal fun LibraryImportMenu(ui: LauncherUi) {
             val columns = 2
             Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(padding)) {
                 Row(Modifier.fillMaxWidth().heightIn(min = 40.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Text(t("导入"), Modifier.weight(1f), fontSize = 21.sp,fontWeight = FontWeight.Bold)
+                    Text(t("Import"), Modifier.weight(1f), fontSize = 21.sp,fontWeight = FontWeight.Bold)
                     IconButton(onClick = { choosing = false }, modifier = Modifier.size(40.dp)) {
-                        Icon(painterResource(R.drawable.launcher_close), t("关闭"), Modifier.size(16.dp))
+                        Icon(painterResource(R.drawable.launcher_close), t("Close"), Modifier.size(16.dp))
                     }
                 }
-                Text(t("选择要导入的文件类型。"), Modifier.padding(top = 15.dp,bottom = 3.dp),
+                Text(t("Choose the type of file to import."), Modifier.padding(top = 15.dp,bottom = 3.dp),
                     fontSize = 12.sp,lineHeight = 20.sp,color = MaterialTheme.colorScheme.onSurfaceVariant)
                 val options = listOf(
-                    Triple("mod", "导入模组", "本地 .tmod 文件，可多选"),
-                    Triple("texture", "导入材质", "Terraria 材质包 ZIP"),
-                    Triple("pack", "导入整合包", "启动器模组包清单 JSON"),
+                    Triple("mod", "Import mods", "Select one or more local .tmod files"),
+                    Triple("texture", "Import a resource pack", "Terraria resource pack ZIP"),
+                    Triple("pack", "Import a mod pack", "Launcher mod pack manifest (JSON)"),
                 )
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     options.chunked(columns).forEach { row ->
@@ -137,19 +137,10 @@ internal fun LibraryImportMenu(ui: LauncherUi) {
 }
 
 @Composable
-internal fun LibraryImportButton(ui: LauncherUi, kind: String, label: String = "导入", onComplete: () -> Unit = {}) {
-    val t = ui::t
+internal fun LibraryImportButton(ui: LauncherUi, kind: String, label: String = "Import", onComplete: () -> Unit = {}) {
     var show by rememberSaveable { mutableStateOf(false) }
-    LibraryButton(t(label), ui.fileOperationReady(kind)) { show = true }
-    var showSteam by rememberSaveable { mutableStateOf(false) }
-    if (show) LibraryImportPicker(ui,kind,{ show = false }) {
-        if (kind == "terraria-steam") showSteam = true
-        onComplete()
-    }
-    if (showSteam) LauncherAlertDialog(onDismissRequest = { showSteam = false }, title = { Text(t("Steam 资源已导入")) },
-        text = { Text(t("启动前需要登录拥有 Terraria 的 Steam 账户。每次启动都会在线验证游戏所有权。")) },
-        confirmButton = { Button(onClick = { showSteam = false; ui.navigate("steam") }) { Text(t("前往 Steam")) } },
-        dismissButton = { TextButton(onClick = { showSteam = false }) { Text(t("关闭")) } })
+    LibraryButton(ui.t(label), ui.fileOperationReady(kind)) { show = true }
+    if (show) LibraryImportPicker(ui, kind, { show = false }, onComplete)
 }
 
 @Composable
@@ -166,15 +157,15 @@ internal fun LibraryImportPicker(ui: LauncherUi, kind: String, dismiss: () -> Un
                     .map { it.getString("id").lowercase() }.toSet()
                 for (id in (result as JSONArray).storeStrings().distinctBy { it.lowercase() }) {
                     if (id.lowercase() !in installed)
-                        queue.enqueue("workshop.download", params("appId" to 1281930, "expectedMod" to id, "title" to id), id, t("tModLoader 创意工坊"))
+                        queue.enqueue("workshop.download", params("appId" to 1281930, "expectedMod" to id, "title" to id), id, t("tModLoader Workshop"))
                 }
             }
         }
-        if (kind != "terraria-steam") ui.notify(t(when (kind) {
-            "backup-import" -> "存档备份已导入。"
-            "terraria-gog" -> "GOG 资源已导入并校验，无需登录即可启动。"
-            "vulkan-driver" -> "Vulkan 驱动已导入并设为当前驱动。"
-            else -> "文件已导入并校验。"
+        ui.notify(t(when (kind) {
+            "backup-import" -> "Backup imported."
+            "terraria-gog" -> "GOG assets were imported and verified. You can launch the game without signing in."
+            "vulkan-driver" -> "Vulkan driver imported and selected."
+            else -> "Files imported and verified."
         }))
         onComplete()
     }
@@ -196,8 +187,12 @@ internal fun LibraryFilePicker(
             ui.request("files.list", request) as JSONObject
         },
         requestPermission = { ui.action("files.permission") }, ready = ui.fileOperationReady(kind),
-        operationMessage = ui.state.libraryString("message"), importRunning = ui.operationRunning("import"),
-        cancelTask = { if (isTerrariaImport(kind)) ui.action("cancel", params("operation" to "import")) else ui.action("cancel") },
+        operationMessage = if (kind == "translation") "" else ui.state.libraryString("message"),
+        importRunning = ui.operationRunning("import"),
+        // Translation installation runs in the picker scope, not the controller's task queue.
+        cancelTask = if (kind == "translation") null else {
+            { if (isTerrariaImport(kind)) ui.action("cancel", params("operation" to "import")) else ui.action("cancel") }
+        },
         onChoose = onChoose)
 }
 
@@ -229,7 +224,7 @@ internal fun SharedFilePicker(
             file in selected -> selected = selected - file
             !mixed && kind != "mod" -> selected = mapOf(file to directory)
             selected.size < 100 -> selected = selected + (file to directory)
-            else -> error = t("最多可选择 100 项")
+            else -> error = t("Select up to 100 items")
         }
     }
     val scope = rememberCoroutineScope()
@@ -268,41 +263,42 @@ internal fun SharedFilePicker(
     }
     val roots = access?.optJSONArray("roots").objects().map {
         val label = it.optString("label")
-        it.optString("id") to if (label.startsWith("外部存储 ")) t("外部存储 {number}").replace("{number}", label.substringAfterLast(' ')) else t(label)
+        it.optString("id") to if (label.startsWith("External storage ")) t("External storage {number}").replace("{number}", label.substringAfterLast(' ')) else t(label)
     }
-    val locations = if (roots.any { it.first == "storage" }) roots + listOf("@Download" to t("下载目录"), "@Documents" to t("文档目录")) else roots
+    val locations = if (roots.any { it.first == "storage" }) roots + listOf("@Download" to t("Downloads folder"), "@Documents" to t("Documents folder")) else roots
     val location = if (root == "storage" && path in listOf("Download", "Documents")) "@" + path else root
     var info by rememberSaveable { mutableStateOf(false) }
     val dismissPicker = { if (!pending) onDismiss() }
     val picker: @Composable () -> Unit = {
         val label = t(when (kind) {
-            "terraria-steam" -> "Steam 资源 · ZIP"
-            "terraria-gog" -> "GOG 安装包 · .sh"
-            "image" -> "背景 · PNG / JPG / WebP"
-            "vulkan-driver" -> "Vulkan 驱动 · ZIP"
-            "backup-import" -> "导入存档 · ZIP 或文件夹"
-            "backup-export" -> "导出存档备份 · ZIP"
-            "export" -> "导出模组包 · JSON"
+            "terraria-gog" -> "GOG installer · .sh"
+            "translation" -> "Translation package · ZIP"
+            "translation-corrections" -> "Correction file · JSONL"
+            "image" -> "Background · PNG / JPG / WebP"
+            "vulkan-driver" -> "Vulkan driver · ZIP"
+            "backup-import" -> "Import saves · ZIP or folder"
+            "backup-export" -> "Export save backup · ZIP"
+            "export" -> "Export mod pack · JSON"
             else -> importKinds.find { it.first == kind }?.second.orEmpty()
         })
         val colors = MaterialTheme.colorScheme
         val rootPath = access?.optJSONArray("roots").objects().find { it.optString("id") == root }?.optString("path").orEmpty()
         Column(Modifier.fillMaxSize().padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             Row(Modifier.fillMaxWidth().height(44.dp), horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
-                Text(t(if (destinationMode) "保存文件" else "选择文件"), fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+                Text(t(if (destinationMode) "Save file" else "Choose files"), fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
                 Text(label, Modifier.weight(1f), color = colors.onSurfaceVariant, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                FileIcon(R.drawable.launcher_close, t("关闭"), !pending, onClick = onDismiss)
+                FileIcon(R.drawable.launcher_close, t("Close"), !pending, onClick = onDismiss)
             }
             val pathBar: @Composable () -> Unit = {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                    FileChoice(t("存储位置"), location, locations, !pending) {
+                    FileChoice(t("Storage location"), location, locations, !pending) {
                         if (it.startsWith('@')) go("storage", it.drop(1)) else go(it, "")
                     }
-                    FileIcon(R.drawable.launcher_arrow, t("上一级目录"), path.isNotEmpty() && !pending, reverse = true) {
+                    FileIcon(R.drawable.launcher_arrow, t("Parent folder"), path.isNotEmpty() && !pending, reverse = true) {
                         go(root, path.substringBeforeLast('/', ""))
                     }
                     Row(Modifier.weight(1f).horizontalScroll(rememberScrollState()), verticalAlignment = Alignment.CenterVertically) {
-                        if (path.isEmpty()) Text(t("根目录"), color = colors.onSurfaceVariant, fontSize = 11.sp)
+                        if (path.isEmpty()) Text(t("Root folder"), color = colors.onSurfaceVariant, fontSize = 11.sp)
                         val segments = path.split('/').filter { it.isNotEmpty() }
                         segments.forEachIndexed { i, part ->
                             Text("/", color = colors.onSurfaceVariant)
@@ -310,15 +306,15 @@ internal fun SharedFilePicker(
                                 .padding(6.dp), fontSize = 12.sp, maxLines = 1)
                         }
                     }
-                    FileIcon(R.drawable.launcher_info, t("存储说明")) { info = !info }
-                    FileIcon(R.drawable.launcher_reset, t("刷新文件"), !pending && listing != null) { revision++ }
+                    FileIcon(R.drawable.launcher_info, t("Storage information")) { info = !info }
+                    FileIcon(R.drawable.launcher_reset, t("Refresh files"), !pending && listing != null) { revision++ }
                 }
             }
             val tools: @Composable () -> Unit = {
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                    CompactInputField(t("搜索当前目录"), query, !pending, Modifier.weight(1f)) { query = it; offset = 0 }
-                    FileChoice(t("文件排序"), sort,
-                        listOf("name" to t("名称"), "modified" to t("最近修改"), "size" to t("文件大小")), !pending) {
+                    CompactInputField(t("Search current folder"), query, !pending, Modifier.weight(1f)) { query = it; offset = 0 }
+                    FileChoice(t("Sort files"), sort,
+                        listOf("name" to t("Name"), "modified" to t("Last modified"), "size" to t("File size")), !pending) {
                         sort = it; offset = 0
                     }
                 }
@@ -334,18 +330,18 @@ internal fun SharedFilePicker(
             if (access?.optBoolean("granted") == false) {
                 Row(Modifier.fillMaxWidth().background(colors.secondaryContainer.copy(alpha = .45f), RoundedCornerShape(9.dp)).padding(horizontal = 10.dp),
                     verticalAlignment = Alignment.CenterVertically) {
-                    Text(t("需要授权才能浏览手机共享文件"), Modifier.weight(1f), fontSize = 11.sp)
-                    LibraryButton(t("授予文件访问权限"), !pending, onClick = requestPermission)
+                    Text(t("Grant access to browse shared files on this device"), Modifier.weight(1f), fontSize = 11.sp)
+                    LibraryButton(t("Grant file access"), !pending, onClick = requestPermission)
                 }
             }
-            if (mixed) Text(t("仅导入 Players 和 Worlds 中的存档，同名文件会被覆盖。"),
+            if (mixed) Text(t("Only saves in Players and Worlds will be imported. Files with matching names will be overwritten."),
                 color = colors.onSurfaceVariant, fontSize = 11.sp)
             if (info) Text(listOf(t(access?.libraryString("restricted").orEmpty()),
-                if (root == "launcher") t("当前目录：{path}").replace("{path}", rootPath) else "").filter { it.isNotBlank() }.joinToString("\n"),
+                if (root == "launcher") t("Current folder: {path}").replace("{path}", rootPath) else "").filter { it.isNotBlank() }.joinToString("\n"),
                 color = colors.onSurfaceVariant, fontSize = 11.sp)
             if (error.isNotBlank()) Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(t(error), Modifier.weight(1f), color = colors.error, fontSize = 12.sp)
-                LibraryButton(t("重新读取"), !pending) { revision++ }
+                LibraryButton(t("Reload data"), !pending) { revision++ }
             }
             val entries = listing?.optJSONArray("entries").objects()
             val date = remember(language) { DateFormat.getDateInstance(DateFormat.SHORT, Locale.forLanguageTag(language)) }
@@ -355,12 +351,12 @@ internal fun SharedFilePicker(
                     if (entries.isEmpty()) item {
                         Column(Modifier.fillMaxWidth().padding(vertical = 28.dp, horizontal = 16.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                             Text(t(when {
-                                error.isNotEmpty() -> "暂时无法显示文件"
-                                listing == null -> "正在读取目录…"
-                                query.isNotEmpty() -> "当前目录中没有匹配项"
-                                else -> "当前目录没有支持的文件"
+                                error.isNotEmpty() -> "Files are currently unavailable"
+                                listing == null -> "Loading folder…"
+                                query.isNotEmpty() -> "No matches in this folder"
+                                else -> "No supported files in this folder"
                             }), fontSize = 13.sp)
-                            Text(label + if (kind == "mod") t(" · 可多选，最多 100 个") else "", fontSize = 11.sp)
+                            Text(label + if (kind == "mod") t(" · Select up to 100 files") else "", fontSize = 11.sp)
                         }
                     }
                     items(entries, key = { it.optString("path") }) { entry ->
@@ -381,7 +377,7 @@ internal fun SharedFilePicker(
                             Column(Modifier.weight(1f)) {
                                 Text(entry.optString("name"), fontSize = 13.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                 val modified = entry.optLong("modified")
-                                Text((if (folder) t("文件夹") else librarySize(entry.optLong("size"))) +
+                                Text((if (folder) t("Folder") else librarySize(entry.optLong("size"))) +
                                     if (modified > 0) " · " + date.format(Date(modified)) else "", color = colors.onSurfaceVariant, fontSize = 11.sp)
                             }
                             if (mixed) {
@@ -398,8 +394,8 @@ internal fun SharedFilePicker(
                 }
             }
             if (needsName) Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text(t("文件名"), fontSize = 12.sp)
-                CompactInputField(t("导出文件名"), name, !pending, Modifier.weight(1f)) { name = it.take(128) }
+                Text(t("File name"), fontSize = 12.sp)
+                CompactInputField(t("Export file name"), name, !pending, Modifier.weight(1f)) { name = it.take(128) }
             }
             val terrariaImport = isTerrariaImport(kind)
             val handlingSelection = pending && (!terrariaImport || importRunning)
@@ -407,17 +403,17 @@ internal fun SharedFilePicker(
             Row(Modifier.fillMaxWidth().heightIn(min = 44.dp).padding(bottom = 6.dp), horizontalArrangement = Arrangement.spacedBy(6.dp),
                 verticalAlignment = Alignment.CenterVertically) {
                 val summary = when {
-                    selected.isNotEmpty() -> t("已选 {count} 个").replace("{count}", selected.size.toString())
-                    listing != null -> t("{count} 项").replace("{count}", listing?.optInt("total").toString())
-                    else -> t("读取中")
+                    selected.isNotEmpty() -> t("{count} selected").replace("{count}", selected.size.toString())
+                    listing != null -> t("Items: {count}").replace("{count}", listing?.optInt("total").toString())
+                    else -> t("Reading")
                 }
                 Text(summary, Modifier.weight(1f), color = colors.onSurfaceVariant, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                if (selected.isNotEmpty()) FileIcon(R.drawable.launcher_close, t("清空选择"), !pending) { selected = emptyMap() }
+                if (selected.isNotEmpty()) FileIcon(R.drawable.launcher_close, t("Clear selection"), !pending) { selected = emptyMap() }
                 if ((listing?.optInt("total") ?: 0) > 100) {
-                    FileIcon(R.drawable.launcher_arrow, t("上一页文件"), !pending && offset > 0, reverse = true) { offset = (offset - 100).coerceAtLeast(0) }
-                    FileIcon(R.drawable.launcher_arrow, t("下一页文件"), !pending && listing?.optBoolean("hasMore") == true) { offset += 100 }
+                    FileIcon(R.drawable.launcher_arrow, t("Previous page of files"), !pending && offset > 0, reverse = true) { offset = (offset - 100).coerceAtLeast(0) }
+                    FileIcon(R.drawable.launcher_arrow, t("Next page of files"), !pending && listing?.optBoolean("hasMore") == true) { offset += 100 }
                 }
-                LibrarySurfaceButton(t(if (pending && cancelTask != null) "取消任务" else "取消"), enabled = !pending || (handlingSelection && cancelTask != null), onClick = {
+                LibrarySurfaceButton(t(if (pending && cancelTask != null) "Cancel task" else "Cancel"), enabled = !pending || (handlingSelection && cancelTask != null), onClick = {
                     if (!pending) onDismiss() else cancelTask?.invoke()
                 }, modifier = Modifier.height(38.dp), compact = true)
                 Button(enabled = !pending && ready && listing != null &&
@@ -438,12 +434,12 @@ internal fun SharedFilePicker(
                         }
                     }) {
                     val confirm = when {
-                        pending -> t("正在处理…")
-                        destinationMode -> t("保存到此目录")
-                        mixed -> t("导入")
-                        kind == "image" -> t("使用此图片")
-                        selected.isNotEmpty() -> t("导入 {count} 个文件").replace("{count}", selected.size.toString())
-                        else -> t("导入")
+                        pending -> t("Processing…")
+                        destinationMode -> t("Save to this folder")
+                        mixed || kind == "translation" -> t("Import")
+                        kind == "image" -> t("Use this image")
+                        selected.isNotEmpty() -> t("Import files ({count})").replace("{count}", selected.size.toString())
+                        else -> t("Import")
                     }
                     Text(confirm, fontSize = 12.sp, maxLines = 1)
                 }

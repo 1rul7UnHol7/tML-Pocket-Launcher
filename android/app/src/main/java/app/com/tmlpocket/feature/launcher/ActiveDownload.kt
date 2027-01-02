@@ -5,7 +5,7 @@ import org.json.JSONObject
 
 /** Progress belongs to one transfer. Cancellation and the start of commit are mutually exclusive. */
 internal class ActiveDownload(val id: Long, val method: String, val contentKey: String) {
-    var message = "正在处理…"
+    var message = "Processing…"
     var progress = -1
     var lastProgressNanos = 0L
     @Volatile var waitingForInstall = false
@@ -17,12 +17,12 @@ internal class ActiveDownload(val id: Long, val method: String, val contentKey: 
     private val canCancel get() = !cancelled && !installing && !(method == "download" && waitingForInstall)
 
     @Synchronized fun cancel() {
-        check(canCancel) { "下载已结束，正在等待或执行安装" }
+        check(canCancel) { "Download finished. Installation is queued or in progress." }
         cancelled = true
     }
 
     @Synchronized fun beginInstall() {
-        if (cancelled) throw InterruptedIOException("操作已取消")
+        if (cancelled) throw InterruptedIOException("Operation canceled.")
         installing = true
     }
 

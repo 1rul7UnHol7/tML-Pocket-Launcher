@@ -1,5 +1,6 @@
 package app.com.tmlpocket.feature.launcher.ui
 
+import app.com.tmlpocket.core.ui.launcherColors
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.*
@@ -41,12 +42,12 @@ internal fun TmlSetupHeader(ui: LauncherUi, filters: Boolean, toggle: () -> Unit
     Row(Modifier.fillMaxWidth()
         .padding(start = 14.dp, end = 10.dp, top = 6.dp, bottom = 4.dp),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        Text(ui.t("tModLoader 版本"), Modifier.weight(1f), style = MaterialTheme.typography.titleLarge)
+        Text(ui.t("tModLoader versions"), Modifier.weight(1f), style = MaterialTheme.typography.titleLarge)
         LauncherButton(onClick = toggle, selected = filters) {
-            Text(ui.t("筛选"), style = MaterialTheme.typography.labelLarge)
+            Text(ui.t("Filters"), style = MaterialTheme.typography.labelLarge)
         }
         LauncherButton(onClick = close) {
-            Text(ui.t("关闭"), style = MaterialTheme.typography.labelLarge)
+            Text(ui.t("Close"), style = MaterialTheme.typography.labelLarge)
         }
     }
     HorizontalDivider(thickness = 2.dp, color = colors.outline)
@@ -76,7 +77,7 @@ internal fun TmlInstallButton(ui: LauncherUi, tag: String, message: String, feat
     var confirm by rememberSaveable(tag) { mutableStateOf(false) }
     LauncherButton(onClick = { confirm = true }, selected = featured,
         contentPadding = PaddingValues(horizontal = 10.dp, vertical = 5.dp)) {
-        Text(ui.t("下载并安装"), style = MaterialTheme.typography.labelLarge)
+        Text(ui.t("Download and install"), style = MaterialTheme.typography.labelLarge)
     }
     if (confirm) Dialog(onDismissRequest = { confirm = false }) {
         TmlSetupFrame(Modifier.widthIn(max = 440.dp).fillMaxWidth()) {
@@ -84,8 +85,8 @@ internal fun TmlInstallButton(ui: LauncherUi, tag: String, message: String, feat
                 Text("tModLoader $tag", style = MaterialTheme.typography.titleLarge)
                 Text(message, style = MaterialTheme.typography.bodyLarge)
                 FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp, Alignment.End)) {
-                    LauncherButton(onClick = { confirm = false }) { Text(ui.t("取消")) }
-                    LauncherButton(onClick = { confirm = false; onInstall() }, selected = true) { Text(ui.t("下载并安装")) }
+                    LauncherButton(onClick = { confirm = false }) { Text(ui.t("Cancel")) }
+                    LauncherButton(onClick = { confirm = false; onInstall() }, selected = true) { Text(ui.t("Download and install")) }
                 }
             }
         }

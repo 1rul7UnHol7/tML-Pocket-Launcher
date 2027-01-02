@@ -2,6 +2,7 @@ using System;
 using Microsoft.Xna.Framework;
 using Terraria;
 using Terraria.DataStructures;
+using Terraria.GameContent.Creative;
 using Terraria.GameContent.Golf;
 using Terraria.GameInput;
 using Terraria.ID;
@@ -40,7 +41,10 @@ internal readonly struct MobileStickRange
 
 		origin = MobileWorldInteraction.ToScreen(player.Center);
 		int extra = ExtraTiles(player, item);
-		throwRadius = Vector2.Max(Vector2.Zero, new Vector2(Player.tileRangeX + extra + 1, Player.tileRangeY + extra + 1) * 16f);
+		bool extended = Main.GameModeInfo.IsJourneyMode
+			&& CreativePowerManager.Instance.GetPower<CreativePowers.FarPlacementRangePower>() is { } power
+			&& power.GetIsUnlocked() && power.IsEnabledForPlayer(player.whoAmI);
+		throwRadius = ThrowRadius(Player.tileRangeX, Player.tileRangeY, extra, extended);
 
 		// This tML version exposes GetRanges but not the mobile GetWorldRegion.
 		TileReachCheckSettings.Simple.GetRanges(player, out int rx, out int ry);
@@ -54,6 +58,11 @@ internal readonly struct MobileStickRange
 		min = Vector2.Clamp(Vector2.Min(a, b), first, last);
 		max = Vector2.Clamp(Vector2.Max(a, b), first, last);
 	}
+
+	// Mobile starts at 5 by 3 tiles. The desktop base is 5 by 4, doubled
+	// before Journey bonuses. Only compensate the throw, leaving reach checks intact.
+	internal static Vector2 ThrowRadius(int x, int y, int extra, bool extended) =>
+		Vector2.Max(Vector2.Zero, new Vector2(x + extra + 1, y + extra + 1 - (extended ? 2 : 1)) * 16f);
 
 	private static int ExtraTiles(Player player, Item item)
 	{
@@ -75,9 +84,8 @@ internal readonly struct MobileStickRange
 	internal Vector2 DirectionTarget(Vector2 playerCenter, Vector2 axis) =>
 		MobileStickMotion.RayTarget(playerCenter, axis * (Math.Max(throwRadius.X, throwRadius.Y) * zoom), min, max);
 
-	internal Vector2 Advance(Vector2 current, Vector2 finger, float radius, bool smart, float sensitivity, out Vector2 target)
+	internal Vector2 Advance(Vector2 current, Vector2 finger, float padRadius, Vector2 axis, bool smart, float sensitivity, out Vector2 target)
 	{
-		Vector2 axis = MobileStickMotion.TouchAxis(finger, radius);
 		Vector2 desired = current;
 		if (axis != Vector2.Zero) {
 			if (smart) {
@@ -87,8 +95,9 @@ internal readonly struct MobileStickRange
 			} else {
 				// The physical pad offset stops at the rim. Travel beyond it still
 				// contributes through the length of the unclipped touch axis.
-				Vector2 pad = finger / Math.Max(1f, finger.Length() / radius);
-				Vector2 delta = MobileStickMotion.Truncate(pad / zoom) * (3f * sensitivity * Math.Max(1f, axis.Length()));
+				float travel = Math.Max(1f, axis.Length());
+				Vector2 physical = finger / Math.Max(1f, finger.Length() / padRadius);
+				Vector2 delta = MobileStickMotion.Truncate(physical / zoom) * (3f * sensitivity * travel);
 				desired = Vector2.Clamp(delta, -throwRadius, throwRadius);
 			}
 		}

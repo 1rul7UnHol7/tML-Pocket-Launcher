@@ -46,7 +46,8 @@ jobs:
         run: |
           gh api --paginate --slurp "repos/$GITHUB_REPOSITORY/releases?per_page=100" > "$RUNNER_TEMP/releases.json" || printf '[]\n' > "$RUNNER_TEMP/releases.json"
           node scripts/website/build.mjs "$RUNNER_TEMP/launcher-site" "$RUNNER_TEMP/releases.json"
-          for required in index.html en.html styles.css language.js liquid-glass.js assets/1.jpg assets/2.jpg news-zh-CN.json news-en.json; do
+          node scripts/website/check.mjs "$RUNNER_TEMP/launcher-site"
+          for required in index.html en.html zh-CN.html architecture.html architecture.css architecture.js styles.css language.js liquid-glass.js assets/1.jpg assets/launcher-icon.png news-zh-CN.json news-en.json; do
             test -s "$RUNNER_TEMP/launcher-site/$required"
           done
       - uses: actions/upload-pages-artifact@v3

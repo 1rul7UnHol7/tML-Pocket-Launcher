@@ -2,8 +2,8 @@
 #define DOTNETHOST_CONTEXT_HPP
 
 /**
- * Hostfxr 运行上下文
- * 仅保留命令行运行上下文（HostfxrContextForCommandLine）
+ * Hostfxr execution context.
+ * Only command-line startup is supported.
  */
 
 #include <memory>
@@ -15,8 +15,8 @@ namespace dotnethost {
 class Hostfxr;
 
 /**
- * 命令行运行上下文
- * 通过 Hostfxr::initialize_for_command_line() 创建
+ * Command-line execution context.
+ * Created by Hostfxr::initialize_for_command_line().
  */
 class HostfxrContextForCommandLine {
 public:
@@ -26,20 +26,20 @@ public:
     );
     ~HostfxrContextForCommandLine();
 
-    // 禁止拷贝，允许移动
+    // Move-only handle.
     HostfxrContextForCommandLine(const HostfxrContextForCommandLine&) = delete;
     HostfxrContextForCommandLine& operator=(const HostfxrContextForCommandLine&) = delete;
     HostfxrContextForCommandLine(HostfxrContextForCommandLine&& other) noexcept;
     HostfxrContextForCommandLine& operator=(HostfxrContextForCommandLine&& other) noexcept;
 
     /**
-     * 运行应用程序（阻塞直到应用退出）
-     * @return 应用退出码或托管错误码
+     * Run the application and wait for it to exit.
+     * @return The application exit code or a managed error code.
      */
     AppOrHostingResult run_app();
 
     /**
-     * 显式关闭上下文（析构函数也会自动关闭）
+     * Close explicitly or let the destructor close the context.
      */
     void close();
 

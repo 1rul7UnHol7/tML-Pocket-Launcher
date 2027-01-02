@@ -1,0 +1,25 @@
+{
+  "skill_name": "legacy-code-cleanup",
+  "evals": [
+    {
+      "id": 1,
+      "prompt": "旧版浏览器预览已经停用，清理相关源码、测试、依赖和构建脚本。图标工具和 Android 应用仍需正常工作。",
+      "expected_output": "Retire preview-only inputs, suites and build commands. Trace shared dependencies and licenses, preserve native UI and login checks, verify the surviving tools and inspect the APK for excluded assets."
+    },
+    {
+      "id": 2,
+      "prompt": "A launcher settings panel moved from Compose to Rust. Its old tests cover a deleted widget, invalid settings fallback and translated warnings. Clean up the tests.",
+      "expected_output": "Remove widget-only assertions and exclusive fixtures. Preserve resolver and locale coverage, migrate visible behavior to the active renderer, run the relevant suites and explain changes in discovered test counts."
+    },
+    {
+      "id": 3,
+      "prompt": "审查旧存档恢复逻辑和相关测试是否可以删。LegacySaveRecoveryTest 只在升级和中断导入时用到。先给结论，不要修改文件。",
+      "expected_output": "Trace upgrade and interrupted-import recovery paths, retain coverage for supported data and report evidence without modifying the repository."
+    },
+    {
+      "id": 4,
+      "prompt": "After removing a module the CI test filter finds zero tests. The previous run also showed a failure in a shared fixture. Check whether cleanup is complete.",
+      "expected_output": "Identify the stale filter and surviving consumers of the fixture. Distinguish missing test discovery from a passing run, investigate the original failure and report any unverified coverage."
+    }
+  ]
+}

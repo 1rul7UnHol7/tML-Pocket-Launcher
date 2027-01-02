@@ -39,13 +39,13 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
-import app.com.tmlpocket.feature.launcher.LauncherSettings
+import app.com.tmlpocket.feature.settings.LauncherSettings
 import app.com.tmlpocket.feature.launcher.LoadingArtwork
 import app.com.tmlpocket.feature.launcher.LoadingMusicPlayer
-import app.com.tmlpocket.feature.launcher.launcherThemeStyle
+import app.com.tmlpocket.feature.settings.launcherThemeStyle
 import app.com.tmlpocket.feature.launcher.ui.AdaptiveOrbitStage
 import app.com.tmlpocket.feature.launcher.ui.LauncherTheme
-import app.com.tmlpocket.feature.launcher.LauncherStrings
+import app.com.tmlpocket.core.localization.LauncherStrings
 import app.com.tmlpocket.feature.launcher.ui.localized
 import app.com.tmlpocket.feature.launcher.ui.LoadingUiConfig
 import app.com.tmlpocket.feature.launcher.ui.ModLoadIconLoader
@@ -374,10 +374,10 @@ internal class ModReloadOverlay(
         )
         val displayPercent = (animatedFraction * 100f).roundToInt().coerceIn(0, 100)
         val counterText = if (snap.active && snap.index > 0 && snap.total > 0) "${snap.index}/${snap.total}" else ""
-        val titleText = if (snap.active) snap.displayTitle() else bootDetail.ifBlank { t("正在启动游戏") }
+        val titleText = if (snap.active) snap.displayTitle() else bootDetail.ifBlank { t("Starting game") }
         val subDetailText = if (snap.active) {
             listOf(snap.stageLabel, snap.sub).filter { it.isNotBlank() }.joinToString(" · ")
-                .ifBlank { if (isColdBoot) t("正在加载模组…") else t("正在重新加载模组…") }
+                .ifBlank { if (isColdBoot) t("Loading mods…") else t("Reloading mods…") }
         } else {
             ""
         }
@@ -597,10 +597,10 @@ private fun BootCancelPill(
         ) {
             Text(
                 text = t(when {
-                    skippable && cancelling -> "正在跳过…"
-                    skippable -> "跳过"
-                    cancelling -> "正在取消…"
-                    else -> "取消"
+                    skippable && cancelling -> "Skipping…"
+                    skippable -> "Skip"
+                    cancelling -> "Canceling…"
+                    else -> "Cancel"
                 }),
                 color = textColor.copy(alpha = if (cancelling) 0.65f else 1f),
                 fontSize = 12.sp,

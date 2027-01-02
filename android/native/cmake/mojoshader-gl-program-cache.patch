@@ -1,0 +1,13 @@
+--- a/MojoShader/mojoshader_opengl.c
++++ b/MojoShader/mojoshader_opengl.c
+@@ -2374,4 +2374,10 @@
+
+
++void MOJOSHADER_glDisableProgramCache(MOJOSHADER_glContext *context)
++{
++    context->program_cache_checked = 1;
++    context->program_cache_enabled = 0;
++}
++
+ void MOJOSHADER_glMakeContextCurrent(MOJOSHADER_glContext *_ctx)
+ {

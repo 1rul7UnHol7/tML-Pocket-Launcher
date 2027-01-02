@@ -9,16 +9,13 @@ namespace MobileJoystick;
 
 internal sealed class MobileAssignedKeybinds : MobileSystem
 {
-    // These are display names for a touch control, outside the physical keyboard/gamepad names.
-    private const string EnglishTouch = "Touch";
-    private const string ChineseTouch = "触摸";
     private readonly HashSet<string> assigned = new(StringComparer.Ordinal);
     private readonly HashSet<List<string>> published = new();
     private IDisposable preferencesHook;
     private string touchLabel;
     private string dash;
     private readonly record struct LayoutState(MobileCustomPreset Preset, List<MobileCustomControl> Controls,
-        int ControlCount, bool BuiltinWheel, int RegisteredCount, int WheelRevision, string Culture, PlayerInputProfile Profile);
+        int ControlCount, bool BuiltinWheel, int RegisteredCount, string Culture, PlayerInputProfile Profile);
     private LayoutState? layoutState;
 
     private delegate Dictionary<string, List<string>> WritePreferences(KeyConfiguration config);
@@ -38,7 +35,7 @@ internal sealed class MobileAssignedKeybinds : MobileSystem
         preferencesHook?.Dispose();
     }
 
-    private static bool IsTouch(string name) => name is EnglishTouch or ChineseTouch;
+    private static bool IsTouch(string name) => MobileControlsText.IsTouchName(name);
     private static bool IsPhysical(string name) => !string.IsNullOrWhiteSpace(name) && !IsTouch(name)
         && !string.Equals(name, "None", StringComparison.OrdinalIgnoreCase);
 
@@ -69,10 +66,10 @@ internal sealed class MobileAssignedKeybinds : MobileSystem
         if (config == null || profile == null) return;
         var preset = MobileJoystickLayout.GetCustomPreset(config);
         bool builtin = preset == null || preset.UseMobileLayoutPositions;
-        var controls = config.VirtualControlsEnabled && !builtin ? preset.Controls : null;
+        var controls = config.EnableMobileControls && !builtin ? preset.Controls : null;
         var state = new LayoutState(preset, controls, controls?.Count ?? 0,
             config.EnableMobileControls && builtin && config.ShowModHotkeyWheel,
-            PlayerInput.Triggers.Current.KeyStatus.Count, MobileModKeybinds.WheelRevision, culture, profile);
+            PlayerInput.Triggers.Current.KeyStatus.Count, culture, profile);
         // The editor commits a cloned preset on Apply, including when rebinding in the same slot.
         // A generic dash button advertises its selected mod key only during the dispatch frame.
         string currentDash = MobileDashInput.ModKeyThisFrame;
@@ -83,7 +80,7 @@ internal sealed class MobileAssignedKeybinds : MobileSystem
             if (dash != null) assigned.Add(dash);
             if (state.BuiltinWheel) assigned.UnionWith(MobileModKeybinds.WheelSlots);
             if (controls != null) foreach (var control in controls) Collect(control);
-            touchLabel = culture == "zh-Hans" ? ChineseTouch : EnglishTouch;
+            touchLabel = MobileControlsText.Format(culture, "Touch");
             // Profile copies made by the native controls screen may contain a previous layout's label.
             foreach (var mode in profile.InputModes.Values)
                 foreach (var (name, keys) in mode.KeyStatus)

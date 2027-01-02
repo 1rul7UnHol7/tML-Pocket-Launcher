@@ -15,7 +15,7 @@ internal fun readReleaseCatalog(
         "auto" -> preferred
         "gitee" -> TmlReleaseClient(TmlReleaseSource.GITEE)
         "github" -> TmlReleaseClient(TmlReleaseSource.GITHUB)
-        else -> error("无效的 tModLoader 下载源")
+        else -> error("Invalid tModLoader download source.")
     }
     val number = params.optInt("page", 1)
     var pinnedOnly = false

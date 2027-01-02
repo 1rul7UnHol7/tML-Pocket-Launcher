@@ -317,25 +317,6 @@
  			/* Remove this texture from the sampler cache */
  			renderer->textures[i] = &NullTexture;
  		}
-@@ -6910,6 +7053,18 @@
- 	);
- 	LoadEntryPoints(renderer, driverInfo, debugMode);
- 
-+	/* Compatibility layers may export GLES3 symbols for an older context. */
-+	uint8_t es3 = renderer->useES3 && versionStr &&
-+		SDL_strncmp(versionStr, "OpenGL ES ", 10) == 0 && SDL_atoi(versionStr + 10) >= 3;
-+	renderer->supports_TextureStorage2D &= es3 && SDL_GetHintBoolean("TML_GLES_TEXTURE_STORAGE", 1);
-+	renderer->supports_SamplerObjects &= es3 && SDL_GetHintBoolean("TML_GLES_SAMPLER_OBJECTS", 1);
-+	if (es3)
-+	{
-+		FNA3D_LogInfo("GLES texture storage %s, sampler objects %s",
-+			renderer->supports_TextureStorage2D ? "enabled" : "disabled",
-+			renderer->supports_SamplerObjects ? "enabled" : "disabled");
-+	}
-+
- 	/* Check environment variable to disable glMapBufferRange optimization */
- 	/* This is needed for Vulkan-translated renderers (zink, angle, gl4es+angle) */
- 	const char *useMapBufferRange = SDL_getenv("FNA3D_OPENGL_USE_MAP_BUFFER_RANGE");
 @@ -7145,6 +7300,16 @@
  		);
  	}

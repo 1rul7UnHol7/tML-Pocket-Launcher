@@ -1,0 +1,29 @@
+name: Source placement
+
+on:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  placement:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Check out patch sources
+        run: git submodule update --init -- external/tML-Pocket-Patches
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Check project structure and test the rules
+        shell: pwsh
+        run: |
+          ./scripts/checks/check-layout.ps1
+          python -m unittest discover -s scripts/checks -p 'test_*.py'
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          python -m unittest discover -s external/tML-Pocket-Patches/scripts/checks -p 'test_*.py'
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: "10.0.x"
+      - run: python scripts/checks/check_managed_format.py

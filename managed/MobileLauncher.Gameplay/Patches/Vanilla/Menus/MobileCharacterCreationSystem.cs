@@ -31,7 +31,7 @@ public sealed class MobileCharacterCreationSystem : MobileSystem
 	private Vector2 pointer, start;
 	private Vector3 sliderHsl;
 	private float scale, ox, oy;
-	private bool Active => UiTextureAssets.Available && Available && !Main.dedServ && Main.gameMenu && Main.menuMode == 888 && Main.MenuUI?.CurrentState is UICharacterCreation && MobileJoystickConfig.Instance?.EnableMobileControls == true && !PlayerInput.UsingGamepad;
+	private bool Active => UiTextureAssets.Available && Available && !Main.dedServ && Main.gameMenu && Main.menuMode == 888 && Main.MenuUI?.CurrentState is UICharacterCreation && MobileJoystickConfig.Instance?.EnableMobileControls == true && !MobileJoystickInput.UseNativeInterface;
 	private static string T(string key) => MobileSettingsCatalog.Text(key);
 	public override void Load() { if (!Main.dedServ) { On_UserInterface.Draw += DrawNative; On_UserInterface.Update += UpdateNative; On_Main.DrawMenu += DrawMenu; } }
 	public override void Unload() { if (Main.dedServ) return; FinishInput(false); On_UserInterface.Draw -= DrawNative; On_UserInterface.Update -= UpdateNative; On_Main.DrawMenu -= DrawMenu; }

@@ -21,7 +21,7 @@ internal class Workspace(private val context: Context) {
         val saved = prefs.getString("tree", null)
         if (saved != null) runCatching {
             val tree = tree(Uri.parse(saved))
-            root = prefs.getString("child", "")!!.takeIf { it.isNotEmpty() }?.let { tree.findFile(it) ?: error("项目已移动") } ?: tree
+            root = prefs.getString("child", "")!!.takeIf { it.isNotEmpty() }?.let { tree.findFile(it) ?: error("Project moved") } ?: tree
             check(root.isDirectory && root.canRead())
             return project(false)
         }
@@ -34,16 +34,16 @@ internal class Workspace(private val context: Context) {
             check(pending.renameTo(sample))
         }
         root = DocumentFile.fromFile(sample)
-        return project(true).copy(warning = if (saved != null) "上次的项目无法访问，请重新选择目录" else "")
+        return project(true).copy(warning = if (saved != null) "The previous project is inaccessible. Select its folder again." else "")
     }
 
-    private fun project(sample: Boolean) = Project(root.name ?: "模组项目", root.uri.toString(), sample)
+    private fun project(sample: Boolean) = Project(root.name ?: "Mod project", root.uri.toString(), sample)
     fun openLocal(dir: File): Project {
-        require(dir.isDirectory && File(dir, "build.txt").isFile) { "源码项目已移动或缺少 build.txt" }
+        require(dir.isDirectory && File(dir, "build.txt").isFile) { "The project has moved or build.txt is missing" }
         root = DocumentFile.fromFile(dir)
         return project(false)
     }
-    private fun tree(uri: Uri) = requireNotNull(DocumentFile.fromTreeUri(context, uri)) { "目录不可访问" }
+    private fun tree(uri: Uri) = requireNotNull(DocumentFile.fromTreeUri(context, uri)) { "Folder inaccessible" }
 
     fun select(uri: Uri, action: String, name: String): Project {
         val parent = tree(uri)
@@ -53,10 +53,10 @@ internal class Workspace(private val context: Context) {
             else -> ""
         }
         val selected = if (action == "open") {
-            require(parent.findFile("build.txt")?.isFile == true) { "请选择包含 build.txt 的模组项目目录" }
+            require(parent.findFile("build.txt")?.isFile == true) { "Select a mod project folder containing build.txt" }
             parent
         } else {
-            require(child.matches(Regex("[A-Za-z_][A-Za-z0-9_]{0,63}"))) { "内部名只能用字母、数字及下划线，不能以数字开头" }
+            require(child.matches(Regex("[A-Za-z_][A-Za-z0-9_]{0,63}"))) { "Use letters, digits and underscores. The name cannot start with a digit." }
             val dest = create(parent, child, true)
             try {
                 if (action == "export") copyTree(root, dest) else scaffold(dest, child)
@@ -82,39 +82,39 @@ internal class Workspace(private val context: Context) {
 
     private fun join(parent: String, name: String) = if (parent.isEmpty()) name else "$parent/$name"
     private fun validate(name: String) = require(name.isNotBlank() && name !in listOf(".", "..") &&
-        name.none { it == '/' || it == '\\' || it.code < 32 }) { "文件名无效" }
+        name.none { it == '/' || it == '\\' || it.code < 32 }) { "Invalid file name" }
     private fun resolve(path: String): DocumentFile = if (path.isEmpty()) root else
         path.split('/').fold(root) { dir, name ->
             validate(name)
-            dir.findFile(name) ?: error("找不到 $path，请刷新目录")
+            dir.findFile(name) ?: error("Could not find $path. Refresh the folder.")
         }
 
     private fun create(parent: DocumentFile, name: String, dir: Boolean): DocumentFile {
-        require(parent.isDirectory && parent.findFile(name) == null) { "目录不可用或已有同名文件" }
+        require(parent.isDirectory && parent.findFile(name) == null) { "The folder is unavailable or the file already exists" }
         if (parent.uri.scheme == "file") {
             val out = File(parent.uri.path!!, name)
-            check(if (dir) out.mkdir() else out.createNewFile()) { "创建失败" }
+            check(if (dir) out.mkdir() else out.createNewFile()) { "Could not create item" }
             return DocumentFile.fromFile(out)
         }
         val file = (if (dir) parent.createDirectory(name) else parent.createFile("application/octet-stream", name))
-            ?: error("创建失败，请检查目录写入权限")
+            ?: error("Could not create item. Check folder write permissions.")
         if (file.name != name && (!file.renameTo(name) || file.name != name)) {
             file.delete()
-            error("目录服务无法使用指定文件名")
+            error("The document provider cannot use that file name")
         }
         return file
     }
 
     private val limit = 2 * 1024 * 1024
     private fun bytes(file: DocumentFile): ByteArray {
-        require(file.isFile && file.length() <= limit) { "请选择 2 MiB 以内的文本文件" }
+        require(file.isFile && file.length() <= limit) { "Choose a text file no larger than 2 MiB" }
         return requireNotNull(context.contentResolver.openInputStream(file.uri)).use { input ->
             val out = ByteArrayOutputStream()
             val buffer = ByteArray(8192)
             while (true) {
                 val count = input.read(buffer)
                 if (count < 0) break
-                require(out.size() + count <= limit) { "文件超过 2 MiB" }
+                require(out.size() + count <= limit) { "File exceeds 2 MiB" }
                 out.write(buffer, 0, count)
             }
             out.toByteArray()
@@ -125,22 +125,22 @@ internal class Workspace(private val context: Context) {
     fun read(path: String): Source {
         val raw = bytes(resolve(path))
         val text = Charsets.UTF_8.newDecoder().decode(ByteBuffer.wrap(raw)).toString()
-        require('\u0000' !in text) { "此文件不是 UTF-8 文本" }
+        require('\u0000' !in text) { "This file is not UTF-8 text" }
         return Source(text, version(raw))
     }
 
     fun save(path: String, expected: String, text: String): String {
         val file = resolve(path)
         val raw = text.toByteArray()
-        require(raw.size <= limit) { "文件超过 2 MiB" }
-        check(version(bytes(file)) == expected) { "磁盘文件已被修改。请保留编辑内容后重新打开文件。" }
+        require(raw.size <= limit) { "File exceeds 2 MiB" }
+        check(version(bytes(file)) == expected) { "The file on disk has changed. Save a copy of your edits before reopening it." }
         write(file, raw)
-        check(bytes(file).contentEquals(raw)) { "写入未完成，编辑内容已保留" }
+        check(bytes(file).contentEquals(raw)) { "Write incomplete. Your edits have been kept." }
         return version(raw)
     }
 
     private fun write(file: DocumentFile, raw: ByteArray) {
-        requireNotNull(context.contentResolver.openOutputStream(file.uri, "rwt")) { "文件无法写入" }.use { it.write(raw) }
+        requireNotNull(context.contentResolver.openOutputStream(file.uri, "rwt")) { "Cannot write to file" }.use { it.write(raw) }
     }
     internal fun copyTree(from: DocumentFile, to: DocumentFile) {
         for (entry in from.listFiles()) {
@@ -161,7 +161,7 @@ internal class Workspace(private val context: Context) {
         validate(name)
         val staging = java.nio.file.Files.createTempDirectory(context.cacheDir.toPath(), "studio-build-").toFile()
         fun copy(from: DocumentFile, to: File) {
-            check(to.mkdir()) { "无法创建编译目录" }
+            check(to.mkdir()) { "Could not create the build folder" }
             for (entry in from.listFiles()) {
                 val leaf = requireNotNull(entry.name)
                 validate(leaf)
@@ -174,7 +174,7 @@ internal class Workspace(private val context: Context) {
             }
         }
         try {
-            return File(staging, name).also { copy(root, it); check(File(it, "build.txt").isFile) { "项目缺少 build.txt" } }
+            return File(staging, name).also { copy(root, it); check(File(it, "build.txt").isFile) { "Missing project build.txt" } }
         } catch (error: Exception) {
             staging.deleteRecursively()
             throw error

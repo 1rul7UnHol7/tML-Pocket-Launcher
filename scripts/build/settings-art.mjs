@@ -2,14 +2,16 @@
 // inset grid. Keep each silhouette legible at the 24 px row-icon size.
 import { Tile, clear, ramp } from './pixel-tile.mjs';
 
-const steel=ramp('111b32 244059 507b98 86bac8 c0e5df eeffdf');
 const brass=ramp('2b1122 68302b 9d4929 d68930 f2bd56 fff0a1');
 const silver=ramp('261325 51354b 866472 b18785 e6bf9f fff0cf');
 const jade=ramp('11253b 154364 15798d 2daea8 74e6c6 dbfed6');
 const ruby=ramp('2e1024 68142b 9e1935 dc293e ff735c ffdb84');
 
-export function settingsSymbol(name, red) {
-  const t=new Tile(20), m=red?brass:steel, s=red?silver:steel, j=red?ruby:jade;
+const steel=ramp('14172f 303b69 586fae 8caddb c4d9f2 f3f7ff');
+const blue=ramp('1d1d40 303069 47539c 7285cf 9dc4e3 def5fd');
+
+export function settingsSymbol(name,themed) {
+  const t=new Tile(20), m=themed?brass:steel, s=themed?silver:steel, j=themed?ruby:blue;
   const b=brass,ink=m[0];
   const stamp=(x,y,rows,p=m)=>t.stamp(x,y,rows,p);
   const line=(x,y,u,v,c,w=1)=>t.line(x,y,u,v,c,w);
@@ -91,7 +93,7 @@ export function settingsSymbol(name, red) {
       break;
     case 'Tab2':
       rect(1,3,18,12,m[2]);rect(2,3,16,1,m[4]);rect(2,4,16,10,ink);
-      rect(3,5,14,8,red?'#a1354b':'#3c899d');
+      rect(3,5,14,8,themed?'#a1354b':'#3c899d');
       rect(12,6,3,3,b[4]);rect(12,6,2,1,b[5]);
       t.face(j[1],3,12,8,6,12,11,15,9,17,12,17,13,3,13);
       line(6,9,8,7,s[5]);line(8,7,10,9,s[3]);
@@ -126,15 +128,11 @@ export function settingsSymbol(name, red) {
       for(let side of [false,true])t.stamp(2,6,['5543....','.5443...','..5443..','...5433.','....5433','.....543','......43','.......3'],m,side);
       break;
     case 'PlayerSliderKnob':
-      if(red){
-        stamp(3,1,['......55......','.....5655.....','....554435....','...54222235...','..5421111235..',
+      if(!themed)return null;
+      stamp(3,1,['......55......','.....5655.....','....554435....','...54222235...','..5421111235..',
           '.54211..11235.','54211....11235','5321......1234','4321......1233','4321......1233',
           '4321......1233','34211....11232','.34211..11232.','..3421111232..','...34222232...',
           '....344432....','.....3432.....','......32......'],[...m,m[5]]);
-      }else{
-        t.box(2,5,m[1]);t.box(3,4,m[4]);t.box(4,4,m[2]);t.box(5,3,ink);
-        rect(7,3,6,1,m[5]);rect(7,16,6,1,m[3]);
-      }
       stamp(6,5,['...45...','..4543..','.454432.','45443321','44433321','43333221','33222211','.322211.','..3211..','...21...'],j);
       break;
     default:return null;

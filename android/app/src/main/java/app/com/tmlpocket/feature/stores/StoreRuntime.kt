@@ -12,9 +12,9 @@ import app.com.tmlpocket.R
 import app.com.tmlpocket.core.platform.NativeCoreClr
 import app.com.tmlpocket.core.platform.loadNativeLibrary
 import app.com.tmlpocket.core.runtime.AssetBootstrap
-import app.com.tmlpocket.core.runtime.DotnetRuntime
+import app.com.tmlpocket.core.config.DotnetRuntime
 import app.com.tmlpocket.core.runtime.GameRuntime
-import app.com.tmlpocket.feature.launcher.LauncherSettings
+import app.com.tmlpocket.feature.settings.LauncherSettings
 import java.io.File
 import java.io.IOException
 import java.util.UUID
@@ -63,10 +63,10 @@ internal object StoreRuntime {
                                 runtime.absolutePath,
                             )
                         failure = GameRuntime.componentFailure(context, storeRuntime, result) {
-                            "商店运行时已退出（$result）：$it"
+                            "Store runtime exited ($result): $it"
                         }
                     } catch (error: Throwable) {
-                        failure = "商店运行时启动失败：${error.message}"
+                        failure = "Store runtime failed to start: ${error.message}"
                     }
                 },
                 "managed-stores",
@@ -85,7 +85,7 @@ internal object StoreRuntime {
             }
             Thread.sleep(80)
         }
-        throw IOException("商店运行时准备超时，请重新打开启动器")
+        throw IOException("The store runtime timed out during startup. Reopen the launcher.")
     }
 
     fun request(
@@ -96,9 +96,9 @@ internal object StoreRuntime {
         progress: (String, Int) -> Unit = { _, _ -> },
     ): Any {
         val endpoint = ensureStarted(context.applicationContext)
-        val transferId = if (method in setOf("steam.download", "gog.download", "workshop.download", "gog.import"))
+        val transferId = if (method in setOf("gog.download", "workshop.download", "gog.import"))
             UUID.randomUUID().toString() else null
-        if (cancelled()) throw java.io.InterruptedIOException("操作已取消")
+        if (cancelled()) throw java.io.InterruptedIOException("Operation canceled.")
         LocalSocket().use { socket ->
             socket.connect(endpoint)
             val output = socket.outputStream.bufferedWriter(Charsets.UTF_8)
@@ -127,7 +127,7 @@ internal object StoreRuntime {
             var cancelSent = false
             while (SystemClock.elapsedRealtime() < deadline) {
                 if (cancelled() && !cancelSent) {
-                    if (transferId == null) throw java.io.InterruptedIOException("操作已取消")
+                    if (transferId == null) throw java.io.InterruptedIOException("Operation canceled.")
                     cancelSent = request(context, "cancel", JSONObject().put("transferId", transferId)) == true
                 }
                 val readyCount = try {
@@ -138,12 +138,12 @@ internal object StoreRuntime {
                 }
                 if (readyCount == 0) continue
                 val count = input.read(buffer)
-                if (count < 0) throw IOException("商店连接已关闭，请重试")
+                if (count < 0) throw IOException("The store connection closed. Try again.")
                 for (index in 0 until count) {
                     val byte = buffer[index].toInt()
                     if (byte != 10) {
                         partial.write(byte)
-                        require(partial.size() <= responseLimit) { "运行时返回的数据过大" }
+                        require(partial.size() <= responseLimit) { "The runtime response is too large." }
                         continue
                     }
                     val line = partial.toString("UTF-8")
@@ -152,12 +152,12 @@ internal object StoreRuntime {
                     if (response.optString("event") == "progress") {
                         progress(response.optString("message"), response.optInt("progress", -1))
                     } else {
-                        check(response.optBoolean("ok")) { response.optString("error", "商店操作失败") }
+                        check(response.optBoolean("ok")) { response.optString("error", "Store operation failed.") }
                         return response.opt("data") ?: true
                     }
                 }
             }
-            throw IOException("商店请求超时，请重试")
+            throw IOException("The store request timed out. Try again.")
         }
     }
 }

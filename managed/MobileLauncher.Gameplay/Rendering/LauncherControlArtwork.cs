@@ -431,7 +431,7 @@ internal static class LauncherControlArtwork
 		else if (pe)
 			NativeControlTheme.PeRadial(batch, center, diameter, size / 2, ArtworkTint(data, tint), pose.Selected < 0);
 		else if (data.GameSurface)
-			NativeControlTheme.Radial(batch, center, diameter / 5.6f, ArtworkTint(data, tint));
+			NativeControlTheme.Radial(batch, center, diameter / (2 * RadialLayout.Expansion), ArtworkTint(data, tint));
 		else
 			Sprite(batch, SurfaceFor(data, dimensions).Texture, center, expanded, rotation, tint);
 		if (!pixel && pose.Selected >= 0) {
@@ -440,8 +440,8 @@ internal static class LauncherControlArtwork
 			Sprite(batch, highlight.Texture, center, expanded, rotation, RalControlStyle.Paint(fill, fill.A / 255f * pose.Opacity));
 		}
 		var sectors = data.Data["sectors"] as JArray;
-		float distance = MathHelper.Lerp(size * .25f, size * scale * (pixel ? .336f : .36f), pose.Travel);
-		float iconSize = Math.Min(size * .65f, size * scale * Math.Min(pixel ? .185f : .4f, 1.6f / count)) * pose.IconScale;
+		float distance = RadialLayout.Orbit(size, scale, pose.Travel);
+		float iconSize = Math.Min(size * .65f, size * scale * Math.Min(.185f, 1.6f / count)) * pose.IconScale;
 		float cellSize = Math.Min(size * .7f, size * scale * 1.68f / count) * pose.IconScale;
 		bool lines = !pixel && data.Flag("showDividers", true);
 		Color line = lines ? ColorValue(data.Data, "dividerColor", 0x66FFFFFF) : default;
@@ -455,7 +455,7 @@ internal static class LauncherControlArtwork
 				if (pixel && code == "UNKNOWN") ink *= .45f;
 				bool drawn = mod && ModKeybindArtwork.DrawRadialIcon(batch, code[8..], position, iconSize, ink);
 				string label = sectors[i].Value<string>("label");
-				if (!drawn && pixel && string.IsNullOrEmpty(label) && code?.StartsWith("ACTION_", StringComparison.Ordinal) == true
+				if (!drawn && data.GameSurface && string.IsNullOrEmpty(label) && code?.StartsWith("ACTION_", StringComparison.Ordinal) == true
 					&& Enum.TryParse(code.AsSpan(7), out MobileControlAction action))
 					drawn = MobileControlArtwork.DrawActionIcon(batch, action, position, iconSize, ink);
 				if (!drawn && !(mod && button.CustomControl?.HideModKeybindLabel == true))
@@ -467,7 +467,6 @@ internal static class LauncherControlArtwork
 					Vector2.Zero, new Vector2(diameter / 2, 1), SpriteEffects.None, 0);
 		}
 	}
-	internal static Vector2 Direction(int slot, int count) => new(MathF.Sin(slot * MathHelper.TwoPi / count), -MathF.Cos(slot * MathHelper.TwoPi / count));
 	internal static void Label(SpriteBatch batch, string text, Vector2 center, Vector2 dimensions, Color color)
 	{
 		Vector2 measure = FontAssets.MouseText.Value.MeasureString(text);

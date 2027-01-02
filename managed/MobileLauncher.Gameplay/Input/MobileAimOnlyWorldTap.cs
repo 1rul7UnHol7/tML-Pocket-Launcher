@@ -1,6 +1,5 @@
 using System;
 using Microsoft.Xna.Framework;
-using Microsoft.Xna.Framework.Input.Touch;
 using Terraria;
 using Terraria.GameInput;
 
@@ -20,7 +19,7 @@ internal static partial class MobileWorldInteraction
 	{
 		Vector2 p = touch.Position;
 		// The control hit test ignores releases. Check the endpoint as a live contact too.
-		var sample = new MobileTouchContact(touch.Id, p, TouchLocationState.Moved);
+		var sample = new MobileTouchContact(touch.Id, p, TouchPhase.Moved);
 		return p.X >= 0 && p.Y >= 0 && p.X < PlayerInput.RealScreenWidth && p.Y < PlayerInput.RealScreenHeight
 			&& !MobileJoystickInput.ContactBelongsToControl(sample) && !MobileInventorySystem.OwnsContact(touch.Id)
 			&& !MobileInventorySystem.BlocksControl(p) && !MobileChatSystem.BlocksControl(p)
@@ -45,7 +44,7 @@ internal static partial class MobileWorldInteraction
 		MobileTouchContact? owner = null;
 		foreach (var touch in touches) {
 			if (touch.Id == aimOnlyFinger) { owner = touch; break; }
-			if (owner == null && touch.State == TouchLocationState.Pressed && IsAimWorldPoint(touch)) owner = touch;
+			if (owner == null && touch.State == TouchPhase.Pressed && IsAimWorldPoint(touch)) owner = touch;
 		}
 		if (owner is not { } finger) { aimOnlyFinger = NoContact; return; }
 
@@ -54,16 +53,16 @@ internal static partial class MobileWorldInteraction
 			aimTapStart = finger.Position;
 			aimTapStarted = now;
 			placementItemType = MobileJoystickInput.CategoryPlacement ? Main.LocalPlayer.HeldItem.type : 0;
-			aimTapCandidate = finger.State == TouchLocationState.Pressed;
+			aimTapCandidate = finger.State == TouchPhase.Pressed;
 		}
-		aimOnlyTouchHeld = true; // Includes SDL's emulated left button on the release sample.
+		aimOnlyTouchHeld = true;
 		aimTapCandidate &= available && touches.Count <= allowedFingers && MobileTouchInput.GetState().Count <= allowedFingers;
 		if (placementItemType != 0) {
 			// Keep this finger until release. Distance and tap duration do not limit building.
 			aimTapCandidate &= MobileJoystickInput.CategoryPlacement && placementItemType == Main.LocalPlayer.HeldItem.type && IsAimWorldPoint(finger);
 			if (finger.IsReleased) aimOnlyFinger = NoContact;
 			else if (aimTapCandidate) {
-				directToolStarted = finger.State == TouchLocationState.Pressed;
+				directToolStarted = finger.State == TouchPhase.Pressed;
 				placementHeld = true;
 				aimTapPosition = finger.Position;
 				MobileJoystickInput.ParkAimOnlyCursor(aimTapPosition);
@@ -80,7 +79,7 @@ internal static partial class MobileWorldInteraction
 		}
 
 		aimOnlyFinger = NoContact;
-		if (!aimTapCandidate || finger.State != TouchLocationState.Released) return;
+		if (!aimTapCandidate || finger.State != TouchPhase.Released) return;
 		aimTapPosition = finger.Position;
 		MobileJoystickInput.ParkAimOnlyCursor(aimTapPosition);
 		Vector2 world = ToWorld(aimTapPosition);
@@ -89,9 +88,6 @@ internal static partial class MobileWorldInteraction
 			aimTap = AimTap.Npc;
 			aimTapExpires = now + 250;
 		} else if (HasProjectileTarget(world)) aimTap = AimTap.Projectile;
-		else if (WorldGen.InWorld(tile.X, tile.Y, 10) && Main.tile[tile.X, tile.Y].HasTile) {
-			machinePressHandled = TryTouchBatteryMachine(Main.LocalPlayer, tile);
-			if (!machinePressHandled) aimTap = AimTap.Tile;
-		}
+		else if (WorldGen.InWorld(tile.X, tile.Y, 10) && Main.tile[tile.X, tile.Y].HasTile) aimTap = AimTap.Tile;
 	}
 }

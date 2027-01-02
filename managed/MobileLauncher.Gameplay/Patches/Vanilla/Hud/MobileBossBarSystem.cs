@@ -106,7 +106,7 @@ internal sealed class MobileBossBarSystem : MobileSystem
 	private ModStyleProvider ActiveModProvider => infernumProvider ?? calamityProvider;
 
 	private bool AdaptiveRoutingEnabled =>
-		BossBarLoader.CurrentStyle?.GetType() == vanilla &&
+		!MobileJoystickInput.UseNativeInterface && BossBarLoader.CurrentStyle?.GetType() == vanilla &&
 		MobileJoystickConfig.Instance is { EnableMobileControls: true, BossBarMode: MobileBossBarMode.Adaptive };
 
 	private void ClearAdaptiveBars()
@@ -248,7 +248,7 @@ internal sealed class MobileBossBarSystem : MobileSystem
 	private void DrawFancy(Action<SpriteBatch, BossBarDrawParams> next, SpriteBatch batch, BossBarDrawParams data)
 	{
 		var config = MobileJoystickConfig.Instance;
-		if (drawingStandard && batch == Main.spriteBatch && config is { EnableMobileControls: true } &&
+		if (drawingStandard && !MobileJoystickInput.UseNativeInterface && batch == Main.spriteBatch && config is { EnableMobileControls: true } &&
 			config.BossBarMode is MobileBossBarMode.Adaptive or MobileBossBarMode.Compact &&
 			data.BarColor == Color.White && data.BarTexture == BossBarLoader.VanillaBossBarTexture?.Value) {
 			Color accent = palette.SampleColor(data.IconTexture, data.IconFrame);
@@ -533,7 +533,7 @@ internal sealed class MobileBossBarSystem : MobileSystem
 		projection = default;
 		if (MobileJoystickConfig.Instance is not { EnableMobileControls: true, FitBossBars: true } config ||
 			!MobileJoystickInput.EnabledThisFrame || MobileJoystickInput.ControlsHidden ||
-			MobileJoystickInput.AutoHiddenForKeyboardMouse || PlayerInput.UsingGamepad || Main.gameMenu ||
+			MobileJoystickInput.UseNativeInterface || Main.gameMenu ||
 			Main.playerInventory || Main.mapFullscreen || Main.ingameOptionsWindow || Main.hideUI ||
 			batch != Main.spriteBatch || batch == null || !MobileItemDrawing.Begun(batch)) return false;
 
@@ -564,7 +564,7 @@ internal sealed class MobileBossBarSystem : MobileSystem
 		projection = default;
 		if (MobileJoystickConfig.Instance is not { EnableMobileControls: true } config ||
 			!MobileJoystickInput.EnabledThisFrame || MobileJoystickInput.ControlsHidden ||
-			MobileJoystickInput.AutoHiddenForKeyboardMouse || PlayerInput.UsingGamepad || Main.gameMenu ||
+			MobileJoystickInput.UseNativeInterface || Main.gameMenu ||
 			Main.playerInventory || Main.mapFullscreen || Main.ingameOptionsWindow || Main.hideUI ||
 			batch != Main.spriteBatch || batch == null || !MobileItemDrawing.Begun(batch)) return false;
 

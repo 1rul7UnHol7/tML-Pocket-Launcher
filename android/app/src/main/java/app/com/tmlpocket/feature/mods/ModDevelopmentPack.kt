@@ -16,25 +16,25 @@ internal class ModDevelopmentPack(files: File) {
 
     fun install(cache: File, cancelled: () -> Boolean, progress: (String, Int) -> Unit): Unit = synchronized(installLock) {
         if (installed) return
-        check(root.isDirectory || root.mkdirs()) { "无法创建模组开发环境目录" }
+        check(root.isDirectory || root.mkdirs()) { "Cannot create the mod development folder" }
         val archive = TmlReleaseClient().download(pack, File(cache, "mod-development"), cancelled) { done, total ->
-            progress("正在下载模组开发环境", (done * 100 / total).toInt())
+            progress("Downloading mod development environment", (done * 100 / total).toInt())
         }
         // The launcher and editor share this staging directory.
         val staging = File(root, "extracting")
         try {
             staging.deleteRecursively()
-            check(staging.mkdir()) { "无法解压模组开发环境" }
+            check(staging.mkdir()) { "Cannot extract the mod development tools" }
             ZipFile(archive).use { zip ->
                 for (entry in zip.entries()) {
-                    if (cancelled()) throw InterruptedIOException("操作已取消")
+                    if (cancelled()) throw InterruptedIOException("Operation canceled.")
                     if (!entry.name.matches(referenceEntry)) continue
                     val target = File(staging, entry.name.substringAfterLast('/'))
                     zip.getInputStream(entry).use { input -> target.outputStream().use { input.copyTo(it) } }
                 }
             }
-            check(staging.list()?.size == 167) { "模组开发环境引用程序集不完整" }
-            if (cancelled()) throw InterruptedIOException("操作已取消")
+            check(staging.list()?.size == 167) { "Mod development reference assemblies are incomplete" }
+            if (cancelled()) throw InterruptedIOException("Operation canceled.")
             Files.move(staging.toPath(), references.toPath(), ATOMIC_MOVE)
         } finally {
             staging.deleteRecursively()

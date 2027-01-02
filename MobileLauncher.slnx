@@ -5,6 +5,7 @@
     <Project Path="managed/MobileLauncher.Host/MobileLauncher.Host.csproj" />
     <Project Path="managed/MobileLauncher.Stores/MobileLauncher.Stores.csproj" />
     <Project Path="managed/MobileLauncher.SaveCore/MobileLauncher.SaveCore.csproj" />
+    <Project Path="managed/MobileLauncher.Saves/MobileLauncher.Saves.csproj" />
   </Folder>
   <Folder Name="/external/">
     <Project Path="external/tML-Pocket-Patches/MobileLauncher.Patches.csproj" />

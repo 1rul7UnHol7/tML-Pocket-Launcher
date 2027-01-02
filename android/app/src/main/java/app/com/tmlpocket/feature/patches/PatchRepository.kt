@@ -7,7 +7,7 @@ import java.nio.file.Files
 import java.nio.file.StandardCopyOption
 import org.json.JSONArray
 import org.json.JSONObject
-import app.com.tmlpocket.feature.installation.GameStorage
+import app.com.tmlpocket.feature.installation.platform.GameStorage
 
 class PatchRepository(private val context: android.content.Context) {
     private val directory = File(context.filesDir, "patches")
@@ -166,24 +166,24 @@ class PatchRepository(private val context: android.content.Context) {
             code.import(file, filename)
             return
         }
-        require(file.length() <= 64 * 1024) { "补丁清单过大" }
+        require(file.length() <= 64 * 1024) { "The patch manifest is too large." }
         val patch = JSONObject(file.readText())
         val id = patch.getString("id")
-        require(builtins.none { it.getString("id") == id }) { "内置补丁由启动器维护，不能覆盖" }
+        require(builtins.none { it.getString("id") == id }) { "This built-in patch is managed by the launcher and cannot be overwritten." }
         require(patch.getInt("format") == 1 && id.matches(Regex("[a-zA-Z0-9_-]{1,80}"))) {
-            "不支持的补丁清单"
+            "Unsupported patch manifest."
         }
-        require(patch.getString("name").length in 1..100) { "补丁名称无效" }
+        require(patch.getString("name").length in 1..100) { "The patch name is invalid." }
         val args = patch.getJSONArray("launchArguments").strings()
         validateArguments(args)
         val target = patch.optString("targetVersion")
-        require(target.matches(Regex("[0-9.a-zA-Z_-]{0,80}"))) { "目标版本无效" }
+        require(target.matches(Regex("[0-9.a-zA-Z_-]{0,80}"))) { "Invalid target version." }
         val scope = patch.optString("scope", "game")
-        require(scope == "game" || scope == "mod") { "不支持的补丁清单" }
+        require(scope == "game" || scope == "mod") { "Unsupported patch manifest." }
         val mod = patch.optString("targetMod")
         val modVersion = patch.optString("targetModVersion")
         require(if (scope == "mod") mod.matches(Regex("[A-Za-z_][A-Za-z0-9_]{0,99}")) &&
-            modVersion.matches(Regex("([0-9]+(\\.[0-9]+){1,3})?")) else mod.isEmpty() && modVersion.isEmpty()) { "补丁目标模组无效" }
+            modVersion.matches(Regex("([0-9]+(\\.[0-9]+){1,3})?")) else mod.isEmpty() && modVersion.isEmpty()) { "Invalid target mod" }
         val clean =
             JSONObject()
                 .put("format", 1)
@@ -204,10 +204,10 @@ class PatchRepository(private val context: android.content.Context) {
         if (id.startsWith("code:")) return code.toggle(id, enabled, revision)
         val builtin = builtins.firstOrNull { it.getString("id") == id }
         if (builtin != null) {
-            require(!builtin.getBoolean("required") || enabled) { "必要适配不能停用" }
+            require(!builtin.getBoolean("required") || enabled) { "Required compatibility patches cannot be disabled." }
             if (builtin.getBoolean("required")) return
             require(!enabled || matchesVersion(version, builtin.optString("targetVersion"))) {
-                "此补丁需要 tModLoader ${builtin.optString("targetVersion")}"
+                "This patch requires tModLoader ${builtin.optString("targetVersion")}"
             }
             ModRepository.write(builtinSettings, builtinState().put(id, enabled).toString(2))
             return
@@ -219,7 +219,7 @@ class PatchRepository(private val context: android.content.Context) {
                 patch.optString("targetVersion").isBlank() ||
                 version?.startsWith(patch.getString("targetVersion")) == true
         ) {
-            "补丁目标版本不匹配，请先安装匹配的 tModLoader"
+            "Install the tModLoader version this patch requires."
         }
         patch.put("enabled", enabled)
         ModRepository.write(file, patch.toString(2))
@@ -227,8 +227,8 @@ class PatchRepository(private val context: android.content.Context) {
 
     fun delete(id: String) {
         if (id.startsWith("code:")) return code.delete(id)
-        require(builtins.none { it.getString("id") == id }) { "内置补丁不能删除，可选功能可以关闭" }
-        check(path(id).delete()) { "无法删除补丁" }
+        require(builtins.none { it.getString("id") == id }) { "Built-in patches cannot be deleted. Optional features can be turned off." }
+        check(path(id).delete()) { "Could not delete the patch." }
     }
 
     fun arguments(version: String, installedMods: () -> JSONArray): List<String> = buildList {
@@ -239,7 +239,7 @@ class PatchRepository(private val context: android.content.Context) {
             if (patch.optBoolean("codePatch") || !patch.optBoolean("enabled")) continue
             if (patch.optBoolean("builtin")) {
                 require(patch.optBoolean("required") || matchesVersion(version, patch.optString("targetVersion"))) {
-                    "已启用补丁 ${patch.getString("name")} 与当前版本不兼容"
+                    "Enabled patch ${patch.getString("name")} is incompatible with this version"
                 }
                 continue
             }
@@ -248,14 +248,14 @@ class PatchRepository(private val context: android.content.Context) {
                 patch.optString("targetVersion").isBlank() ||
                     version.startsWith(patch.getString("targetVersion"))
             ) {
-                "已启用补丁 ${patch.getString("name")} 与当前游戏版本不兼容"
+                "Enabled patch ${patch.getString("name")} is incompatible with this game version"
             }
             addAll(patch.getJSONArray("launchArguments").strings().also(::validateArguments))
         }
     }
 
     private fun path(id: String): File {
-        require(id.matches(Regex("[a-zA-Z0-9_-]{1,80}"))) { "无效补丁名称" }
+        require(id.matches(Regex("[a-zA-Z0-9_-]{1,80}"))) { "Invalid patch name." }
         return File(directory, "$id.json")
     }
 
@@ -277,7 +277,7 @@ class PatchRepository(private val context: android.content.Context) {
 
         fun validateArguments(args: List<String>) {
             require(args.size <= 64 && args.all { it.length <= 1024 && '\u0000' !in it }) {
-                "启动参数过长或无效"
+                "A launch argument is too long or invalid."
             }
             require(
                 args.none {
@@ -291,7 +291,7 @@ class PatchRepository(private val context: android.content.Context) {
                         )
                 }
             ) {
-                "启动器数据目录参数由系统管理，不能覆盖"
+                "The launcher data directory argument is managed by the system and cannot be overridden."
             }
         }
     }

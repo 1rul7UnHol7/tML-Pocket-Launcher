@@ -101,11 +101,11 @@ class RendererPluginDownloader(
         val expectedSha = requireValidExpectedSha256(plugin)
         if (plugin.sizeBytes > 0L) {
             check(downloadedBytes == plugin.sizeBytes) {
-                "下载文件大小不匹配（${plugin.name}）"
+                "Downloaded file size mismatch (${plugin.name})"
             }
         }
         check(actualSha.equals(expectedSha, ignoreCase = true)) {
-            "SHA-256 校验失败（${plugin.name}）"
+            "SHA-256 verification failed (${plugin.name})"
         }
 
         // Validate manifest, ABI, API level, plugin ID, and embedded library SHA-256s on temp
@@ -116,13 +116,13 @@ class RendererPluginDownloader(
         val target = File(packagesDirectory, plugin.assetName)
         val backup = if (target.exists()) {
             File(packagesDirectory, ".${plugin.assetName}.${System.nanoTime()}.bak").also { bak ->
-                check(target.renameTo(bak)) { "无法备份旧版渲染器插件文件" }
+                check(target.renameTo(bak)) { "Could not back up previous renderer plugin file" }
             }
         } else {
             null
         }
         try {
-            check(temp.renameTo(target)) { "无法保存渲染器插件文件" }
+            check(temp.renameTo(target)) { "Could not save renderer plugin file" }
         } catch (failure: Throwable) {
             if (backup != null && backup.exists() && !target.exists()) {
                 backup.renameTo(target)
@@ -136,7 +136,7 @@ class RendererPluginDownloader(
         val option = catalog.options.firstOrNull {
             it.rendererId.equals(plugin.id, ignoreCase = true) ||
                 it.packageName.equals(plugin.packageName, ignoreCase = true)
-        } ?: error("下载完成但插件校验未通过")
+        } ?: error("Renderer plugin failed verification after download")
 
         // Pre-stage native libraries right away so first game launch is instant.
         runCatching { repository.stage(option.identity) }
@@ -167,7 +167,7 @@ class RendererPluginDownloader(
                 it.packageName.equals(plugin.packageName, ignoreCase = true)
         } ?: error(
             catalog.diagnostics.firstOrNull()
-                ?: "渲染器插件校验未通过（${plugin.name}）",
+                ?: "Renderer plugin verification failed (${plugin.name})",
         )
     }
 
@@ -200,7 +200,7 @@ class RendererPluginDownloader(
     private fun requireValidExpectedSha256(plugin: RemoteRendererPlugin): String {
         val expected = plugin.sha256?.trim()?.lowercase(Locale.ROOT)
         check(!expected.isNullOrBlank() && SHA256_REGEX.matches(expected)) {
-            "缺少有效的 SHA-256 校验值（${plugin.name}）"
+            "Missing valid SHA-256 digest (${plugin.name})"
         }
         return expected
     }
@@ -323,7 +323,7 @@ class RendererPluginDownloader(
                 destination.outputStream().buffered().use { output ->
                     val buffer = ByteArray(32 * 1024)
                     while (true) {
-                        if (cancelled()) throw InterruptedIOException("已取消")
+                        if (cancelled()) throw InterruptedIOException("Cancelled")
                         val count = input.read(buffer)
                         if (count < 0) break
                         digest.update(buffer, 0, count)
@@ -340,10 +340,10 @@ class RendererPluginDownloader(
                 }
             }
             if (contentLength > 0L && downloaded != contentLength) {
-                throw IOException("下载不完整（预期 $contentLength 字节，实际 $downloaded 字节）")
+                throw IOException("Incomplete download (expected $contentLength bytes, got $downloaded bytes)")
             }
             if (expectedBytes > 0L && downloaded != expectedBytes) {
-                throw IOException("下载大小不匹配（预期 $expectedBytes 字节，实际 $downloaded 字节）")
+                throw IOException("Download size mismatch (expected $expectedBytes bytes, got $downloaded bytes)")
             }
             val sha = digest.digest().joinToString("") { "%02x".format(it.toInt() and 0xff) }
             return sha to downloaded
@@ -361,10 +361,10 @@ class RendererPluginDownloader(
                 val out = ByteArrayOutputStream()
                 val buffer = ByteArray(16 * 1024)
                 while (true) {
-                    if (cancelled()) throw InterruptedIOException("已取消")
+                    if (cancelled()) throw InterruptedIOException("Cancelled")
                     val count = input.read(buffer)
                     if (count < 0) break
-                    if (out.size() + count > 2 * 1024 * 1024) throw IOException("响应过大")
+                    if (out.size() + count > 2 * 1024 * 1024) throw IOException("Response too large")
                     out.write(buffer, 0, count)
                 }
                 out.toString("UTF-8")
@@ -381,9 +381,9 @@ class RendererPluginDownloader(
     ): HttpURLConnection {
         var currentUrl = rawUrl
         repeat(6) {
-            if (cancelled()) throw InterruptedIOException("已取消")
+            if (cancelled()) throw InterruptedIOException("Cancelled")
             val parsed = URL(currentUrl)
-            check(parsed.protocol.equals("https", ignoreCase = true)) { "只允许 HTTPS 下载地址" }
+            check(parsed.protocol.equals("https", ignoreCase = true)) { "Only HTTPS download URLs are allowed" }
             val conn = (parsed.openConnection() as HttpURLConnection).apply {
                 instanceFollowRedirects = false
                 connectTimeout = 12_000
@@ -395,13 +395,13 @@ class RendererPluginDownloader(
             if (code in setOf(301, 302, 303, 307, 308)) {
                 val next = conn.getHeaderField("Location")
                 conn.disconnect()
-                if (next.isNullOrBlank()) throw IOException("重定向地址为空")
+                if (next.isNullOrBlank()) throw IOException("Empty redirect URL")
                 currentUrl = URL(parsed, next).toString()
             } else {
                 return conn
             }
         }
-        throw IOException("重定向次数过多")
+        throw IOException("Too many redirects")
     }
 
     private fun readCachedCatalog(ignoreExpiry: Boolean): List<RemoteRendererPlugin>? = runCatching {
@@ -509,8 +509,11 @@ class RendererPluginDownloader(
         internal val ALLOWED_IDS = setOf("dxvk", "angle")
 
         private val KNOWN_METADATA = mapOf(
-            "dxvk" to RendererMeta("DXVK", "Vulkan 渲染（Adreno + Turnip 推荐）"),
-            "angle" to RendererMeta("ANGLE", "OpenGL ES → Vulkan 转换层"),
+            "angle" to RendererMeta("ANGLE", "OpenGL ES → Vulkan translator"),
+            "dxvk" to RendererMeta("DXVK", "Vulkan backend (recommended on Adreno + Turnip)"),
+            "gl4es" to RendererMeta("GL4ES", "Lightweight OpenGL → GLES translator"),
+            "mobileglues" to RendererMeta("MobileGlues", "OpenGL 4.x compatibility layer"),
+            "mobilegl" to RendererMeta("MobileGL", "Full desktop OpenGL translator"),
         )
 
         private fun isArm32Asset(assetName: String): Boolean {

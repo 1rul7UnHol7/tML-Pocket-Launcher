@@ -16,12 +16,20 @@ internal class SteamGameDetailsClient(
     private val now: () -> Long = System::currentTimeMillis,
 ) {
     @Synchronized
-    fun details(force: Boolean = false): JSONObject {
-        val cached = readCache()
+    fun details(force: Boolean = false, language: String = "en"): JSONObject {
+        val locale = when (language) {
+            "zh" -> "schinese"
+            "ru" -> "russian"
+            "es" -> "spanish"
+            "pt" -> "brazilian"
+            else -> "english"
+        }
+        val target = File(directory, "terraria-$locale.json")
+        val cached = readCache(target)
         if (!force && cached != null && now() - cached.getLong("fetchedAt") in 0 until CACHE_AGE)
             return cached.put("cached", true).put("stale", false)
         try {
-            val raw = fetch(URL(DETAILS_URL), false).toString(Charsets.UTF_8)
+            val raw = fetch(URL("$DETAILS_URL&l=$locale"), false).toString(Charsets.UTF_8)
             val result = parse(raw).put("fetchedAt", now()).put("cached", false).put("stale", false)
             val source = result.optString("headerUrl")
             val previous =
@@ -33,7 +41,6 @@ internal class SteamGameDetailsClient(
             result.put("headerImage", image ?: previous ?: "")
             runCatching {
                 directory.mkdirs()
-                val target = File(directory, "terraria.json")
                 val temporary = File(directory, "terraria.tmp")
                 temporary.writeText(result.toString())
                 try {
@@ -54,13 +61,12 @@ internal class SteamGameDetailsClient(
             return result
         } catch (_: Exception) {
             if (cached != null) return cached.put("cached", true).put("stale", true)
-            throw IOException("暂时无法读取 Steam 游戏详情，请检查网络后重试")
+            throw IOException("Could not load Steam game details. Check your connection and try again.")
         }
     }
 
-    private fun readCache(): JSONObject? =
+    private fun readCache(file: File): JSONObject? =
         runCatching {
-                val file = File(directory, "terraria.json")
                 require(file.length() in 1..220_000)
                 JSONObject(file.readText()).takeIf {
                     it.optInt("appId") == APP_ID &&
@@ -101,25 +107,25 @@ internal class SteamGameDetailsClient(
                         URL(
                             url,
                             connection.getHeaderField("Location")
-                                ?: throw IOException("Steam 未返回跳转地址"),
+                                ?: throw IOException("Steam did not return a redirect URL."),
                         )
                 } else {
-                    if (status != 200) throw IOException("Steam 商店暂时不可用")
+                    if (status != 200) throw IOException("The Steam store is temporarily unavailable.")
                     if (
                         image &&
                             connection.contentType?.substringBefore(';') !in
                                 listOf("image/jpeg", "image/png", "image/webp")
                     )
-                        throw IOException("Steam 封面格式无效")
+                        throw IOException("Invalid Steam cover image format.")
                     val limit = if (image) 2 * 1024 * 1024 else 1024 * 1024
-                    if (connection.contentLengthLong > limit) throw IOException("Steam 详情过大")
+                    if (connection.contentLengthLong > limit) throw IOException("Steam game details exceed the size limit.")
                     return connection.inputStream.use { input ->
                         val output = ByteArrayOutputStream()
                         val buffer = ByteArray(8192)
                         while (true) {
                             val count = input.read(buffer)
                             if (count < 0) break
-                            if (output.size() + count > limit) throw IOException("Steam 详情过大")
+                            if (output.size() + count > limit) throw IOException("Steam game details exceed the size limit.")
                             output.write(buffer, 0, count)
                         }
                         output.toByteArray()
@@ -129,13 +135,13 @@ internal class SteamGameDetailsClient(
                 connection.disconnect()
             }
         }
-        throw IOException("Steam 跳转次数过多")
+        throw IOException("Too many Steam redirects.")
     }
 
     companion object {
         const val APP_ID = 105600
         const val DETAILS_URL =
-            "https://store.steampowered.com/api/appdetails?appids=105600&l=schinese&cc=us"
+            "https://store.steampowered.com/api/appdetails?appids=105600&cc=us"
         private const val CACHE_AGE = 24 * 60 * 60 * 1000L
         private val artworkHosts =
             setOf(
@@ -162,7 +168,7 @@ internal class SteamGameDetailsClient(
 
         internal fun parse(raw: String): JSONObject {
             val app = JSONObject(raw).getJSONObject(APP_ID.toString())
-            require(app.optBoolean("success")) { "Steam 未返回游戏详情" }
+            require(app.optBoolean("success")) { "Steam did not return game details." }
             val data = app.getJSONObject("data")
             require(data.optInt("steam_appid") == APP_ID && data.optString("type") == "game")
             val name = plain(data.optString("name"), 160)

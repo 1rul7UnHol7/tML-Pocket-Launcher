@@ -1,6 +1,5 @@
 using System.Collections.Generic;
 using Microsoft.Xna.Framework;
-using Microsoft.Xna.Framework.Input.Touch;
 
 namespace MobileJoystick;
 
@@ -27,9 +26,9 @@ internal sealed class SingleTouchMouse
         menuState = state;
     }
 
-    internal void Record(int id, TouchLocationState state, Vector2 position, bool reserved)
+    internal void Record(int id, TouchPhase state, Vector2 position, bool reserved)
     {
-        if (state == TouchLocationState.Pressed) {
+        if (state == TouchPhase.Pressed) {
             if (finger.HasValue || reserved) return;
             // Discard a stale backlog after a long stall instead of replaying it into a new UI.
             if (edges.Count >= 64) {
@@ -42,8 +41,8 @@ internal sealed class SingleTouchMouse
         }
         else if (id == finger) {
             latestPosition = position;
-            if (state is TouchLocationState.Released or TouchLocationState.Invalid) {
-                if (state == TouchLocationState.Released)
+            if (state is TouchPhase.Released or TouchPhase.Invalid) {
+                if (state == TouchPhase.Released)
                     edges.AddLast((latestPosition, false));
                 else if (edges.Last is { Value.Pressed: true })
                     edges.RemoveLast();

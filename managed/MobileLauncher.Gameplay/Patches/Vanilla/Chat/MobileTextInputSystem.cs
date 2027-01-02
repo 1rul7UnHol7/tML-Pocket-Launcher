@@ -59,10 +59,10 @@ public sealed class MobileTextInputSystem : MobileSystem
             On_Main.clrInput += ClearInput;
             On_Main.HandleIME += HandleIme;
             On_PlayerInput.UpdateInput += BeforeUpdateInput;
+            imeToggleField = typeof(Main).GetField("_imeToggle", BindingFlags.Instance | BindingFlags.NonPublic);
             Platform.Get<IImeService>().AddKeyListener(CaptureOverflowKey);
             startTextHook = new Hook(typeof(TextInputEXT).GetMethod(nameof(TextInputEXT.StartTextInput)), (Action<Action>)StartFnaInput);
             stopTextHook = new Hook(typeof(TextInputEXT).GetMethod(nameof(TextInputEXT.StopTextInput)), (Action<Action>)StopFnaInput);
-            imeToggleField = typeof(Main).GetField("_imeToggle", BindingFlags.Instance | BindingFlags.NonPublic);
             MobileTextInputApi.Register();
         }
     }
@@ -110,7 +110,8 @@ public sealed class MobileTextInputSystem : MobileSystem
         bool shift = keyboard.IsKeyDown(Keys.LeftShift) || keyboard.IsKeyDown(Keys.RightShift);
         bool shortcut = control && !alt
             || shift && (keyboard.IsKeyDown(Keys.Insert) || keyboard.IsKeyDown(Keys.Delete));
-        if (!Main.hasFocus || keyboard.IsKeyDown(Keys.Back) || shortcut) {
+        if (MobileJoystickConfig.Instance?.EnableMobileControls != true || !Main.hasFocus
+            || keyboard.IsKeyDown(Keys.Back) || shortcut) {
             overflowKeys.Clear();
             seenKeyCount = 0;
             return orig(oldString, allowMultiLine);

@@ -9,7 +9,6 @@ import android.graphics.Paint
 import android.graphics.PorterDuff
 import android.graphics.PorterDuffColorFilter
 import android.graphics.Typeface
-import app.com.tmlpocket.feature.launcher.LauncherAppIcon
 import android.text.Layout
 import android.text.StaticLayout
 import android.text.TextPaint
@@ -20,17 +19,18 @@ import androidx.core.content.ContextCompat
 import app.com.tmlpocket.R
 import app.com.tmlpocket.core.platform.loadNativeLibrary
 import app.com.tmlpocket.feature.game.GameCrashReports
-import app.com.tmlpocket.feature.launcher.launcherThemeStyle
-import app.com.tmlpocket.feature.launcher.launcherThemeMode
+import app.com.tmlpocket.feature.launcher.protocol.LauncherStateWriter
 import app.com.tmlpocket.feature.patches.PatchRepository
-import org.json.JSONArray
-import org.json.JSONObject
-import java.io.ByteArrayOutputStream
+import app.com.tmlpocket.feature.settings.LauncherAppIcon
+import app.com.tmlpocket.feature.settings.launcherThemeMode
+import app.com.tmlpocket.feature.settings.launcherThemeStyle
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.text.DateFormat
 import java.util.Date
 import kotlin.math.ceil
+import org.json.JSONArray
+import org.json.JSONObject
 
 /**
  * Thin JNI bridge to `libtml_ui.so` (`tml-launcher-ui-rs` OpenGL ES 3.0 Liquid Glass UI engine).
@@ -72,7 +72,6 @@ internal object RustUiBridge {
         "mods",
         "workshop",
         "workshop-resources",
-        "steam",
         "gog",
         "downloads",
         "mod-projects",
@@ -81,6 +80,7 @@ internal object RustUiBridge {
     @JvmStatic external fun nativeCreate(density: Float): Long
     @JvmStatic external fun nativeDestroy(handle: Long)
     @JvmStatic external fun nativeSetSurface(handle: Long, surface: Surface?): Boolean
+    @JvmStatic external fun nativeSetWallpaper(handle: Long, texture: Int, aspect: Float, matrix: FloatArray?): Boolean
     @JvmStatic external fun nativeResize(handle: Long, width: Int, height: Int, density: Float)
     @JvmStatic external fun nativeUploadIcon(handle: Long, iconId: Int, width: Int, height: Int, rgba: ByteArray)
     @JvmStatic external fun nativeUploadThumb(handle: Long, thumbId: Long, width: Int, height: Int, rgba: ByteArray)
@@ -147,9 +147,8 @@ internal object RustUiBridge {
             IconResource(33, R.drawable.launcher_layout, true, ico),
             IconResource(34, R.drawable.launcher_copy, true, ico),
             IconResource(35, R.drawable.launcher_pocket_launcher, false, logo),
-            IconResource(36, R.drawable.steam_icon, true, logo),
-            IconResource(37, R.drawable.steam_cloud_import, true, ico),
-            IconResource(38, R.drawable.steam_lock, true, ico),
+            IconResource(36, R.drawable.launcher_server, true, ico),
+            IconResource(39, R.drawable.launcher_language, true, ico),
         )
     }
 
@@ -320,6 +319,7 @@ internal object RustUiBridge {
         "accounts", "steam", "gog" -> 14
         "activity" -> 16
         "workshop-resources" -> 17
+        "hoster" -> 36
         else -> 12
     }
 
@@ -334,8 +334,8 @@ internal object RustUiBridge {
     }
 
     private fun releaseChannelLabel(ui: LauncherUi, index: JSONObject, version: String): String {
-        val release = index.optJSONObject(version.trim().trimStart('v', 'V')) ?: return ui.t("发行通道未知")
-        val channel = ui.t(if (release.optBoolean("preview")) "预览版" else "稳定版")
+        val release = index.optJSONObject(version.trim().trimStart('v', 'V')) ?: return ui.t("Unknown release channel")
+        val channel = ui.t(if (release.optBoolean("preview")) "Preview" else "Stable")
         return listOf(channel, release.optString("published")).filter(String::isNotEmpty).joinToString(" · ")
     }
 
@@ -345,28 +345,6 @@ internal object RustUiBridge {
         2 -> "Server"
         3 -> "NoSync"
         else -> mod.optString("side").takeIf { it.isNotBlank() && it.toIntOrNull() == null } ?: "Both"
-    }
-
-    internal class BinWriter(initialCap: Int = 4096) {
-        private val out = ByteArrayOutputStream(initialCap)
-        fun u8(v: Int) = out.write(v and 0xFF)
-        fun bool(v: Boolean) = out.write(if (v) 1 else 0)
-        fun i32(v: Int) {
-            out.write(v and 0xFF)
-            out.write((v ushr 8) and 0xFF)
-            out.write((v ushr 16) and 0xFF)
-            out.write((v ushr 24) and 0xFF)
-        }
-        fun f32(v: Float) = i32(java.lang.Float.floatToRawIntBits(v))
-        fun u64(v: Long) {
-            for (shift in 0..56 step 8) out.write(((v ushr shift) and 0xFFL).toInt())
-        }
-        fun str(s: String) {
-            val b = s.toByteArray(Charsets.UTF_8)
-            i32(b.size)
-            out.write(b)
-        }
-        fun toByteArray(): ByteArray = out.toByteArray()
     }
 
     /**
@@ -384,11 +362,12 @@ internal object RustUiBridge {
         activeDownloadsCount: Int,
         localModal: String?,
         activeSearchKey: String = "",
+        translations: TranslationResult = TranslationResult(),
     ): ByteArray {
         val state = ui.state
         val prefs = ui.preferences
         val page = ui.page
-        val w = BinWriter()
+        val w = LauncherStateWriter()
 
         val skinCode = when (prefs.launcherThemeStyle) {
             "tml" -> 1
@@ -420,7 +399,6 @@ internal object RustUiBridge {
                 "patches" -> 13
                 "settings", "storage", "about" -> 14
                 "gog" -> 24
-                "steam" -> 23
                 "controls" -> 15
                 "logs" -> 16
                 "activity" -> 17
@@ -445,91 +423,95 @@ internal object RustUiBridge {
             when {
                 pendingCrash != null -> {
                     modalKind = 8
-                    modalTitle = ui.t("游戏上次异常退出")
+                    modalTitle = ui.t("Game Crashed Last Time")
                     modalBody = pendingCrash.text.lines().take(28).joinToString("\n")
-                    modalCancel = ui.t("关闭")
-                    modalSecondary = ui.t("复制报告")
-                    modalPrimary = ui.t("分享诊断包")
+                    modalCancel = ui.t("Close")
+                    modalSecondary = ui.t("Copy report")
+                    modalPrimary = ui.t("Share diagnostic ZIP")
                 }
                 ui.launchError.isNotEmpty() -> {
                     modalKind = 4
-                    modalTitle = ui.t("暂时无法启动")
+                    modalTitle = ui.t("Unable to launch")
                     modalBody = ui.t(ui.launchError)
-                    modalCancel = ui.t("返回启动器")
-                    modalSecondary = ui.t("查看日志")
+                    modalCancel = ui.t("Back to launcher")
+                    modalSecondary = ui.t("View logs")
                     modalPrimary = ui.t(
                         when {
-                            ui.missingPe -> "前往 Google Play"
-                            ui.launchError.contains("Steam") -> "前往 Steam"
-                            else -> "重新尝试"
+                            ui.missingPe -> "Open Google Play"
+                            ui.launchError == ui.steamVerificationMessage -> "Games"
+                            else -> "Try again"
                         },
                     )
                 }
                 ui.showRuntimeSetupDialog -> modalKind = 1
                 ui.perfFixesConflict != null -> {
                     val c = ui.perfFixesConflict!!
-                    val modsLabel = c.modNames.joinToString("、")
+                    val modsLabel = c.modNames.joinToString(ui.t(", "))
                     modalKind = 2
-                    modalTitle = ui.t("性能优化模组冲突")
-                    modalBody = ui.t("检测到已启用「{mods}」模组，该模组与启动器内置的本地性能优化功能冲突。").replace("{mods}", modsLabel) +
+                    modalTitle = ui.t("PerformanceFixes Mod Conflict")
+                    modalBody = ui.t("The \"{mods}\" mod is enabled and will conflict with the launcher's built-in local performance fixes.").replace("{mods}", modsLabel) +
                         "\n\n" +
-                        ui.t("启动器已内置完整的 PerformanceFixes 优化项。同时启用该模组可能导致重复挂钩、崩溃或性能下降。建议禁用该模组后再启动，也可以选择仍然继续。")
-                    modalCancel = ui.t("取消")
-                    modalSecondary = ui.t("仍然继续")
-                    modalPrimary = ui.t("禁用模组并启动")
+                        ui.t("The launcher already includes the PerformanceFixes optimizations locally. Keeping the mod enabled may cause duplicate hooks, crashes, or lower FPS. It is recommended to disable the mod before launching, or you can continue anyway.")
+                    modalCancel = ui.t("Cancel")
+                    modalSecondary = ui.t("Continue Anyway")
+                    modalPrimary = ui.t("Disable Mod & Launch")
                 }
                 ui.lowRamWarning != null -> {
                     val lw = ui.lowRamWarning!!
                     val msg = if (lw.names.isNotEmpty()) {
-                        "当前设备内存约 {ramGb} GB，且已启用 {mods} 等大型模组，但尚未开启 ASTC 纹理压缩，加载过程容易被系统因内存不足终止。"
+                        "This device has ~{ramGb} GB RAM with heavy mods ({mods}) enabled while ASTC texture compression is OFF. Android may close the game mid-load due to low memory."
                     } else {
-                        "当前设备内存约 {ramGb} GB，且已启用 {count} 个模组，但尚未开启 ASTC 纹理压缩，加载过程容易被系统因内存不足终止。"
+                        "This device has ~{ramGb} GB RAM with {count} mods enabled while ASTC texture compression is OFF. Android may close the game mid-load due to low memory."
                     }
                     modalKind = 3
-                    modalTitle = ui.t("低内存设备启动提醒")
-                    modalBody = ui.t("检测到约 {ramGb} GB 内存并启用了大型模组").replace("{ramGb}", lw.gb) +
+                    modalTitle = ui.t("Low-RAM Launch Warning")
+                    modalBody = ui.t("Detected ~{ramGb} GB RAM with heavy mods enabled").replace("{ramGb}", lw.gb) +
                         "\n\n" +
                         ui.t(msg).replace("{ramGb}", lw.gb).replace("{count}", lw.count.toString())
-                            .replace("{mods}", lw.names.joinToString("、"))
-                    modalCancel = ui.t("取消")
-                    modalSecondary = ui.t("仍然直接启动")
-                    modalPrimary = ui.t("一键优化并启动")
+                            .replace("{mods}", lw.names.joinToString(ui.t(", ")))
+                    modalCancel = ui.t("Cancel")
+                    modalSecondary = ui.t("Launch Anyway")
+                    modalPrimary = ui.t("Optimize & Launch")
                 }
                 localModal == "runtimeCheck" -> {
-                    val missing = ui.t("未安装或校验未通过")
+                    val missing = ui.t("Missing or failed verification")
                     modalKind = 5
-                    modalTitle = ui.t("运行环境检查")
-                    modalBody = ui.t("根据设备中实际安装的资源检查。") + "\n\n" +
+                    modalTitle = ui.t("Check runtime environment")
+                    modalBody = ui.t("Checks the assets installed on this device.") + "\n\n" +
                         "Terraria: ${state.libraryString("terraria").ifBlank { missing }}\n" +
                         "tModLoader: ${state.libraryString("tml").ifBlank { missing }}\n" +
-                        "${ui.t("Android 运行时")}: ${ui.t(ui.runtimeStatus)}\n" +
-                        "${ui.t("启动")}: ${ui.t(if (state.optBoolean("ready")) "资源已就绪，启动时再次检查依赖" else "请先完成资源准备")}"
-                    modalPrimary = ui.t("关闭")
+                        "${ui.t("Android runtime")}: ${ui.t(ui.runtimeStatus)}\n" +
+                        "${ui.t("Launch")}: ${ui.t(if (state.optBoolean("ready")) "Assets are ready. Dependencies will be checked again at launch." else "Set up the required assets first")}"
+                    modalPrimary = ui.t("Close")
                 }
                 localModal?.startsWith("runtimeCheckError:") == true -> {
                     modalKind = 5
-                    modalTitle = ui.t("检查失败")
+                    modalTitle = ui.t("Check failed")
                     modalBody = ui.t(localModal.removePrefix("runtimeCheckError:"))
-                    modalPrimary = ui.t("关闭")
+                    modalPrimary = ui.t("Close")
                 }
                 localModal == "exit" -> {
                     modalKind = 6
-                    modalTitle = ui.t("退出启动器")
-                    modalBody = if (state.optBoolean("busy")) ui.t("关闭启动器会取消当前操作，请在下载与任务中先完成或取消。") else ""
-                    modalCancel = ui.t("取消")
-                    modalPrimary = if (!state.optBoolean("busy")) ui.t("退出") else ""
+                    modalTitle = ui.t("Exit launcher")
+                    modalBody = if (state.optBoolean("busy")) ui.t("Closing the launcher will cancel the current operation. Let it finish or cancel it in Downloads and tasks.") else ""
+                    modalCancel = ui.t("Cancel")
+                    modalPrimary = if (!state.optBoolean("busy")) ui.t("Exit") else ""
                 }
                 localModal == "help" -> {
                     modalKind = 7
-                    modalTitle = ui.t("使用说明")
-                    modalBody = ui.t(
-                        when (page) {
-                            "home", "games" -> "添加 Steam、GOG 或 Android 版资源"
-                            "mods", "workshop" -> "导入游戏和模组前，请确认 Terraria、tModLoader 与模组的版本兼容。"
-                            else -> "更新游戏、更换模组或清理应用数据前，请先备份角色和世界存档。"
-                        },
-                    )
-                    modalPrimary = ui.t("关闭")
+                    modalTitle = ui.t("Instructions")
+                    modalBody = when (page) {
+                        "home", "games" ->
+                            ui.t("Add assets from Steam, GOG, or the Android edition") +
+                                "\n\n" +
+                                ui.t("Want to host a dedicated server? Try the companion app tML Pocket Hoster.")
+                        "mods", "workshop" ->
+                            ui.t("Check that your Terraria, tModLoader, and mod versions are compatible before importing them.")
+                        else ->
+                            ui.t("Export backups outside the launcher folder before reinstalling or clearing app data. Shared storage keeps saves, mods and mod settings.")
+                    }
+                    if (page in setOf("home", "games")) modalSecondary = ui.t("tML Pocket Hoster")
+                    modalPrimary = ui.t("Close")
                 }
                 localModal?.startsWith("updateAvail:") == true -> {
                     val rest = localModal.removePrefix("updateAvail:")
@@ -537,49 +519,49 @@ internal object RustUiBridge {
                     val tag = if (sep >= 0) rest.substring(0, sep) else rest
                     val body = if (sep >= 0) rest.substring(sep + 1) else ""
                     modalKind = 5
-                    modalTitle = "${ui.t("发现新版本")} · $tag"
+                    modalTitle = "${ui.t("Update Available")} · $tag"
                     modalBody = body
-                    modalCancel = ui.t("稍后再说")
+                    modalCancel = ui.t("Remind me later")
                     modalSecondary = "GitHub"
-                    modalPrimary = ui.t("立即更新")
+                    modalPrimary = ui.t("Update Now")
                 }
                 localModal?.startsWith("updateDownloadError:") == true -> {
                     modalKind = 5
-                    modalTitle = ui.t("更新下载失败")
+                    modalTitle = ui.t("Update Download Failed")
                     modalBody = ui.t(localModal.removePrefix("updateDownloadError:"))
-                    modalCancel = ui.t("关闭")
+                    modalCancel = ui.t("Close")
                     modalSecondary = "GitHub"
-                    modalPrimary = ui.t("重试下载")
+                    modalPrimary = ui.t("Retry download")
                 }
                 localModal == "updatePermNeeded" -> {
                     modalKind = 5
-                    modalTitle = ui.t("安装包已就绪")
-                    modalBody = ui.t("请允许安装来自此启动器的应用，授予权限后将自动继续安装。")
-                    modalCancel = ui.t("取消")
-                    modalPrimary = ui.t("打开安装权限")
+                    modalTitle = ui.t("Update Ready to Install")
+                    modalBody = ui.t("Please allow installing apps from this launcher; installation will continue automatically once granted.")
+                    modalCancel = ui.t("Cancel")
+                    modalPrimary = ui.t("Grant Install Permission")
                 }
                 localModal?.startsWith("updateLatest:") == true -> {
                     modalKind = 5
-                    modalTitle = ui.t("已是最新版本")
+                    modalTitle = ui.t("Already up to date")
                     modalBody = localModal.removePrefix("updateLatest:")
-                    modalPrimary = ui.t("关闭")
+                    modalPrimary = ui.t("Close")
                 }
                 localModal?.startsWith("updateError:") == true -> {
                     modalKind = 5
-                    modalTitle = ui.t("检查更新失败")
+                    modalTitle = ui.t("Update check failed")
                     modalBody = ui.t(localModal.removePrefix("updateError:"))
-                    modalPrimary = ui.t("关闭")
+                    modalPrimary = ui.t("Close")
                 }
                 missingDepPrompt != null -> {
                     val deps = missingDepPrompt.second
                     modalKind = 9
-                    modalTitle = ui.t("下载必需前置模组")
+                    modalTitle = ui.t("Download required mods")
                     modalBody = deps.joinToString("\n") { dep ->
                         listOf(dep.optString("title", dep.optString("name")), dep.optString("requiredVersion"))
                             .filter(String::isNotBlank).joinToString(" · ")
                     }
-                    modalCancel = ui.t("暂不下载")
-                    modalPrimary = ui.t("一键下载")
+                    modalCancel = ui.t("Not now")
+                    modalPrimary = ui.t("Download all")
                 }
             }
         }
@@ -596,47 +578,36 @@ internal object RustUiBridge {
                 Triple("games.tab:tml", "tModLoader", ui.gameTab == "tml"),
             )
             modsSection -> listOf(
-                Triple("nav:mods", ui.t("模组"), page == "mods" || page == "workshop"),
-                Triple("nav:workshop-resources", ui.t("资源"), page == "workshop-resources"),
-                Triple("nav:mod-projects", ui.t("开发模组"), page == "mod-projects"),
+                Triple("nav:mods", ui.t("Mods"), page == "mods" || page == "workshop"),
+                Triple("nav:workshop-resources", ui.t("Resources"), page == "workshop-resources"),
+                Triple("nav:mod-projects", ui.t("Develop mods"), page == "mod-projects"),
             )
             manageSection -> listOf(
-                Triple("nav:manage", ui.t("模组管理"), page == "manage" || page == "textures"),
-                Triple("nav:players", ui.t("角色管理"), page == "players"),
-                Triple("nav:worlds", ui.t("地图管理"), page == "worlds"),
-                Triple("nav:packs", ui.t("模组包"), page == "packs"),
+                Triple("nav:manage", ui.t("Mod management"), page == "manage" || page == "textures"),
+                Triple("nav:players", ui.t("Characters"), page == "players"),
+                Triple("nav:worlds", ui.t("Manage maps"), page == "worlds"),
+                Triple("nav:packs", ui.t("Mod packs"), page == "packs"),
             )
             else -> emptyList()
         }
-        val topImportLabel = if (page in setOf("manage", "textures", "players", "worlds")) ui.t("导入") else ""
-        val returnToGameLabel = if (ui.returnToGame != null) ui.t("返回游戏") else ""
+        val label = cfg.translationLabel.takeIf { cfg.translationPage == page }.orEmpty()
+        // Keep a non-interactive slot while the Workshop catalog or its translations load.
+        val translationSlotScreen = screenMode in setOf(6, 19, 20)
+        val translationTab = if (cfg.translationPackage.activeFor(ui.language) && (translationSlotScreen || label.isNotBlank())) {
+            listOf(Triple("translation.view", if (label.isBlank()) "" else ui.t(label), false))
+        } else emptyList()
+        val topImportLabel = if (page in setOf("manage", "textures", "players", "worlds")) ui.t("Import") else ""
+        val returnToGameLabel = if (ui.returnToGame != null) ui.t("Return to game") else ""
 
-        // Protocol v8 adds launcher save actions and read-only inspection.
-        w.u8(8)
-        w.u64(RustLibraryState.thumbHash("font:${prefs.optString("launcherFont", "system")}:${ui.launcherFontVersion}"))
-        w.u8(skinCode)
-        w.bool(dark)
-        w.bool(prefs.optBoolean("motion", true))
-        w.bool(prefs.optString("liquidVariant", "clear") != "regular")
-        w.i32(prefs.optInt("liquidBlur", 18).coerceIn(0, 32))
-        w.i32(prefs.optInt("liquidTransparency", 48).coerceIn(0, 100))
-        w.i32(prefs.optInt("liquidHighlight", 65).coerceIn(0, 100))
-        w.i32(prefs.optInt("glassFlowSpeed", 100).coerceIn(0, 200))
-        w.i32(prefs.optInt("glassFlowFade", 0).coerceIn(0, 100))
-        for (i in 0 until 4) {
-            val c = prefs.optString("glassFlowColor$i").removePrefix("#").takeIf { it.length == 6 }?.toIntOrNull(16) ?: 0
-            w.i32(c)
-        }
-
-        w.u8(screenMode)
-        w.u8(modalKind)
+        val fontKey = RustLibraryState.thumbHash("font:${prefs.optString("launcherFont", "system")}:${ui.launcherFontVersion}")
+        w.header(prefs, fontKey, skinCode, dark, screenMode, modalKind)
 
         // Shared App Chrome
         w.str(pageTitle)
         w.bool(canGoBack)
         w.u8(railIndexFor(page))
-        w.u8(topTabs.size)
-        for ((act, lbl, sel) in topTabs) {
+        w.u8(topTabs.size + translationTab.size)
+        for ((act, lbl, sel) in topTabs + translationTab) {
             w.str(act)
             w.str(lbl)
             w.bool(sel)
@@ -644,8 +615,8 @@ internal object RustUiBridge {
         w.str(topImportLabel)
         w.str(returnToGameLabel)
         w.str(ui.toast)
-        w.str(ui.t("取消"))
-        w.str(ui.t("关闭"))
+        w.str(ui.t("Cancel"))
+        w.str(ui.t("Close"))
         w.str(activeSearchKey)
 
         // Shared modal & runtime header
@@ -662,16 +633,16 @@ internal object RustUiBridge {
         w.i32(if (cfg.updateDownloadActive) cfg.updateDownloadProgress else state.optInt("progress", -1))
 
         if (modalKind == 1) {
-            w.str(ui.t("下载 .NET 运行时"))
-            w.str(ui.t("首次运行需要下载 .NET 运行时，以运行 tModLoader、游戏本体及商店功能。请选择要下载的版本："))
-            w.str(ui.t("体积更小、模组兼容性更稳妥，推荐大多数设备优先选择。"))
-            w.str(ui.t("官方 Android ARM64 新一代 CoreCLR 运行时，适合尝鲜体验。"))
-            w.str(ui.t("已安装"))
-            w.str(ui.t("推荐"))
+            w.str(ui.t("Download .NET Runtime"))
+            w.str(ui.t("A .NET runtime is required on first run to launch tModLoader, the game, and store features. Choose which version to download:"))
+            w.str(ui.t("Smaller download with proven mod compatibility. Recommended for most devices."))
+            w.str(ui.t("Official Android ARM64 next-generation CoreCLR runtime for trying the latest runtime improvements."))
+            w.str(ui.t("Installed"))
+            w.str(ui.t("Recommended"))
             w.str(ui.runtimeDownloadError?.let { ui.t(it) }.orEmpty())
-            w.str(ui.t("稍后"))
-            w.str(if (ui.runtimeDownloadError != null) ui.t("重试下载") else ui.t("下载 .NET {version}").replace("{version}", "10"))
-            w.str(if (ui.runtimeDownloadError != null) ui.t("重试下载") else ui.t("下载 .NET {version}").replace("{version}", "11"))
+            w.str(ui.t("Later"))
+            w.str(if (ui.runtimeDownloadError != null) ui.t("Retry download") else ui.t("Download .NET {version}").replace("{version}", "10"))
+            w.str(if (ui.runtimeDownloadError != null) ui.t("Retry download") else ui.t("Download .NET {version}").replace("{version}", "11"))
         } else if (modalKind != 0) {
             w.str(modalTitle)
             w.str(modalBody)
@@ -685,7 +656,7 @@ internal object RustUiBridge {
             1 -> if (cfg.updateDownloadActive) {
                 w.str(cfg.updateDownloadStatus)
                 w.str(cfg.updateDownloadDetail)
-                w.str(ui.t("取消下载"))
+                w.str(ui.t("Cancel download"))
             } else {
                 packDotnetDownload(w, ui, dlMajor)
             }
@@ -694,10 +665,10 @@ internal object RustUiBridge {
             3 -> packCatalog(w, ui, lib, canCollapse = false)
             4 -> packInstalledVersions(w, ui, lib)
             5 -> packInstances(w, ui)
-            6 -> packMods(w, ui, lib)
+            6 -> packMods(w, ui, lib, translations)
             7 -> packPacks(w, ui, lib)
             8, 9 -> packSaves(w, ui, lib, context, isPlayer = screenMode == 8)
-            10 -> packTextures(w, ui, lib)
+            10 -> packTextures(w, ui, lib, translations)
             11 -> packBackups(w, ui, lib)
             12 -> packFiles(w, ui)
             13 -> packPatches(w, ui, lib)
@@ -707,27 +678,24 @@ internal object RustUiBridge {
             16 -> RustSettingsPacker.packLogs(w, ui, cfg)
             17 -> RustSettingsPacker.packActivity(w, ui, cfg)
             18 -> RustSettingsPacker.packNews(w, ui, cfg)
-            19 -> RustStorePacker.packWorkshop(w, ui, store)
-            20 -> RustStorePacker.packDownloads(w, ui)
+            19 -> RustStorePacker.packWorkshop(w, ui, store, translations)
+            20 -> RustStorePacker.packDownloads(w, ui, translations)
             21 -> RustStorePacker.packModProjects(w, context, ui, store)
             22 -> RustStorePacker.packNotice(w, ui, store)
-            23 -> RustStorePacker.packSteam(w, ui, store, context.resources.configuration.screenWidthDp)
         }
 
         return w.toByteArray()
     }
 
-    private fun packDotnetDownload(w: BinWriter, ui: LauncherUi, dlMajor: String) {
+    private fun packDotnetDownload(w: LauncherStateWriter, ui: LauncherUi, dlMajor: String) {
         val rawDlMsg = ui.state.optString("message")
-        val defaultDlStatus = if (dlMajor == "11") "正在下载 .NET 11 运行时" else "正在下载 .NET 10 运行时"
-        val dlStatus = ui.t(if (rawDlMsg.isBlank() || rawDlMsg == "正在处理…") defaultDlStatus else rawDlMsg)
+        val defaultDlStatus = if (dlMajor == "11") "Downloading .NET 11 runtime" else "Downloading .NET 10 runtime"
+        val dlStatus = ui.t(if (rawDlMsg.isBlank() || rawDlMsg == "Processing…") defaultDlStatus else rawDlMsg)
         val dlSub = if (dlMajor == "11") ".NET 11 (11.0.0) · ~38 MB" else ".NET 10 (10.0.4) · ~21 MB"
-        w.str(dlStatus)
-        w.str(dlSub)
-        w.str(ui.t("取消下载"))
+        w.download(dlStatus, dlSub, ui.t("Cancel download"))
     }
 
-    private fun packHome(w: BinWriter, ui: LauncherUi, activeDownloadsCount: Int) {
+    private fun packHome(w: LauncherStateWriter, ui: LauncherUi, activeDownloadsCount: Int) {
         val state = ui.state
         val prefs = ui.preferences
         val tmlVersion = state.libraryString("tml")
@@ -745,23 +713,23 @@ internal object RustUiBridge {
         val modsArr = state.optJSONArray("mods").objects()
         val source = state.libraryString("terrariaSource")
         val sourceName = when (source) {
-            "android" -> ui.t("Android 版")
+            "android" -> ui.t("Android edition")
             "gog" -> "GOG"
             else -> "Steam"
         }
         val selectedInst = state.optJSONArray("instances").objects()
             .find { it.optString("id") == state.optString("activeInstance") }
-        val rawInstName = selectedInst?.optString("name").orEmpty().ifBlank { "游戏实例" }
-        val instName = if (rawInstName == "默认实例" || rawInstName == "游戏实例") ui.t(rawInstName) else rawInstName
+        val rawInstName = selectedInst?.optString("name").orEmpty().ifBlank { "Game instances" }
+        val instName = if (rawInstName == "Default instance" || rawInstName == "Game instances") ui.t(rawInstName) else rawInstName
         val playLabel = ui.t(
             when {
-                gameReady -> "启动游戏"
-                ui.isDownloadingDotnetRuntime -> "下载中"
-                ui.needsRuntimeSetup -> "运行环境"
-                else -> "准备游戏"
+                gameReady -> "Launch game"
+                ui.isDownloadingDotnetRuntime -> "Downloading"
+                ui.needsRuntimeSetup -> "Runtime"
+                else -> "Prepare game"
             },
         )
-        val quickIds = prefs.optJSONArray("quickTools")?.libraryStrings() ?: listOf("mods", "browse", "controls", "storage")
+        val quickIds = prefs.optJSONArray("quickTools")?.libraryStrings() ?: listOf("mods", "browse", "controls", "hoster")
 
         w.bool(state.optBoolean("storageGranted"))
         w.bool(gameReady)
@@ -778,36 +746,36 @@ internal object RustUiBridge {
         w.i32(modsArr.size)
         w.i32(activeDownloadsCount)
 
-        w.str(ui.t("工作台"))
-        w.str(ui.t("配置概览"))
-        w.str(ui.t("更新公告"))
-        w.str(ui.t("授予文件访问权限后，将自动创建共享游戏目录和模组文件夹。"))
-        w.str(ui.t("授予文件访问权限"))
-        w.str(ui.t(if (ui.isDownloadingDotnetRuntime) ui.runtimeStatus else "尚未下载 .NET 运行时，请下载 .NET 10 或 .NET 11 以启动游戏和商店功能。"))
-        w.str(ui.t(if (ui.isDownloadingDotnetRuntime) "查看进度" else "下载运行时"))
+        w.str(ui.t("Dashboard"))
+        w.str(ui.t("Profile overview"))
+        w.str(ui.t("Release announcements"))
+        w.str(ui.t("Grant access to use shared storage. Reinstalling or clearing app data keeps saves, mods and mod settings. Other settings and backups are removed."))
+        w.str(ui.t("Grant file access"))
+        w.str(ui.t(if (ui.isDownloadingDotnetRuntime) ui.runtimeStatus else "No .NET runtime is installed yet. Download .NET 10 or .NET 11 to launch the game and store features."))
+        w.str(ui.t(if (ui.isDownloadingDotnetRuntime) "View progress" else "Download runtime"))
         w.str(
             if (perfConflict != null) {
-                ui.t("⚠ 检测到已启用「{mods}」模组，会与启动器内置的本地性能优化冲突。")
-                    .replace("{mods}", perfConflict.modNames.joinToString("、"))
+                ui.t("⚠ \"{mods}\" mod is enabled and conflicts with the launcher's local performance fixes.")
+                    .replace("{mods}", perfConflict.modNames.joinToString(ui.t(", ")))
             } else "",
         )
-        w.str(ui.t("禁用模组"))
-        w.str(ui.t("游戏准备"))
-        w.str(ui.t("{ready} / {total} 已就绪").replace("{ready}", readyCount.toString()).replace("{total}", "3"))
+        w.str(ui.t("Disable Mod"))
+        w.str(ui.t("Game setup"))
+        w.str(ui.t("{ready} / {total} ready").replace("{ready}", readyCount.toString()).replace("{total}", "3"))
         w.str(ui.t("Terraria"))
-        w.str(terrariaVersion.takeIf { it.isNotBlank() }?.let { "$it · $sourceName" } ?: ui.t("添加 Steam、GOG 或 Android 版资源"))
+        w.str(terrariaVersion.takeIf { it.isNotBlank() }?.let { "$it · $sourceName" } ?: ui.t("Add assets from Steam, GOG, or the Android edition"))
         w.str(ui.t("tModLoader"))
         w.str(
             if (peMismatch) {
-                ui.t("{version} 无法提供转换后的 PE 资源所需文件，请选择其他 tModLoader 版本。").replace("{version}", tmlVersion)
+                ui.t("{version} cannot supply the files required by the converted PE assets. Select another tModLoader version.").replace("{version}", tmlVersion)
             } else {
-                tmlVersion.ifBlank { ui.t("下载官方版本，或导入发行 ZIP") }
+                tmlVersion.ifBlank { ui.t("Download an official release or import a release ZIP") }
             },
         )
-        w.str(ui.t("运行环境"))
+        w.str(ui.t("Runtime"))
         w.str(ui.t(ui.runtimeStatus))
-        w.str(ui.t("常用工具"))
-        w.str(ui.t("自定义"))
+        w.str(ui.t("Shortcuts"))
+        w.str(ui.t("Custom"))
 
         val tools = quickIds.take(4)
         w.u8(tools.size)
@@ -818,21 +786,21 @@ internal object RustUiBridge {
             w.str(ui.t(quickDetails[id].orEmpty()))
         }
 
-        w.str(ui.t("配置概览"))
-        w.str(tmlVersion.ifBlank { ui.t("尚未安装游戏版本") })
-        w.str(ui.t("管理"))
-        w.str(ui.t("启用模组"))
-        w.str(ui.t("控制布局包"))
-        w.str(ui.t("下载任务"))
-        w.str(ui.t("Terraria 资源"))
-        w.str(if (source.isBlank()) ui.t("添加游戏资源") else listOf(sourceName, terrariaVersion).filter { it.isNotBlank() }.joinToString(" · "))
-        w.str(tmlVersion.ifBlank { ui.t("尚未安装") })
+        w.str(ui.t("Profile overview"))
+        w.str(tmlVersion.ifBlank { ui.t("No game version installed") })
+        w.str(ui.t("Manage"))
+        w.str(ui.t("Enabled mods"))
+        w.str(ui.t("Control layout packs"))
+        w.str(ui.t("Download tasks"))
+        w.str(ui.t("Terraria assets"))
+        w.str(if (source.isBlank()) ui.t("Add game assets") else listOf(sourceName, terrariaVersion).filter { it.isNotBlank() }.joinToString(" · "))
+        w.str(tmlVersion.ifBlank { ui.t("Not yet installed") })
         w.str(instName)
         w.str(playLabel)
         w.str(if (state.isNull("error")) "" else ui.t(state.optString("error")))
     }
 
-    private fun packGames(w: BinWriter, ui: LauncherUi, lib: RustLibraryState) {
+    private fun packGames(w: LauncherStateWriter, ui: LauncherUi, lib: RustLibraryState) {
         val state = ui.state
         val ready = !state.optBoolean("busy")
         val resourceReady = ui.terrariaResourceReady
@@ -852,39 +820,48 @@ internal object RustUiBridge {
         val specs = listOf(
             Triple("steam", "Steam", 0x265a89),
             Triple("gog", "GOG", 0x63427c),
-            Triple("android", ui.t("Android 版"), 0x246855),
+            Triple("android", ui.t("Android edition"), 0x246855),
         )
         specs.forEachIndexed { idx, (id, label, accent) ->
             val local = installed.find { it.optString("source") == id }
             val isAndroid = id == "android"
             val version = if (isAndroid) detected?.libraryString("version") else local?.libraryString("version")
             val versionPill = version?.takeIf { it.isNotBlank() }
-                ?: ui.t(if (isAndroid && inspection == null) "未知版本" else "未安装")
-            val manageLabel = ui.t(if (isAndroid || local != null) "管理" else "安装游戏")
+                ?: ui.t(if (isAndroid && inspection == null) "unknown version" else "Not installed")
+            val manageLabel = when {
+                isAndroid || local != null -> ui.t("Manage")
+                id == "steam" -> ""
+                else -> ui.t("Install game")
+            }
             val priLabel: String
             val priEnabled: Boolean
             val secLabel: String
             val secEnabled: Boolean
-            if (!isAndroid) {
-                priLabel = ui.t("登录") + " " + label
+            if (id == "steam") {
+                priLabel = ui.t(LAUNCH_STEAM_CLIENT)
                 priEnabled = ready
-                secLabel = ui.t("本地导入")
+                secLabel = ""
+                secEnabled = false
+            } else if (!isAndroid) {
+                priLabel = ui.t("Sign in to") + " " + label
+                priEnabled = ready
+                secLabel = ui.t("Local import")
                 secEnabled = resourceReady
             } else {
                 val active = activePackage.isNotEmpty() && detected?.optString("packageName") == activePackage
                 val multiple = compatible.size > 1
                 priLabel = ui.t(when {
-                    multiple -> "切换 Terraria 版本"
-                    active -> "当前使用"
-                    else -> "使用 Android 版"
+                    multiple -> "Switch Terraria edition"
+                    active -> "In use"
+                    else -> "Use Android edition"
                 })
                 priEnabled = resourceReady && available && (multiple || !active)
                 secLabel = ui.t(when {
-                    lib.peInspectFailed -> "安装包检查失败，请重新检测"
-                    inspection == null -> "正在检查本机安装包…"
-                    available -> if (detected?.optBoolean("prepared") == true) "Android 版资源已就绪" else "首次启动游戏时初始化资源"
-                    packages.isEmpty() -> "本机未检测到支持的 Terraria 手机版。"
-                    else -> "此 APK 未包含 Terraria PE 转换配置。"
+                    lib.peInspectFailed -> "Could not check the installed package. Scan again."
+                    inspection == null -> "Checking the installed app…"
+                    available -> if (detected?.optBoolean("prepared") == true) "Android edition assets are ready" else "Assets are initialized when you first launch the game"
+                    packages.isEmpty() -> "No supported Terraria mobile edition was found on this device."
+                    else -> "This APK has no Terraria PE conversion profile."
                 })
                 secEnabled = true
             }
@@ -892,7 +869,7 @@ internal object RustUiBridge {
             w.str(label)
             w.str(versionPill)
             w.str(manageLabel)
-            w.bool(ready || resourceReady)
+            w.bool(manageLabel.isNotEmpty() && (ready || resourceReady))
             w.str(priLabel)
             w.bool(priEnabled)
             w.str(secLabel)
@@ -906,43 +883,43 @@ internal object RustUiBridge {
         // tML Overview fields
         val tml = state.libraryString("tml")
         val availVers = state.optJSONArray("installedVersions").objects().filter { it.optBoolean("available") }
-        w.str(ui.t("tModLoader 版本"))
-        w.str(if (tml.isEmpty()) ui.t("尚未安装 tModLoader") else "tModLoader $tml")
+        w.str(ui.t("tModLoader versions"))
+        w.str(if (tml.isEmpty()) ui.t("tModLoader is not installed") else "tModLoader $tml")
         w.str(if (tml.isNotEmpty()) releaseChannelLabel(ui, lib.releaseInfo, tml) else "")
         w.bool(tml.isNotEmpty())
         w.bool(availVers.size > 1)
-        w.str(ui.t("切换版本"))
-        w.str(ui.t(if (tml.isEmpty()) "导入" else "版本管理"))
-        w.str(ui.t("tModLoader 发行版本"))
-        w.str(ui.t("展开下载"))
+        w.str(ui.t("Switch version"))
+        w.str(ui.t(if (tml.isEmpty()) "Import" else "Manage versions"))
+        w.str(ui.t("tModLoader releases"))
+        w.str(ui.t("Show downloads"))
 
         if (lib.gamesCatalogExpanded) {
             packCatalog(w, ui, lib, canCollapse = true)
         }
     }
 
-    private fun packCatalog(w: BinWriter, ui: LauncherUi, lib: RustLibraryState, canCollapse: Boolean) {
+    private fun packCatalog(w: LauncherStateWriter, ui: LauncherUi, lib: RustLibraryState, canCollapse: Boolean) {
         val visible = lib.orderedCatalogReleases()
         val recommended = if (lib.catalogPinned) null else visible.firstOrNull { !it.first.optBoolean("preview") }?.first
         val activeTml = ui.state.libraryString("tml").trimStart('v', 'V')
 
         val summary = ui.t(
-            if (lib.catalogHasMore) "{matches} 个匹配 · 已加载 {loaded} 个版本，可继续加载"
-            else "{matches} 个匹配 · 已加载 {loaded} 个版本",
+            if (lib.catalogHasMore) "{matches} matching · {loaded} loaded · More available"
+            else "{matches} matching · {loaded} loaded",
         ).replace("{matches}", visible.size.toString()).replace("{loaded}", lib.catalogEntries.size.toString())
 
         val sortLabel = when (lib.catalogSort) {
-            "oldest" -> ui.t("发行较早优先")
-            "name" -> ui.t("版本号")
-            else -> ui.t("发行较新优先")
+            "oldest" -> ui.t("Oldest release first")
+            "name" -> ui.t("Version number")
+            else -> ui.t("Newest release first")
         }
         val sourceLabel = when (lib.catalogSource) {
             "gitee" -> "Gitee"
             "github" -> "GitHub"
-            else -> ui.t("按地区自动")
+            else -> ui.t("Automatic by region")
         }
 
-        w.str(ui.t("tModLoader 发行版本"))
+        w.str(ui.t("tModLoader releases"))
         w.str(summary)
         w.str(lib.catalogQuery)
         w.u8(when (lib.catalogChannel) { "stable" -> 1; "preview" -> 2; else -> 0 })
@@ -953,24 +930,24 @@ internal object RustUiBridge {
         w.bool(lib.catalogHasMore)
         w.bool(ui.state.optBoolean("busy"))
         w.str(if (lib.catalogError.isNotEmpty()) ui.t(lib.catalogError) else "")
-        w.str(ui.t("全部"))
-        w.str(ui.t("稳定版"))
-        w.str(ui.t("预览版"))
-        w.str("${ui.t("排序")}: $sortLabel")
-        w.str("${ui.t("来源")}: $sourceLabel")
-        w.str(ui.t("版本管理"))
-        w.str(ui.t("导入 ZIP"))
-        w.str(ui.t("搜索游戏版本"))
-        w.str(ui.t("加载更多"))
-        w.str(ui.t("重试"))
-        w.str(ui.t("下载并安装"))
-        w.str(ui.t("没有匹配的版本"))
-        w.str(ui.t("在线版本目录暂不可用，可下载以下兼容版本或导入 ZIP。"))
-        w.str(ui.t("正在读取官方版本…"))
-        w.str(ui.t("收起下载"))
+        w.str(ui.t("All"))
+        w.str(ui.t("Stable"))
+        w.str(ui.t("Preview"))
+        w.str("${ui.t("Sort")}: $sortLabel")
+        w.str("${ui.t("Source")}: $sourceLabel")
+        w.str(ui.t("Manage versions"))
+        w.str(ui.t("Import ZIP"))
+        w.str(ui.t("Search game versions"))
+        w.str(ui.t("Load more"))
+        w.str(ui.t("Retry"))
+        w.str(ui.t("Download and install"))
+        w.str(ui.t("No matching versions"))
+        w.str(ui.t("The release catalogs are unavailable. Download the compatible version below or import a ZIP."))
+        w.str(ui.t("Loading official releases…"))
+        w.str(ui.t("Hide downloads"))
         w.bool(canCollapse)
 
-        val confirmMsg = ui.t("{size}官方发行包。独立安装并设为当前版本；同版本重新安装只替换该版本文件。保留模组与存档。").replace("{size}", "")
+        val confirmMsg = ui.t("{size}Official release. Installs separately and becomes the current version. Reinstalling replaces only this version’s files. Your mods and saves are kept.").replace("{size}", "")
         w.i32(visible.size)
         for ((release, order) in visible) {
             val tag = release.optString("tag")
@@ -980,15 +957,15 @@ internal object RustUiBridge {
             val preview = release.optBoolean("preview")
             val isCurrent = tag.trimStart('v', 'V') == activeTml && activeTml.isNotEmpty()
             val badge = ui.t(when {
-                release === recommended -> "推荐稳定版"
-                preview -> "预览版"
-                else -> "稳定版"
+                release === recommended -> "Recommended stable release"
+                preview -> "Preview"
+                else -> "Stable"
             })
             val parts = mutableListOf(tag)
             order.published?.let { parts.add(it.toString().substringBefore('T')) }
             parts.add(provider)
             if (size > 0) parts.add(librarySize(size))
-            if (isCurrent) parts.add(ui.t("当前版本"))
+            if (isCurrent) parts.add(ui.t("Current version"))
 
             w.str(id)
             w.str(tag)
@@ -1003,60 +980,60 @@ internal object RustUiBridge {
             val live = task?.let { queue.liveTask(it.id) }
             val percent = live?.optInt("progress", -1)?.takeIf { it >= 0 } ?: task?.savedProgress ?: -1
             w.str(when (task?.status) {
-                "queued" -> ui.t("排队中")
-                "paused" -> ui.t("已暂停")
-                "running" -> if (percent >= 0) "${percent.coerceAtMost(100)}%" else ui.t("下载中")
+                "queued" -> ui.t("Queued")
+                "paused" -> ui.t("Paused")
+                "running" -> if (percent >= 0) "${percent.coerceAtMost(100)}%" else ui.t("Downloading")
                 else -> ""
             })
             w.i32(percent.coerceIn(-1, 100))
         }
     }
 
-    private fun packInstalledVersions(w: BinWriter, ui: LauncherUi, lib: RustLibraryState) {
+    private fun packInstalledVersions(w: LauncherStateWriter, ui: LauncherUi, lib: RustLibraryState) {
         val versions = ui.state.optJSONArray("installedVersions").objects()
         val ready = !ui.state.optBoolean("busy")
         w.bool(ready)
-        w.str(ui.t("tModLoader 发行版本"))
-        w.str(ui.t("导入 ZIP"))
-        w.str(ui.t("尚未安装 tModLoader"))
-        w.str(ui.t("设为启动版本"))
-        w.str(ui.t("已选为启动版本"))
-        w.str(ui.t("卸载"))
+        w.str(ui.t("tModLoader releases"))
+        w.str(ui.t("Import ZIP"))
+        w.str(ui.t("tModLoader is not installed"))
+        w.str(ui.t("Set as launch version"))
+        w.str(ui.t("Selected for launch"))
+        w.str(ui.t("Uninstall"))
         w.i32(versions.size)
         for (v in versions) {
             val active = v.optBoolean("active")
             val avail = v.optBoolean("available")
             val title = v.optString("version")
             val sub = releaseChannelLabel(ui, lib.releaseInfo, title) + " · " +
-                ui.t(if (avail) "发行文件已校验" else "文件缺失或校验失败，请重新安装")
+                ui.t(if (avail) "Release files verified" else "Files are missing or failed verification. Reinstall this version.")
             val warn = ui.t(
-                if (active) "仅删除此版本的发行文件，保留存档、模组和 Terraria 资源。卸载后自动选择其他可用版本；没有可用版本时需重新安装。"
-                else "仅删除此版本的发行文件，保留存档、模组和 Terraria 资源。当前启动版本不受影响。",
+                if (active) "Removes this version’s release files and keeps your saves, mods, and Terraria assets. Another available version will be selected automatically. If none are available, install a version to play again."
+                else "Removes this version’s release files and keeps your saves, mods, and Terraria assets. The current launch version stays selected.",
             )
             w.str(v.optString("id"))
             w.str(title)
             w.str(sub)
             w.bool(active)
             w.bool(avail)
-            w.str(ui.t("卸载 {version}？").replace("{version}", title))
+            w.str(ui.t("Uninstall {version}?").replace("{version}", title))
             w.str(warn)
         }
     }
 
-    private fun packInstances(w: BinWriter, ui: LauncherUi) {
+    private fun packInstances(w: LauncherStateWriter, ui: LauncherUi) {
         val state = ui.state
         val versions = state.optJSONArray("installedVersions").objects().associate { it.optString("id") to it.optString("version") }
         val entries = state.optJSONArray("instances").objects()
         w.bool(!state.optBoolean("busy"))
-        w.str(ui.t("创建实例"))
-        w.str(ui.t("存档备份"))
-        w.str(ui.t("切换实例"))
-        w.str(ui.t("重命名"))
-        w.str(ui.t("归档实例"))
-        w.str(ui.t("取消归档"))
-        w.str(ui.t("删除实例"))
-        w.str(ui.t("继续删除"))
-        w.str(ui.t("将永久删除此实例的角色、世界、模组、设置及实例内备份。"))
+        w.str(ui.t("Create instance"))
+        w.str(ui.t("Save backups"))
+        w.str(ui.t("Switch instance"))
+        w.str(ui.t("Rename"))
+        w.str(ui.t("Archive instance"))
+        w.str(ui.t("Unarchive"))
+        w.str(ui.t("Delete instance"))
+        w.str(ui.t("Resume deletion"))
+        w.str(ui.t("This permanently deletes the characters, worlds, mods, settings and local backups for this instance."))
         w.i32(entries.size)
         for (entry in entries) {
             val id = entry.optString("id")
@@ -1065,8 +1042,8 @@ internal object RustUiBridge {
             val archived = entry.optBoolean("archived")
             val detail = listOfNotNull(
                 versions[entry.libraryString("versionId")] ?: state.libraryString("tml").takeIf { active && it.isNotEmpty() },
-                ui.t("当前实例").takeIf { active },
-                ui.t("已归档").takeIf { archived },
+                ui.t("Active instance").takeIf { active },
+                ui.t("Archived").takeIf { archived },
             ).joinToString(" · ")
             w.str(id)
             w.str(title)
@@ -1078,16 +1055,12 @@ internal object RustUiBridge {
         }
     }
 
-    private fun packMods(w: BinWriter, ui: LauncherUi, lib: RustLibraryState) {
+    internal fun visibleMods(ui: LauncherUi, lib: RustLibraryState): List<JSONObject> {
         val mods = ui.state.optJSONArray("mods").objects()
-        val ready = !ui.state.optBoolean("busy")
-        val manageable = mods.filter { !it.optBoolean("builtin") && it.libraryString("error").isEmpty() }
         val matches = lib.modsMatches
-        val updateCount = mods.count { matches[it.optString("id")]?.optBoolean("update") == true }
-        val installCount = lib.pendingModUpdates(ui).size
         val terms = lib.modsQuery.trim().lowercase().split(Regex("\\s+")).filter(String::isNotBlank)
 
-        val sorted = mods.filter { mod ->
+        return mods.filter { mod ->
             val id = mod.optString("id")
             val fOk = when (lib.modsFilter) {
                 "on" -> mod.optBoolean("enabled")
@@ -1113,18 +1086,28 @@ internal object RustUiBridge {
                 stripTerrariaAndBbCode(it.optString("title")).ifBlank { it.optString("id") }
             },
         )
+    }
+
+    private fun packMods(w: LauncherStateWriter, ui: LauncherUi, lib: RustLibraryState, translations: TranslationResult) {
+        val mods = ui.state.optJSONArray("mods").objects()
+        val ready = !ui.state.optBoolean("busy")
+        val manageable = mods.filter { !it.optBoolean("builtin") && it.libraryString("error").isEmpty() }
+        val matches = lib.modsMatches
+        val updateCount = mods.count { matches[it.optString("id")]?.optBoolean("update") == true }
+        val installCount = lib.pendingModUpdates(ui).size
+        val sorted = visibleMods(ui, lib)
 
         val sortLabel = when (lib.modsSort) {
-            "enabled" -> ui.t("已启用优先")
-            "size" -> ui.t("体积")
-            "updated" -> ui.t("最近更新")
-            "updates" -> ui.t("可更新优先")
-            else -> ui.t("名称")
+            "enabled" -> ui.t("Enabled first")
+            "size" -> ui.t("Data size")
+            "updated" -> ui.t("Recently Updated")
+            "updates" -> ui.t("Updates first")
+            else -> ui.t("Name")
         }
         val updLabel = when {
-            lib.modsCheckingUpdates -> ui.t("正在检查")
-            installCount > 0 -> "${ui.t("一键更新")} ($installCount)"
-            else -> ui.t("检查更新")
+            lib.modsCheckingUpdates -> ui.t("Checking")
+            installCount > 0 -> "${ui.t("Update all")} ($installCount)"
+            else -> ui.t("Check Updates")
         }
 
         w.bool(ready)
@@ -1137,24 +1120,24 @@ internal object RustUiBridge {
         w.str(lib.modsQuery)
         w.u8(when (lib.modsFilter) { "on" -> 1; "off" -> 2; "updates" -> 3; else -> 0 })
         w.u8(when (lib.modsSort) { "enabled" -> 1; "size" -> 2; "updated" -> 3; "updates" -> 4; else -> 0 })
-        w.str(ui.t("模组"))
-        w.str(ui.t("资源"))
-        w.str(ui.t("搜索已安装模组"))
-        w.str(ui.t("全部"))
-        w.str(ui.t("已启用"))
-        w.str(ui.t("已停用"))
-        w.str(if (updateCount > 0) "${ui.t("可更新")} ($updateCount)" else ui.t("可更新"))
-        w.str("${ui.t("排序")}: $sortLabel")
+        w.str(ui.t("Mods"))
+        w.str(ui.t("Resources"))
+        w.str(ui.t("Search installed mods"))
+        w.str(ui.t("All"))
+        w.str(ui.t("Enabled"))
+        w.str(ui.t("Inactive"))
+        w.str(if (updateCount > 0) "${ui.t("Updates available")} ($updateCount)" else ui.t("Updates available"))
+        w.str("${ui.t("Sort")}: $sortLabel")
         w.str(updLabel)
-        w.str(ui.t("全部启用"))
-        w.str(ui.t("全部禁用"))
-        w.str(ui.t(if (lib.modsCompact) "卡片视图" else "紧凑视图"))
-        w.str(ui.t(if (mods.isEmpty()) "还没有本地模组" else "没有匹配的模组"))
-        w.str(ui.t(if (mods.isEmpty()) "可在模组浏览器下载，或点击右上角导入本地 .tmod 文件。" else "试试其他关键词，或重置筛选。"))
-        w.str(ui.t("重置筛选"))
-        w.str(ui.t("配置"))
-        w.str(ui.t("将启用当前实例中的所有本地模组。"))
-        w.str(ui.t("将禁用当前实例中的所有本地模组。"))
+        w.str(ui.t("Enable all"))
+        w.str(ui.t("Disable All"))
+        w.str(ui.t(if (lib.modsCompact) "Card View" else "Compact View"))
+        w.str(ui.t(if (mods.isEmpty()) "No local mods yet" else "No matching mods"))
+        w.str(ui.t(if (mods.isEmpty()) "Download from the Mod Browser or tap Import in the top-right to add local .tmod files." else "Try different keywords or reset the filters."))
+        w.str(ui.t("Reset filters"))
+        w.str(ui.t("Setup"))
+        w.str(ui.t("All local mods in the current instance will be enabled."))
+        w.str(ui.t("All local mods in the current instance will be disabled."))
         w.i32(mods.size)
 
         w.i32(sorted.size)
@@ -1164,11 +1147,11 @@ internal object RustUiBridge {
             val author = mod.libraryString("author").ifEmpty { id }
             val ver = mod.libraryString("version").let { if (it.isNotBlank() && !it.startsWith("v", true)) "v$it" else it }
             val builtin = mod.optBoolean("builtin")
-            val side = if (builtin) ui.t("内置") else modSideLabel(mod)
+            val side = if (builtin) ui.t("Built-in") else modSideLabel(mod)
             val status = when (matches[id]?.optString("status")) {
-                "failed" -> ui.t("工坊查询失败")
-                "unmatched" -> ui.t("未匹配到唯一工坊项目")
-                "incompatible" -> ui.t("无兼容版本")
+                "failed" -> ui.t("Workshop query failed")
+                "unmatched" -> ui.t("No unique Workshop match")
+                "incompatible" -> ui.t("No compatible version")
                 else -> ""
             }
             val meta = listOf(status, author, ver, side).filter(String::isNotBlank).joinToString(" · ")
@@ -1176,7 +1159,7 @@ internal object RustUiBridge {
             val updBadge = if (match?.optBoolean("update") == true && modUpdateTarget(mod, match, title) != null) "↑ ${match.optString("version")}" else ""
 
             w.str(id)
-            w.str(title)
+            w.str(translations.titles[mod.installedTitle(lib)]?.let(::stripTerrariaAndBbCode) ?: title)
             w.str(meta)
             w.str(librarySize(mod.optLong("size")))
             w.str(updBadge)
@@ -1187,7 +1170,7 @@ internal object RustUiBridge {
         }
     }
 
-    private fun packPacks(w: BinWriter, ui: LauncherUi, lib: RustLibraryState) {
+    private fun packPacks(w: LauncherStateWriter, ui: LauncherUi, lib: RustLibraryState) {
         val state = ui.state
         val packs = state.optJSONArray("packs").objects()
         val modsOnDevice = state.optJSONArray("mods").objects().filter { it.isNull("error") || it.optString("error").isBlank() }
@@ -1204,75 +1187,74 @@ internal object RustUiBridge {
         w.bool(enabledMods.isNotEmpty())
         w.str(lib.packsQuery)
         w.u8(if (lib.packsSort == "size") 1 else 0)
-        w.str(ui.t("模组包"))
+        w.str(ui.t("Mod packs"))
         w.str(
-            ui.t("{visible} 个匹配 · 共 {total} 个本地预设")
+            ui.t("Matches: {visible} · Local presets: {total}")
                 .replace("{visible}", visible.size.toString())
                 .replace("{total}", packs.size.toString()),
         )
-        w.str(ui.t("搜索模组包"))
-        w.str("${ui.t("排序")}: ${ui.t(if (lib.packsSort == "size") "模组数量" else "名称")}")
-        w.str(ui.t("保存模组包"))
-        w.str(ui.t("分享当前模组"))
-        w.str(ui.t("输入分享码"))
-        w.str(ui.t("导入 JSON"))
-        w.str(ui.t("应用"))
-        w.str(ui.t("分享码"))
-        w.str(ui.t("导出"))
-        w.str(ui.t("详情"))
-        w.str(ui.t("删除清单"))
-        w.str(ui.t(if (packs.isEmpty()) "还没有模组包" else "没有匹配的模组包"))
-        w.str(ui.t(if (packs.isEmpty()) "把当前启用的模组清单保存为预设，可导出分享。" else "试试其他关键词，或重置筛选。"))
-        w.str(ui.t("将替换当前启用清单并检查依赖；缺失模组时保留原清单。"))
-        w.str(ui.t("仅删除此预设清单，已安装模组和存档保留。"))
+        w.str(ui.t("Search mod packs"))
+        w.str("${ui.t("Sort")}: ${ui.t(if (lib.packsSort == "size") "Mod count" else "Name")}")
+        w.str(ui.t("Save mod pack"))
+        w.str(ui.t("Share active mods"))
+        w.str(ui.t("Import share code"))
+        w.str(ui.t("Import JSON"))
+        w.str(ui.t("Apply"))
+        w.str(ui.t("Share code"))
+        w.str(ui.t("Export"))
+        w.str(ui.t("Details"))
+        w.str(ui.t("Delete preset"))
+        w.str(ui.t(if (packs.isEmpty()) "No mod packs yet" else "No matching mod packs"))
+        w.str(ui.t(if (packs.isEmpty()) "Save your enabled mod list as a preset you can export and share." else "Try different keywords or reset the filters."))
+        w.str(ui.t("Applying this preset checks dependencies before replacing the enabled list. If any mods are missing, the current list stays in place."))
+        w.str(ui.t("Deleting this preset keeps your installed mods and saves."))
 
         w.i32(visible.size)
         for (pack in visible) {
             val name = pack.optString("name")
             val modIds = pack.optJSONArray("mods").libraryStrings()
             w.str(name)
-            w.str(ui.t("{count} 个模组 · 启用清单预设").replace("{count}", modIds.size.toString()))
+            w.str(ui.t("Mods: {count} · Enabled list preset").replace("{count}", modIds.size.toString()))
             w.i32(modIds.size)
             w.str(modIds.joinToString("\n"))
         }
     }
 
-    private fun packSaves(w: BinWriter, ui: LauncherUi, lib: RustLibraryState, context: Context, isPlayer: Boolean) {
+    private fun packSaves(w: LauncherStateWriter, ui: LauncherUi, lib: RustLibraryState, context: Context, isPlayer: Boolean) {
         val state = ui.state
         val saves = lib.saves
         val ready = saves.target == (state.libraryString("activeInstance") to ui.page)
         val entries = saves.entries.takeIf { ready }.orEmpty()
         val detail = saves.detail.takeIf { ready }
         w.bool(isPlayer)
-        w.bool(!saves.loading && !saves.favoritesUnavailable && !state.optBoolean("busy") && !state.optBoolean("gameRunning"))
+        w.bool(!saves.loading && !state.optBoolean("busy") && !state.optBoolean("gameRunning"))
         w.str(when {
             saves.error.isNotBlank() -> saves.error
-            !ready -> ui.t("无法读取当前实例。")
-            saves.loading -> ui.t(if (!isPlayer && detail != null) "正在读取地图…" else "正在读取存档…")
-            saves.favoritesUnavailable -> ui.t("无法读取 favorites.json，存档暂时只读。修复文件后请刷新。")
-            entries.isEmpty() -> ui.t(if (isPlayer) "当前实例没有角色存档。" else "当前实例没有世界存档。")
+            !ready -> ui.t("Couldn’t read the current instance.")
+            saves.loading -> ui.t(if (!isPlayer && detail != null) "Reading map…" else "Reading saves…")
+            entries.isEmpty() -> ui.t(if (isPlayer) "No characters in this instance." else "No worlds in this instance.")
             else -> ""
         })
         w.bool(saves.error.isNotEmpty() || !ready)
         w.bool(saves.loading)
         w.bool(ui.language == "zh" && context.resources.configuration.fontScale <= 1.2f)
         w.str(saves.draft)
-        val labels = listOf("背包", "猪猪存钱罐", "保险箱", "虚空袋", "护卫熔炉", "收藏", "已收藏", "重命名", "删除",
-            "查看装备", "难度", "游戏时间", "创建日期", "种子", "大小", "地图", "离线预览",
-            "使用该角色进入游戏，保存并退出后同步角色数据", "刷新", "物品详情", "暂无物品", "钱币", "弹药",
-            "穿戴装备", "只读", "全图", "出生点", "单指拖动 · 双指缩放 · 双击放大", "确认删除",
-            if (isPlayer) "确认删除角色？" else "确认删除世界？",
-            if (isPlayer) "将永久删除角色及其关联存档，此操作无法撤销。" else "将永久删除世界及其关联存档，此操作无法撤销。",
-            "模组数据不完整", "未读取到穿戴装备", "物品说明", "查看地图", "试穿翅膀", "恢复原样", "仅预览，不改存档",
-            "试穿预览", "游戏快照", "未能生成翅膀预览", "试穿中，不改存档", "翅膀已显示", "翅膀已隐藏", "已装备，翅膀未显示",
-            "尚无模组索引", "未识别到翅膀", "游戏全图配色", "离线估色 · 进入世界并保存退出后同步游戏配色",
-            "无法读取地图，请检查存档。", "取消", "确定", if (isPlayer) "角色名称" else "世界名称",
-            "套装奖励", "部分效果待同步。用此角色进入世界并保存退出后可更新。", "该物品没有额外说明。",
-            "快捷栏", "槽位", "数量", "来源", "前缀", "防御力", "泰拉瑞亚原版", "翅膀", "已隐藏",
-            "导入", "选择要导入的文件类型。", "导入模组", "本地 .tmod 文件，可多选", "导入材质", "Terraria 材质包 ZIP",
-            "导入整合包", "启动器模组包清单 JSON", "导入存档", "角色、地图、ZIP 或文件夹",
-            "选择文件", if (isPlayer) ".plr · .tplr · ZIP" else ".wld · .twld · ZIP", "选择文件夹",
-            if (isPlayer) "角色管理" else "地图管理")
+        val labels = listOf("Inventory", "Piggy Bank", "Safe", "Void Bag", "Defender’s Forge", "Favorite", "Favorited", "Rename", "Delete",
+            "View gear", "Difficulty", "Play time", "Created", "Seed", "Size", "Map", "Offline preview",
+            "Play as this character, then save and exit to sync character data.", "Refresh", "Item details", "No item", "Coins", "Ammo",
+            "Equipped gear", "Read-only", "Full map", "Spawn", "Drag to pan · Pinch to zoom · Double-tap to zoom in", "Confirm deletion",
+            if (isPlayer) "Delete character?" else "Delete world?",
+            if (isPlayer) "This character and all associated saves will be permanently deleted. This can’t be undone." else "This world and all associated saves will be permanently deleted. This can’t be undone.",
+            "Incomplete mod data", "No equipped gear found", "Item description", "View map", "Try on wings", "Reset preview", "Preview only · Save unchanged",
+            "Try-on preview", "Game snapshot", "Couldn’t preview wings", "Trying on · Save unchanged", "Wings visible", "Wings hidden", "Wings equipped but not visible",
+            "No mod index yet", "No wings detected", "In-game map colors", "Estimated colors · Enter the world, save and exit to sync map colors.",
+            "Couldn’t read the map. Check the save file.", "Cancel", "OK", if (isPlayer) "Character name" else "World name",
+            "Set bonus", "Some effects haven’t synced yet. Enter a world as this character, then save and exit to update them.", "No additional description.",
+            "Hotbar", "Slot", "Quantity", "Source", "Prefix", "Defense points", "Vanilla Terraria", "Wings", "Hidden",
+            "Import", "Choose the type of file to import.", "Import mods", "Select one or more local .tmod files", "Import a resource pack", "Terraria resource pack ZIP",
+            "Import a mod pack", "Launcher mod pack manifest (JSON)", "Import saves", "Characters, worlds, ZIP files or folders",
+            "Choose files", if (isPlayer) ".plr · .tplr · ZIP" else ".wld · .twld · ZIP", "Choose a folder",
+            if (isPlayer) "Characters" else "Manage maps")
         w.i32(labels.size)
         labels.forEachIndexed { i, text ->
             w.str(if (i in 1..4) saves.containerNames.getOrNull(i - 1).orEmpty().ifBlank { ui.t(text) } else ui.t(text))
@@ -1318,24 +1300,24 @@ internal object RustUiBridge {
         for (entry in entries) {
             val mode = entry.optInt("mode", -1)
             val seconds = entry.optLong("seconds")
-            val modes = if (isPlayer) listOf("经典", "中核", "硬核", "旅行") else listOf("经典", "专家", "大师", "旅行")
+            val modes = if (isPlayer) listOf("Classic", "Mediumcore", "Hardcore", "Journey") else listOf("Classic", "Expert", "Master", "Journey")
             w.str(entry.getString("file"))
             w.str(entry.optString("name"))
             w.bool(saves.selected == entry.optString("file"))
             w.bool(entry.optBoolean("favorite"))
             w.bool(!entry.optBoolean("unreadable"))
             for (key in listOf("canRename", "partial", "snapshot", "drawnWing", "female")) w.bool(entry.optBoolean(key))
-            w.bool(entry.libraryString("difficulty") in setOf("复仇", "死亡"))
+            w.bool(entry.libraryString("difficulty") in setOf("Revengeance", "Death"))
             for (key in listOf("wings", "trialWings")) {
                 w.i32(entry.optInt(key))
                 w.u64(entry.optLong(key + "Sprite"))
             }
             w.str(ui.t(entry.libraryString("difficulty").ifBlank { modes.getOrNull(mode) ?: "—" }))
             w.str(if (entry.optBoolean("unreadable")) "—" else if (isPlayer) String.format(java.util.Locale.ROOT, "%02d:%02d:%02d", seconds / 3600, seconds / 60 % 60, seconds % 60)
-                else ui.t(when (entry.optInt("width")) { 4200 -> "小"; 6400 -> "中"; 8400 -> "大"; else -> "自定义" }))
+                else ui.t(when (entry.optInt("width")) { 4200 -> "Small"; 6400 -> "Medium"; 8400 -> "Large"; else -> "Custom" }))
             w.str(entry.libraryString(if (isPlayer) "hp" else "created").ifBlank { "—" })
             w.str(if (isPlayer) entry.libraryString("mp").ifBlank { "—" } else entry.libraryString("seed"))
-            w.str(if (entry.optBoolean("unreadable")) ui.t(if (isPlayer) "无法读取角色存档" else "世界存档已损坏或格式不受支持。")
+            w.str(if (entry.optBoolean("unreadable")) ui.t(if (isPlayer) "Couldn’t read character save" else "World save is damaged or unsupported.")
                 else "${entry.optInt("width")} × ${entry.optInt("height")}")
             w.u64(entry.optLong("sprite"))
             for (layer in 0..25) w.u64(entry.optLong("layer$layer"))
@@ -1343,36 +1325,42 @@ internal object RustUiBridge {
         }
     }
 
-    private fun packTextures(w: BinWriter, ui: LauncherUi, lib: RustLibraryState) {
-        val ready = !lib.texturesLoading && !ui.state.optBoolean("busy")
+    internal fun visibleTextures(lib: RustLibraryState): List<JSONObject> {
         val q = lib.texturesQuery.trim()
-        val visible = lib.texturesEntries.filter { entry ->
+        return lib.texturesEntries.filter { entry ->
             q.isEmpty() || listOf("title", "author", "file").any { entry.optString(it).contains(q, true) }
         }
+    }
+
+    private fun packTextures(w: LauncherStateWriter, ui: LauncherUi, lib: RustLibraryState, translations: TranslationResult) {
+        val ready = !lib.texturesLoading && !ui.state.optBoolean("busy")
+        val visible = visibleTextures(lib)
         w.bool(ready)
         w.bool(lib.texturesLoading)
         w.str(lib.texturesQuery)
         w.str(if (lib.texturesError.isNotEmpty()) ui.t(lib.texturesError) else "")
-        w.str(ui.t("模组"))
-        w.str(ui.t("资源"))
-        w.str(ui.t("搜索本地资源"))
-        w.str(ui.t("导入材质"))
-        w.str(ui.t("刷新"))
-        w.str(ui.t(if (lib.texturesEntries.isEmpty()) "还没有资源" else "没有匹配的资源"))
-        w.str(ui.t("在游戏目录中"))
-        w.str(ui.t("详情"))
-        w.str(ui.t("删除"))
-        w.str(ui.t("此材质包的本地文件将被永久删除。"))
-        w.str(ui.t("无法读取材质包清单"))
+        w.str(ui.t("Mods"))
+        w.str(ui.t("Resources"))
+        w.str(ui.t("Search local resources"))
+        w.str(ui.t("Import a resource pack"))
+        w.str(ui.t("Refresh"))
+        w.str(ui.t(if (lib.texturesEntries.isEmpty()) "No local resources yet" else "No matching resources"))
+        w.str(ui.t("In game directory"))
+        w.str(ui.t("Details"))
+        w.str(ui.t("Delete"))
+        w.str(ui.t("This resource pack’s local files will be permanently deleted."))
+        w.str(ui.t("Could not read the resource pack manifest"))
 
         w.i32(visible.size)
         for (entry in visible) {
             val file = entry.optString("file")
             val summary = listOf(entry.libraryString("author"), entry.libraryString("version"), librarySize(entry.optLong("size", -1)))
                 .filter(String::isNotBlank).joinToString(" · ")
-            val desc = entry.libraryString("description").ifEmpty { ui.t("暂无描述") } + "\n\n$file"
+            val title = entry.textureTitle()
+            val desc = translations.text(title.pageScope(ui.page), entry.libraryString("description"))
+                .ifEmpty { ui.t("No description available") } + "\n\n$file"
             w.str(file)
-            w.str(entry.optString("title").ifBlank { file })
+            w.str(translations.title(title).ifBlank { file })
             w.str(summary)
             w.str(desc)
             w.bool(entry.optBoolean("archived"))
@@ -1381,21 +1369,21 @@ internal object RustUiBridge {
         }
     }
 
-    private fun packBackups(w: BinWriter, ui: LauncherUi, lib: RustLibraryState) {
+    private fun packBackups(w: LauncherStateWriter, ui: LauncherUi, lib: RustLibraryState) {
         val ready = !lib.backupsLoading && !ui.state.optBoolean("busy")
         val df = DateFormat.getDateTimeInstance()
         w.bool(ready)
         w.bool(lib.backupsLoading)
         w.str(if (lib.backupsError.isNotEmpty()) ui.t(lib.backupsError) else "")
-        w.str(ui.t("备份角色和世界"))
-        w.str(ui.t("导入备份"))
-        w.str(ui.t("刷新"))
-        w.str(ui.t("还没有存档备份"))
-        w.str(ui.t("恢复存档"))
-        w.str(ui.t("导出"))
-        w.str(ui.t("删除备份"))
-        w.str(ui.t("恢复会替换当前角色和世界，并先备份当前存档。"))
-        w.str(ui.t("确定删除这份备份？"))
+        w.str(ui.t("Back up characters and worlds"))
+        w.str(ui.t("Import backup"))
+        w.str(ui.t("Refresh"))
+        w.str(ui.t("No save backups yet"))
+        w.str(ui.t("Restore saves"))
+        w.str(ui.t("Export"))
+        w.str(ui.t("Delete backup"))
+        w.str(ui.t("Restoring replaces the current characters and worlds after backing them up."))
+        w.str(ui.t("Delete this backup?"))
 
         w.i32(lib.backupsEntries.size)
         for (entry in lib.backupsEntries) {
@@ -1405,28 +1393,16 @@ internal object RustUiBridge {
         }
     }
 
-    private fun packFiles(w: BinWriter, ui: LauncherUi) {
-        val kinds = listOf(
-            "terraria-steam" to "Steam ZIP",
-            "terraria-gog" to "GOG Linux .sh",
-            "tml" to "tModLoader ZIP",
-            "mod" to "游戏模组",
-            "texture" to "材质包 · ZIP",
-            "pack" to "模组包 · JSON",
-            "patch" to "补丁 · JSON / CS / TMLPATCH",
-            "backup-import" to "导入备份",
-        )
-        val notBusy = !ui.state.optBoolean("busy")
-        val resReady = ui.terrariaResourceReady
-        w.i32(kinds.size)
-        for ((k, lbl) in kinds) {
-            w.str(k)
-            w.str(ui.t(lbl))
-            w.bool(if (k.startsWith("terraria-")) resReady else notBusy)
+    private fun packFiles(w: LauncherStateWriter, ui: LauncherUi) {
+        w.i32(importKinds.size)
+        for ((kind, label) in importKinds) {
+            w.str(kind)
+            w.str(ui.t(label))
+            w.bool(ui.fileOperationReady(kind))
         }
     }
 
-    internal fun packPatches(w: BinWriter, ui: LauncherUi, lib: RustLibraryState) {
+    internal fun packPatches(w: LauncherStateWriter, ui: LauncherUi, lib: RustLibraryState) {
         val patches = ui.state.optJSONArray("patches").objects()
         val mods = ui.state.optJSONArray("mods") ?: JSONArray()
         val modCount = patches.count { it.optString("scope") == "mod" }
@@ -1434,13 +1410,13 @@ internal object RustUiBridge {
             .sortedWith(compareBy({ it.optString("scope") == "mod" && !PatchRepository.matchesMod(it, mods) }, { it.optString("targetMod") }))
 
         w.u8(if (ui.patchScope == "mod") 1 else 0)
-        w.str("${ui.t("游戏本体")}  ${patches.size - modCount}")
-        w.str("${ui.t("模组适配")}  $modCount")
-        w.str(ui.t("导入补丁"))
-        w.str(ui.t("设置"))
-        w.str(ui.t("更改在下次启动生效"))
-        w.str(ui.t(if (patches.isEmpty()) "正在读取补丁" else "此分类暂无补丁"))
-        w.str(ui.t("内置适配随启动器更新。"))
+        w.str("${ui.t("Base game")}  ${patches.size - modCount}")
+        w.str("${ui.t("Mod support")}  $modCount")
+        w.str(ui.t("Import patch"))
+        w.str(ui.t("Settings"))
+        w.str(ui.t("Changes take effect on the next launch."))
+        w.str(ui.t(if (patches.isEmpty()) "Loading patches" else "No patches in this category"))
+        w.str(ui.t("Built-in patches are updated with the launcher."))
 
         w.i32(visible.size)
         for (p in visible) {
@@ -1455,17 +1431,17 @@ internal object RustUiBridge {
             if (p.optString("scope") == "mod") {
                 val tm = listOf(modId, p.optString("targetModVersion")).filter(String::isNotEmpty).joinToString(" ")
                 val matched = PatchRepository.matchesMod(p, mods)
-                metaParts.add("$tm · ${ui.t(if (matched) "目标模组已匹配" else "等待匹配的模组启用")}")
+                metaParts.add("$tm · ${ui.t(if (matched) "Enabled mod matches" else "Waiting for a compatible mod to be enabled")}")
             }
             val targetVer = p.libraryString("targetVersion")
-            if (targetVer.isNotEmpty()) metaParts.add(ui.t("适配 tML {version}").replace("{version}", targetVer))
+            if (targetVer.isNotEmpty()) metaParts.add(ui.t("Compatible with tML {version}").replace("{version}", targetVer))
             val statusBadge = ui.t(
                 if (p.optBoolean("required")) {
-                    if (modId.isEmpty()) "必需" else "自动适配"
+                    if (modId.isEmpty()) "Required" else "Fit automatically"
                 } else if (p.optBoolean("enabled")) {
-                    "已启用"
+                    "Enabled"
                 } else {
-                    "已停用"
+                    "Inactive"
                 },
             )
             w.str(id)

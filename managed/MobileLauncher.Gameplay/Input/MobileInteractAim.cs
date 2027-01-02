@@ -1,5 +1,4 @@
 using Microsoft.Xna.Framework;
-using Microsoft.Xna.Framework.Input.Touch;
 using Terraria;
 using Terraria.GameInput;
 
@@ -98,7 +97,7 @@ internal static partial class MobileJoystickInput
                 if (contact.Id != interactFingerId) continue;
                 found = true;
                 interactContactThisFrame = contact.Id;
-                if (contact.State == TouchLocationState.Invalid || !IsButtonAvailable(interactButton) || (MouseItemBlocksWorld && !MobileInventorySystem.Active)
+                if (contact.State == TouchPhase.Invalid || !IsButtonAvailable(interactButton) || (MouseItemBlocksWorld && !MobileInventorySystem.Active)
                     || interactHoldInWorld && !CanHoldInteractInWorld || interactStartedInBag && !MobileInventorySystem.Active) {
                     interactFingerId = int.MinValue;
                     break;
@@ -127,7 +126,7 @@ internal static partial class MobileJoystickInput
         }
         if (!InteractHeld && (interactContactThisFrame == int.MinValue || interactHoldInWorld && !interactCommitted)) {
             foreach (MobileTouchContact contact in Contacts) {
-                if (contact.State != TouchLocationState.Pressed || IsGrappleContact(contact.Id) || IsRadialContact(contact.Id)
+                if (contact.State != TouchPhase.Pressed || IsGrappleContact(contact.Id) || IsRadialContact(contact.Id)
                     || contact.Id == joystickFingerId || contact.Id == attackFingerId || (MouseItemBlocksWorld && !MobileInventorySystem.Active)
                     || PanelBlocksHudContact(contact)) continue;
                 foreach (MobileControlButton button in Layout.Buttons) {
@@ -192,8 +191,7 @@ internal static partial class MobileJoystickInput
         return Main.playerInventory && !WasActionPressed(MobileControlAction.SmartCursor) ? DrawnCursor : null;
     }
 
-    // After smart aim hides, its resting position is the stick origin. Never search
-    // for a nearby object or carry a world cursor into an inventory selection.
+    // Resting aim is independent from a contextual tap on the interact button.
     private static Vector2 RestingWorldCursor => SmartCursorEnabled
         ? MobileWorldInteraction.ToScreen(Main.LocalPlayer.MountedCenter) : AimOnlyCursor;
 
@@ -209,6 +207,8 @@ internal static partial class MobileJoystickInput
         if (!InteractHeld && !interactCommitted && !IsActionDown(SecondaryButton)) return;
         Vector2? cursor = VisibleCursor();
         if (Main.playerInventory) interactTapPosition = cursor ?? interactTapPosition;
+        else if (!cursor.HasValue && interactCommitted && !UseInteractSwapped && MobileInteractionTarget.RestingChest() is { } tile)
+            interactTapPosition = MobileWorldInteraction.ToScreen(tile.ToWorldCoordinates());
         else interactTapPosition = cursor ?? RestingWorldCursor;
     }
 

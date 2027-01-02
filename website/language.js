@@ -12,9 +12,7 @@
         } catch {
             // Some browsers disable storage in private windows.
         }
-        const languages = navigator.languages?.length ? navigator.languages : [navigator.language];
-        const supported = languages.find(language => /^(zh|en)(-|$)/i.test(language));
-        if ((preference ?? supported)?.toLowerCase().startsWith('en')) {
+        if (preference?.toLowerCase().startsWith('zh')) {
             destination.search = location.search;
             destination.hash = location.hash;
             location.replace(destination);
@@ -214,42 +212,5 @@
     requestAnimationFrame(() => {
         const active = buttons.find(b => b.getAttribute('aria-pressed') === 'true') ?? buttons[0];
         moveFilterLens(active);
-    });
-})();
-
-// Screenshot Lightbox modal (enhances direct full-size image link)
-(() => {
-    const triggers = document.querySelectorAll('[data-lightbox]');
-    const lightbox = document.getElementById('lightbox');
-    const lightboxImg = lightbox?.querySelector('img');
-    const closeBtn = lightbox?.querySelector('.lightbox-close');
-    if (!triggers.length || !lightbox || !lightboxImg) return;
-
-    function openLightbox(src, alt) {
-        lightboxImg.src = src;
-        lightboxImg.alt = alt || '';
-        lightbox.hidden = false;
-        closeBtn?.focus();
-    }
-
-    function closeLightbox() {
-        lightbox.hidden = true;
-    }
-
-    for (const trigger of triggers) {
-        trigger.addEventListener('click', event => {
-            if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
-            event.preventDefault();
-            const img = trigger.querySelector('img');
-            openLightbox(trigger.getAttribute('href'), img?.alt || trigger.getAttribute('aria-label'));
-        });
-    }
-
-    closeBtn?.addEventListener('click', closeLightbox);
-    lightbox.addEventListener('click', event => {
-        if (event.target === lightbox) closeLightbox();
-    });
-    window.addEventListener('keydown', event => {
-        if (event.key === 'Escape' && !lightbox.hidden) closeLightbox();
     });
 })();

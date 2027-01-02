@@ -72,6 +72,8 @@ public sealed partial class MobileExternalUiSystem
 		internal readonly string Id;
 		internal UIElement Element, Root;
 		internal int LastDraw;
+		internal bool Unscaled;
+		private float Pixels => Unscaled ? 1f : MobileUiScale.CurrentScale;
 		private readonly ExternalUiElementScale sizing = new();
 		private bool moved;
 		private StyleDimension originalLeft, originalTop, appliedLeft, appliedTop;
@@ -88,7 +90,7 @@ public sealed partial class MobileExternalUiSystem
 		}
 
 		internal ObservedPanel(string id) { Id = id; }
-		internal Rectangle Bounds() => PanelBounds(Element);
+		internal Rectangle Bounds() => PanelBounds(Element, Pixels);
 		internal bool Visible() => LastDraw == observedFrame && Element?.Parent != null && DrewRoot(Root) && !MobileSpriteLayerLayout.HasPlacedLayer(Root);
 
 		internal void Apply()
@@ -105,12 +107,10 @@ public sealed partial class MobileExternalUiSystem
 			sizing.Set(Element, layout.Scale);
 			if (anchorChanged) Element.Recalculate();
 			var style = Element.GetOuterDimensions();
-			float ui = Math.Max(.01f, MobileUiScale.CurrentScale);
-			var screen = new Vector2(width, height);
+			float ui = Math.Max(.01f, Pixels);
 			Vector2 size = new(style.Width, style.Height);
-			Vector2 half = Vector2.Min(size * ui, screen) / 2f;
-			Vector2 center = Vector2.Clamp(new Vector2(layout.CenterX * width, layout.CenterY * height), half, screen - half);
-			Vector2 delta = center / ui - style.Position() - size / 2f;
+			Vector2 delta = ExternalUiTransform.ForLayout(layout, style.Position() + size * .5f,
+				size, new Vector2(width, height) / ui, reflowed: true).Offset;
 			if (Math.Abs(delta.X) >= .01f || Math.Abs(delta.Y) >= .01f) {
 				Element.Left.Pixels += delta.X; Element.Top.Pixels += delta.Y;
 				appliedLeft = Element.Left; appliedTop = Element.Top;
@@ -167,6 +167,7 @@ public sealed partial class MobileExternalUiSystem
 			if (bounds.Width < 2 || bounds.Height < 2) continue;
 			if (observedElements.TryGetValue(child, out var existing) && existing.Root == root) {
 				existing.LastDraw = observedFrame;
+				existing.Unscaled = drawingUnscaled;
 				existing.Apply();
 				MobileSpriteLayerLayout.ObservePanel(root, existing.Id);
 				continue;
@@ -178,7 +179,7 @@ public sealed partial class MobileExternalUiSystem
 			string path = ElementPath(root, child);
 			string id = $"{owner}.UI.{root.GetType().FullName}/{path}";
 			if (!observedPanels.TryGetValue(id, out var panel)) {
-				panel = new ObservedPanel(id) { Element = child, Root = root };
+				panel = new ObservedPanel(id) { Element = child, Root = root, Unscaled = drawingUnscaled };
 				string title = layer.Contains(':') ? layer[(layer.IndexOf(':') + 1)..].Trim() : layer;
 				string label = title + " / " + path[(path.LastIndexOf('/') + 1)..];
 				if (!ExternalUiLayoutRegistry.RegisterProfile(id, "ModUI", panel.Visible, panel.Bounds, panel.Apply, true, label)) continue;
@@ -188,7 +189,7 @@ public sealed partial class MobileExternalUiSystem
 				panel.Restore();
 				observedElements.Remove(panel.Element);
 			}
-			panel.Element = child; panel.Root = root; panel.LastDraw = observedFrame;
+			panel.Element = child; panel.Root = root; panel.LastDraw = observedFrame; panel.Unscaled = drawingUnscaled;
 			observedElements.Remove(child);
 			observedElements.Add(child, panel);
 			panel.Apply();

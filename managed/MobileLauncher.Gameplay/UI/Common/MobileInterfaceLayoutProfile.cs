@@ -19,7 +19,9 @@ public enum MobileInterfaceRegion
 	Life, Mana, Buffs, Chat, Emotes, Minimap, InfoDisplays, BossBar,
 	TitleSinglePlayer, TitleMultiplayer, TitleAchievements, TitleWorkshop, TitleSettings, TitleCredits, TitleExit,
 	CharacterSelect, WorldSelect, MultiplayerBrowser, CharacterCreate, WorldCreate, PauseMenu, SettingsMenu, NpcDialog, PerformanceHud,
-	InventoryLeftPanel, InventoryRightPanel
+	InventoryLeftPanel, InventoryRightPanel,
+	// Alternative positions for the same HUD group, kept separate from the pack's Hotbar.
+	HotbarVertical, HotbarHorizontal
 }
 
 public sealed class MobileInterfaceRegionLayout

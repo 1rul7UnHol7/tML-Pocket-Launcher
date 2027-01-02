@@ -6,7 +6,7 @@
 namespace dotnethost {
 
 bindings::get_hostfxr_path_fn Nethost::load_nethost_function() {
-    // 直接返回静态链接的函数指针
+    // Return the statically linked entry point.
     return &bindings::get_hostfxr_path;
 }
 

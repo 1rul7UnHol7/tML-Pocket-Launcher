@@ -18,17 +18,36 @@ public partial class MobileInventorySystem
 	private readonly record struct InventoryGestureSlot(Item[] Items, int Context, int Index, Rectangle Bounds, bool Locked)
 	{
 		public Item Item => Items[Index];
+		public bool IsAccessory => Math.Abs(Context) is ItemSlot.Context.EquipAccessory or ItemSlot.Context.EquipAccessoryVanity;
+		public bool HasVanityPair => IsAccessory || Context is ItemSlot.Context.EquipArmor or ItemSlot.Context.EquipArmorVanity;
+		public bool IsEquipment => HasVanityPair || Math.Abs(Context) is ItemSlot.Context.EquipDye or ItemSlot.Context.EquipMiscDye
+			or ItemSlot.Context.EquipGrapple or ItemSlot.Context.EquipMount or ItemSlot.Context.EquipMinecart or ItemSlot.Context.EquipPet or ItemSlot.Context.EquipLight;
 		public bool Accepts(Item candidate)
 		{
 			// The native dye action checks the item only when executing the swap.
-			if (Context is ItemSlot.Context.DisplayDollDye or ItemSlot.Context.HatRackDye && candidate.dye <= 0 && !candidate.IsAir)
+			if (Math.Abs(Context) is ItemSlot.Context.EquipDye or ItemSlot.Context.EquipMiscDye or ItemSlot.Context.DisplayDollDye or ItemSlot.Context.HatRackDye
+				&& candidate.dye <= 0 && !candidate.IsAir)
 				return false;
+			if (Math.Abs(Context) == ItemSlot.Context.EquipAccessoryVanity && !candidate.IsAir && !candidate.FitsAccessoryVanitySlot) return false;
 			return ItemSlot.PickItemMovementAction(Items, Context, Index, candidate) >= 0;
 		}
 		public bool SameSlot(InventoryGestureSlot other) => ReferenceEquals(Items, other.Items) && Index == other.Index;
 	}
 
 	private readonly List<InventoryGestureSlot> gestureSlots = new();
+
+	// Only reserve cells from the last visible PE inventory. The same physical
+	// bounds are used by Slot for hover, drag start and release.
+	internal static bool HitsGestureSlot(Vector2 position)
+	{
+		if (!Active || Main.hideUI || Main.mapFullscreen) return false;
+		Point point = position.ToPoint();
+		if (Instance.splitSource.HasValue && Instance.SplitOutput.Contains(point)) return true;
+		foreach (var slot in Instance.gestureSlots)
+			if (slot.Bounds.Contains(point) && Instance.visibleHitAreas.Contains(slot.Bounds)) return true;
+		return false;
+	}
+
 	private InventoryGestureSlot? dragSource, splitSource;
 	private Item dragItem, splitItem, dragRemainder;
 	private readonly Item emptyDragSlot = new();
@@ -39,7 +58,11 @@ public partial class MobileInventorySystem
 	private ulong dragStartedAt;
 	private InventoryGestureSlot? lastTappedSlot;
 	private Item lastTappedItem;
+	private bool dragFromTouch, lastTapFromTouch;
 	private long lastItemTapMs;
+	internal const int TouchDoubleTapMs = 500;
+	private const int MouseDoubleClickMs = 300;
+	private (InventoryGestureSlot Slot, Item Item, Vector2 Point)? doubleTapRight;
 	private const ulong InspectHoldTicks = 24;
 	private bool dragging, splitSliding;
 	private bool pendingSelectedUse;
@@ -58,9 +81,9 @@ public partial class MobileInventorySystem
 		Instance.worldNpcPending = false;
 		return pressed;
 	}
-	private const int TrackpadWorldContact = int.MaxValue;
+	private const int TouchpadWorldContact = int.MaxValue;
 	private const int MouseWorldContact = int.MaxValue - 1;
-	private bool trackpadWasDown;
+	private bool touchpadWasDown;
 	private Point worldChestTile;
 	internal static bool WorldChestHeld => HasWorldFinger && Instance.worldChestTouch;
 
@@ -86,14 +109,9 @@ public partial class MobileInventorySystem
 		worldUsePressed = worldUseRight = worldRightStarted = worldChestTouch = worldChestPending = worldNpcTouch = worldNpcPending = false;
 	}
 
-	internal static void ConsumeMachineWorldUse()
-	{
-		if (WorldChestHeld) Instance.ClearWorldUse();
-	}
-
 	private bool CanUseOutsideBag => Active && Main.hasFocus && !Main.mapFullscreen && !HousingCursorActive
 		&& display.Owner == null && Main.LocalPlayer.talkNPC < 0 && !MobileChatSystem.IsOpen && !Main.drawingPlayerChat
-		&& !inventoryToolsOpen && !infoPanelOpen && !loadoutOpen && !craftingCategoryOpen && !dragSource.HasValue && !splitSource.HasValue && touchId < 0;
+		&& !inventoryToolsOpen && !infoPanelOpen && !loadoutOpen && !craftingCategoryOpen && !dragSource.HasValue && !splitSource.HasValue && !HasExternalDrop && touchId < 0;
 
 	private bool WorldItemStillSelected(Player player) => worldNpcTouch || worldChestTouch || (usingCursorItem
 		? !Main.mouseItem.IsAir && Main.mouseItem.type == cursorUseType
@@ -108,20 +126,20 @@ public partial class MobileInventorySystem
 		aimOnlyTouchThisFrame = touchAimMode && (worldAimOnly || aimOnlyTouchThisFrame && !MobileTouchInput.HasRawContacts
 			&& Terraria.GameInput.PlayerInput.MouseInfo.LeftButton == ButtonState.Pressed);
 		Vector2 padPosition = default;
-		bool trackpad = MobileTrackpad.Enabled || MobileJoystickInput.TouchpadActive;
-		bool padDown = trackpad && MobileTrackpad.ReadPointer(ref padPosition);
-		bool padStart = padDown && !trackpadWasDown;
-		trackpadWasDown = padDown;
+		bool touchpad = MobileTrackpad.Enabled || MobileJoystickInput.TouchpadActive;
+		bool padDown = touchpad && MobileDirectPointer.ReadTouchpad(ref padPosition);
+		bool padStart = padDown && !touchpadWasDown;
+		touchpadWasDown = padDown;
 		if (MobileJoystickInput.AimStickHeld || !CanUseOutsideBag || player.dead || player.noItems || player.CCed
 			|| worldUseFinger >= 0 && (worldAimOnly != touchAimMode || !worldAimOnly && !WorldItemStillSelected(player))) { ClearWorldUse(); return; }
-		if (trackpad) {
-			if (padDown && Accept(TrackpadWorldContact, padPosition, padStart)) return;
+		if (touchpad) {
+			if (padDown && Accept(TouchpadWorldContact, padPosition, padStart)) return;
 		}
 		else {
 			foreach (var contact in MobileJoystickInput.ActiveContacts) {
 				if (contact.IsReleased || MobileJoystickInput.ContactBelongsToControl(contact)) continue;
 				int id = contact.Id < 0 ? MouseWorldContact : contact.Id;
-				if (Accept(id, contact.Position, contact.State == Microsoft.Xna.Framework.Input.Touch.TouchLocationState.Pressed)) return;
+				if (Accept(id, contact.Position, contact.State == TouchPhase.Pressed)) return;
 			}
 			// A physical mouse still works when mouse-to-touch simulation is disabled.
 			if (MobileJoystickInput.ActiveContacts.Count == 0 && pointerDown && IsWorldDropPosition(pointer)
@@ -134,7 +152,7 @@ public partial class MobileInventorySystem
 		bool Accept(int id, Vector2 p, bool started) {
 			if (worldUseFinger >= 0 ? id != worldUseFinger : !started) return false;
 			if (p.X < 0 || p.Y < 0 || p.X >= Terraria.GameInput.PlayerInput.RealScreenWidth || p.Y >= Terraria.GameInput.PlayerInput.RealScreenHeight
-				|| HitArea(p) || MobileCalamityUiSystem.IsMachineSlot(p) || MobileExternalUiSystem.BlocksInventory(p)) {
+				|| HitArea(p) || MobileExternalUiSystem.BlocksInventory(p)) {
 				if (id == worldUseFinger) ClearWorldUse();
 				return false;
 			}
@@ -225,8 +243,8 @@ public partial class MobileInventorySystem
 		|| Main.keyState.IsKeyDown(Keys.LeftAlt) || Main.keyState.IsKeyDown(Keys.RightAlt);
 	private static bool IsContainerSlot(InventoryGestureSlot slot) => slot.Context is ItemSlot.Context.ChestItem or ItemSlot.Context.BankItem or ItemSlot.Context.VoidItem;
 	private bool SplittingContainer => splitSource is { } source && IsContainerSlot(source);
-	private bool OnContainerPage => rightPage == 2 && Main.LocalPlayer.chest != -1 && display.Owner == null && !MobileShop && !Main.InReforgeMenu;
-	private Rectangle SplitPanel => SplittingContainer ? layout.ContainerSplitPanel : layout.Within(MobileInterfaceRegion.StackSplit, 104, 200, 258, 60);
+	private bool OnContainerPage => rightPage == 2 && Main.LocalPlayer.chest != -1 && display.Owner == null && !MobileShop && !ReforgePageOpen;
+	private Rectangle SplitPanel => SplittingContainer ? layout.ContainerSplitPanel : layout.PlacedBounds(MobileInterfaceRegion.StackSplit);
 	private InventoryElement SplitInput => SplittingContainer ? layout.ContainerSplitInput : layout.SplitInput;
 	private InventoryElement SplitOutput => SplittingContainer ? layout.ContainerSplitOutput : layout.SplitOutput;
 	private InventoryElement SplitSlider => SplittingContainer ? layout.ContainerSplitTrack : layout.SplitTrack;
@@ -243,7 +261,12 @@ public partial class MobileInventorySystem
 
 	private void CancelInventoryGesture()
 	{
-		CancelCellDrop();
+		EndRecipeTouch();
+		worldDrop = null;
+		hoverClaim = null;
+		FinishExternalDrop();
+		ClearExternalPickup();
+		doubleTapRight = null;
 		pendingOffer = null;
 		lastTappedSlot = null;
 		lastTappedItem = null;
@@ -258,7 +281,6 @@ public partial class MobileInventorySystem
 		touchCursorItem = null;
 		aimOnlyTouchThisFrame = false;
 		ClearWorldUse();
-		ClearMagicStorageTouch();
 		CloseRecipeDetails();
 		dragSource = splitSource = null;
 		dragItem = splitItem = null;
@@ -272,6 +294,7 @@ public partial class MobileInventorySystem
 	private void BeginInventoryDrag(InventoryGestureSlot source, int amount = 0)
 	{
 		if (source.Item.IsAir) { lastTappedSlot = null; return; }
+		hoverClaim = null;
 		dragSource = source;
 		dragItem = source.Item;
 		dragStack = source.Item.stack;
@@ -280,11 +303,13 @@ public partial class MobileInventorySystem
 		dragAmount = amount;
 		dragStart = pointer;
 		dragStartedAt = InventoryUiTick;
+		dragFromTouch = touchInput;
 		dragging = false;
 	}
 
 	private void BeginInventoryGestureFrame(bool fresh)
 	{
+		if (fresh && pointerPressed && touchInput) YieldItemDetailsToSlot();
 		gestureSlots.Clear();
 		if (!fresh) return;
 		if (dragSource.HasValue && (!ReferenceEquals(dragSource.Value.Item, dragItem) || dragItem.stack != dragStack
@@ -338,8 +363,8 @@ public partial class MobileInventorySystem
 	{
 		bool active = splitSource.HasValue && SplittingContainer == container;
 		bool hasStack = container ? ContainerSelectionValid && selectedContainerItem.stack > 1
-			: !HasSelectedMagicSlot && !ContainerSelectionValid && (uint)selectedSlot < 58 && Main.LocalPlayer.inventory[selectedSlot].stack > 1;
-		bool available = hasStack && !splitSource.HasValue && Main.mouseItem.IsAir && !dragSource.HasValue && !magicDragging;
+			: !ContainerSelectionValid && (uint)selectedSlot < 58 && Main.LocalPlayer.inventory[selectedSlot].stack > 1;
+		bool available = hasStack && !splitSource.HasValue && Main.mouseItem.IsAir && !dragSource.HasValue;
 		var button = container ? layout.ContainerSplit : layout.LeftAction(2);
 		if (!IconButton(button, "Split", T(active ? "CancelSplit" : "SplitStack"), active, active || available)) return;
 		if (active) {
@@ -381,7 +406,6 @@ public partial class MobileInventorySystem
 		selectedEquipment = selectedContainerSlot = null;
 		selectedEquipmentItem = selectedContainerItem = null;
 		selectedShopSlot = -1;
-		ClearSelectedMagicItem();
 	}
 
 	private InventoryGestureSlot? SelectedNativeSlot()
@@ -391,7 +415,7 @@ public partial class MobileInventorySystem
 			&& (uint)selectedShopSlot < selectedShopStock.Length && !selectedShopStock[selectedShopSlot].IsAir)
 			return new(selectedShopStock, ItemSlot.Context.ShopItem, selectedShopSlot, layout.ShopSlot(selectedShopSlot), false);
 		if (ContainerSelectionValid) return selectedContainerSlot;
-		if (rightPage == 1 && !MobileShop && !Main.InReforgeMenu && display.Owner == null && selectedEquipment.HasValue)
+		if (rightPage == 1 && !MobileShop && !ReforgePageOpen && display.Owner == null && selectedEquipment.HasValue)
 			foreach (var slot in gestureSlots)
 				if (IsSelectedEquipment(slot) && !slot.Item.IsAir) return slot;
 		if (leftPage == 0 && (uint)selectedSlot < 50)
@@ -430,23 +454,20 @@ public partial class MobileInventorySystem
 	private void RightClickSelectedItem()
 	{
 		if (!Active) return;
-		// Let Magic Storage handle its own right press, including single-item withdrawal and network sync.
 		Vector2? cursor = MobileJoystickInput.InventoryRightCursor;
 		bool atCursor = cursor.HasValue;
 		Vector2 point = cursor.GetValueOrDefault();
-		Rectangle bounds = default;
-		bool magic = !atCursor && ResolveSelectedMagicItem(false, out bounds) != null;
-		InventoryGestureSlot? target = atCursor ? SlotUnderRightClick(point) : magic ? null : SelectedNativeSlot();
+		InventoryGestureSlot? target = atCursor ? SlotUnderRightClick(point) : SelectedNativeSlot();
 		bool overPanel = atCursor && (HitArea(point) || MobileExternalUiSystem.BlocksInventory(point));
 		// Only a visible cursor outside the panels may pass this press to the world.
 		if (atCursor && !target.HasValue && !overPanel) return;
 		selectedItemRightHeld = true;
-		if (!magic && !target.HasValue && !overPanel) return;
+		if (!target.HasValue && !overPanel) return;
 		if (MobileJoystickInput.InventoryInteractRepeat) MobileJoystickInput.InventoryInteractRepeated = true;
 		if (touchId >= 0 || dragSource.HasValue || splitSource.HasValue || inventoryToolsOpen || infoPanelOpen || loadoutOpen
-			|| craftingCategoryOpen || magicDragFinger >= 0 || magicScrollFinger >= 0 || magicDragPendingDrop) return;
+			|| craftingCategoryOpen) return;
 		if (!target.HasValue) {
-			selectedRightPointer = atCursor ? point : bounds.Center.ToVector2();
+			selectedRightPointer = point;
 			return;
 		}
 		var slot = target.Value;
@@ -482,17 +503,20 @@ public partial class MobileInventorySystem
 		bounds.X + bounds.Width * x / 62, bounds.Y + bounds.Height * y / 62,
 		Math.Max(1, bounds.Width * w / 62), Math.Max(1, bounds.Height * h / 62));
 
+	private static bool IsEquippable(Item item) => item.accessory || item.headSlot >= 0 || item.bodySlot >= 0 || item.legSlot >= 0
+		|| item.mountType != MountID.None || item.dye > 0 || item.shoot > ProjectileID.None && Main.projHook[item.shoot]
+		|| item.buffType > 0 && (Main.vanityPet[item.buffType] || Main.lightPet[item.buffType]);
+
 	private void DrawSelectedItemAction()
 	{
 		if (MobileShop) { DrawShopSellAction(); return; }
-		if (rightPage == 2 && display.Owner == null && !Main.InReforgeMenu && TryGetOpenContainer(out _)) {
+		if (rightPage == 2 && display.Owner == null && !ReforgePageOpen && TryGetOpenContainer(out _)) {
 			if (ContainerTransferButton(layout.SelectedAction, deposit: true, enabled: CanDepositSelected)) DepositSelected();
 			return;
 		}
 		if (selectedSlot < 0 || selectedSlot >= 50) return;
 		Item item = Main.LocalPlayer.inventory[selectedSlot];
-		bool equip = item.accessory || item.headSlot >= 0 || item.bodySlot >= 0 || item.legSlot >= 0
-			|| item.mountType != MountID.None || (item.shoot > ProjectileID.None && Main.projHook[item.shoot]);
+		bool equip = IsEquippable(item);
 		bool canRight = CanRightClickItem(item, out bool shiftRight);
 		bool rightClick = canRight && (!shiftRight || !equip);
 		Rectangle r = layout.SelectedAction;
@@ -511,7 +535,12 @@ public partial class MobileInventorySystem
 	private void DrawInventoryGesture(bool fresh)
 	{
 		if (splitSource.HasValue) {
-			InventoryFrame(SplitPanel, "Tool", Color.White);
+			if (UiTextureAssets.UseMobileTextures && TextureProfile?.InventoryTextures?.ContainsKey("Tool") != true) {
+				RecordHitArea(SplitPanel);
+				var face = SplittingContainer ? PeSlotFace.ChestSplit : PeSlotFace.BagSplit;
+				MobileMenuFrame.Draw(Main.spriteBatch, PeSlotPalette.Get(face) ?? OriginalTexture("Tool") ?? TextureAssets.InventoryBack.Value,
+					SplitPanel, Color.White, layout.Scale, 6);
+			} else InventoryFrame(SplitPanel, "Tool", Color.White);
 			DrawSplitPreview(SplitInput, splitStack - SplitOutputAmount);
 			if (dragging && dragAmount > 0) {
 				if (!DrawElement(SplitOutput, Color.White * .86f, "Slot")) InventorySurface(SplitOutput, "Slot", Color.White * .86f);
@@ -521,9 +550,8 @@ public partial class MobileInventorySystem
 			Rectangle thumb = new(0, 0, Math.Max(1, SplitTrack.Height * 3 / 2), SplitTrack.Height * 2);
 			thumb.X = SplitTrack.X + (int)(SplitTrack.Width * splitAmount / (float)splitStack) - thumb.Width / 2;
 			thumb.Y = SplitTrack.Center.Y - thumb.Height / 2;
-			InventorySurface(thumb, "SliderKnob", Color.White);
+			InventorySurface(thumb, "SliderKnob", UiTextureAssets.UseMobileTextures ? new Color(172, 212, 255) : Color.White);
 		}
-		CommitPendingMagicStorageDragOut(fresh);
 		if (!dragSource.HasValue) return;
 		if (!fresh || !pointerReleased) return;
 		Vector2 dropPosition = pointerReleasePosition;
@@ -534,46 +562,42 @@ public partial class MobileInventorySystem
 		if (dragAmount > 0 && splitSource.HasValue && !dragging && SplitOutput.Contains(dropPoint) && Main.mouseItem.IsAir) {
 			PlaceSplitStack(right: true);
 		}
-        // A tap inspects immediately. Only a second short tap on the same item picks it up.
-        if (!dragging && dragAmount == 0 && !splitSource.HasValue && Main.mouseItem.IsAir) {
-            bool shortTap = InventoryUiTick - dragStartedAt < InspectHoldTicks;
-            long now = Environment.TickCount64;
-            bool sameItem = lastTappedSlot is { } previous && held.SameSlot(previous)
-                && previous.Context == held.Context && ReferenceEquals(lastTappedItem, held.Item);
-            bool doubleTap = shortTap && sameItem && now - lastItemTapMs <= 300;
-            lastTappedSlot = null;
-            lastTappedItem = null;
-            foreach (var slot in gestureSlots) {
-                if (slot.Locked || !held.SameSlot(slot) || !slot.Bounds.Contains(dropPoint)
-                    || MobileExternalUiSystem.BlocksInventory(dropPosition)) continue;
-                if (doubleTap) {
-                    CloseRecipeDetails();
-                    ClickCursorSlot(slot, dropPosition);
-                } else {
-                    OpenItemDetails(slot);
-                    if (shortTap) {
-                        lastTappedSlot = slot;
-                        lastTappedItem = slot.Item;
-                        lastItemTapMs = now;
-                    }
-                }
-                break;
-            }
-        }
+		if (!dragging && dragAmount == 0 && !splitSource.HasValue && Main.mouseItem.IsAir) {
+			bool shortTap = InventoryUiTick - dragStartedAt < InspectHoldTicks;
+			long now = Environment.TickCount64;
+			bool sameItem = lastTappedSlot is { } previous && held.SameSlot(previous)
+				&& previous.Context == held.Context && ReferenceEquals(lastTappedItem, held.Item);
+			bool doubleTap = shortTap && sameItem && dragFromTouch == lastTapFromTouch
+				&& now - lastItemTapMs <= (dragFromTouch ? TouchDoubleTapMs : MouseDoubleClickMs);
+			lastTappedSlot = null;
+			lastTappedItem = null;
+			foreach (var slot in gestureSlots) {
+				if (slot.Locked || !held.SameSlot(slot) || !slot.Bounds.Contains(dropPoint)
+					|| MobileExternalUiSystem.BlocksInventory(dropPosition)) continue;
+				if (doubleTap && dragFromTouch) DoubleTapSlot(slot, dropPosition);
+				else if (doubleTap) ClickCursorSlot(slot, dropPosition);
+				else {
+					OpenItemDetails(slot);
+					if (shortTap) {
+						lastTappedSlot = slot;
+						lastTappedItem = slot.Item;
+						lastTapFromTouch = dragFromTouch;
+						lastItemTapMs = now;
+					}
+				}
+				break;
+			}
+		}
 
 		if (dragging && !(splitSource.HasValue && SplitPanel.Contains(dropPoint))) {
-			string owner = MobileExternalUiSystem.DropPanelOwner(dropPosition);
-			foreach (var target in dropAdapters) {
-				if (owner != null && target.Mod != null && target.Mod != owner || !target.Handle(dropPosition)) continue;
-				if (dragAmount > 0 && held.Item.stack != dragStack) SyncSplitChestSlot(held);
+			if (MobileExternalUiSystem.BlocksInventory(dropPosition)) {
+				// A rejected or disappearing panel must never fall through to a world drop.
+				QueueExternalDrop(held, dropPosition);
 				dragSource = null;
-				if (target.ClearSplit) splitSource = null;
 				dragging = false;
 				CloseRecipeDetails();
 				return;
 			}
-			// An unknown foreign panel is never an instruction to discard a stack.
-			if (MobileExternalUiSystem.BlocksInventory(dropPosition)) { dragSource = null; dragging = false; return; }
 			if (MobileShop && layout.ShopArea.Contains(dropPoint)) {
 				SellInventoryItem(dragSource.Value, dragAmount);
 				dragSource = null; dragging = false;
@@ -583,17 +607,76 @@ public partial class MobileInventorySystem
 			foreach (var target in gestureSlots) {
 				if (target.Bounds.Contains(dropPoint)) {
 					overSlot = true;
-					if (!target.Locked) CommitInventoryDrag(target);
+					if (dragFromTouch && held.IsEquipment && held.SameSlot(target)) InspectEquipment(target);
+					else if (!target.Locked) CommitInventoryDrag(target);
 					break;
 				}
 			}
 			if (!overSlot) {
 				if (MobileShop && IsShopDropTarget(dropPoint)) SellInventoryItem(dragSource.Value, dragAmount);
-				else if (IsWorldDropPosition(dropPosition)) DropInventoryItem(dragSource.Value, dragAmount);
+				else if (dragFromTouch || IsWorldDropPosition(dropPosition)) {
+					// A custom layer drawn after the inventory may still claim this pixel.
+					if (dragFromTouch) worldDrop = (held, dropPosition, dragAmount);
+					else DropInventoryItem(held, dragAmount);
+				}
 			}
 		}
 		dragSource = null;
 		dragging = false;
+	}
+
+	// A mod can handle Mouse2 without advertising an ItemLoader right-click action.
+	// Revalidate the cell before publishing a single press in the next SDL input pass.
+	internal Vector2? ConsumeDoubleTapRight()
+	{
+		if (doubleTapRight is not { } tap) return null;
+		doubleTapRight = null;
+		if (!Main.hasFocus || !Active || Main.hideUI || Main.mapFullscreen || !MobileTouchInput.UsingTouch
+			|| MobileDirectPointer.HasContact || MobileTouchInput.HasRawContacts || MobileJoystickInput.TouchpadActive || MobileTrackpad.Enabled
+			|| !Main.mouseItem.IsAir || Main.LocalPlayer.HasLockedInventory() || Main.LocalPlayer.itemAnimation != 0
+			|| !Main.LocalPlayer.ItemTimeIsZero || !visibleHitAreas.Contains(tap.Slot.Bounds)
+			|| SlotUnderRightClick(tap.Point) is not { } current || current != tap.Slot
+			|| !ReferenceEquals(tap.Item, current.Item) || tap.Item.IsAir || tap.Item.stack != 1
+			|| Main.LocalPlayer.inventoryChestStack[current.Index]) return null;
+		return tap.Point;
+	}
+
+	private void DoubleTapSlot(InventoryGestureSlot slot, Vector2 position)
+	{
+		if (slot.HasVanityPair) { SwapEquipmentPair(slot); return; }
+		Player player = Main.LocalPlayer;
+		bool bag = ReferenceEquals(slot.Items, player.inventory) && (uint)slot.Index < 58;
+		bool container = IsContainerSlot(slot);
+		if (!bag && !container) { ClickCursorSlot(slot, position); return; }
+		if (player.itemAnimation != 0 || !player.ItemTimeIsZero || player.HasLockedInventory() || slot.Item.IsAir
+			|| bag && player.inventoryChestStack[slot.Index]
+			|| container && (!TryGetOpenContainer(out var open) || !ReferenceEquals(open, slot.Items))) return;
+
+		Item item = slot.Item;
+		if ((slot.Context == ItemSlot.Context.InventoryItem && ItemLoader.CanRightClick(item))
+			|| (item.stack == 1 && IsEquippable(item))) {
+			MobileMouseButtons.RightClickInventorySlot(slot.Items, slot.Context, slot.Index, position);
+			ConsumeNativeClick();
+			if (!Main.mouseItem.IsAir) { touchCursorItem = Main.mouseItem; touchCursorPosition = position; }
+			Recipe.FindRecipes();
+		}
+		else if (bag && slot.Context == ItemSlot.Context.InventoryItem && item.maxStack == 1) {
+			doubleTapRight = (slot, item, position);
+		}
+		else if (item.stack > 1 && slot.Context != ItemSlot.Context.InventoryAmmo) {
+			// Reserve a free cell before splitting. Coins stay in the dedicated column.
+			bool coins = slot.Context == ItemSlot.Context.InventoryCoin;
+			for (int i = coins ? 53 : 49; i >= (coins ? 50 : 0); i--) {
+				if (player.inventoryChestStack[i] || !player.inventory[i].IsAir
+					|| ItemSlot.PickItemMovementAction(player.inventory, BagContext(i), i, item) < 0) continue;
+				player.inventory[i] = ItemLoader.TransferWithLimit(item, 1);
+				SyncSplitChestSlot(slot);
+				Recipe.FindRecipes();
+				break;
+			}
+		}
+		if (slot.Item.IsAir) CloseRecipeDetails();
+		else OpenItemDetails(slot);
 	}
 
 	private void ClickCursorSlot(InventoryGestureSlot slot, Vector2 position)
@@ -625,38 +708,24 @@ public partial class MobileInventorySystem
 	private bool IsHighlightedDropSlot(InventoryGestureSlot slot)
 	{
 		if (slot.Locked || editorRendering || toolsBlockFrame) return false;
-		if (magicDragging && magicDragPreview is { IsAir: false })
-			return slot.Bounds.Contains(magicDragPos.ToPoint()) && !MobileExternalUiSystem.BlocksInventory(magicDragPos)
-				&& slot.Accepts(magicDragPreview);
 		if (!dragging || dragSource is not { } source || !slot.Bounds.Contains(pointer.ToPoint())
 			|| MobileExternalUiSystem.BlocksInventory(pointer) || source.SameSlot(slot)) return false;
 		Point point = pointer.ToPoint();
 		if (splitSource.HasValue && SplitPanel.Contains(point) || TrashPanelVisible && TrashPanelBounds.Contains(point)
 			|| MobileShop && layout.ShopArea.Contains(point)) return false;
-		if (dragAmount > 0) return SplitFitsTarget(source, slot);
-		return slot.Accepts(source.Item) && (slot.Item.IsAir || slot.Item.type == source.Item.type
-			|| !source.Locked && source.Accepts(slot.Item));
+		return CanDropOnSlot(source, slot);
 	}
 
 	private void DrawInventoryDragPreview()
 	{
 		bool previewDrag = dragging && dragSource.HasValue && dragItem != null && !dragItem.IsAir;
-		bool previewMagicOut = !previewDrag && magicDragging && magicDragPreview != null && !magicDragPreview.IsAir;
 		Item preview;
 		Vector2 position;
 		if (previewDrag) {
-			Rectangle queryBounds = MobileExternalUiSystem.ItemSearchBounds(pointer);
-			if (queryBounds.IsEmpty) queryBounds = MobileExternalUiSystem.QueryDropBounds(pointer);
-			if (queryBounds.IsEmpty) queryBounds = MobileExternalUiSystem.MagicStorageDropBounds(pointer);
-			if (queryBounds.IsEmpty && MobileExternalUiSystem.CellAt(pointer) is { } cell) queryBounds = cell.Bounds;
-			if (!queryBounds.IsEmpty) Border(queryBounds, Color.Gold);
+			if (MobileExternalUiSystem.CellAt(pointer) is { } cell) Border(cell.Bounds, Color.Gold);
 			else DrawTrashDropPreview();
 			preview = dragItem;
 			position = pointer;
-		}
-		else if (previewMagicOut) {
-			preview = magicDragPreview;
-			position = magicDragPos;
 		}
 		else {
 			if (!HasTouchCursorPreview) return;
@@ -665,10 +734,18 @@ public partial class MobileInventorySystem
 		}
 		Rectangle r = layout.At(0, 0, 48, 48);
 		r.X = (int)position.X - r.Width / 2;
-		r.Y = (int)position.Y - ((previewDrag || previewMagicOut) ? r.Height / 2 : r.Height);
-		if (previewMagicOut || previewDrag && touchInput) {
-			// Lift the sprite just above the fingertip while keeping the drop point under it.
-			r.Y = (int)position.Y - r.Height;
+		r.Y = (int)position.Y - (previewDrag ? r.Height / 2 : r.Height);
+		if (previewDrag && dragFromTouch) {
+			// Keep the highlighted cell under the finger and the equipment icon
+			// one cell toward the middle of the screen, clear of the fingertip.
+			if (dragSource is { IsEquipment: true } gear) {
+				r.Width = gear.Bounds.Width;
+				r.Height = gear.Bounds.Height;
+				int direction = gear.Bounds.Center.X >= layout.Width / 2 ? -1 : 1;
+				r.X = (int)position.X - r.Width / 2 + direction * (r.Width + r.Width / 4);
+				r.Y = (int)position.Y;
+			}
+			else r.Y = (int)position.Y - r.Height;
 			r.X = Math.Clamp(r.X, layout.SafeViewport.Left, Math.Max(layout.SafeViewport.Left, layout.SafeViewport.Right - r.Width));
 			r.Y = Math.Clamp(r.Y, layout.SafeViewport.Top, Math.Max(layout.SafeViewport.Top, layout.SafeViewport.Bottom - r.Height));
 		}
@@ -740,15 +817,22 @@ public partial class MobileInventorySystem
 		!target.Locked && !source.SameSlot(target) && target.Accepts(source.Item)
 		&& (target.Item.IsAir || target.Item.stack < target.Item.maxStack && CanMergeItems(target.Item, source.Item));
 
+	private bool CanDropOnSlot(InventoryGestureSlot source, InventoryGestureSlot target)
+	{
+		if (source.SameSlot(target) || target.Locked || source.Item.IsAir || !Main.mouseItem.IsAir
+			|| Main.LocalPlayer.itemAnimation != 0 || Main.LocalPlayer.itemTime != 0 || Main.LocalPlayer.HasLockedInventory()) return false;
+		if (dragAmount > 0) return SplitFitsTarget(source, target);
+		if (source.IsAccessory && target.IsAccessory) return CanMoveAccessory(source, target);
+		return target.Accepts(source.Item) && (target.Item.IsAir || target.Item.type == source.Item.type
+			|| !source.Locked && source.Accepts(target.Item));
+	}
+
 	private void CommitInventoryDrag(InventoryGestureSlot target)
 	{
 		var source = dragSource.Value;
-		if (source.SameSlot(target) || !Main.mouseItem.IsAir || Main.LocalPlayer.itemAnimation != 0 || Main.LocalPlayer.itemTime != 0) return;
-		if (!target.Accepts(source.Item)) return;
-		if (dragAmount > 0 && !SplitFitsTarget(source, target)) return;
-		// A swap also needs to fit back into its source equipment/ammo slot.
-		if (!target.Item.IsAir && target.Item.type != source.Item.type
-			&& (source.Locked || !source.Accepts(target.Item))) return;
+		if (source.IsEquipment && !gestureSlots.Exists(slot => slot.Context == source.Context && slot.SameSlot(source) && slot.Locked == source.Locked))
+			return;
+		if (!CanDropOnSlot(source, target)) return;
 		int oldMouseX = Main.mouseX, oldMouseY = Main.mouseY;
 		bool oldLeft = Main.mouseLeft, oldRelease = Main.mouseLeftRelease;
 		int oldOverride = Main.cursorOverride;
@@ -764,10 +848,24 @@ public partial class MobileInventorySystem
 			if (Main.mouseItem.IsAir) return;
 			ItemSlot.LeftClick(target.Items, target.Context, target.Index);
 			if (!Main.mouseItem.IsAir) ItemSlot.LeftClick(source.Items, source.Context, source.Index);
-			if (ReferenceEquals(target.Items, Main.LocalPlayer.inventory) && (target.Index < 50 || rightPage == 2 && target.Index < 58)) {
-				ClearOtherSlotSelections();
-				selectedSlot = target.Index;
-				if (target.Index < 50) Main.LocalPlayer.selectedItem = target.Index;
+			// A mod may veto the final placement even after a successful preview.
+			// Keep the real remainder accessible instead of losing the touch icon.
+			if (dragFromTouch && !Main.mouseItem.IsAir) {
+				touchCursorItem = Main.mouseItem;
+				touchCursorPosition = pointerReleasePosition;
+			}
+			if (dragFromTouch && target.IsEquipment && !target.Item.IsAir && target.Item.type == dragType && Main.mouseItem.IsAir) {
+				InspectEquipment(target);
+			}
+			else {
+				if (ReferenceEquals(target.Items, Main.LocalPlayer.inventory) && (target.Index < 50 || rightPage == 2 && target.Index < 58)) {
+					ClearOtherSlotSelections();
+					selectedSlot = target.Index;
+					if (target.Index < 50) Main.LocalPlayer.selectedItem = target.Index;
+				}
+				if (dragFromTouch && Main.mouseItem.IsAir && !target.Item.IsAir && target.Item.type == dragType
+					&& (ReferenceEquals(target.Items, Main.LocalPlayer.inventory) || target.Context == ItemSlot.Context.TrashItem))
+					OpenItemDetails(target);
 			}
 			splitSource = null;
 			Recipe.FindRecipes();

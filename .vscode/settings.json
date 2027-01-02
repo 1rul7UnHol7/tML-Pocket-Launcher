@@ -1,3 +1,4 @@
 {
-    "cmake.sourceDirectory": "${workspaceFolder}/android/native"
+    "cmake.sourceDirectory": "${workspaceFolder}/android/native",
+    "java.configuration.updateBuildConfiguration": "interactive"
 }

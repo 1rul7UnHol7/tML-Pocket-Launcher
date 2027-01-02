@@ -1,8 +1,8 @@
 package dev.tmod.studio
 
 import app.com.tmlpocket.R
-import app.com.tmlpocket.feature.launcher.LauncherStrings
-import app.com.tmlpocket.feature.launcher.LauncherSettings
+import app.com.tmlpocket.core.localization.LauncherStrings
+import app.com.tmlpocket.feature.settings.LauncherSettings
 import app.com.tmlpocket.feature.launcher.ui.LauncherTheme
 import androidx.compose.foundation.text.selection.SelectionContainer
 
@@ -94,7 +94,7 @@ class StudioActivity : ComponentActivity() {
                 CompositionLocalProvider(LocalStudioText provides translate) {
                     StudioScreen(model) { a, n ->
                         action = a; name = n
-                        runCatching { picker.launch(null) }.onFailure { model.message = "系统文件选择器不可用" }
+                        runCatching { picker.launch(null) }.onFailure { model.message = "System file picker unavailable" }
                     }
                 }
             }
@@ -240,36 +240,36 @@ private fun StudioScreen(m: StudioModel, pick: (String, String) -> Unit) {
                         Icon(painterResource(R.drawable.studio), null, Modifier.size(28.dp), tint = accent)
                         Spacer(Modifier.width(6.dp))
                         Text("tMod Studio", color = ink, fontSize = 17.sp, fontWeight = FontWeight.SemiBold)
-                        Icon(Icons.Outlined.ArrowDropDown, labelText("项目菜单"), Modifier.size(19.dp), tint = muted)
+                        Icon(Icons.Outlined.ArrowDropDown, labelText("Project menu"), Modifier.size(19.dp), tint = muted)
                     }
                     DropdownMenu(menu, { menu = false }) {
-                        listOf(labelText("打开模组项目") to "open", labelText("新建模组项目") to "new").forEach { (label, id) ->
+                        listOf(labelText("Open mod project") to "open", labelText("Create mod project") to "new").forEach { (label, id) ->
                             DropdownMenuItem(text = { Text(label) }, enabled = ready && !m.building, onClick = { prompt(id) })
                         }
-                        if (m.project?.sample == true) DropdownMenuItem(text = { Text(labelText("导出示例到 ModSources")) }, enabled = ready, onClick = { prompt("export") })
-                        DropdownMenuItem(text = { Text(labelText("快速打开文件")) }, enabled = ready, onClick = { prompt("files") })
-                        DropdownMenuItem(text = { Text(labelText("全项目搜索")) }, enabled = ready, onClick = { prompt("projectSearch") })
-                        DropdownMenuItem(text = { Text(labelText("跳转到行")) }, enabled = tab != null, onClick = { prompt("line") })
-                        DropdownMenuItem(text = { Text(labelText("编辑器设置")) }, onClick = { prompt("settings") })
+                        if (m.project?.sample == true) DropdownMenuItem(text = { Text(labelText("Export example to ModSources")) }, enabled = ready, onClick = { prompt("export") })
+                        DropdownMenuItem(text = { Text(labelText("Quick open")) }, enabled = ready, onClick = { prompt("files") })
+                        DropdownMenuItem(text = { Text(labelText("Search project")) }, enabled = ready, onClick = { prompt("projectSearch") })
+                        DropdownMenuItem(text = { Text(labelText("Go to line")) }, enabled = tab != null, onClick = { prompt("line") })
+                        DropdownMenuItem(text = { Text(labelText("Editor settings")) }, onClick = { prompt("settings") })
                     }
                     } else Text(tab?.name.orEmpty(), Modifier.widthIn(max = 125.dp), maxLines = 1, overflow = TextOverflow.Ellipsis, color = ink)
                 }
                 if (landscape && !focusMode) FileTabs(m, Modifier.weight(1f), closeTab)
                 else Spacer(Modifier.weight(1f))
                 Tool(if (focusMode) Icons.Outlined.FullscreenExit else Icons.Outlined.Fullscreen,
-                    if (focusMode) labelText("退出专注编辑") else labelText("专注编辑"), tab != null, accent) { focusMode = !focusMode; if (!wide) explorer = false }
+                    if (focusMode) labelText("Exit focus mode") else labelText("Focus mode"), tab != null, accent) { focusMode = !focusMode; if (!wide) explorer = false }
                 if (wide) {
-                    Tool(Icons.Outlined.Undo, labelText("撤销"), ready && tab != null) { tab?.history(true) }
-                    Tool(Icons.Outlined.Redo, labelText("重做"), ready && tab != null) { tab?.history(false) }
+                    Tool(Icons.Outlined.Undo, labelText("Undo"), ready && tab != null) { tab?.history(true) }
+                    Tool(Icons.Outlined.Redo, labelText("Redo"), ready && tab != null) { tab?.history(false) }
                 }
-                Tool(Icons.Outlined.Save, labelText("保存全部"), ready, accent) { m.work { m.saveAll(); m.message = "已保存全部文件" } }
+                Tool(Icons.Outlined.Save, labelText("Save all"), ready, accent) { m.work { m.saveAll(); m.message = "All files saved" } }
                 Row(Modifier.padding(start = 3.dp).background(MaterialTheme.colorScheme.primaryContainer, MaterialTheme.shapes.small)
                     .clickable(enabled = ready && !m.building) {
                         if (m.developmentInstalled) m.build() else prompt("build")
                     }.padding(horizontal = 9.dp, vertical = 6.dp),
                     verticalAlignment = Alignment.CenterVertically) {
                     Icon(Icons.Outlined.PlayArrow, null, Modifier.size(17.dp), tint = typeColor)
-                    Text(labelText("编译模组"), fontSize = 12.sp, color = ink)
+                    Text(labelText("Build mod"), fontSize = 12.sp, color = ink)
                 }
             }
             HorizontalDivider(color = edge)
@@ -281,19 +281,19 @@ private fun StudioScreen(m: StudioModel, pick: (String, String) -> Unit) {
                         exit = shrinkHorizontally(tween(160, easing = panelEase), shrinkTowards = Alignment.Start)) {
                         ToolRail(leftCamera, buildList {
                             if (landscapeTyping) {
-                                add { Tool(Icons.Outlined.KeyboardHide, labelText("收起键盘")) { keyboard?.hide() } }
-                                add { Tool(Icons.Outlined.Code, if (typingTools) labelText("隐藏编程快捷栏") else labelText("展开编程快捷栏"), tab != null, if (typingTools) accent else muted) { typingTools = !typingTools } }
-                                add { Tool(Icons.Outlined.Save, labelText("保存全部"), ready, accent) { m.work { m.saveAll(); m.message = "已保存全部文件" } } }
+                                add { Tool(Icons.Outlined.KeyboardHide, labelText("Hide keyboard")) { keyboard?.hide() } }
+                                add { Tool(Icons.Outlined.Code, if (typingTools) labelText("Hide coding shortcuts") else labelText("Show coding shortcuts"), tab != null, if (typingTools) accent else muted) { typingTools = !typingTools } }
+                                add { Tool(Icons.Outlined.Save, labelText("Save all"), ready, accent) { m.work { m.saveAll(); m.message = "All files saved" } } }
                             }
-                            add { Tool(Icons.Outlined.FolderCopy, labelText("项目资源管理器"), ready, if (explorerVisible) accent else muted) { setExplorer(!explorerVisible) } }
-                            add { Tool(Icons.Outlined.Search, labelText("查找替换"), tab != null, if (searching) accent else muted) { searching = !searching; if (!wide) setExplorer(false) } }
-                            add { Tool(Icons.Outlined.DataObject, labelText("文件符号"), tab != null) { prompt("symbols") } }
-                            add { Tool(Icons.Outlined.ManageSearch, labelText("全项目搜索"), ready) { prompt("projectSearch") } }
+                            add { Tool(Icons.Outlined.FolderCopy, labelText("Project explorer"), ready, if (explorerVisible) accent else muted) { setExplorer(!explorerVisible) } }
+                            add { Tool(Icons.Outlined.Search, labelText("Find and replace"), tab != null, if (searching) accent else muted) { searching = !searching; if (!wide) setExplorer(false) } }
+                            add { Tool(Icons.Outlined.DataObject, labelText("File symbols"), tab != null) { prompt("symbols") } }
+                            add { Tool(Icons.Outlined.ManageSearch, labelText("Search project"), ready) { prompt("projectSearch") } }
                             if (!wide) {
-                                add { Tool(Icons.Outlined.Undo, labelText("撤销"), ready && tab != null) { tab?.history(true) } }
-                                add { Tool(Icons.Outlined.Redo, labelText("重做"), ready && tab != null) { tab?.history(false) } }
+                                add { Tool(Icons.Outlined.Undo, labelText("Undo"), ready && tab != null) { tab?.history(true) } }
+                                add { Tool(Icons.Outlined.Redo, labelText("Redo"), ready && tab != null) { tab?.history(false) } }
                             }
-                            add { Tool(Icons.Outlined.Settings, labelText("编辑器设置")) { prompt("settings") } }
+                            add { Tool(Icons.Outlined.Settings, labelText("Editor settings")) { prompt("settings") } }
                         })
                     }
                 }
@@ -319,7 +319,7 @@ private fun StudioScreen(m: StudioModel, pick: (String, String) -> Unit) {
                                     landscapeTyping = landscapeTyping, showShortcuts = !landscapeTyping || typingTools)
                             }
                         } else Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                            if (m.busy) CircularProgressIndicator() else TextButton(onClick = { setExplorer(true) }) { Text(labelText("从项目中打开文件")) }
+                            if (m.busy) CircularProgressIndicator() else TextButton(onClick = { setExplorer(true) }) { Text(labelText("Open a project file")) }
                         }
                     }
                     if (!wide) {
@@ -340,13 +340,13 @@ private fun StudioScreen(m: StudioModel, pick: (String, String) -> Unit) {
             if (!focusMode && !landscapeTyping) Row(Modifier.fillMaxWidth().background(panel).avoidLeftCamera(leftCamera).padding(horizontal = 10.dp, vertical = 3.dp),
                 verticalAlignment = Alignment.CenterVertically) {
                 Text("●", color = if (tab?.dirty == true) accent else typeColor, fontSize = 9.sp)
-                Text(if (m.busy) labelText("处理中…") else if (tab?.dirty == true) labelText("有未保存修改") else if (m.project?.sample == true) labelText("本地示例") else labelText("就绪"),
+                Text(if (m.busy) labelText("Working…") else if (tab?.dirty == true) labelText("Unsaved changes") else if (m.project?.sample == true) labelText("Local example") else labelText("Ready"),
                     Modifier.padding(start = 6.dp), color = ink, fontSize = 11.sp)
                 Spacer(Modifier.weight(1f))
                 if (tab != null) {
                     val position = remember(tab.value.text, tab.value.selection.end, labelText) {
                         val pre = tab.value.text.take(tab.value.selection.end)
-                        labelText("行 {line}，列 {column}")
+                        labelText("Line {line}, column {column}")
                             .replace("{line}", (pre.count { it == '\n' } + 1).toString())
                             .replace("{column}", (pre.length - pre.lastIndexOf('\n')).toString())
                     }
@@ -358,41 +358,41 @@ private fun StudioScreen(m: StudioModel, pick: (String, String) -> Unit) {
         if (dialog == "files" || dialog == "projectSearch") {
             ProjectNavigator(m, dialog == "projectSearch") { dialog = ""; if (!wide) explorer = false }
         } else if (dialog.isNotEmpty()) {
-            val titles = mapOf("open" to labelText("打开模组项目"), "new" to labelText("新建模组项目"), "export" to labelText("导出示例项目"),
-                "add" to labelText("添加文件"), "folder" to labelText("添加目录"), "settings" to labelText("编辑器设置"), "symbols" to labelText("当前文件符号"), "build" to labelText("下载开发环境"), "line" to labelText("跳转到行"))
+            val titles = mapOf("open" to labelText("Open mod project"), "new" to labelText("Create mod project"), "export" to labelText("Export example project"),
+                "add" to labelText("Add file"), "folder" to labelText("Add folder"), "settings" to labelText("Editor settings"), "symbols" to labelText("Symbols in current file"), "build" to labelText("Download development environment"), "line" to labelText("Go to line"))
             val editing = dialog in setOf("new", "add", "folder")
             AlertDialog(onDismissRequest = { dialog = "" }, title = { Text(titles[dialog].orEmpty()) }, text = {
                 Column {
                     when (dialog) {
-                        "line" -> OutlinedTextField(input, { input = it.filter(Char::isDigit).take(9) }, singleLine = true, label = { Text(labelText("行号")) },
+                        "line" -> OutlinedTextField(input, { input = it.filter(Char::isDigit).take(9) }, singleLine = true, label = { Text(labelText("Line number")) },
                             keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(keyboardType = androidx.compose.ui.text.input.KeyboardType.Number))
-                        "open" -> Text(labelText("选择包含 build.txt 的模组文件夹。"))
-                        "export" -> Text(labelText("选择游戏实例的 ModSources 目录，将当前示例的源码和资源复制到其中。"))
-                        "build" -> Text(labelText("此设备缺少 .NET 10 开发包（约 6.9 MiB）。下载后将继续编译当前项目。"))
+                        "open" -> Text(labelText("Select the mod folder containing build.txt."))
+                        "export" -> Text(labelText("Select the instance’s ModSources folder to copy the example source and assets there."))
+                        "build" -> Text(labelText("Download the .NET 10 development pack (about 6.9 MiB) to continue building this project."))
                         "new", "add", "folder" -> {
-                            Text(if (dialog == "new") labelText("输入模组内部名，下一步选择实例的 ModSources 目录。") else labelText("位置") + "  " + m.project?.name + "/" + m.parent)
-                            OutlinedTextField(input, { input = it }, singleLine = true, label = { Text(if (dialog == "new") labelText("模组内部名") else labelText("名称")) })
-                            if (dialog != "new") TextButton(onClick = { prompt(if (dialog == "add") "folder" else "add") }) { Text(if (dialog == "add") labelText("改为新建目录") else labelText("改为新建文件")) }
+                            Text(if (dialog == "new") labelText("Enter the internal mod name, then select the instance’s ModSources folder.") else labelText("Location") + "  " + m.project?.name + "/" + m.parent)
+                            OutlinedTextField(input, { input = it }, singleLine = true, label = { Text(if (dialog == "new") labelText("Internal mod name") else labelText("Name")) })
+                            if (dialog != "new") TextButton(onClick = { prompt(if (dialog == "add") "folder" else "add") }) { Text(if (dialog == "add") labelText("Create a folder instead") else labelText("Create a file instead")) }
                         }
                         "settings" -> Column(Modifier.verticalScroll(rememberScrollState())) {
-                            Text(labelText("屏幕方向"))
+                            Text(labelText("Orientation"))
                             Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                                FilterChip(!m.landscape, { m.useLandscape(false) }, { Text(labelText("固定竖屏")) })
-                                FilterChip(m.landscape, { m.useLandscape(true) }, { Text(labelText("固定横屏")) })
+                                FilterChip(!m.landscape, { m.useLandscape(false) }, { Text(labelText("Lock to portrait")) })
+                                FilterChip(m.landscape, { m.useLandscape(true) }, { Text(labelText("Lock to landscape")) })
                             }
                             Row(verticalAlignment = Alignment.CenterVertically) {
-                                Text(labelText("沉浸全屏"), Modifier.weight(1f))
+                                Text(labelText("Immersive full screen"), Modifier.weight(1f))
                                 Switch(m.immersive, m::useFullscreen)
                             }
                             Row(verticalAlignment = Alignment.CenterVertically) {
-                            Text(labelText("代码字号"), Modifier.weight(1f))
-                            Tool(Icons.Outlined.Remove, labelText("缩小"), m.fontSize > 10) { m.resize(m.fontSize - 1) }
-                            Text(m.fontSize.toString()); Tool(Icons.Outlined.Add, labelText("放大"), m.fontSize < 24) { m.resize(m.fontSize + 1) }
+                            Text(labelText("Editor font size"), Modifier.weight(1f))
+                            Tool(Icons.Outlined.Remove, labelText("Zoom out"), m.fontSize > 10) { m.resize(m.fontSize - 1) }
+                            Text(m.fontSize.toString()); Tool(Icons.Outlined.Add, labelText("Zoom in"), m.fontSize < 24) { m.resize(m.fontSize + 1) }
                             }
                         }
                         "symbols" -> if (tab != null) {
                             val symbols = remember(tab.value.text) { sourceSymbols(tab.value.text) }
-                            if (symbols.isEmpty()) Text(labelText("当前文件没有可定位的 C# 声明"))
+                            if (symbols.isEmpty()) Text(labelText("No C# declarations to navigate to in this file"))
                             LazyColumn { items(symbols) { (label, offset) ->
                                 TextButton(onClick = { tab.edit(tab.value.copy(selection = TextRange(offset))); dialog = ""; if (!wide) explorer = false }) { Text(label) }
                             } }
@@ -403,18 +403,18 @@ private fun StudioScreen(m: StudioModel, pick: (String, String) -> Unit) {
                 TextButton(enabled = !editing || (input.isNotBlank() && (dialog != "new" || input.matches(Regex("[A-Za-z_][A-Za-z0-9_]{0,63}")))), onClick = {
                     val selected = dialog; dialog = ""
                     when (selected) {
-                        "line" -> if (tab?.gotoLine(input.toIntOrNull() ?: 0) != true) m.message = "行号超出当前文件范围"
+                        "line" -> if (tab?.gotoLine(input.toIntOrNull() ?: 0) != true) m.message = "Line number outside this file"
                         "open", "new", "export" -> pick(selected, input.trim())
                         "build" -> m.build(installPack = true)
                         "add", "folder" -> m.work { m.add(input, selected == "folder"); if (!wide && selected == "add") explorer = false }
                     }
-                }) { Text(when(dialog) { "new", "open", "export" -> labelText("选择目录"); "build" -> labelText("下载并编译"); else -> labelText("确定") }) }
-            }, dismissButton = { if (dialog !in setOf("symbols", "settings")) TextButton(onClick = { dialog = "" }) { Text(labelText("取消")) } })
+                }) { Text(when(dialog) { "new", "open", "export" -> labelText("Select folder"); "build" -> labelText("Download and build"); else -> labelText("OK") }) }
+            }, dismissButton = { if (dialog !in setOf("symbols", "settings")) TextButton(onClick = { dialog = "" }) { Text(labelText("Cancel")) } })
         }
-        closing?.let { t -> AlertDialog(onDismissRequest = { closing = null }, title = { Text(labelText("关闭 {name}？").replace("{name}", t.name)) },
-            text = { Text(labelText("此文件有未保存的修改。")) }, confirmButton = { TextButton(onClick = {
+        closing?.let { t -> AlertDialog(onDismissRequest = { closing = null }, title = { Text(labelText("Close {name}?").replace("{name}", t.name)) },
+            text = { Text(labelText("This file has unsaved changes.")) }, confirmButton = { TextButton(onClick = {
                 closing = null; m.work { m.saveAll(); m.close(t) }
-            }) { Text(labelText("保存并关闭")) } }, dismissButton = { TextButton(onClick = { closing = null; m.close(t) }) { Text(labelText("放弃修改")) } }) }
+            }) { Text(labelText("Save and close")) } }, dismissButton = { TextButton(onClick = { closing = null; m.close(t) }) { Text(labelText("Discard changes")) } }) }
     }
 }
 
@@ -428,8 +428,8 @@ private fun BuildOutput(m: StudioModel, live: List<StudioIssue>, maxDetailHeight
     var output by rememberSaveable { mutableStateOf(false) }
     val errors = issues.count { !it.warning }
     val summary = listOfNotNull(m.buildTitle.takeIf { it.isNotBlank() }?.let(labelText),
-        if (errors > 0) labelText("错误：{count}").replace("{count}", errors.toString()) else null,
-        (issues.size - errors).takeIf { it > 0 }?.let { labelText("警告：{count}").replace("{count}", it.toString()) }).joinToString("  ·  ")
+        if (errors > 0) labelText("Errors: {count}").replace("{count}", errors.toString()) else null,
+        (issues.size - errors).takeIf { it > 0 }?.let { labelText("Warnings: {count}").replace("{count}", it.toString()) }).joinToString("  ·  ")
     Column(Modifier.fillMaxWidth().background(colors.surface)) {
         HorizontalDivider(color = edge)
         Row(Modifier.fillMaxWidth().clickable { m.buildExpanded = !m.buildExpanded }
@@ -441,29 +441,29 @@ private fun BuildOutput(m: StudioModel, live: List<StudioIssue>, maxDetailHeight
             Text(summary, Modifier.weight(1f), style = MaterialTheme.typography.labelLarge, color = ink, maxLines = 1,
                 overflow = TextOverflow.Ellipsis)
             Icon(if (m.buildExpanded) Icons.Outlined.ExpandMore else Icons.Outlined.ExpandLess,
-                if (m.buildExpanded) labelText("收起详情") else labelText("展开详情"), Modifier.size(20.dp), tint = muted)
+                if (m.buildExpanded) labelText("Hide details") else labelText("Show details"), Modifier.size(20.dp), tint = muted)
         }
         if (m.buildExpanded) {
             Row(Modifier.padding(horizontal = 12.dp), horizontalArrangement = Arrangement.spacedBy(14.dp)) {
-                Text(labelText("问题 ({count})").replace("{count}", issues.size.toString()), Modifier.clickable { output = false }.padding(vertical = 4.dp),
+                Text(labelText("Issues ({count})").replace("{count}", issues.size.toString()), Modifier.clickable { output = false }.padding(vertical = 4.dp),
                     color = if (!output) accent else muted, style = MaterialTheme.typography.labelLarge)
-                Text(labelText("编译输出"), Modifier.clickable { output = true }.padding(vertical = 4.dp),
+                Text(labelText("Build output"), Modifier.clickable { output = true }.padding(vertical = 4.dp),
                     color = if (output) accent else muted, style = MaterialTheme.typography.labelLarge)
             }
             LazyColumn(Modifier.fillMaxWidth().heightIn(max = maxDetailHeight), contentPadding = PaddingValues(bottom = 4.dp)) {
                 if (output) {
-                    val lines = m.buildDetail.ifBlank { m.buildTitle.ifBlank { labelText("尚无编译输出") } }
+                    val lines = m.buildDetail.ifBlank { m.buildTitle.ifBlank { labelText("No build output yet") } }
                     items(lines.lines()) { line -> SelectionContainer { Text(line, Modifier.padding(horizontal = 12.dp),
                         style = MaterialTheme.typography.bodySmall, fontFamily = FontFamily.Monospace, color = ink) } }
                 } else if (issues.isEmpty()) {
-                    item { Text(if (m.buildFailed) m.buildDetail.lines().lastOrNull().orEmpty() else labelText("没有诊断项"),
+                    item { Text(if (m.buildFailed) m.buildDetail.lines().lastOrNull().orEmpty() else labelText("No diagnostics"),
                         Modifier.padding(horizontal = 12.dp, vertical = 4.dp), color = muted) }
                 } else items(issues) { issue ->
                     Column(Modifier.fillMaxWidth().clickable(enabled = issue.path != null && !m.busy) { m.locate(issue) }
                         .padding(horizontal = 12.dp, vertical = 5.dp)) {
                         Text("${issue.code}  ${issue.message}", color = if (issue.warning) colors.onSurface else colors.error,
                             style = MaterialTheme.typography.bodyMedium)
-                        issue.path?.let { Text(it + " · " + labelText("行 {line}，列 {column}").replace("{line}", issue.line.toString()).replace("{column}", issue.column.toString()), color = muted,
+                        issue.path?.let { Text(it + " · " + labelText("Line {line}, column {column}").replace("{line}", issue.line.toString()).replace("{column}", issue.column.toString()), color = muted,
                             style = MaterialTheme.typography.bodySmall) }
                     }
                 }
@@ -487,7 +487,7 @@ private fun FileTabs(m: StudioModel, modifier: Modifier, onClose: (Tab) -> Unit)
                         Text(t.name, Modifier.padding(horizontal = 7.dp), fontSize = 12.sp, color = if (current) ink else muted)
                     }
                     IconButton(onClick = { onClose(t) }, enabled = !m.busy, modifier = Modifier.size(27.dp)) {
-                        Icon(if (t.dirty) Icons.Outlined.Circle else Icons.Outlined.Close, labelText("关闭 {name}").replace("{name}", t.name), Modifier.size(if (t.dirty) 8.dp else 13.dp), tint = muted)
+                        Icon(if (t.dirty) Icons.Outlined.Circle else Icons.Outlined.Close, labelText("Close {name}").replace("{name}", t.name), Modifier.size(if (t.dirty) 8.dp else 13.dp), tint = muted)
                     }
                 }
                 Spacer(Modifier.width(32.dp).height(2.dp).background(if (current) accent else Color.Transparent))
@@ -506,14 +506,14 @@ private fun Explorer(m: StudioModel, state: LazyListState, modifier: Modifier, a
     val labelText = LocalStudioText.current
     Column(modifier.fillMaxHeight().background(panel).border(1.dp, edge)) {
         Row(Modifier.fillMaxWidth().padding(start = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-            Text(labelText("项目资源管理器"), Modifier.weight(1f), fontSize = 12.sp, color = muted)
-            Tool(Icons.Outlined.Refresh, labelText("刷新项目"), !m.busy) { m.work { m.refresh() } }
+            Text(labelText("Project explorer"), Modifier.weight(1f), fontSize = 12.sp, color = muted)
+            Tool(Icons.Outlined.Refresh, labelText("Refresh project"), !m.busy) { m.work { m.refresh() } }
         }
         HorizontalDivider(color = edge)
         Row(Modifier.fillMaxWidth().padding(start = 10.dp), verticalAlignment = Alignment.CenterVertically) {
             Icon(Icons.Outlined.Widgets, null, Modifier.size(15.dp), tint = accent)
             Text(m.project?.name.orEmpty(), Modifier.weight(1f).clickable { m.parent = "" }.padding(6.dp), fontWeight = FontWeight.Bold, color = ink)
-            Tool(Icons.Outlined.Add, labelText("添加文件或目录"), !m.busy, accent, add)
+            Tool(Icons.Outlined.Add, labelText("Add file or folder"), !m.busy, accent, add)
         }
         val visible by remember(m) {
             derivedStateOf {
@@ -543,6 +543,6 @@ private fun Explorer(m: StudioModel, state: LazyListState, modifier: Modifier, a
                 Text(entry.name, Modifier.padding(start = 7.dp), color = ink, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
         } }
-        TextButton(open, enabled = !m.busy && !m.building) { Icon(Icons.Outlined.FolderOpen, null, Modifier.size(17.dp)); Text(labelText("打开项目")) }
+        TextButton(open, enabled = !m.busy && !m.building) { Icon(Icons.Outlined.FolderOpen, null, Modifier.size(17.dp)); Text(labelText("Open project")) }
     }
 }

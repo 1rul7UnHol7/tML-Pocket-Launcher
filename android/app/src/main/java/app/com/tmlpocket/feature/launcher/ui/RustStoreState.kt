@@ -8,7 +8,6 @@ import android.os.SystemClock
 import android.util.Base64
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
-import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import app.com.tmlpocket.feature.mods.WorkshopContentInstaller
@@ -17,7 +16,6 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -29,7 +27,7 @@ import java.util.Locale
 
 /**
  * Reactive async state holder for all Phase 4 Rust OpenGL ES 3.0 screens:
- * Steam Workshop (`mods`, `workshop`, `workshop-resources`), `steam`, `gog`,
+ * Steam Workshop (`mods`, `workshop`, `workshop-resources`), `gog`,
  * `downloads`, `mod-projects`, and first-run `notice`.
  */
 internal class RustStoreState(
@@ -63,29 +61,6 @@ internal class RustStoreState(
     private var installedRefreshJob: Job? = null
     private var installedRefreshGeneration = 0L
 
-    // ---- Store Status (Steam & GOG) ----
-    var storeStatus by mutableStateOf<JSONObject?>(null)
-    var storeConnectionError by mutableStateOf("")
-    private var statusPollJob: Job? = null
-
-    // Steam Account & Library
-    // In-memory IME drafts. Never persist these or serialize the password into Rust snapshots.
-    var steamUsername by mutableStateOf("")
-    var steamPassword by mutableStateOf("")
-    var steamCode by mutableStateOf("")
-    var steamImeBottom by mutableIntStateOf(0)
-    var steamPending by mutableStateOf(false)
-    var steamFailure by mutableStateOf("")
-    var steamProbe by mutableStateOf<JSONObject?>(null)
-    var steamDiagOpen by mutableStateOf(false)
-    var steamDetails by mutableStateOf<JSONObject?>(null)
-    var steamDetailsLoading by mutableStateOf(false)
-    var steamDetailsError by mutableStateOf("")
-    var steamHeaderThumbId by mutableLongStateOf(0L)
-    private var steamDetailsLoaded = false
-    private var steamDetailsJob: Job? = null
-    private var steamSession = 0L
-
     // GOG Account & Installers
     var gogAccount by mutableStateOf<JSONObject?>(null)
     var gogError by mutableStateOf("")
@@ -111,12 +86,6 @@ internal class RustStoreState(
     var noticeSaving by mutableStateOf(false)
     var noticeFailed by mutableStateOf(false)
 
-    // ---- Transient Compose Overlays ----
-    var overlaySteamCloudImport by mutableStateOf(false)
-
-    val hasComposeOverlay: Boolean
-        get() = overlaySteamCloudImport
-
     var thumbRevision by mutableIntStateOf(0)
 
     fun resetThumbCache() {
@@ -124,19 +93,10 @@ internal class RustStoreState(
         inflightThumbs.clear()
         wsThumbIds = emptyMap()
         modProjectThumbIds = emptyMap()
-        steamHeaderThumbId = 0L
         modProjectsLoadedInstance = ""
     }
 
-    fun clearSteamInput() {
-        steamUsername = ""
-        steamPassword = ""
-        steamCode = ""
-        steamImeBottom = 0
-    }
-
     fun onPageVisible(page: String, ui: LauncherUi) {
-        if (page != "steam") clearSteamInput()
         if (page != "gog" && gogInitTriggered) {
             leaveGog()
             gogPanel = null
@@ -153,80 +113,25 @@ internal class RustStoreState(
                     wsPage = 1
                     wsLoadedSig = ""
                 }
-                ensureStatusPolling(ui)
                 if (targetApp == TERRARIA_APP_ID) refreshInstalledResourceIds(ui)
                 val sig = currentWsSig()
                 if (wsLoadedSig != sig) {
                     loadWorkshop(ui, reset = true)
                 }
             }
-            "steam" -> {
-                ensureStatusPolling(ui)
-                val steam = storeStatus?.optJSONObject("steam")
-                if (steam?.optString("phase") == "ready" && !steamDetailsLoaded && !steamDetailsLoading) {
-                    loadSteamDetails(ui, force = false)
-                }
-            }
             "gog" -> {
-                stopStatusPolling()
                 if (!gogInitTriggered && !gogLoading) {
                     initGogAccount(ui)
                 }
             }
             "mod-projects" -> {
-                stopStatusPolling()
                 val inst = ui.state.optString("activeInstance")
                 if (modProjectsLoadedInstance != inst && !modProjectsBusy) {
                     reloadModProjects(ui)
                 }
             }
             else -> {
-                stopStatusPolling()
                 gogInitTriggered = false
-            }
-        }
-    }
-
-    private fun ensureStatusPolling(ui: LauncherUi) {
-        if (statusPollJob?.isActive == true) return
-        statusPollJob = scope.launch {
-            while (isActive) {
-                val session = steamSession
-                try {
-                    val res = ui.request("store.status") as JSONObject
-                    if (!isActive || session != steamSession) continue
-                    storeStatus = res
-                    storeConnectionError = ""
-                    if (res.optJSONObject("steam")?.optString("phase") == "ready" && !steamDetailsLoaded && !steamDetailsLoading) {
-                        loadSteamDetails(ui, force = false)
-                    }
-                } catch (e: CancellationException) {
-                    throw e
-                } catch (e: Exception) {
-                    if (session == steamSession) storeConnectionError = e.message.orEmpty()
-                }
-                delay(1800L)
-            }
-        }
-    }
-
-    fun stopStatusPolling() {
-        statusPollJob?.cancel()
-        statusPollJob = null
-    }
-
-    fun refreshStoreStatusNow(ui: LauncherUi) {
-        val session = steamSession
-        scope.launch {
-            try {
-                val status = ui.request("store.status") as JSONObject
-                if (!isActive || session != steamSession) return@launch
-                storeStatus = status
-                storeConnectionError = ""
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                if (session == steamSession) storeConnectionError = e.message.orEmpty()
             }
         }
     }
@@ -234,9 +139,7 @@ internal class RustStoreState(
     // ---- Workshop Queries & Thumbnails ----
 
     private fun currentWsSig(): String {
-        val steam = storeStatus?.optJSONObject("steam")
-        val acct = "${steam?.optString("phase").orEmpty()}/${steam?.optString("account").orEmpty()}"
-        return "$acct|$wsAppId|$wsSearch|$wsSort|$wsDays|$wsResourceType|$wsCategory|$wsVersion|$wsLanguage"
+        return "$wsAppId|$wsSearch|$wsSort|$wsDays|$wsResourceType|$wsCategory|$wsVersion|$wsLanguage"
     }
 
     fun applyWorkshopSearch(ui: LauncherUi, rawTerm: String, onDirectWorkshopId: (String) -> Unit) {
@@ -301,7 +204,7 @@ internal class RustStoreState(
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                if (isActive) wsError = e.message ?: "工坊目录读取失败，请重试。"
+                if (isActive) wsError = e.message ?: "Could not load the Workshop catalog. Try again."
             } finally {
                 if (isActive) wsLoading = false
             }
@@ -361,96 +264,6 @@ internal class RustStoreState(
         }
     }
 
-    // ---- Steam Actions ----
-
-    fun submitSteam(ui: LauncherUi, guard: Boolean) {
-        if (steamPending || ui.page != "steam") return
-        val account = storeStatus?.optJSONObject("steam")
-        val phase = account?.optString("phase") ?: return
-        if (guard) {
-            if (phase !in setOf("device", "email") || steamCode.isBlank()) return
-            val args = params("code" to steamCode.trim())
-            steamCode = ""
-            runSteamCommand(ui, "store.steam.guard", args)
-        } else {
-            if (ui.state.optBoolean("busy") || account.optBoolean("canReconnect") ||
-                phase in setOf("ready", "loading", "confirmation", "device", "email", "authenticating", "connecting", "reconnecting") ||
-                steamUsername.isBlank() || steamPassword.isEmpty()) return
-            val args = params("username" to steamUsername.trim(), "password" to steamPassword)
-            steamPassword = ""
-            runSteamCommand(ui, "store.steam.login", args)
-        }
-    }
-
-    fun runSteamCommand(ui: LauncherUi, method: String, args: JSONObject = JSONObject()) {
-        if (steamPending) return
-        if (method == "store.steam.logout") clearSteamInput()
-        steamPending = true
-        steamFailure = ""
-        scope.launch {
-            try {
-                val res = ui.request(method, args)
-                if (method == "store.steam.probe") {
-                    steamProbe = res as? JSONObject
-                    steamDiagOpen = true
-                }
-                if (method == "store.steam.logout") {
-                    // Ignore earlier status reads that could restart the signed-out account's detail load.
-                    steamSession++
-                    storeStatus = null
-                    steamDetailsJob?.cancel()
-                    steamDetailsJob = null
-                    steamDetails = null
-                    steamDetailsLoaded = false
-                    steamDetailsLoading = false
-                    steamDetailsError = ""
-                    steamHeaderThumbId = 0L
-                }
-                refreshStoreStatusNow(ui)
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                steamFailure = e.message.orEmpty()
-            } finally {
-                steamPending = false
-            }
-        }
-    }
-
-    fun loadSteamDetails(ui: LauncherUi, force: Boolean) {
-        if (steamDetailsLoading || storeStatus?.optJSONObject("steam")?.optString("phase") != "ready") return
-        steamDetailsLoading = true
-        steamDetailsError = ""
-        steamDetailsLoaded = true
-        steamDetailsJob = scope.launch {
-            try {
-                val res = ui.request("store.steam.details", params("refresh" to force)) as JSONObject
-                if (!isActive) return@launch
-                steamDetails = res
-                val headerUrl = res.optString("headerImage")
-                if (headerUrl.isNotBlank()) {
-                    val tid = RustLibraryState.thumbHash("steam:header:$headerUrl")
-                    if (tid !in uploadedThumbs) {
-                        val payload = loadRemoteThumb(headerUrl, 460)
-                        if (!isActive || payload == null) return@launch
-                        uploadedThumbs.add(tid)
-                        uploadThumb(tid, payload.first, payload.second, payload.third)
-                        steamHeaderThumbId = tid
-                        thumbRevision++
-                    } else {
-                        steamHeaderThumbId = tid
-                    }
-                }
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                if (isActive) steamDetailsError = e.message.orEmpty()
-            } finally {
-                if (isActive) steamDetailsLoading = false
-            }
-        }
-    }
-
     // ---- GOG Actions ----
 
     fun leaveGog() {
@@ -482,14 +295,14 @@ internal class RustStoreState(
                     val auth = ui.request("store.gog.auth", args) as JSONObject
                     val address = Uri.parse(auth.getString("url"))
                     require(address.scheme == "https" && address.encodedAuthority == "auth.gog.com" &&
-                        address.encodedPath == "/auth") { "GOG 授权失败" }
+                        address.encodedPath == "/auth") { "GOG authorization failed" }
                     gogWebLoading = true
                     gogAddress = address
                 }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                gogError = e.message ?: "GOG 授权失败"
+                gogError = e.message ?: "GOG authorization failed"
             } finally {
                 if (isActive) gogLoading = false
             }
@@ -500,7 +313,7 @@ internal class RustStoreState(
         gogAddress = null
         gogWebLoading = false
         gogDomain = ""
-        gogError = "GOG 授权失败"
+        gogError = "GOG authorization failed"
     }
 
     fun exchangeGogCode(ui: LauncherUi, code: String) {
@@ -610,7 +423,7 @@ internal class RustStoreState(
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                modProjectsError = e.localizedMessage ?: "无法读取源码项目"
+                modProjectsError = e.localizedMessage ?: "Could not read source project"
             } finally {
                 modProjectsBusy = false
             }
@@ -709,26 +522,26 @@ internal class RustStoreState(
             if (wsIdRegex.matches(term)) term else wsUrlRegex.find(term)?.groupValues?.getOrNull(1)
 
         val workshopSorts = listOf(
-            "popular" to "最热门",
-            "highestRated" to "最受好评（发布至今）",
-            "newest" to "最近发行",
-            "updated" to "最新更新",
-            "subscriptions" to "不重复订阅者总计",
-            "playtimeTrend" to "近期游戏时间",
-            "averagePlaytimeTrend" to "近期平均游戏时间",
-            "totalPlaytime" to "总计游戏时间",
-            "averagePlaytime" to "总计平均游戏时间",
-            "sessionsTrend" to "游戏会话数",
-            "totalSessions" to "总计游戏会话数",
+            "popular" to "Most popular",
+            "highestRated" to "Top rated (all time)",
+            "newest" to "Newest",
+            "updated" to "Recently updated",
+            "subscriptions" to "Total unique subscribers",
+            "playtimeTrend" to "Recent playtime",
+            "averagePlaytimeTrend" to "Recent average playtime",
+            "totalPlaytime" to "Total playtime",
+            "averagePlaytime" to "All-time average playtime",
+            "sessionsTrend" to "Recent play sessions",
+            "totalSessions" to "Total play sessions",
         )
         val workshopDays = listOf(
-            "1" to "今天",
-            "7" to "1 周",
-            "30" to "30 天",
-            "90" to "3 个月",
-            "180" to "6 个月",
-            "365" to "1 年",
-            "0" to "发布至今",
+            "1" to "Today",
+            "7" to "1 week",
+            "30" to "30 days",
+            "90" to "3 months",
+            "180" to "6 months",
+            "365" to "1 year",
+            "0" to "All time",
         )
         val modCategories = listOf(
             "New Content", "Utilities", "Library", "Translation",

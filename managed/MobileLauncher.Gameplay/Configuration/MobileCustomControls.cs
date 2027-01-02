@@ -69,6 +69,8 @@ public sealed class MobileCustomControl
 	// Missing values keep the original visibility of the preset's control slot.
 	[Newtonsoft.Json.JsonProperty(NullValueHandling = Newtonsoft.Json.NullValueHandling.Ignore)]
 	public bool? ShowInInventory { get; set; }
+	[Newtonsoft.Json.JsonProperty(NullValueHandling = Newtonsoft.Json.NullValueHandling.Ignore)]
+	public ModUiLayerPreference ModUiLayer { get; set; }
 	public List<MobileControlAction> RadialActions { get; set; } = new();
 }
 
@@ -77,6 +79,8 @@ internal enum InputPanelColor { Black, Rgb, Transparent }
 public sealed class MobileCustomPreset
 {
 	public bool UseMobileLayoutPositions { get; set; }
+	[Newtonsoft.Json.JsonProperty(DefaultValueHandling = Newtonsoft.Json.DefaultValueHandling.Ignore)]
+	public bool TouchpadLayoutEdited { get; set; }
 	public float? KeyboardPanelScale { get; set; } = 1f;
 	public float? MousePanelScale { get; set; } = 1f;
 	[System.ComponentModel.DefaultValue(100)]
@@ -132,6 +136,7 @@ internal static class MobileCustomControls
 		for (int i = 0; i < PresetCount; i++) {
 			presets.Add(new MobileCustomPreset {
 				Name = "Custom " + (i + 1),
+				UseMobileLayoutPositions = true,
 				Controls = controls.Select(CloneControl).ToList()
 			});
 		}
@@ -142,11 +147,17 @@ internal static class MobileCustomControls
 	{
 		var layout = MobileJoystickLayout.CreateControlsLayout(config, width, height, includeOverlayControls: false);
 
+		// Automatic clusters can shrink to fit. The free editor multiplies by the requested scale.
+		float controlScale = MobileJoystickLayout.GetControlScale(config, width, height);
 		List<MobileCustomControl> controls = new() {
-			CreateJoystick("move", MobileJoystickRole.Move, layout.JoystickCenter, layout.JoystickRadius, layout.Scale, width, height),
-			CreateJoystick("aim", MobileJoystickRole.Aim, layout.AttackCenter, layout.AttackRadius, layout.Scale, width, height)
+			CreateJoystick("move", MobileJoystickRole.Move, layout.JoystickCenter, layout.JoystickRadius, controlScale, width, height),
+			CreateJoystick("aim", MobileJoystickRole.Aim, layout.AttackCenter, layout.AttackRadius, controlScale, width, height)
 		};
 		foreach (MobileControlButton button in layout.Buttons) {
+			if (button.Launcher?.Type == "touchpad") {
+				controls.Add(MobileTouchpadLayout.EditablePad(button, config, width, height));
+				continue;
+			}
 			controls.Add(new MobileCustomControl {
 				Id = "button-" + button.Action,
 				Kind = button.RadialModKeybinds == null ? MobileCustomControlKind.Button : MobileCustomControlKind.RadialMenu,
@@ -156,8 +167,8 @@ internal static class MobileCustomControls
 				TextureName = button.TextureName,
 				X = button.Center.X / (float)width,
 				Y = button.Center.Y / (float)height,
-				Size = button.Radius / (24f * (MobileJoystickLayout.IsHudAction(button.Action)
-					? MobileJoystickLayout.GetHudScale(width, height) : layout.Scale))
+				Size = button.Radius / (ControlLayoutRules.Shared.ButtonDiameter * .5f * (MobileJoystickLayout.IsHudAction(button.Action)
+					? MobileJoystickLayout.GetHudScale(width, height) : controlScale))
 			});
 		}
 
@@ -201,6 +212,7 @@ internal static class MobileCustomControls
 		if (preset == null) return null;
 		var clone = new MobileCustomPreset {
 			UseMobileLayoutPositions = preset.UseMobileLayoutPositions,
+			TouchpadLayoutEdited = preset.TouchpadLayoutEdited,
 			KeyboardPanelScale = preset.KeyboardPanelScale,
 			MousePanelScale = preset.MousePanelScale,
 			MousePanelSensitivity = preset.MousePanelSensitivity,
@@ -242,6 +254,7 @@ internal static class MobileCustomControls
 			}
 
 			if (string.IsNullOrWhiteSpace(control.Id) || !ids.Add(control.Id)) control.Id = "control-" + Guid.NewGuid().ToString("N");
+			if (control.ModUiLayer?.Target is { Valid: false }) control.ModUiLayer = null;
 			control.X = ClampFinite(control.X, 0f, 1f, 0.5f);
 			control.Y = ClampFinite(control.Y, 0f, 1f, 0.5f);
 			control.Size = ClampFinite(control.Size, MinimumSize, MaximumSize, 1f);
@@ -306,10 +319,10 @@ internal static class MobileCustomControls
 			Id = "joystick-" + id,
 			Kind = MobileCustomControlKind.Joystick,
 			JoystickRole = role,
-			TextureName = role == MobileJoystickRole.Move ? "JoystickKnob" : "AttackAimUse",
+			TextureName = ControlLayoutRules.Shared.Textures[role.ToString()],
 			X = center.X / width,
 			Y = center.Y / height,
-			Size = radius / (66f * scale)
+			Size = radius / (ControlLayoutRules.Shared.StickDiameter * .5f * scale)
 		};
 
 	private static MobileCustomControl CloneControl(MobileCustomControl control)
@@ -338,6 +351,7 @@ internal static class MobileCustomControls
 			Size = control.Size,
 			Multitouch = control.Multitouch,
 			ShowInInventory = control.ShowInInventory,
+			ModUiLayer = control.ModUiLayer,
 			RadialActions = control.RadialActions?.ToList() ?? new List<MobileControlAction>()
 		};
 	}
