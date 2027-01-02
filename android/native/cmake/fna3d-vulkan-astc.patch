@@ -186,7 +186,7 @@ index a3842c8..f0888b2 100644
  }
  
  static FNA3D_Texture* SDLGPU_CreateTexture3D(
-@@ -3941,6 +3964,219 @@ static void SDLGPU_INTERNAL_SetTextureData(
+@@ -3941,6 +3964,217 @@ static void SDLGPU_INTERNAL_SetTextureData(
  	SDL_UnlockMutex(renderer->copyPassMutex);
  }
  
@@ -232,7 +232,6 @@ index a3842c8..f0888b2 100644
 +	}
 +#endif
 +
-+	SDL_LockMutex(renderer->astcMutex);
 +	original = TmlAstc_Encode(
 +		renderer->astcEncoder,
 +		width,
@@ -242,7 +241,6 @@ index a3842c8..f0888b2 100644
 +		&blocks,
 +		&blockSize
 +	);
-+	SDL_UnlockMutex(renderer->astcMutex);
 +	if (original == NULL)
 +	{
 +		return 0;

@@ -175,7 +175,7 @@ internal class LauncherUi(
             state.libraryString("terraria").isEmpty() -> advanceGuidedSetupToAssets()
             needsRuntimeSetup -> {
                 guidedSetupStage = GuidedSetupStage.Idle
-                settingSection = "Performance and runtime"
+                settingSection = RustSettingsPacker.SECTION_MEMORY_RUNTIME
                 navigate("settings")
                 notify(runtimeStatus)
             }
@@ -244,7 +244,7 @@ internal class LauncherUi(
         guidedSetupStage = GuidedSetupStage.Idle
     }
     var patchScope by mutableStateOf("game")
-    var settingSection by mutableStateOf("Performance and runtime")
+    var settingSection by mutableStateOf(RustSettingsPacker.SECTION_PERFORMANCE)
     val launchHistory = mutableStateListOf<String>()
     private var currentDetail by mutableStateOf("")
     var launchDetail: String

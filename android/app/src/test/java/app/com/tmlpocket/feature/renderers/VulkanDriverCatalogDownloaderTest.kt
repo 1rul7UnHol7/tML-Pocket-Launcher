@@ -182,4 +182,32 @@ class VulkanDriverCatalogDownloaderTest {
         assertEquals(2, installer.list().size)
         assertFalse(installedStd.name == installedOneUi.name)
     }
+
+    @Test
+    fun parseCatalogRejectsPathTraversalDriverIds() {
+        val raw = """
+            {
+              "drivers": [
+                {
+                  "id": "../escape",
+                  "name": "Bad Driver",
+                  "license": "MIT",
+                  "pageSizeAligned16k": true,
+                  "sha256": "${"a".repeat(64)}",
+                  "downloadUrl": "https://example.invalid/bad.zip"
+                },
+                {
+                  "id": "safe-turnip_1.0",
+                  "name": "Good Driver",
+                  "license": "MIT",
+                  "pageSizeAligned16k": true,
+                  "sha256": "${"b".repeat(64)}",
+                  "downloadUrl": "https://example.invalid/good.zip"
+                }
+              ]
+            }
+        """.trimIndent()
+        val parsed = VulkanDriverCatalogDownloader.parseCatalogJson(raw)
+        assertEquals(listOf("safe-turnip_1.0"), parsed.map { it.id })
+    }
 }

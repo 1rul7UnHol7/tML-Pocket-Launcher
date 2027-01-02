@@ -25,6 +25,7 @@ internal static class MobileTouchpadLayout
 	internal static MobileControlLayout Complete(MobileControlLayout layout, MobileJoystickConfig config,
 		MobileCustomPreset preset, int width, int height)
 	{
+		if (config?.IsRalMode == true) return layout;
 		bool pad = !Array.Exists(layout.Buttons, b => b.Launcher?.Type == "touchpad");
 		bool toggle = !Array.Exists(layout.Buttons, b => b.Action == MobileControlAction.ToggleTouchpad
 			|| b.Launcher?.String("keycode") == "ACTION_ToggleTouchpad");

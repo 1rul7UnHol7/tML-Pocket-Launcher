@@ -60,10 +60,16 @@ internal static partial class MobileJoystickInput
 
 	internal static bool IsButtonAvailable(MobileControlButton button, bool hotbarScheduled = false)
 	{
-		if (InventoryGameplayControls || ShowNpcControls) return ShowOnInventoryOverlay(button);
-		if (TouchpadHidden && button.Launcher?.Type == "touchpad") return false;
 		if (MobileKeyboardButton.IsDedicated(button)) return false; // Drawn and captured above menus as well as gameplay.
+		if (TouchpadHidden && button.Launcher?.Type == "touchpad") return false;
 		if (SuppressControls || ControlsHidden && !IsControlVisibilityToggle(button)) return false;
+		if (MobileJoystickConfig.Instance?.IsRalMode == true) {
+			if (button.PartOfHotbar && !MobileMenuSystem.DrawingEditorHud) return false;
+			if (button.Launcher != null && !button.Launcher.Flag("isVisible", true)) return false;
+			if (Main.playerInventory && button.ShowInInventory == false) return false;
+			return true;
+		}
+		if (InventoryGameplayControls || ShowNpcControls) return ShowOnInventoryOverlay(button);
 		if (button.PartOfHotbar && !HotbarVisible && !hotbarScheduled && !MobileMenuSystem.DrawingEditorHud) return false;
 		if (MobileChatSystem.BlocksControl(button.Center) && button.Action != MobileControlAction.Chat) return false;
 		if (button.Launcher != null) return button.Launcher.Flag("isVisible", true) && !Main.mapFullscreen && !MobileInventorySystem.BlocksControl(button.Center);
@@ -75,6 +81,8 @@ internal static partial class MobileJoystickInput
 	internal static bool IsStickAvailable(MobileControlStick stick)
 	{
 		if (ControlsHidden || stick.Radius <= 0f) return false;
+		if (MobileJoystickConfig.Instance?.IsRalMode == true)
+			return !Main.playerInventory || stick.ShowInInventory != false;
 		return !(InventoryGameplayControls || ShowNpcControls)
 			|| (stick.ShowInInventory ?? DefaultInventoryStickVisibility(stick.Id));
 	}
@@ -100,7 +108,7 @@ internal static partial class MobileJoystickInput
 
 	internal static bool ShouldUseControls(MobileJoystickConfig config)
 	{
-		if (config == null || !config.EnableMobileControls || UseNativeInterface || StargazingTouch.Active) {
+		if (config == null || !config.VirtualControlsEnabled || UseNativeInterface || StargazingTouch.Active) {
 			return false;
 		}
 
@@ -112,9 +120,14 @@ internal static partial class MobileJoystickInput
 		if (!player.active || player.dead || player.ghost) {
 			return false;
 		}
+		if (Main.editSign || Main.editChest || Main.ingameOptionsWindow || Main.inFancyUI) {
+			return false;
+		}
+		if (config.IsRalMode) {
+			return !Main.drawingPlayerChat;
+		}
 
-		if ((player.talkNPC >= 0 ? !ShowNpcControls : Main.playerInventory && !InventoryGameplayControls)
-			|| Main.editSign || Main.editChest || Main.ingameOptionsWindow || Main.inFancyUI) {
+		if (player.talkNPC >= 0 ? !ShowNpcControls : Main.playerInventory && !InventoryGameplayControls) {
 			return false;
 		}
 
@@ -123,7 +136,7 @@ internal static partial class MobileJoystickInput
 
 	internal static MobileControlLayout CreateLayout(MobileJoystickConfig config)
 	{
-		MobileControlLayout layout = Main.mapFullscreen ? CreateMapLayout(config)
+		MobileControlLayout layout = Main.mapFullscreen && config?.IsRalMode != true ? CreateMapLayout(config)
 			: MobileJoystickLayout.CreateControlsLayout(config, PlayerInput.RealScreenWidth, PlayerInput.RealScreenHeight);
 		if (SuppressControls || !ControlsHidden || layout.Buttons.Any(IsControlVisibilityToggle)) return layout;
 		MobileHotbarLayout hotbar = MobileJoystickLayout.CreateHotbarLayout(config);

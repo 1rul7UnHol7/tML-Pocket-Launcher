@@ -56,8 +56,11 @@ internal class RustSettingsState(
     var engineEffectsCustomOpen by mutableStateOf(false)
     var liquidControlsExpanded by mutableStateOf(false)
     var advancedSettingsExpanded by mutableStateOf(false)
+    var gpuAdvancedExpanded by mutableStateOf(false)
+    var cpuAdvancedExpanded by mutableStateOf(false)
+    var loadingScreenExpanded by mutableStateOf(false)
+    var resetSettingsExpanded by mutableStateOf(false)
     var storagePathsExpanded by mutableStateOf(false)
-    var patchesExpanded by mutableStateOf(false)
     var childProcessStatus by mutableStateOf("unknown")
     var liveTotalRamMiB by mutableIntStateOf(0)
     var liveAvailRamMiB by mutableIntStateOf(0)
@@ -219,8 +222,11 @@ internal class RustSettingsState(
         val instance = ui.state.optString("activeInstance")
         when (page) {
             "settings" -> {
-                when (ui.settingSection) {
-                    "Performance and runtime", "Game Rendering" -> {
+                when (RustSettingsPacker.normalizeSettingSection(ui.settingSection)) {
+                    RustSettingsPacker.SECTION_PERFORMANCE,
+                    RustSettingsPacker.SECTION_DISPLAY_GPU,
+                    RustSettingsPacker.SECTION_MEMORY_RUNTIME,
+                    -> {
                         refreshLiveMemory()
                         refreshChildProcessLimit(ui)
                         if (!rendererCatalogRequested) {
@@ -228,12 +234,12 @@ internal class RustSettingsState(
                             scope.launch { runCatching { ui.request("renderers.catalog", params("force" to false)) } }
                         }
                     }
-                    "Controls", "Touch & Input", "Game patches" -> {
+                    RustSettingsPacker.SECTION_CONTROLS -> {
                         if (loadedControlsInstance != instance || controlsProfile == null) {
                             loadInputProfile(ui)
                         }
                     }
-                    "Storage" -> {
+                    RustSettingsPacker.SECTION_STORAGE_ABOUT -> {
                         val skey = "$instance:${ui.state.optBoolean("storageGranted")}"
                         if (loadedStorageKey != skey) loadStorageInfo(ui)
                     }
@@ -244,6 +250,9 @@ internal class RustSettingsState(
                 if (loadedStorageKey != skey) loadStorageInfo(ui)
             }
             "controls" -> {
+                if (loadedControlsInstance != instance || controlsProfile == null) {
+                    loadInputProfile(ui)
+                }
                 if (controlShowBg) ensureControlWorldBgThumb()
                 if (loadedControlPackKey != controlPackKey(ui) || controlListing == null) {
                     loadControlPacks(ui)
@@ -314,6 +323,23 @@ internal class RustSettingsState(
         scope.launch {
             try {
                 controlsProfile = ui.request("controls.save", params("category" to "controls", "settings" to params(field to value))) as JSONObject
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                ui.notify(e.localizedMessage ?: "Android operation failed")
+            } finally {
+                controlsSaving = false
+            }
+        }
+    }
+
+    fun setControlMode(ui: LauncherUi, mode: String) {
+        if (controlsSaving) return
+        val normalized = app.com.tmlpocket.feature.launcher.MobileControlsSettings.normalizeControlMode(mode)
+        controlsSaving = true
+        scope.launch {
+            try {
+                controlsProfile = ui.request("controls.save", params("category" to "controls", "settings" to params("ControlMode" to normalized))) as JSONObject
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -551,9 +577,9 @@ internal class RustSettingsState(
                 val info = ui.request("launcher.update") as JSONObject
                 val tag = info.optString("tag")
                 if (tag.isBlank()) return@launch
-                val isPrerelease = info.optBoolean("prerelease", BuildConfig.IS_PREVIEW)
-                val releasesPage = LauncherRelease.releasesPageFor(BuildConfig.IS_PREVIEW)
-                if (LauncherRelease.isNewerRelease(tag, current, isPrerelease = isPrerelease, installedIsPreview = BuildConfig.IS_PREVIEW)) {
+                val isPrerelease = info.optBoolean("prerelease", BuildConfig.PREVIEW_CHANNEL)
+                val releasesPage = LauncherRelease.releasesPageFor(BuildConfig.PREVIEW_CHANNEL)
+                if (LauncherRelease.isNewerRelease(tag, current, isPrerelease = isPrerelease, installedIsPreview = BuildConfig.PREVIEW_CHANNEL)) {
                     val htmlUrl = info.optString("htmlUrl").ifBlank { releasesPage }
                     val apkUrl = info.optString("apkUrl")
                     val apkName = info.optString("apkName")
@@ -602,7 +628,7 @@ internal class RustSettingsState(
         if (updateDownloadActive) return
         if (info.apkUrl.isBlank()) {
             ui.notify("No matching APK found in this GitHub release. Open the release page to download manually.")
-            ui.open(info.htmlUrl.ifBlank { LauncherRelease.releasesPageFor(BuildConfig.IS_PREVIEW) })
+            ui.open(info.htmlUrl.ifBlank { LauncherRelease.releasesPageFor(BuildConfig.PREVIEW_CHANNEL) })
             return
         }
         val rawName = info.apkName.ifBlank { "tML-Pocket-Launcher-${info.tag}.apk" }

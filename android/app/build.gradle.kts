@@ -138,7 +138,8 @@ android {
         applicationId = "app.com.tmlpocket"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         val antutuCompat = providers.gradleProperty("antutuCompat").isPresent
-        val previewBuild = !antutuCompat && providers.gradleProperty("previewBuild").map { it != "false" }.getOrElse(true)
+        val previewChannel = providers.gradleProperty("previewBuild").map { it != "false" }.getOrElse(true)
+        val previewBuild = !antutuCompat && previewChannel
         val localProps = Properties().apply {
             val file = rootProject.file("local.properties")
             if (file.isFile) file.inputStream().use { load(it) }
@@ -174,6 +175,7 @@ android {
         manifestPlaceholders["classicAliasEnabled"] = (!previewBuild).toString()
         buildConfigField("boolean", "ANTUTU_COMPAT", antutuCompat.toString())
         buildConfigField("boolean", "IS_PREVIEW", previewBuild.toString())
+        buildConfigField("boolean", "PREVIEW_CHANNEL", previewChannel.toString())
         buildConfigField("long", "DISCORD_APP_ID", "${if (discordSdk.isFile) discordAppId else 0L}L")
         buildConfigField(
             "String",
@@ -186,8 +188,8 @@ android {
         buildConfigField("boolean", "DECK_RESTORE_CLIENT", fullClient.toString())
         minSdk = if (arm32) 25 else 28
         targetSdk = 37
-        versionCode = if (previewBuild) 1040509 else 1040438
-        versionName = "0.2.2.1"
+        versionCode = if (previewChannel) 1040511 else 1040438
+        versionName = if (previewChannel) "0.2.2.1-preview.2" else "0.2.2.1"
 
         externalNativeBuild {
             cmake {

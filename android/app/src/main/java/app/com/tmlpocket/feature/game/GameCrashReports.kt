@@ -141,7 +141,16 @@ internal object GameCrashReports {
                     .put("worldUpscaleFilter", prefs.optString("worldUpscaleFilter", "smooth"))
                     .put("shaderLowPrecision", prefs.optBoolean("shaderLowPrecision", false))
                     .put("highRefreshRate", prefs.optBoolean("highRefreshRate", true))
-                    .put("astc", prefs.optBoolean("textureMemorySaving", false) && rendererSupportsAstc(renderer))
+                    .put(
+                        "astc",
+                        app.com.tmlpocket.core.runtime.GameRuntime.resolveTextureMemorySaving(
+                            preferences = prefs,
+                            supportsAstc = rendererSupportsAstc(renderer),
+                            recommendedTier = recommendedTier,
+                            totalRamMiB = totalRamMiB,
+                            is64Bit = is64Bit,
+                        ).enabled,
+                    )
                     .put("managedMemoryMode", prefs.optString("managedMemoryMode", "default"))
                     .put("managedHeapLimitMiB", prefs.optInt("managedHeapLimitMiB", 0))
                     .put("mobilePerfEnabled", mobilePerfEnabled)

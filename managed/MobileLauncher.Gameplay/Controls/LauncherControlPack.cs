@@ -107,7 +107,7 @@ internal sealed class LauncherControlPack
 			}
 			foreach (string key in LauncherControlBindings.ControlKeys(data).Distinct())
 				if (!LauncherControlBindings.Supported(key)) pack.Warnings.Add(control.Launcher.String("name") + ": " + key);
-			if (control.Launcher.Flag("isPassThrough")) pack.Warnings.Add(control.Launcher.String("name") + ": " + MobileSettingsCatalog.Text("PackPassThroughWarning"));
+			if (control.Launcher.Flag("isPassThrough") && MobileJoystickConfig.Instance?.IsRalMode != true) pack.Warnings.Add(control.Launcher.String("name") + ": " + MobileSettingsCatalog.Text("PackPassThroughWarning"));
 			pack.Preset.Controls.Add(control);
 		}
 		MobileCustomControls.Validate(pack.Preset);

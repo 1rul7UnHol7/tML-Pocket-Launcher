@@ -34,7 +34,7 @@ internal static class MobileKeyboardButton
         prepared = true;
         buttons.Clear();
         var config = MobileJoystickConfig.Instance;
-        if (config?.EnableMobileControls != true || MobileJoystickInput.ControlsHidden ||
+        if (config?.VirtualControlsEnabled != true || MobileJoystickInput.ControlsHidden ||
             MobileJoystickInput.UseNativeInterface || !Main.hasFocus || MobileMenuSystem.UsesDirectEditorTouch) return;
         var preset = MobileJoystickLayout.GetCustomPreset(config);
         if (preset?.Controls == null) return;

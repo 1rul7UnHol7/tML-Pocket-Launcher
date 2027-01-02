@@ -331,7 +331,8 @@ internal class RustLauncherView(
 
     private fun drainActionsOnRenderThread() {
         while (handle != 0L) {
-            val act = RustUiBridge.nativePollAction(handle) ?: break
+            val raw = RustUiBridge.nativePollAction(handle) ?: break
+            val act = String(raw, Charsets.UTF_8)
             if (act.isNotEmpty()) {
                 mainHandler.post { onAction(act) }
             }

@@ -1209,7 +1209,13 @@ class MainActivity : ComponentActivity() {
         val rendererOpts = ui.state.optJSONArray("renderers").objects()
         val isAngle = rendererOpts.any { it.optString("identity") == rName && it.optString("backend") == "angle" }
         val supportsAstc = rName == "native" || isAngle || rName == "vulkan"
-        val astcEnabled = supportsAstc && p.optBoolean("textureMemorySaving", false)
+        val astcEnabled = app.com.tmlpocket.core.runtime.GameRuntime.resolveTextureMemorySaving(
+            preferences = p,
+            supportsAstc = supportsAstc,
+            recommendedTier = recTier,
+            totalRamMiB = totalRam.toLong(),
+            is64Bit = is64,
+        ).enabled
         val report = buildString {
             appendLine("Device: $deviceLine")
             if (totalRam > 0) appendLine("RAM: ${fmtM(totalRam)} total (${fmtM(availRam)} free)")
@@ -1446,7 +1452,7 @@ class MainActivity : ComponentActivity() {
                 ui.rustLocalModal?.startsWith("updateAvail:") == true ||
                     ui.rustLocalModal?.startsWith("updateDownloadError:") == true -> {
                     ui.rustLocalModal = null
-                    val releasesPage = LauncherRelease.releasesPageFor(BuildConfig.IS_PREVIEW)
+                    val releasesPage = LauncherRelease.releasesPageFor(BuildConfig.PREVIEW_CHANNEL)
                     ui.open(rustCfg.pendingUpdate?.htmlUrl?.ifBlank { releasesPage } ?: releasesPage)
                 }
             }
@@ -1582,7 +1588,10 @@ class MainActivity : ComponentActivity() {
                     ui.settingSection = raw.substring(0, sep)
                     val flag = raw.substring(sep + 1)
                     if (flag == "adv") rustCfg.advancedSettingsExpanded = true
-                    if (flag == "patches") rustCfg.patchesExpanded = true
+                    if (flag == "gpu") rustCfg.gpuAdvancedExpanded = true
+                    if (flag == "cpu") rustCfg.cpuAdvancedExpanded = true
+                    if (flag == "loading") rustCfg.loadingScreenExpanded = true
+                    if (flag == "reset") rustCfg.resetSettingsExpanded = true
                     if (flag == "paths") rustCfg.storagePathsExpanded = true
                     if (flag == "effects") rustCfg.engineEffectsExpanded = true
                 } else {
@@ -1660,6 +1669,9 @@ class MainActivity : ComponentActivity() {
                 val rest = action.removePrefix("input.toggle:")
                 val eq = rest.indexOf('=')
                 if (eq > 0) rustCfg.toggleInputSetting(ui, rest.substring(0, eq), rest.substring(eq + 1) == "1")
+            }
+            action.startsWith("input.mode:") -> {
+                rustCfg.setControlMode(ui, action.removePrefix("input.mode:"))
             }
             action.startsWith("slider:liquidBlur:") -> {
                 action.removePrefix("slider:liquidBlur:").toIntOrNull()?.let { ui.save("liquidBlur", it.coerceIn(0, 32)) }
@@ -2040,7 +2052,7 @@ class MainActivity : ComponentActivity() {
                     LauncherRelease.latest(
                         packageName = packageName,
                         supportedAbis = abis,
-                        isPreview = BuildConfig.IS_PREVIEW,
+                        isPreview = BuildConfig.PREVIEW_CHANNEL,
                         isAntutuFlavor = packageName == "com.antutu.ABenchMark" || BuildConfig.ANTUTU_COMPAT,
                     )
                 }

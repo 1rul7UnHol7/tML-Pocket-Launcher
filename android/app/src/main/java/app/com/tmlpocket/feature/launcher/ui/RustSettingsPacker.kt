@@ -12,6 +12,7 @@ import app.com.tmlpocket.core.config.EngineEffectsConfig
 import app.com.tmlpocket.core.config.PerfCustomConfig
 import app.com.tmlpocket.core.runtime.GameRuntime
 import app.com.tmlpocket.feature.launcher.LoadingArtwork
+import app.com.tmlpocket.feature.launcher.MobileControlsSettings
 import app.com.tmlpocket.feature.launcher.PE_TEXTURES_UNAVAILABLE
 import app.com.tmlpocket.feature.launcher.protocol.LauncherStateWriter
 import app.com.tmlpocket.feature.settings.LauncherSettings
@@ -30,60 +31,106 @@ import org.json.JSONObject
  */
 internal object RustSettingsPacker {
 
-    private data class SearchHit(
+    internal const val SECTION_PERFORMANCE = "Performance"
+    internal const val SECTION_DISPLAY_GPU = "Display & GPU"
+    internal const val SECTION_PATCHES = "Game patches"
+    internal const val SECTION_MEMORY_RUNTIME = "Memory & Runtime"
+    internal const val SECTION_CONTROLS = "Controls"
+    internal const val SECTION_APPEARANCE = "Appearance"
+    internal const val SECTION_LANGUAGE = "Language"
+    internal const val SECTION_STORAGE_ABOUT = "Storage & About"
+
+    internal val SETTINGS_CATEGORIES = listOf(
+        SECTION_PERFORMANCE,
+        SECTION_DISPLAY_GPU,
+        SECTION_PATCHES,
+        SECTION_MEMORY_RUNTIME,
+        SECTION_CONTROLS,
+        SECTION_APPEARANCE,
+        SECTION_LANGUAGE,
+        SECTION_STORAGE_ABOUT,
+    )
+
+    internal fun normalizeSettingSection(raw: String): String = when (raw) {
+        SECTION_DISPLAY_GPU, "Game Rendering" -> SECTION_DISPLAY_GPU
+        SECTION_PATCHES, "Patches" -> SECTION_PATCHES
+        SECTION_MEMORY_RUNTIME -> SECTION_MEMORY_RUNTIME
+        SECTION_CONTROLS, "Touch & Input" -> SECTION_CONTROLS
+        SECTION_APPEARANCE -> SECTION_APPEARANCE
+        SECTION_LANGUAGE -> SECTION_LANGUAGE
+        SECTION_STORAGE_ABOUT, "Storage", "About" -> SECTION_STORAGE_ABOUT
+        else -> SECTION_PERFORMANCE
+    }
+
+    internal data class SearchHit(
         val section: String,
         val title: String,
         val desc: String,
         val keywords: String,
         val flag: String = "",
     )
-    private val searchHits = listOf(
-        SearchHit("Performance and runtime", "Load mods in the background", "Keep loading mods while using other apps. On some devices this can prevent the system FPS monitor from showing a reading. Takes effect on the next game launch.", "background mod loading system fps monitor"),
-        SearchHit("Performance and runtime", "C# component runtime", "Steam, GOG, mod builds and C# analysis", "dotnet .net runtime 10 11 csharp", flag = "adv"),
-        SearchHit("Game Rendering", "Display Upscale Filter", "CAS Sharpen (Crisp Details)", "upscale filter smooth crisp sharp pixel"),
-        SearchHit("Game Rendering", "Low-Precision Shaders (mediump, Experimental)", "GLES offscreen rendering optimization (experimental)", "gles shader precision"),
-        SearchHit("Appearance", "Launcher font", "Custom in-app icon", "launcher font icon ttf otf"),
-        SearchHit("Appearance", "Loading screen customization", "Custom loading music", "loading audio music progress orbit timer colors"),
-        SearchHit("Performance and runtime", "Performance Profile", "Power saver, Balanced, High, Max, Ultra and Custom (CPU, ADPF, thermal and GC)", "performance profile cpu adpf thermal gc power saving balanced high max ultra custom fps battery heat"),
-        SearchHit("Game Rendering", "Internal Rendering Resolution", "Adjust render resolution (25%–100% staged slider, 2400×1080, 1600×720, custom)", "resolution 1600x720 720p 1080p scale custom 25% 40% 55% 70% 85% 100% slider"),
-        SearchHit("Game Rendering", "Keep aspect ratio", "Center non-native custom resolutions (e.g. 800×600, 1280×720) with black bars instead of stretching", "aspect ratio letterbox pillarbox stretch fit 4:3 16:9 800x600 black bars"),
-        SearchHit("Game Rendering", "Game frame rate cap", "Saved per instance and applied after restarting the game.", "fps cap frame rate 60 120 unlimited"),
-        SearchHit("Game Rendering", "Unlock high refresh rate", "Request the highest display refresh rate supported", "refresh rate 90hz 120hz 120fps"),
-        SearchHit("Game Rendering", "Rendering Mode", "OpenGL ES 3, SDL GPU Vulkan, or MobileGlues renderer plugins", "renderer fna3d sdl3 vulkan opengl gles mobileglues plugin"),
-        SearchHit("Performance and runtime", ".NET Heap Limit", "Customize the CoreCLR managed heap limit (64-bit only)", "heap limit ram allocator memory xmx dotnet coreclr"),
-        SearchHit("Performance and runtime", "Game Effects & Speed", "Choose Low-End, Mid-End, High-End, Flagship or Ultra, or customize particles, lighting and world caching.", "game effects speed preset low mid high flagship ultra particles dust 250 lighting 4x thermal cull custom perfconfig", flag = "effects"),
-        SearchHit("Performance and runtime", "Device & Memory Info", "View device model, RAM, and mod load with suggested RAM settings", "device model specs ram memory mods recommended", flag = "adv"),
-        SearchHit("Performance and runtime", ".NET memory reclamation", "Tune CoreCLR garbage collection frequency to reduce OOM crashes on low-RAM devices", "gc memory ram oom dotnet managed", flag = "adv"),
-        SearchHit("Performance and runtime", "ADPF performance hints", "Reports frame timing and game state; disable to use system scheduling", "adpf performance hint game state clock cpu throttle", flag = "adv"),
-        SearchHit("Performance and runtime", "Swappy frame pacing", "Controls VSync pacing; disable to present directly", "swappy frame pacing vsync fps stutter", flag = "adv"),
-        SearchHit("Performance and runtime", "Faster Mod Loading", "Accelerates mod compilation and asset loading for faster modpack startup (enabled by default)", "faster mod loading fast mod load parallel lazy jit preload startup boot speed", flag = "adv"),
-        SearchHit("Performance and runtime", ".NET runtime", "Choose .NET 10 / .NET 11 runtime per instance", "dotnet runtime 10 11", flag = "adv"),
-        SearchHit("Game Rendering", "Save texture memory (Experimental)", "ASTC texture compression to reduce GPU and RAM usage", "astc texture compression memory"),
-        SearchHit("Game Rendering", "Store texture backups on disk (Experimental)", "Store texture backups on disk to reduce resident RAM", "texture originals disk cache"),
-        SearchHit("Performance and runtime", "Disable child process restrictions", "Check Android Developer options child process restrictions", "child process phantom developer options", flag = "adv"),
-        SearchHit("Performance and runtime", "Discord Rich Presence", "Display live biome, boss HP, and multiplayer status on Discord", "discord rpc rich presence", flag = "adv"),
-        SearchHit("Performance and runtime", "Launch arguments", "Advanced command-line launch arguments", "launch args arguments", flag = "adv"),
-        SearchHit("Language", "System language", "Change the launcher language", "language locale i18n"),
-        SearchHit("Language", "Offline translation", "Import translation package", "Automatic translation"),
-        SearchHit("Appearance", "Theme Mode & Style", "Light/Dark mode, Terraria, Glass, Liquid Glass, Vista Aero, and Abyssal styles", "theme dark light tml liquid glass aero vista xp abyss abyssal underwater indigo y2k skin"),
-        SearchHit("Appearance", "Launcher Orientation", "Display launcher in landscape or portrait orientation", "orientation landscape portrait"),
-        SearchHit("Appearance", "Custom Background", "Solid color, custom tint, image, or local video background", "wallpaper background tint video image"),
-        SearchHit("Appearance", "Game loading animation", "Custom loading animation (GIF / WebP / PNG / MP4 / ZIP frame sequence)", "loading animation gif webp png mp4 zip frame sequence"),
-        SearchHit("Appearance", "Game loading background", "PNG / JPEG / GIF / WebP / MP4", "loading background wallpaper"),
-        SearchHit("Controls", "Auto-hide touch controls (KBM)", "Auto-hide touch controls and use desktop hotbar with KBM", "kbm keyboard mouse auto hide hotbar"),
-        SearchHit("Controls", "Hide system mouse pointer", "Hide the Android pointer when using a physical mouse or trackpad in-game, keeping Terraria's own pointer. Applies on the next game launch.", "kbm mouse cursor pointer Android hide trackpad"),
-        SearchHit("Controls", "Mod Hotkey Wheel", "4-way touch wheel for Rage, Adrenaline, Dash, etc.", "hotkey wheel calamity rage adrenaline dash"),
-        SearchHit("Controls", "Always show floating tools menu", "Keep the floating tools button visible and tucked at the screen edge; Back closes the panel or pauses the game", "floating menu always show tuck back pause game tools"),
-        SearchHit("Controls", "Virtual Mouse", "Move the virtual cursor by swipe (trackpad mode)", "virtual mouse cursor trackpad touchpad relative pointer"),
-        SearchHit("Controls", "Game patches", "Built-in patches are updated with the launcher.", "patch perfconfig optimization suite", flag = "patches"),
-        SearchHit("Storage", "Steam settings", "Steam downloads and storage", "deck steam update repair cache"),
-        SearchHit("Storage", "Storage & Downloads", "Save backups, Wi-Fi-only downloads, and cache cleanup", "storage folder backup wifi cache downloads"),
-        SearchHit("Storage", "Reset game settings", "If menu buttons light up but don't respond, try resetting input first.", "reset controls keybinds input mouse profiles.json config.json"),
-        SearchHit("Storage", "Reset mod settings", "Mod settings are kept by default. Resetting them keeps your enabled mods.", "mods modconfigs json reset clear"),
-        SearchHit("Storage", "Game & User Data", "View the locations of game assets, saves, and mods.", "paths directory root userdata mods", flag = "paths"),
-        SearchHit("About", "About the Launcher", "Updates, diagnostic logs, community links, and open-source licenses", "about version update logs license qq discord github"),
-        SearchHit("About", "tML Pocket Hoster", "Host Terraria and tModLoader dedicated servers on another phone or PC", "host hoster server multiplayer dedicated frp companion"),
-        SearchHit("Performance and runtime", "Settings preset", "Export or import performance and rendering settings", "import export settings preset json performance rendering dotnet angle low mid high custom"),
+    internal val searchHits = listOf(
+        // Performance
+        SearchHit(SECTION_PERFORMANCE, "Performance Profile", "Power saver, Balanced, High, Max, Ultra and Custom (CPU, ADPF, thermal and GC)", "performance profile cpu adpf thermal gc power saving balanced high max ultra custom fps battery heat"),
+        SearchHit(SECTION_PERFORMANCE, "Game Effects & Speed", "Choose Low-End, Mid-End, High-End, Flagship or Ultra, or customize particles, lighting and world caching.", "game effects speed preset low mid high flagship ultra particles dust 250 lighting 4x thermal cull custom perfconfig", flag = "effects"),
+        SearchHit(SECTION_PERFORMANCE, "ADPF performance hints", "Reports frame timing and game state; disable to use system scheduling", "adpf performance hint game state clock cpu throttle", flag = "cpu"),
+        SearchHit(SECTION_PERFORMANCE, "Game thread CPU cores", "Pin game main thread to selected CPU cores or follow profile", "cpu cores affinity thread pinning scheduler", flag = "cpu"),
+        SearchHit(SECTION_PERFORMANCE, "Faster Mod Loading", "Accelerates mod compilation and asset loading for faster modpack startup (enabled by default)", "faster mod loading fast mod load parallel lazy jit preload startup boot speed", flag = "cpu"),
+        // Display & GPU
+        SearchHit(SECTION_DISPLAY_GPU, "Internal Rendering Resolution", "Adjust render resolution (25%–100% staged slider, 2400×1080, 1600×720, custom)", "resolution 1600x720 720p 1080p scale custom 25% 40% 55% 70% 85% 100% slider"),
+        SearchHit(SECTION_DISPLAY_GPU, "Keep aspect ratio", "Center non-native custom resolutions (e.g. 800×600, 1280×720) with black bars instead of stretching", "aspect ratio letterbox pillarbox stretch fit 4:3 16:9 800x600 black bars"),
+        SearchHit(SECTION_DISPLAY_GPU, "Display Upscale Filter", "CAS Sharpen (Crisp Details)", "upscale filter smooth crisp sharp pixel"),
+        SearchHit(SECTION_DISPLAY_GPU, "Game frame rate cap", "Saved per instance and applied after restarting the game.", "fps cap frame rate 60 120 unlimited"),
+        SearchHit(SECTION_DISPLAY_GPU, "Unlock high refresh rate", "Request the highest display refresh rate supported", "refresh rate 90hz 120hz 120fps"),
+        SearchHit(SECTION_DISPLAY_GPU, "Swappy frame pacing", "Controls VSync pacing; disable to present directly", "swappy frame pacing vsync fps stutter"),
+        SearchHit(SECTION_DISPLAY_GPU, "Save CPU power at a steady frame cap", "Reduce CPU frequency spikes while locked to a frame rate cap", "steady cores cpu power fps cap battery"),
+        SearchHit(SECTION_DISPLAY_GPU, "Rendering Mode", "OpenGL ES 3, SDL GPU Vulkan, or MobileGlues renderer plugins", "renderer fna3d sdl3 vulkan opengl gles mobileglues plugin"),
+        SearchHit(SECTION_DISPLAY_GPU, "Vulkan driver", "System driver or custom Adreno Turnip Vulkan drivers", "vulkan driver turnip adreno zip custom icd"),
+        SearchHit(SECTION_DISPLAY_GPU, "Save texture memory (Experimental)", "ASTC texture compression to reduce GPU and RAM usage", "astc texture compression memory", flag = "gpu"),
+        SearchHit(SECTION_DISPLAY_GPU, "Store texture backups on disk (Experimental)", "Store texture backups on disk to reduce resident RAM", "texture originals disk cache", flag = "gpu"),
+        SearchHit(SECTION_DISPLAY_GPU, "Low-Precision Shaders (mediump, Experimental)", "GLES offscreen rendering optimization (experimental)", "gles shader precision", flag = "gpu"),
+        SearchHit(SECTION_DISPLAY_GPU, "Adreno GPU high clock (experimental)", "Keep Adreno GPU clocks elevated during heavy combat", "adreno gpu clock kgsl boost", flag = "gpu"),
+        SearchHit(SECTION_DISPLAY_GPU, "Shader cache", "Clears GLES / ANGLE / Turnip / DXVK / Vulkan shader and pipeline caches", "shader cache clear pipeline stutter", flag = "gpu"),
+        // Game patches
+        SearchHit(SECTION_PATCHES, "Game patches", "Built-in patches are updated with the launcher.", "patch perfconfig optimization suite mod compatibility"),
+        // Memory & Runtime
+        SearchHit(SECTION_MEMORY_RUNTIME, ".NET Heap Limit", "Customize the CoreCLR managed heap limit (64-bit only)", "heap limit ram allocator memory xmx dotnet coreclr"),
+        SearchHit(SECTION_MEMORY_RUNTIME, ".NET memory reclamation", "Tune CoreCLR garbage collection frequency to reduce OOM crashes on low-RAM devices", "gc memory ram oom dotnet managed"),
+        SearchHit(SECTION_MEMORY_RUNTIME, "Load mods in the background", "Keep loading mods while using other apps. On some devices this can prevent the system FPS monitor from showing a reading. Takes effect on the next game launch.", "background mod loading system fps monitor"),
+        SearchHit(SECTION_MEMORY_RUNTIME, ".NET runtime", "Choose .NET 10 / .NET 11 runtime per instance", "dotnet runtime 10 11"),
+        SearchHit(SECTION_MEMORY_RUNTIME, "C# component runtime", "Steam, GOG, mod builds and C# analysis", "dotnet .net runtime 10 11 csharp"),
+        SearchHit(SECTION_MEMORY_RUNTIME, "Device & Memory Info", "View device model, RAM, and mod load with suggested RAM settings", "device model specs ram memory mods recommended", flag = "adv"),
+        SearchHit(SECTION_MEMORY_RUNTIME, "Disable child process restrictions", "Check Android Developer options child process restrictions", "child process phantom developer options", flag = "adv"),
+        SearchHit(SECTION_MEMORY_RUNTIME, "Launch arguments", "Advanced command-line launch arguments", "launch args arguments", flag = "adv"),
+        SearchHit(SECTION_MEMORY_RUNTIME, "Mod development environment", "Download or check the local mod compiler environment", "mod dev development environment compiler", flag = "adv"),
+        // Controls
+        SearchHit(SECTION_CONTROLS, "Control Mode", "Switch between Mobile, RAL / Direct, and PC modes", "control mode mobile ral pc direct sdl touch virtual buttons"),
+        SearchHit(SECTION_CONTROLS, "Auto-hide touch controls (KBM)", "Auto-hide touch controls and use desktop hotbar with KBM", "kbm keyboard mouse auto hide hotbar"),
+        SearchHit(SECTION_CONTROLS, "Hide system mouse pointer", "Hide the Android pointer when using a physical mouse or trackpad in-game, keeping Terraria's own pointer. Applies on the next game launch.", "kbm mouse cursor pointer Android hide trackpad"),
+        SearchHit(SECTION_CONTROLS, "Mod Hotkey Wheel", "4-way touch wheel for Rage, Adrenaline, Dash, etc.", "hotkey wheel calamity rage adrenaline dash"),
+        SearchHit(SECTION_CONTROLS, "Always show floating tools menu", "Keep the floating tools button visible and tucked at the screen edge; Back closes the panel or pauses the game", "floating menu always show tuck back pause game tools"),
+        SearchHit(SECTION_CONTROLS, "Virtual Mouse", "Move the virtual cursor by swipe (trackpad mode)", "virtual mouse cursor trackpad touchpad relative pointer"),
+        SearchHit(SECTION_CONTROLS, "Discord Rich Presence", "Display live biome, boss HP, and multiplayer status on Discord", "discord rpc rich presence"),
+        // Appearance
+        SearchHit(SECTION_APPEARANCE, "Theme Mode & Style", "Light/Dark mode, Terraria, Glass, Liquid Glass, Vista Aero, and Abyssal styles", "theme dark light tml liquid glass aero vista xp abyss abyssal underwater indigo y2k skin"),
+        SearchHit(SECTION_APPEARANCE, "Launcher font", "Custom in-app icon", "launcher font icon ttf otf"),
+        SearchHit(SECTION_APPEARANCE, "Launcher Orientation", "Display launcher in landscape or portrait orientation", "orientation landscape portrait"),
+        SearchHit(SECTION_APPEARANCE, "Custom Background", "Solid color, custom tint, image, or local video background", "wallpaper background tint video image"),
+        SearchHit(SECTION_APPEARANCE, "Game loading animation", "Custom loading animation (GIF / WebP / PNG / MP4 / ZIP frame sequence)", "loading animation gif webp png mp4 zip frame sequence", flag = "loading"),
+        SearchHit(SECTION_APPEARANCE, "Game loading background", "PNG / JPEG / GIF / WebP / MP4 / ZIP", "loading background wallpaper zip frame sequence", flag = "loading"),
+        SearchHit(SECTION_APPEARANCE, "Loading screen customization", "Custom loading music", "loading audio music progress orbit timer colors", flag = "loading"),
+        // Language
+        SearchHit(SECTION_LANGUAGE, "System language", "Change the launcher language", "language locale i18n"),
+        SearchHit(SECTION_LANGUAGE, "Offline translation", "Import translation package", "Automatic translation"),
+        // Storage & About
+        SearchHit(SECTION_STORAGE_ABOUT, "Steam settings", "Steam downloads and storage", "deck steam update repair cache"),
+        SearchHit(SECTION_STORAGE_ABOUT, "Storage & Downloads", "Save backups, Wi-Fi-only downloads, and cache cleanup", "storage folder backup wifi cache downloads"),
+        SearchHit(SECTION_STORAGE_ABOUT, "Settings preset", "Export or import performance and rendering settings", "import export settings preset json performance rendering dotnet angle low mid high custom"),
+        SearchHit(SECTION_STORAGE_ABOUT, "Reset game settings", "If menu buttons light up but don't respond, try resetting input first.", "reset controls keybinds input mouse profiles.json config.json", flag = "reset"),
+        SearchHit(SECTION_STORAGE_ABOUT, "Reset mod settings", "Mod settings are kept by default. Resetting them keeps your enabled mods.", "mods modconfigs json reset clear", flag = "reset"),
+        SearchHit(SECTION_STORAGE_ABOUT, "Game & User Data", "View the locations of game assets, saves, and mods.", "paths directory root userdata mods", flag = "paths"),
+        SearchHit(SECTION_STORAGE_ABOUT, "About the Launcher", "Updates, diagnostic logs, community links, and open-source licenses", "about version update logs license qq discord github"),
+        SearchHit(SECTION_STORAGE_ABOUT, "tML Pocket Hoster", "Host Terraria and tModLoader dedicated servers on another phone or PC", "host hoster server multiplayer dedicated frp companion"),
     )
 
     private data class PanelOut(
@@ -103,6 +150,7 @@ internal object RustSettingsPacker {
     private data class ChipOut(val label: String, val action: String, val selected: Boolean = false, val enabled: Boolean = true, val progress: Int = -1)
     private data class CardOut(val title: String, val tag: String, val summary: String, val selected: Boolean, val highlightedTag: Boolean, val action: String)
     private data class MetricOut(val label: String, val level: Int, val warnHigh: Boolean = false)
+    private data class Quad<A, B, C, D>(val first: A, val second: B, val third: C, val fourth: D)
 
     private sealed class BlockOut {
         class Banner(val text: String, val tone: Int = 0, val btnLabel: String = "", val btnAction: String = "") : BlockOut()
@@ -235,24 +283,17 @@ internal object RustSettingsPacker {
         val activeSection = when (page) {
             "storage" -> "Storage"
             "about" -> "About"
-            else -> when (ui.settingSection) {
-                "Game Rendering" -> "Game Rendering"
-                "Language" -> "Language"
-                "Controls", "Touch & Input", "Game patches" -> "Controls"
-                "Appearance" -> "Appearance"
-                "Storage" -> "Storage"
-                "About" -> "About"
-                else -> "Performance and runtime"
-            }
+            else -> normalizeSettingSection(ui.settingSection)
         }
         val cats = if (standalone) emptyList() else listOf(
-            Triple("Performance and runtime", 31, ""),
-            Triple("Game Rendering", 17, ""),
-            Triple("Language", 39, ""),
-            Triple("Appearance", 4, ""),
-            Triple("Controls", 32, ""),
-            Triple("Storage", 12, ""),
-            Triple("About", 10, ""),
+            Triple(SECTION_PERFORMANCE, 31, ""),
+            Triple(SECTION_DISPLAY_GPU, 17, ""),
+            Triple(SECTION_PATCHES, 13, ""),
+            Triple(SECTION_MEMORY_RUNTIME, 3, ""),
+            Triple(SECTION_CONTROLS, 32, ""),
+            Triple(SECTION_APPEARANCE, 4, ""),
+            Triple(SECTION_LANGUAGE, 39, ""),
+            Triple(SECTION_STORAGE_ABOUT, 12, ""),
         )
 
         w.bool(standalone)
@@ -267,19 +308,27 @@ internal object RustSettingsPacker {
             w.bool(query.isEmpty() && activeSection == id)
         }
 
-        // Patch settings are integrated into Controls.
-        w.bool(false)
+        val showEmbeddedPatches = query.isEmpty() && activeSection == SECTION_PATCHES
+        w.bool(showEmbeddedPatches)
+        if (showEmbeddedPatches) {
+            RustUiBridge.packPatches(w, ui, lib)
+        }
 
         val panels = mutableListOf<PanelOut>()
         if (query.isNotEmpty()) {
             buildSearchResults(ui, query, panels)
-        } else {
+        } else if (!showEmbeddedPatches) {
             when (activeSection) {
-                "Performance and runtime" -> buildPerformance(ui, cfg, panels)
-                "Game Rendering" -> buildRendering(context, ui, panels)
-                "Language" -> buildLanguage(ui, cfg, panels)
-                "Appearance" -> buildAppearance(context, ui, cfg, panels)
-                "Controls" -> buildControlsAndPatches(ui, cfg, panels)
+                SECTION_PERFORMANCE -> buildPerformance(ui, cfg, panels)
+                SECTION_DISPLAY_GPU -> buildRendering(context, ui, cfg, panels)
+                SECTION_MEMORY_RUNTIME -> buildMemoryAndRuntime(ui, cfg, panels)
+                SECTION_CONTROLS -> buildControls(ui, cfg, panels)
+                SECTION_APPEARANCE -> buildAppearance(context, ui, cfg, panels)
+                SECTION_LANGUAGE -> buildLanguage(ui, cfg, panels)
+                SECTION_STORAGE_ABOUT -> {
+                    buildStorage(ui, cfg, panels)
+                    buildAbout(ui, panels)
+                }
                 "Storage" -> buildStorage(ui, cfg, panels)
                 "About" -> buildAbout(ui, panels)
             }
@@ -294,6 +343,8 @@ internal object RustSettingsPacker {
             if (hit.title == "Steam settings" && !BuildConfig.DECK_POCKET) return@filter false
             if (hit.title == "Load mods in the background" && Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return@filter false
             if (hit.title == "C# component runtime" && (ui.state.optJSONArray("dotnetRuntimes")?.length() ?: 0) <= 1) return@filter false
+            if (hit.title == "Adreno GPU high clock (experimental)" && ui.state.optJSONObject("deviceInfo")?.optBoolean("kgslAvailable") != true) return@filter false
+            if (hit.title == "Discord Rich Presence" && !ui.state.optBoolean("discordPresenceAvailable")) return@filter false
             // Keep the former localized row label searchable after moving it out of Appearance.
             if (hit.title == "System language" && ui.t("Language").contains(keyword, true)) return@filter true
             listOf(
@@ -322,9 +373,10 @@ internal object RustSettingsPacker {
     private fun fmtMiB(mib: Int): String =
         if (mib >= 1024) String.format(Locale.ROOT, "%.1f GB", mib / 1024.0) else "$mib MB"
 
-    private fun buildRendering(context: Context, ui: LauncherUi, out: MutableList<PanelOut>) {
+    private fun buildRendering(context: Context, ui: LauncherUi, cfg: RustSettingsState, out: MutableList<PanelOut>) {
         val p = ui.preferences
-        // --- Panel 2: Display & Graphics (Resolution, FPS, High Refresh, Renderer) ---
+        val deviceInfo = ui.state.optJSONObject("deviceInfo")
+        // --- Panel 1: Display & Frame Rate (Resolution, Upscaling, FPS Cap, Refresh, Swappy) ---
         val rendererOpts = ui.state.optJSONArray("renderers").objects()
         val renderers = rendererOpts.associate { it.getString("identity") to it.getString("displayName") }
             .ifEmpty { linkedMapOf("native" to "Native OpenGL ES 3", "vulkan" to "SDL GPU · Vulkan") }
@@ -336,13 +388,14 @@ internal object RustSettingsPacker {
         val dispPanel = PanelOut(title = ui.t("Display"))
         val customEn = p.optBoolean("customResolutionEnabled")
         val fixed1080 = p.optBoolean("fixed1080p")
-        val pct = p.optInt("renderResolutionPercent", 100).coerceIn(25, 100)
+        val pct = p.optInt("renderResolutionPercent", 100)
+            .coerceIn(LauncherSettings.MIN_RENDER_RESOLUTION_PERCENT, LauncherSettings.MAX_RENDER_RESOLUTION_PERCENT)
         val cw = p.optInt("customResolutionWidth").takeIf { it in LauncherSettings.MIN_CUSTOM_RESOLUTION_WIDTH..LauncherSettings.MAX_CUSTOM_RESOLUTION_WIDTH } ?: LauncherSettings.DEFAULT_CUSTOM_RESOLUTION_WIDTH
         val ch = p.optInt("customResolutionHeight").takeIf { it in LauncherSettings.MIN_CUSTOM_RESOLUTION_HEIGHT..LauncherSettings.MAX_CUSTOM_RESOLUTION_HEIGHT } ?: LauncherSettings.DEFAULT_CUSTOM_RESOLUTION_HEIGHT
         val dm = context.resources.displayMetrics
         val (effW, effH) = computeEffectiveResolution(dm.widthPixels, dm.heightPixels, pct, fixed1080, customEn, cw, ch)
         val is1600 = customEn && cw == LauncherSettings.DEFAULT_CUSTOM_RESOLUTION_WIDTH && ch == LauncherSettings.DEFAULT_CUSTOM_RESOLUTION_HEIGHT
-        val stagePct = listOf(25, 40, 55, 70, 85, 100)
+        val stagePct = RESOLUTION_STAGE_PERCENTS
         val resPresets = stagePct.map { v -> ChipOut("$v%", "res.percent:$v", !customEn && !fixed1080 && nearestResolutionStageIndex(pct) == stagePct.indexOf(v)) } +
             listOf(
                 ChipOut("1600×720", "res.1600", is1600),
@@ -354,8 +407,8 @@ internal object RustSettingsPacker {
                 id = 103,
                 title = ui.t("Internal Rendering Resolution"),
                 value = pct,
-                min = 25,
-                max = 100,
+                min = LauncherSettings.MIN_RENDER_RESOLUTION_PERCENT,
+                max = LauncherSettings.MAX_RENDER_RESOLUTION_PERCENT,
                 step = 15,
                 valueText = "${effW}×${effH}",
                 unit = "%",
@@ -364,6 +417,14 @@ internal object RustSettingsPacker {
                 presets = resPresets,
             ),
         )
+        val filters = linkedMapOf("smooth" to "Smooth (Bilinear)", "crisp" to "Crisp Pixels (Nearest)")
+        if (supportsAstc) {
+            filters["cas"] = "CAS Sharpen (Crisp Details)"
+        }
+        val filter = p.optString("worldUpscaleFilter").takeIf { it in filters } ?: "smooth"
+        dispPanel.blocks.add(BlockOut.ChipsRow(ui.t("Display Upscale Filter"), chips = filters.map { (id, label) ->
+            ChipOut(ui.t(label), "pref.set:worldUpscaleFilter=$id", filter == id)
+        }))
         val keepAspect = p.optBoolean("keepAspectRatio", false)
         dispPanel.blocks.add(
             BlockOut.ToggleRow(
@@ -383,8 +444,9 @@ internal object RustSettingsPacker {
             ),
         )
         if (decoupled) {
-            val uiPct = p.optInt("uiResolutionPercent", 100).coerceIn(25, 100)
-            val uiPresets = listOf(25, 50, 75, 100).map { v ->
+            val uiPct = p.optInt("uiResolutionPercent", 100)
+                .coerceIn(LauncherSettings.MIN_UI_RESOLUTION_PERCENT, LauncherSettings.MAX_UI_RESOLUTION_PERCENT)
+            val uiPresets = listOf(LauncherSettings.MIN_UI_RESOLUTION_PERCENT, 50, 75, LauncherSettings.MAX_UI_RESOLUTION_PERCENT).map { v ->
                 ChipOut("$v%", "pref.int:uiResolutionPercent=$v", uiPct == v)
             }
             dispPanel.blocks.add(
@@ -392,8 +454,8 @@ internal object RustSettingsPacker {
                     id = 107,
                     title = ui.t("UI resolution"),
                     value = uiPct,
-                    min = 25,
-                    max = 100,
+                    min = LauncherSettings.MIN_UI_RESOLUTION_PERCENT,
+                    max = LauncherSettings.MAX_UI_RESOLUTION_PERCENT,
                     step = 5,
                     valueText = "$uiPct%",
                     unit = "%",
@@ -410,14 +472,10 @@ internal object RustSettingsPacker {
                 action = "pref.bool:dynamicResolutionScale=${if (drs) 0 else 1}",
             ),
         )
-        val filters = linkedMapOf("smooth" to "Smooth (Bilinear)", "crisp" to "Crisp Pixels (Nearest)")
-        if (supportsAstc) {
-            filters["cas"] = "CAS Sharpen (Crisp Details)"
-        }
-        val filter = p.optString("worldUpscaleFilter").takeIf { it in filters } ?: "smooth"
-        dispPanel.blocks.add(BlockOut.ChipsRow(ui.t("Display Upscale Filter"), chips = filters.map { (id, label) ->
-            ChipOut(ui.t(label), "pref.set:worldUpscaleFilter=$id", filter == id)
-        }))
+        out.add(dispPanel)
+
+        // --- Panel 2: Frame rate (FPS) ---
+        val fpsPanel = PanelOut(title = ui.t("Frame rate (FPS)"))
         val fpsCap = p.optInt("gameFrameRateCap", 60)
             .let { if (LauncherSettings.isValidFrameRateCap(it)) it else 60 }
         val isUnlimitedCap = fpsCap == LauncherSettings.UNLIMITED_FRAME_RATE_CAP
@@ -425,7 +483,7 @@ internal object RustSettingsPacker {
             val label = if (preset == LauncherSettings.UNLIMITED_FRAME_RATE_CAP) ui.t("Unlimited") else "$preset FPS"
             ChipOut(label, "pref.int:gameFrameRateCap=$preset", fpsCap == preset)
         }
-        dispPanel.blocks.add(
+        fpsPanel.blocks.add(
             BlockOut.SliderBlock(
                 id = 108,
                 title = ui.t("Game frame rate cap"),
@@ -441,10 +499,18 @@ internal object RustSettingsPacker {
             ),
         )
         val highHz = p.optBoolean("highRefreshRate", true)
-        dispPanel.blocks.add(BlockOut.ToggleRow(ui.t("Unlock high refresh rate"), ui.t("Request the highest display refresh rate supported"), highHz, action = "pref.bool:highRefreshRate=${if (highHz) 0 else 1}"))
+        fpsPanel.blocks.add(BlockOut.ToggleRow(ui.t("Unlock high refresh rate"), ui.t("Request the highest display refresh rate supported"), highHz, action = "pref.bool:highRefreshRate=${if (highHz) 0 else 1}"))
+        val swappy = p.optBoolean("swappyEnabled", true)
+        fpsPanel.blocks.add(BlockOut.ToggleRow(ui.t("Swappy frame pacing"), ui.t("Uses Android Game SDK for VSync pacing. Turn off if FPS is unexpectedly low or uneven to present directly. Applies on next launch."), swappy, action = "pref.bool:swappyEnabled=${if (swappy) 0 else 1}"))
+        if (fpsCap > 0) {
+            val st = p.optBoolean("steadyCores", false)
+            fpsPanel.blocks.add(BlockOut.ToggleRow(ui.t("Save CPU power at a steady frame cap"), checked = st, action = "pref.bool:steadyCores=${if (st) 0 else 1}"))
+        }
+        out.add(fpsPanel)
 
+        // --- Panel 2: Renderer & Drivers ---
+        val rendererPanel = PanelOut(title = ui.t("Renderer & Drivers"))
         val plugins = ui.state.optJSONArray("rendererPlugins").objects()
-        val deviceInfo = ui.state.optJSONObject("deviceInfo")
         val gpuRenderer = deviceInfo?.optString("gpu").orEmpty().trim()
         val rawGles = deviceInfo?.optString("glesVersion").orEmpty().trim()
         val shortGles = Regex("OpenGL ES(?:\\s+[0-9.]+)?").find(rawGles)?.value ?: rawGles.take(24)
@@ -463,7 +529,7 @@ internal object RustSettingsPacker {
             ui.t("Recommended: System OpenGL ES 3")
         }
         val bannerText = if (hwSummary.isNotEmpty()) "$hwSummary\n$recText" else recText
-        dispPanel.blocks.add(BlockOut.Banner(bannerText))
+        rendererPanel.blocks.add(BlockOut.Banner(bannerText))
         val rendererChips = renderers.map { (id, lbl) -> ChipOut(ui.t(lbl), "pref.set:rendererPlugin=$id", renderer == id) }
         val selectedVulkanDriver = p.optString("vulkanDriver", "system")
         val hasSystemVulkan13 = android.os.Build.VERSION.SDK_INT >= 33 &&
@@ -473,27 +539,18 @@ internal object RustSettingsPacker {
         } else {
             ""
         }
-        dispPanel.blocks.add(BlockOut.ChipsRow(title = ui.t("Rendering Mode"), warning = dxvkWarning, chips = rendererChips))
+        rendererPanel.blocks.add(BlockOut.ChipsRow(title = ui.t("Rendering Mode"), warning = dxvkWarning, chips = rendererChips))
         if (plugins.isNotEmpty()) {
-            dispPanel.blocks.add(
+            rendererPanel.blocks.add(
                 BlockOut.ActionRow(
                     title = ui.t("Renderer Plugins"),
                     buttons = listOf(BtnOut(ui.t("Manage"), "settings.rendererPlugins")),
                 ),
             )
         }
-        out.add(dispPanel)
-
-        val driversPanel = PanelOut(title = ui.t("Game Rendering"))
-        if (supportsAstc) {
-            val astc = p.optBoolean("textureMemorySaving", false)
-            driversPanel.blocks.add(BlockOut.ToggleRow(ui.t("Save texture memory (Experimental)"), ui.t("Compresses game and mod textures on devices that support ASTC. First launch may be slower and some texture detail may change. Applies after restarting the game."), astc, action = "pref.bool:textureMemorySaving=${if (astc) 0 else 1}"))
-            val disk = p.optBoolean("textureOriginalsOnDisk", true)
-            driversPanel.blocks.add(BlockOut.ToggleRow(ui.t("Store texture backups on disk (Experimental)"), checked = disk, action = "pref.bool:textureOriginalsOnDisk=${if (disk) 0 else 1}"))
-        }
+        val glesMode = p.optString("glesMode", "fast").takeIf { it in LauncherSettings.RENDERER_MODES } ?: "fast"
         if (renderer == "native" || isAngle) {
-            val glesMode = p.optString("glesMode", "fast").takeIf { it in LauncherSettings.RENDERER_MODES } ?: "fast"
-            driversPanel.blocks.add(
+            rendererPanel.blocks.add(
                 BlockOut.ChipsRow(
                     title = ui.t("GLES Mode"),
                     detail = ui.t("Fast enables no-error context, texture storage, and TBDR discards; switch to Compatible (GLES 3.0) if Mali / PowerVR / older Adreno devices glitch or crash."),
@@ -503,23 +560,11 @@ internal object RustSettingsPacker {
                     ),
                 ),
             )
-            val low = p.optBoolean("shaderLowPrecision", false)
-            driversPanel.blocks.add(BlockOut.ToggleRow(ui.t("Low-Precision Shaders (mediump, Experimental)"),
-                checked = low, action = "pref.bool:shaderLowPrecision=${if (low) 0 else 1}"))
-            val gles = p.optBoolean("glesDiscardTargets", false)
-            driversPanel.blocks.add(
-                BlockOut.ToggleRow(
-                    ui.t("GLES offscreen rendering optimization (experimental)"),
-                    checked = gles && glesMode != "compatible",
-                    enabled = glesMode != "compatible",
-                    action = "pref.bool:glesDiscardTargets=${if (gles) 0 else 1}",
-                ),
-            )
         }
         if (renderer == "vulkan" || dxvk || isAngle) {
             if (renderer == "vulkan") {
                 val vulkanMode = p.optString("vulkanMode", "fast").takeIf { it in LauncherSettings.RENDERER_MODES } ?: "fast"
-                driversPanel.blocks.add(
+                rendererPanel.blocks.add(
                     BlockOut.ChipsRow(
                         title = ui.t("Vulkan Mode"),
                         detail = ui.t("Compatible Safe Mode disables UMA buffers, batched init barriers, single-submit, prerotation, and MAILBOX (strict FIFO) to work around flicker or device loss."),
@@ -536,10 +581,10 @@ internal object RustSettingsPacker {
             if (compat && adrenoTurnip) drivers["turnip"] = ui.t("Turnip (experimental, Adreno only)")
             if (compat) ui.state.optJSONArray("customVulkanDrivers").objects().forEach { drivers[it.getString("id")] = it.getString("name") }
             val selDrv = p.optString("vulkanDriver", "system").takeIf { it in drivers } ?: "system"
-            driversPanel.blocks.add(BlockOut.ChipsRow(ui.t("Vulkan driver"), chips = drivers.map { (id, lbl) -> ChipOut(lbl, "pref.set:vulkanDriver=$id", selDrv == id) }))
+            rendererPanel.blocks.add(BlockOut.ChipsRow(ui.t("Vulkan driver"), chips = drivers.map { (id, lbl) -> ChipOut(lbl, "pref.set:vulkanDriver=$id", selDrv == id) }))
             if (compat && adrenoTurnip && selDrv != "system") {
                 val sysmem = p.optBoolean("turnipSysmem", false)
-                driversPanel.blocks.add(BlockOut.ToggleRow(ui.t("Turnip system memory rendering (experimental)"), checked = sysmem, action = "pref.bool:turnipSysmem=${if (sysmem) 0 else 1}"))
+                rendererPanel.blocks.add(BlockOut.ToggleRow(ui.t("Turnip system memory rendering (experimental)"), checked = sysmem, action = "pref.bool:turnipSysmem=${if (sysmem) 0 else 1}"))
             }
             if (compat) {
                 val btns = mutableListOf(
@@ -547,27 +592,68 @@ internal object RustSettingsPacker {
                     BtnOut(ui.t("Import driver ZIP"), "import:vulkan-driver", enabled = !ui.state.optBoolean("busy")),
                 )
                 if (selDrv != "system" && selDrv != "turnip") btns.add(BtnOut(ui.t("Delete"), "turnip.delete:$selDrv", style = 3))
-                driversPanel.blocks.add(BlockOut.ActionRow(ui.t("Custom Vulkan drivers"), buttons = btns))
+                rendererPanel.blocks.add(BlockOut.ActionRow(ui.t("Custom Vulkan drivers"), buttons = btns))
             }
+        }
+        out.add(rendererPanel)
+
+        // --- Panel 3: GPU Optimizations & Diagnostics (collapsed by default) ---
+        val gpuOptPanel = PanelOut(
+            title = ui.t("GPU Optimizations & Diagnostics"),
+            collapsible = true,
+            expanded = cfg.gpuAdvancedExpanded,
+            expandAction = "settings.toggleGpuAdvanced",
+        )
+        if (cfg.gpuAdvancedExpanded) {
+            if (supportsAstc) {
+                val totalRamMiB = (deviceInfo?.optInt("totalRamMiB", ui.state.optInt("deviceTotalRamMiB", 0)) ?: 0).toLong()
+                val recTier = deviceInfo?.optString("recommendedEngineTier").orEmpty().ifBlank { "mid" }
+                val is64 = deviceInfo?.optBoolean("is64Bit", Process.is64Bit()) ?: Process.is64Bit()
+                val astcRes = GameRuntime.resolveTextureMemorySaving(p, supportsAstc, recTier, totalRamMiB, is64)
+                val astc = astcRes.enabled
+                val astcSub = ui.t("Compresses game and mod textures on devices that support ASTC. First launch may be slower and some texture detail may change. Applies after restarting the game.") +
+                    if (astcRes.autoEnabled) " (${ui.t("Auto")})" else ""
+                gpuOptPanel.blocks.add(BlockOut.ToggleRow(ui.t("Save texture memory (Experimental)"), astcSub, astc, action = "pref.bool:textureMemorySaving=${if (astc) 0 else 1}"))
+                val disk = p.optBoolean("textureOriginalsOnDisk", true)
+                gpuOptPanel.blocks.add(BlockOut.ToggleRow(ui.t("Store texture backups on disk (Experimental)"), checked = disk, action = "pref.bool:textureOriginalsOnDisk=${if (disk) 0 else 1}"))
+            }
+            if (renderer == "native" || isAngle) {
+                val low = p.optBoolean("shaderLowPrecision", false)
+                gpuOptPanel.blocks.add(BlockOut.ToggleRow(ui.t("Low-Precision Shaders (mediump, Experimental)"),
+                    checked = low, action = "pref.bool:shaderLowPrecision=${if (low) 0 else 1}"))
+                val gles = p.optBoolean("glesDiscardTargets", false)
+                gpuOptPanel.blocks.add(
+                    BlockOut.ToggleRow(
+                        ui.t("GLES offscreen rendering optimization (experimental)"),
+                        checked = gles && glesMode != "compatible",
+                        enabled = glesMode != "compatible",
+                        action = "pref.bool:glesDiscardTargets=${if (gles) 0 else 1}",
+                    ),
+                )
+            }
+            if (deviceInfo?.optBoolean("kgslAvailable") == true) {
+                val gh = p.optBoolean("gpuHighClock", false)
+                gpuOptPanel.blocks.add(BlockOut.ToggleRow(ui.t("Adreno GPU high clock (experimental)"), checked = gh, action = "pref.bool:gpuHighClock=${if (gh) 0 else 1}"))
+            }
+            gpuOptPanel.blocks.add(BlockOut.Divider(ui.t("Diagnostics")))
+            gpuOptPanel.blocks.add(
+                BlockOut.ActionRow(
+                    title = ui.t("Shader cache"),
+                    detail = ui.t("Clears GLES / ANGLE / Turnip / DXVK / Vulkan shader and pipeline caches without touching saves, mods, or installed drivers."),
+                    buttons = listOf(BtnOut(ui.t("Clear shader cache"), "cache.clearShaders", enabled = !ui.state.optBoolean("busy"))),
+                ),
+            )
             if (renderer == "vulkan") {
                 val vdiag = p.optBoolean("vulkanDiagnostics", false)
-                driversPanel.blocks.add(BlockOut.ToggleRow(ui.t("Vulkan performance logging"), checked = vdiag, action = "pref.bool:vulkanDiagnostics=${if (vdiag) 0 else 1}"))
+                gpuOptPanel.blocks.add(BlockOut.ToggleRow(ui.t("Vulkan performance logging"), checked = vdiag, action = "pref.bool:vulkanDiagnostics=${if (vdiag) 0 else 1}"))
+            }
+            val armed = ui.state.optBoolean("renderDiagnosticsArmed")
+            gpuOptPanel.blocks.add(BlockOut.ToggleRow(ui.t("Diagnose next game launch only"), checked = armed, action = "renderDiag.arm:${if (armed) 0 else 1}"))
+            if (ui.state.optBoolean("hasRenderReport")) {
+                gpuOptPanel.blocks.add(BlockOut.ActionRow(ui.t("Latest rendering diagnostics"), buttons = listOf(BtnOut(ui.t("Export report"), "renderDiag.share"))))
             }
         }
-        driversPanel.blocks.add(
-            BlockOut.ActionRow(
-                title = ui.t("Shader cache"),
-                detail = ui.t("Clears GLES / ANGLE / Turnip / DXVK / Vulkan shader and pipeline caches without touching saves, mods, or installed drivers."),
-                buttons = listOf(BtnOut(ui.t("Clear shader cache"), "cache.clearShaders", enabled = !ui.state.optBoolean("busy"))),
-            ),
-        )
-        val armed = ui.state.optBoolean("renderDiagnosticsArmed")
-        driversPanel.blocks.add(BlockOut.ToggleRow(ui.t("Diagnose next game launch only"), checked = armed, action = "renderDiag.arm:${if (armed) 0 else 1}"))
-        if (ui.state.optBoolean("hasRenderReport")) {
-            driversPanel.blocks.add(BlockOut.ActionRow(ui.t("Latest rendering diagnostics"), buttons = listOf(BtnOut(ui.t("Export report"), "renderDiag.share"))))
-        }
-
-        out.add(driversPanel)
+        out.add(gpuOptPanel)
     }
 
     private fun buildPerformance(ui: LauncherUi, cfg: RustSettingsState, out: MutableList<PanelOut>) {
@@ -596,13 +682,15 @@ internal object RustSettingsPacker {
         val effThermal = PerfCustomConfig.effectiveThermal(p, activeId)
         val effGc = PerfCustomConfig.effectiveGc(p, activeId)
         val perfPanel = PanelOut(title = ui.t("Performance Profile"))
-        perfPanel.blocks.add(
-            BlockOut.ActionRow(
-                title = ui.t("Recommended profile: Balanced"),
-                badge = if (isCustom) ui.t("Custom performance") else "",
-                buttons = if (activeId != "balanced") listOf(BtnOut(ui.t("Restore recommended"), "pref.set:performanceProfile=balanced")) else emptyList(),
-            ),
-        )
+        if (activeId != "balanced") {
+            perfPanel.blocks.add(
+                BlockOut.ActionRow(
+                    title = ui.t("Recommended profile: Balanced"),
+                    badge = if (isCustom) ui.t("Custom performance") else "",
+                    buttons = listOf(BtnOut(ui.t("Restore recommended"), "pref.set:performanceProfile=balanced")),
+                ),
+            )
+        }
         perfPanel.blocks.add(
             BlockOut.OptionCards(
                 colsWide = 5,
@@ -714,16 +802,59 @@ internal object RustSettingsPacker {
                 else -> "Peak performance pushes CPU and ADPF targets hardest for maximum FPS. Your device will warm up faster and drain battery sooner."
             }
             perfPanel.blocks.add(BlockOut.Banner(ui.t(warnMsg), tone = 2))
-        } else {
-            perfPanel.blocks.add(BlockOut.Banner(ui.t("Performance Profile only tunes CPU scheduling, ADPF hints, thermal policy, and GC budgets. Resolution, refresh rate, ASTC, and renderer stay independent. Saved per instance; applies on next launch.")))
         }
         out.add(perfPanel)
 
-        // --- Panel 3: Memory & Game Effects (Essential everyday controls) ---
+        // --- Panel 2: Game Effects & Speed ---
         val mobilePerfOn = ui.state.optJSONArray("patches").objects().any { it.optString("id") == "mobile-perf" && it.optBoolean("enabled") }
         buildEngineEffectsPanel(ui, cfg, deviceInfo, mobilePerfOn, out)
 
-        val memPanel = PanelOut(title = ui.t("Game & Runtime"))
+        // --- Panel 3: CPU & Scheduler (collapsed by default) ---
+        val cpuPanel = PanelOut(
+            title = ui.t("CPU & Scheduler"),
+            collapsible = true,
+            expanded = cfg.cpuAdvancedExpanded,
+            expandAction = "settings.toggleCpuAdvanced",
+        )
+        if (cfg.cpuAdvancedExpanded) {
+            val fastLoad = p.optBoolean("modLoadFastPath", true)
+            cpuPanel.blocks.add(BlockOut.ToggleRow(ui.t("Faster Mod Loading"), ui.t("Accelerates mod compilation and asset loading to cut startup time and heat. Turn off when troubleshooting mod crashes. Applies on the next launch."), fastLoad, action = "pref.bool:modLoadFastPath=${if (fastLoad) 0 else 1}"))
+            val adpf = p.optBoolean("adpfEnabled", true)
+            cpuPanel.blocks.add(BlockOut.ToggleRow(ui.t("ADPF performance hints"), ui.t("Reports frame timing and game state to Android PowerHAL. Turn off if FPS decays over time on newer devices to use system scheduling. Applies on next launch."), adpf, action = "pref.bool:adpfEnabled=${if (adpf) 0 else 1}"))
+
+            val gameCores = p.optString("gameCores", "profile")
+            val idsArr = deviceInfo?.optJSONArray("cpuIds")
+            val availCpus = List(idsArr?.length() ?: 0) { idsArr!!.getInt(it) }
+            val selectedCpus = gameCores.split(',').mapNotNull(String::toIntOrNull).toSet()
+            val coreMode = if (selectedCpus.isEmpty()) gameCores else "custom"
+            val coreChips = mutableListOf(
+                ChipOut(ui.t("Follow profile"), "pref.set:gameCores=profile", coreMode == "profile"),
+                ChipOut(ui.t("System scheduling"), "pref.set:gameCores=system", coreMode == "system"),
+            )
+            if (availCpus.isNotEmpty()) {
+                coreChips.add(ChipOut(ui.t("Custom cores"), "pref.set:gameCores=${availCpus.joinToString(",")}", coreMode == "custom"))
+            }
+            cpuPanel.blocks.add(BlockOut.ChipsRow(title = ui.t("Game thread CPU cores"), chips = coreChips))
+            if (selectedCpus.isNotEmpty()) {
+                cpuPanel.blocks.add(
+                    BlockOut.ChipsRow(
+                        chips = availCpus.map { id ->
+                            val active = id in selectedCpus
+                            val next = (if (active) selectedCpus - id else selectedCpus + id).sorted().joinToString(",")
+                            ChipOut("CPU $id", "pref.set:gameCores=$next", active, enabled = selectedCpus != setOf(id))
+                        },
+                    ),
+                )
+            }
+        }
+        out.add(cpuPanel)
+    }
+
+    private fun buildMemoryAndRuntime(ui: LauncherUi, cfg: RustSettingsState, out: MutableList<PanelOut>) {
+        val p = ui.preferences
+        val deviceInfo = ui.state.optJSONObject("deviceInfo")
+
+        val memPanel = PanelOut(title = ui.t("Memory & .NET Heap"))
         val model = deviceInfo?.optString("model").orEmpty().ifBlank { "${Build.MANUFACTURER} ${Build.MODEL}".trim() }
         val soc = deviceInfo?.optString("soc").orEmpty()
         val gpu = deviceInfo?.optString("gpu").orEmpty()
@@ -780,8 +911,16 @@ internal object RustSettingsPacker {
             val liveAuto = GameRuntime.autoManagedHeapLimitMiB(totalRamMiB.toLong() * 1024L * 1024L, availRamMiB.toLong() * 1024L * 1024L)
             val defMiB = (if (liveAuto > 0) liveAuto else autoHeapMiB).coerceIn(sMin, sMax)
             val effMiB = (if (savedHeapMiB > 0) savedHeapMiB else defMiB).coerceIn(sMin, sMax)
-            val gbPresets = (1..12).map { it * 1024 }.filter { it in sMin..sMax }
-                .map { mib -> ChipOut("${mib / 1024} GB", "pref.int:managedHeapLimitMiB=$mib", effMiB == mib) }
+            val allGb = (1..12).map { it * 1024 }.filter { it in sMin..sMax }
+            val pickedGb = if (allGb.size <= 6) {
+                allGb
+            } else {
+                // Keep preset chips on one clean row on high-RAM phones; slider/edit still allow any MiB.
+                val stops = listOf(1, 2, 3, 4, 6, 8, 10, 12).map { it * 1024 }.filter { it in sMin..sMax }.toMutableList()
+                if (effMiB in allGb && effMiB !in stops) stops.add(effMiB)
+                stops.sorted()
+            }
+            val gbPresets = pickedGb.map { mib -> ChipOut("${mib / 1024} GB", "pref.int:managedHeapLimitMiB=$mib", effMiB == mib) }
             val usedMiB = (totalRamMiB - availRamMiB).coerceAtLeast(0)
             val usedPct = (usedMiB.toFloat() / totalRamMiB.coerceAtLeast(1)).coerceIn(0f, 1f)
             val allocPct = (effMiB.toFloat() / totalRamMiB.coerceAtLeast(1)).coerceIn(0f, (1f - usedPct).coerceAtLeast(0f))
@@ -820,6 +959,12 @@ internal object RustSettingsPacker {
                 )
             }
         }
+        memPanel.blocks.add(
+            BlockOut.ChipsRow(
+                title = ui.t(".NET memory reclamation"),
+                chips = gcLabels.map { (id, lbl) -> ChipOut(ui.t(lbl), "pref.set:managedMemoryMode=$id", curGc == id) },
+            ),
+        )
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             val background = p.optBoolean("backgroundModLoading", false)
             memPanel.blocks.add(BlockOut.ToggleRow(
@@ -828,32 +973,15 @@ internal object RustSettingsPacker {
                 background, action = "pref.bool:backgroundModLoading=${if (background) 0 else 1}",
             ))
         }
-        val presetBusy = ui.state.optBoolean("busy")
-        memPanel.blocks.add(
-            BlockOut.ActionRow(
-                title = ui.t("Settings preset"),
-                detail = ui.t("Export or import performance and rendering settings."),
-                buttons = listOf(
-                    BtnOut(ui.t("Export"), "settings.exportPreset", enabled = !presetBusy),
-                    BtnOut(ui.t("Import"), "settings.importPreset", enabled = !presetBusy),
-                ),
-            ),
-        )
         out.add(memPanel)
 
-        // --- Panel 4: Advanced & Power-User Settings (Collapsed by default for normal users!) ---
-        val advPanel = PanelOut(
-            title = ui.t("Advanced"),
-            collapsible = true,
-            expanded = cfg.advancedSettingsExpanded,
-            expandAction = "settings.toggleAdvanced",
-        )
-        if (cfg.advancedSettingsExpanded) {
-            // Runtime & GC
-            val supported = ui.state.optJSONArray("dotnetRuntimes") ?: JSONArray()
+        // --- Panel 2: .NET Runtime (prominent, no longer buried in Advanced) ---
+        val supported = ui.state.optJSONArray("dotnetRuntimes") ?: JSONArray()
+        if (supported.length() > 0) {
+            val rtPanel = PanelOut(title = ui.t(".NET runtime"))
             if (supported.length() == 1) {
-                advPanel.blocks.add(BlockOut.ActionRow(ui.t(".NET runtime"), ".NET ${supported.getString(0)}"))
-            } else if (supported.length() > 1) {
+                rtPanel.blocks.add(BlockOut.ActionRow(ui.t(".NET runtime"), ".NET ${supported.getString(0)}"))
+            } else {
                 fun runtimeChoice(component: Boolean) {
                     val key = if (component) "componentRuntime" else "dotnetRuntime"
                     val selected = p.optString(key, if (component) DotnetRuntime.FOLLOW_GAME else supported.getString(0))
@@ -865,7 +993,7 @@ internal object RustSettingsPacker {
                             add(ChipOut(if (installed) ".NET $version ✓" else ".NET $version", "pref.set:$key=$version", selected == version))
                         }
                     }
-                    advPanel.blocks.add(BlockOut.ChipsRow(
+                    rtPanel.blocks.add(BlockOut.ChipsRow(
                         ui.t(if (component) "C# component runtime" else ".NET runtime"),
                         detail = if (component) ui.t("Used across all instances for Steam, GOG, mod builds and C# analysis. Fully close and reopen the launcher after switching.") else "",
                         chips = chips,
@@ -874,7 +1002,7 @@ internal object RustSettingsPacker {
                         !ui.state.optBoolean("net${selected}Installed")) {
                         val action = if (component) "runtime.component:$selected" else "runtime.download:$selected"
                         val active = ui.state.optString("operation") == "runtime.download$selected" && ui.state.optBoolean("busy")
-                        advPanel.blocks.add(BlockOut.ActionRow(".NET $selected", buttons = listOf(
+                        rtPanel.blocks.add(BlockOut.ActionRow(".NET $selected", buttons = listOf(
                             BtnOut(ui.t(if (active) "Downloading" else "Download runtime"), action, style = 1, enabled = !ui.state.optBoolean("busy")),
                         )))
                     }
@@ -882,77 +1010,17 @@ internal object RustSettingsPacker {
                 runtimeChoice(false)
                 runtimeChoice(true)
             }
-            advPanel.blocks.add(
-                BlockOut.ChipsRow(
-                    title = ui.t(".NET memory reclamation"),
-                    chips = gcLabels.map { (id, lbl) -> ChipOut(ui.t(lbl), "pref.set:managedMemoryMode=$id", curGc == id) },
-                ),
-            )
+            out.add(rtPanel)
+        }
 
-            // Engine & Scheduler toggles
-            val fastLoad = p.optBoolean("modLoadFastPath", true)
-            advPanel.blocks.add(BlockOut.ToggleRow(ui.t("Faster Mod Loading"), ui.t("Accelerates mod compilation and asset loading to cut startup time and heat. Turn off when troubleshooting mod crashes. Applies on the next launch."), fastLoad, action = "pref.bool:modLoadFastPath=${if (fastLoad) 0 else 1}"))
-            val adpf = p.optBoolean("adpfEnabled", true)
-            advPanel.blocks.add(BlockOut.ToggleRow(ui.t("ADPF performance hints"), ui.t("Reports frame timing and game state to Android PowerHAL. Turn off if FPS decays over time on newer devices to use system scheduling. Applies on next launch."), adpf, action = "pref.bool:adpfEnabled=${if (adpf) 0 else 1}"))
-            val swappy = p.optBoolean("swappyEnabled", true)
-            advPanel.blocks.add(BlockOut.ToggleRow(ui.t("Swappy frame pacing"), ui.t("Uses Android Game SDK for VSync pacing. Turn off if FPS is unexpectedly low or uneven to present directly. Applies on next launch."), swappy, action = "pref.bool:swappyEnabled=${if (swappy) 0 else 1}"))
-
-            val gameCores = p.optString("gameCores", "profile")
-            val idsArr = deviceInfo?.optJSONArray("cpuIds")
-            val availCpus = List(idsArr?.length() ?: 0) { idsArr!!.getInt(it) }
-            val selectedCpus = gameCores.split(',').mapNotNull(String::toIntOrNull).toSet()
-            val coreMode = if (selectedCpus.isEmpty()) gameCores else "custom"
-            val coreChips = mutableListOf(
-                ChipOut(ui.t("Follow profile"), "pref.set:gameCores=profile", coreMode == "profile"),
-                ChipOut(ui.t("System scheduling"), "pref.set:gameCores=system", coreMode == "system"),
-            )
-            if (availCpus.isNotEmpty()) {
-                coreChips.add(ChipOut(ui.t("Custom cores"), "pref.set:gameCores=${availCpus.joinToString(",")}", coreMode == "custom"))
-            }
-            advPanel.blocks.add(BlockOut.ChipsRow(title = ui.t("Game thread CPU cores"), chips = coreChips))
-            if (selectedCpus.isNotEmpty()) {
-                advPanel.blocks.add(
-                    BlockOut.ChipsRow(
-                        chips = availCpus.map { id ->
-                            val active = id in selectedCpus
-                            val next = (if (active) selectedCpus - id else selectedCpus + id).sorted().joinToString(",")
-                            ChipOut("CPU $id", "pref.set:gameCores=$next", active, enabled = selectedCpus != setOf(id))
-                        },
-                    ),
-                )
-            }
-            if (p.optInt("gameFrameRateCap", 60) > 0) {
-                val st = p.optBoolean("steadyCores", false)
-                advPanel.blocks.add(BlockOut.ToggleRow(ui.t("Save CPU power at a steady frame cap"), checked = st, action = "pref.bool:steadyCores=${if (st) 0 else 1}"))
-            }
-            if (deviceInfo?.optBoolean("kgslAvailable") == true) {
-                val gh = p.optBoolean("gpuHighClock", false)
-                advPanel.blocks.add(BlockOut.ToggleRow(ui.t("Adreno GPU high clock (experimental)"), checked = gh, action = "pref.bool:gpuHighClock=${if (gh) 0 else 1}"))
-            }
-
-            // System, Extras & Device Info
-            if (ui.state.optBoolean("discordPresenceAvailable")) {
-                val dpOn = p.optBoolean("discordPresence", true)
-                advPanel.blocks.add(BlockOut.ToggleRow(ui.t("Discord Rich Presence"), checked = dpOn, action = "pref.bool:discordPresence=${if (dpOn) 0 else 1}"))
-            }
-            val modDevInst = ui.state.optBoolean("modDevelopmentInstalled")
-            advPanel.blocks.add(
-                BlockOut.ActionRow(
-                    ui.t("Mod development environment"),
-                    badge = if (modDevInst) ui.t("Installed") else "",
-                    buttons = if (modDevInst) emptyList() else listOf(BtnOut(ui.t("Download development environment"), "settings.downloadModDev", enabled = !ui.state.optBoolean("busy"))),
-                ),
-            )
-            if (cfg.childProcessStatus != "unsupported") {
-                val cDetail = when (cfg.childProcessStatus) {
-                    "unrestricted" -> "Child process restrictions are disabled."
-                    "restricted" -> "Android is restricting child processes."
-                    else -> "Check the switch in system settings."
-                }
-                advPanel.blocks.add(BlockOut.ActionRow(ui.t("Disable child process restrictions"), ui.t(cDetail), buttons = listOf(BtnOut(ui.t("Open Developer options"), "settings.devOptions"))))
-            }
-            advPanel.blocks.add(BlockOut.ActionRow(ui.t("Launch arguments"), buttons = listOf(BtnOut(ui.t("Edit Arguments"), "prompt:settings.launchArgs"))))
-
+        // --- Panel 3: Device & Developer Tools (collapsed by default) ---
+        val devPanel = PanelOut(
+            title = ui.t("Device & Developer Tools"),
+            collapsible = true,
+            expanded = cfg.advancedSettingsExpanded,
+            expandAction = "settings.toggleAdvanced",
+        )
+        if (cfg.advancedSettingsExpanded) {
             val deviceLine = buildString {
                 append(model)
                 val arch = if (is64) "64-bit" else "32-bit"
@@ -967,15 +1035,32 @@ internal object RustSettingsPacker {
                     .replace("{heavy}", heavyDetected.size.toString())
                     .replace("{names}", heavyNames.joinToString(ui.t(", ")))
             } else ui.t("{count} enabled mods").replace("{count}", enabledMods.size.toString())
-            advPanel.blocks.add(
+            devPanel.blocks.add(
                 BlockOut.ActionRow(
                     title = ui.t("Device & Memory Info"),
                     detail = listOf(deviceLine, ramLine, modsLine).filter(String::isNotEmpty).joinToString("\n"),
                     buttons = listOf(BtnOut(ui.t("Copy Specs"), "settings.copyDeviceSpecs")),
                 ),
             )
+            if (cfg.childProcessStatus != "unsupported") {
+                val cDetail = when (cfg.childProcessStatus) {
+                    "unrestricted" -> "Child process restrictions are disabled."
+                    "restricted" -> "Android is restricting child processes."
+                    else -> "Check the switch in system settings."
+                }
+                devPanel.blocks.add(BlockOut.ActionRow(ui.t("Disable child process restrictions"), ui.t(cDetail), buttons = listOf(BtnOut(ui.t("Open Developer options"), "settings.devOptions"))))
+            }
+            devPanel.blocks.add(BlockOut.ActionRow(ui.t("Launch arguments"), buttons = listOf(BtnOut(ui.t("Edit Arguments"), "prompt:settings.launchArgs"))))
+            val modDevInst = ui.state.optBoolean("modDevelopmentInstalled")
+            devPanel.blocks.add(
+                BlockOut.ActionRow(
+                    ui.t("Mod development environment"),
+                    badge = if (modDevInst) ui.t("Installed") else "",
+                    buttons = if (modDevInst) emptyList() else listOf(BtnOut(ui.t("Download development environment"), "settings.downloadModDev", enabled = !ui.state.optBoolean("busy"))),
+                ),
+            )
         }
-        out.add(advPanel)
+        out.add(devPanel)
     }
 
     private fun buildEngineEffectsPanel(
@@ -999,8 +1084,11 @@ internal object RustSettingsPacker {
         val tierNames = mapOf("low" to "Low-End", "mid" to "Mid-End", "high" to "High-End", "flagship" to "Flagship", "ultra" to "Ultra")
         val dustCeiling = when (recTier) { "low" -> 1200; "mid" -> 2500; "high" -> 4500; else -> 6000 }
 
+        val recBadge = ui.t("Best for your phone: {tier}").replace("{tier}", ui.t(tierNames[recTier] ?: "Mid-End"))
+        val showRestoreRow = mobilePerfOn && activeTier != recTier
         val panel = PanelOut(
             title = ui.t("Game Effects & Speed"),
+            subtitle = if (showRestoreRow) "" else recBadge,
             collapsible = true,
             expanded = cfg.engineEffectsExpanded,
             expandAction = "settings.toggleEffectsExpand",
@@ -1014,21 +1102,15 @@ internal object RustSettingsPacker {
             return
         }
 
-        val recBadge = ui.t("Best for your phone: {tier}").replace("{tier}", ui.t(tierNames[recTier] ?: "Mid-End"))
-        val topButtons = buildList {
-            add(BtnOut(ui.t(if (cfg.engineEffectsCustomOpen) "Hide settings" else "Custom configuration"),
-                "settings.toggleEffectsCustom", style = if (activeTier == "custom") 1 else 2))
-            if (mobilePerfOn && activeTier != recTier) {
-                add(BtnOut(ui.t("Restore recommended"), "effects.tier:$recTier"))
-            }
+        if (showRestoreRow) {
+            panel.blocks.add(
+                BlockOut.ActionRow(
+                    title = recBadge,
+                    badge = if (activeTier == "custom") ui.t("Custom configuration") else "",
+                    buttons = listOf(BtnOut(ui.t("Restore recommended"), "effects.tier:$recTier")),
+                ),
+            )
         }
-        panel.blocks.add(
-            BlockOut.ActionRow(
-                title = recBadge,
-                badge = if (mobilePerfOn && activeTier == "custom") ui.t("Custom configuration") else "",
-                buttons = topButtons,
-            ),
-        )
         if (!mobilePerfOn) {
             panel.blocks.add(BlockOut.Banner(ui.t("Currently Off (using vanilla game effects). Flip the switch above or tap any preset below to turn it on.")))
         }
@@ -1192,8 +1274,6 @@ internal object RustSettingsPacker {
             addBoolToggle("Multiplayer Low-End Throttle", "Throttles far off-screen non-boss entities to 1/6 update rate in multiplayer to reduce client lag on lower-end phones.", "WeakPcMode", default = false)
             addBoolToggle("Hide Other Players' Attacks", "Skips updating and drawing other players' friendly attack projectiles in multiplayer while keeping healing, enemy, and PvP projectiles.", "HideOtherPlayersAttacks", default = false)
         }
-
-        panel.blocks.add(BlockOut.Banner(ui.t("Adjusts in-game particles, lighting, and speed tricks only — never changes resolution, RAM, or Performance Profile. Saved per instance to userdata/PerfConfig.json; applies on next launch.")))
         out.add(panel)
     }
 
@@ -1278,10 +1358,32 @@ internal object RustSettingsPacker {
         return offline
     }
 
-    private fun buildControlsAndPatches(ui: LauncherUi, cfg: RustSettingsState, out: MutableList<PanelOut>) {
+    private fun buildControls(ui: LauncherUi, cfg: RustSettingsState, out: MutableList<PanelOut>) {
         val prof = cfg.controlsProfile
         val ready = prof != null && !cfg.controlsSaving
+        val modeIdx = MobileControlsSettings.controlModeIndex(prof)
         val panel = PanelOut(title = ui.t("Touch & Input"))
+        panel.blocks.add(BlockOut.Divider(ui.t("Control Mode")))
+        panel.blocks.add(
+            BlockOut.OptionCards(
+                colsWide = 3,
+                cards = listOf(
+                    Triple("Mobile", "Mobile", "Mobile UI & PE touch controls."),
+                    Triple("Ral", "RAL / Direct", "PC UI + virtual buttons & RAL packs."),
+                    Triple("Pc", "PC", "PC UI only, no on-screen controls."),
+                ).mapIndexed { idx, (id, title, summary) ->
+                    val sel = modeIdx == idx
+                    CardOut(
+                        title = ui.t(title),
+                        tag = if (sel) "✓" else "",
+                        summary = ui.t(summary),
+                        selected = sel,
+                        highlightedTag = sel,
+                        action = if (ready) "input.mode:$id" else "",
+                    )
+                },
+            ),
+        )
         panel.blocks.add(
             BlockOut.ActionRow(
                 ui.t("Control layout packs"),
@@ -1307,57 +1409,28 @@ internal object RustSettingsPacker {
                 action = "pref.bool:hideSystemMousePointer=${if (hidePointer) 0 else 1}",
             ),
         )
-        for ((field, title, desc) in listOf(
-            Triple("AutoHideControlsForKeyboardMouse", "Auto-hide touch controls (KBM)", "Automatically hide touch controls and switch to the desktop hotbar when using a physical keyboard or mouse. Tap the screen to restore touch."),
-            Triple("ShowModHotkeyWheel", "Mod Hotkey Wheel", "Show a 4-way in-game touch wheel auto-populated with popular mod hotkeys (Rage, Adrenaline, Dash, Rod of Harmony)."),
-            Triple("ShowMouseCursor", "Virtual Mouse", "Use the touchscreen as a trackpad: swipe to move the virtual cursor, tap to left-click, double-tap and hold to drag, two-finger tap to right-click, pinch to zoom. Applies on the next game launch."),
+        for ((field, title, desc, modeEnabled) in listOf(
+            Quad("AutoHideControlsForKeyboardMouse", "Auto-hide touch controls (KBM)", "Automatically hide touch controls and switch to the desktop hotbar when using a physical keyboard or mouse. Tap the screen to restore touch.", modeIdx != 2),
+            Quad("ShowModHotkeyWheel", "Mod Hotkey Wheel", "Show a 4-way in-game touch wheel auto-populated with popular mod hotkeys (Rage, Adrenaline, Dash, Rod of Harmony).", modeIdx == 0),
+            Quad("ShowMouseCursor", "Virtual Mouse", "Use the touchscreen as a trackpad: swipe to move the virtual cursor, tap to left-click, double-tap and hold to drag, two-finger tap to right-click, pinch to zoom. Applies on the next game launch.", true),
         )) {
             val def = field != "ShowMouseCursor"
             val cur = prof?.optBoolean(field, def) ?: def
-            panel.blocks.add(BlockOut.ToggleRow(ui.t(title), ui.t(desc), cur, enabled = ready, action = "input.toggle:$field=${if (cur) 0 else 1}"))
+            panel.blocks.add(BlockOut.ToggleRow(ui.t(title), ui.t(desc), cur, enabled = ready && modeEnabled, action = "input.toggle:$field=${if (cur) 0 else 1}"))
         }
-        out.add(panel)
-
-        // Built-in & Optional Game Patches (cleanly collapsible right under Controls)
-        val patches = ui.state.optJSONArray("patches").objects()
-        val patchPanel = PanelOut(
-            title = if (patches.isNotEmpty()) "${ui.t("Game patches")} (${patches.size})" else ui.t("Game patches"),
-            collapsible = true,
-            expanded = cfg.patchesExpanded,
-            expandAction = "settings.togglePatches",
-        )
-        if (cfg.patchesExpanded) {
-            patchPanel.blocks.add(
-                BlockOut.ActionRow(
-                    title = ui.t("Built-in compatibility patches"),
-                    buttons = listOf(
-                        BtnOut(ui.t("Manage"), "nav:patches", style = 2),
-                        BtnOut(ui.t("Import patch"), "import:patch"),
-                    ),
+        if (ui.state.optBoolean("discordPresenceAvailable")) {
+            val dpOn = ui.preferences.optBoolean("discordPresence", true)
+            panel.blocks.add(BlockOut.Divider(ui.t("Integrations")))
+            panel.blocks.add(
+                BlockOut.ToggleRow(
+                    ui.t("Discord Rich Presence"),
+                    ui.t("Display live biome, boss HP, and multiplayer status on Discord"),
+                    checked = dpOn,
+                    action = "pref.bool:discordPresence=${if (dpOn) 0 else 1}",
                 ),
             )
-            for (pt in patches) {
-                val id = pt.optString("id")
-                val localize = pt.hasLocalizedPatchText()
-                val name = pt.optString("name").let { if (localize) ui.t(it) else it }
-                val desc = pt.libraryString("description").let { if (localize) ui.t(it) else it }
-                val required = pt.optBoolean("required")
-                val enabled = pt.optBoolean("enabled")
-                if (required) {
-                    patchPanel.blocks.add(BlockOut.ActionRow(name, desc, badge = ui.t("Required")))
-                } else {
-                    patchPanel.blocks.add(
-                        BlockOut.ToggleRow(
-                            title = name,
-                            detail = desc,
-                            checked = enabled,
-                            action = "patches.toggle:$id=${if (enabled) 0 else 1}",
-                        ),
-                    )
-                }
-            }
         }
-        out.add(patchPanel)
+        out.add(panel)
     }
 
     private fun buildAppearance(context: Context, ui: LauncherUi, cfg: RustSettingsState, out: MutableList<PanelOut>) {
@@ -1383,7 +1456,7 @@ internal object RustSettingsPacker {
         if (liquid) {
             panel.blocks.add(
                 BlockOut.ActionRow(
-                    title = ui.t("Liquid Glass Feel"),
+                    title = ui.t("Liquid Glass"),
                     buttons = listOf(
                         BtnOut(
                             ui.t(if (cfg.liquidControlsExpanded) "Hide Liquid Glass Settings" else "Adjust Liquid Glass"),
@@ -1414,11 +1487,9 @@ internal object RustSettingsPacker {
             panel.blocks.add(BlockOut.SliderBlock(106, ui.t("Highlight Intensity"), value = hl, min = 0, max = 100, step = 5, valueText = "$hl%", unit = "%", actionPrefix = "slider:liquidHighlight"))
         }
 
-        panel.blocks.add(BlockOut.ActionRow(ui.t("Interface Appearance"), buttons = listOf(
+        panel.blocks.add(BlockOut.ActionRow(ui.t("Font & App Icon"), buttons = listOf(
             BtnOut(ui.t("Launcher font"), "settings.font"), BtnOut(ui.t("TMLP Icon"), "settings.icon"),
         )))
-        val intro = p.optBoolean("launcherIntro", true)
-        panel.blocks.add(BlockOut.ToggleRow(ui.t("Launcher startup animation"), checked = intro, action = "pref.bool:launcherIntro=${if (intro) 0 else 1}"))
         val curOrient = p.optString("orientation", "landscape")
         panel.blocks.add(
             BlockOut.ChipsRow(
@@ -1426,11 +1497,13 @@ internal object RustSettingsPacker {
                 chips = listOf("landscape" to "Landscape", "portrait" to "Portrait").map { (k, v) -> ChipOut(ui.t(v), "pref.set:orientation=$k", curOrient == k) },
             ),
         )
+        val intro = p.optBoolean("launcherIntro", true)
+        panel.blocks.add(BlockOut.ToggleRow(ui.t("Launcher startup animation"), checked = intro, action = "pref.bool:launcherIntro=${if (intro) 0 else 1}"))
         val motion = p.optBoolean("motion", true)
         panel.blocks.add(BlockOut.ToggleRow(ui.t("Interface Animations"), ui.t("Reduce motion while keeping feedback for your actions."), motion, action = "pref.bool:motion=${if (motion) 0 else 1}"))
         out.add(panel)
 
-        // Panel 2: Background & Loading Screen (combined cleanly!)
+        // Panel 2: Custom Background (kept concise)
         val bgPanel = PanelOut(title = ui.t("Custom Background"))
         val bgMode = p.optString("background", "none")
         val effBg = if (liquid && bgMode == "diy") "none" else bgMode
@@ -1449,64 +1522,74 @@ internal object RustSettingsPacker {
         if (bgExtraBtns.isNotEmpty()) {
             bgPanel.blocks.add(BlockOut.ActionRow(ui.t("Background Actions"), buttons = bgExtraBtns))
         }
-
-        // Game Loading Animation (with Remove Animation + Restore Default Animation)
-        val animInfo = LoadingArtwork.inspect(context, false)
-        val animCustom = animInfo.kind != LoadingArtwork.ArtworkKind.DEFAULT
-        val animRemoved = !p.optBoolean("loadingAnimationEnabled", true)
-        val animDetail = when {
-            animRemoved -> ui.t("Game loading animation removed")
-            animInfo.kind == LoadingArtwork.ArtworkKind.FRAME_SEQUENCE ->
-                "ZIP · ${animInfo.frameCount} ${ui.t("frames")} · ${animInfo.spec.fps} FPS"
-            animInfo.kind == LoadingArtwork.ArtworkKind.STATIC_OR_SPRITESHEET && animInfo.spec.isSpritesheet ->
-                "${ui.t("Spritesheet")} ${animInfo.spec.columns}×${animInfo.spec.rows} · ${animInfo.spec.frameCount} ${ui.t("frames")} · ${animInfo.spec.fps} FPS"
-            else -> ui.t("Custom loading animation (GIF / WebP / PNG / MP4 / ZIP frame sequence)")
-        }
-        val animBtns = mutableListOf<BtnOut>()
-        if (!animRemoved && animInfo.kind == LoadingArtwork.ArtworkKind.FRAME_SEQUENCE) {
-            animBtns.add(BtnOut(ui.t("Frame sequence settings"), "artwork.spritesheet:0", enabled = !cfg.loadingArtworkBusy))
-        } else if (!animRemoved && animInfo.kind == LoadingArtwork.ArtworkKind.STATIC_OR_SPRITESHEET) {
-            animBtns.add(BtnOut(ui.t("Spritesheet settings"), "artwork.spritesheet:0", enabled = !cfg.loadingArtworkBusy))
-        }
-        animBtns.add(BtnOut(ui.t("Choose animation"), "artwork.pick:0", enabled = !cfg.loadingArtworkBusy))
-        if (!animRemoved) {
-            animBtns.add(BtnOut(ui.t("Remove animation"), "artwork.removeAnim", style = 3, enabled = !cfg.loadingArtworkBusy))
-        }
-        if (animCustom || animRemoved) {
-            animBtns.add(BtnOut(ui.t("Restore default animation"), "artwork.restore:0", style = 2, enabled = !cfg.loadingArtworkBusy))
-        }
-        bgPanel.blocks.add(BlockOut.ActionRow(ui.t("Game loading animation"), animDetail, buttons = animBtns))
-
-        // Game Loading Background
-        val bgInfo = LoadingArtwork.inspect(context, true)
-        val bgCustom = bgInfo.kind != LoadingArtwork.ArtworkKind.DEFAULT
-        val bgDetail = when {
-            bgInfo.kind == LoadingArtwork.ArtworkKind.FRAME_SEQUENCE ->
-                "ZIP · ${bgInfo.frameCount} ${ui.t("frames")} · ${bgInfo.spec.fps} FPS"
-            bgInfo.kind == LoadingArtwork.ArtworkKind.STATIC_OR_SPRITESHEET && bgInfo.spec.isSpritesheet ->
-                "${ui.t("Spritesheet")} ${bgInfo.spec.columns}×${bgInfo.spec.rows} · ${bgInfo.spec.frameCount} ${ui.t("frames")} · ${bgInfo.spec.fps} FPS"
-            else -> "PNG / JPEG / GIF / WebP / MP4 / ZIP"
-        }
-        val bgBtns = mutableListOf<BtnOut>()
-        if (bgInfo.kind == LoadingArtwork.ArtworkKind.FRAME_SEQUENCE) {
-            bgBtns.add(BtnOut(ui.t("Frame sequence settings"), "artwork.spritesheet:1", enabled = !cfg.loadingArtworkBusy))
-        } else if (bgInfo.kind == LoadingArtwork.ArtworkKind.STATIC_OR_SPRITESHEET) {
-            bgBtns.add(BtnOut(ui.t("Spritesheet settings"), "artwork.spritesheet:1", enabled = !cfg.loadingArtworkBusy))
-        }
-        bgBtns.add(BtnOut(ui.t("Choose background file"), "artwork.pick:1", enabled = !cfg.loadingArtworkBusy))
-        if (bgCustom) {
-            bgBtns.add(BtnOut(ui.t("Restore theme background"), "artwork.restore:1", style = 2, enabled = !cfg.loadingArtworkBusy))
-        }
-        bgPanel.blocks.add(BlockOut.ActionRow(ui.t("Game loading background"), bgDetail, buttons = bgBtns))
-        if (LoadingArtwork.isCustomVideo(context, background = true)) {
-            val audio = p.optBoolean("loadingBackgroundVideoAudio", false)
-            bgPanel.blocks.add(BlockOut.ToggleRow(ui.t("Play loading background video audio"), checked = audio,
-                action = "pref.bool:loadingBackgroundVideoAudio=${if (audio) 0 else 1}"))
-        }
-        bgPanel.blocks.add(BlockOut.ActionRow(ui.t("Loading screen customization"), buttons = listOf(
-            BtnOut(ui.t("Settings"), "settings.loading", style = 1),
-        )))
         out.add(bgPanel)
+
+        // Panel 3: Loading Screen Customization (collapsible so Appearance stays clean & scannable)
+        val loadPanel = PanelOut(
+            title = ui.t("Loading screen customization"),
+            collapsible = true,
+            expanded = cfg.loadingScreenExpanded,
+            expandAction = "settings.toggleLoadingScreen",
+        )
+        if (cfg.loadingScreenExpanded) {
+            // Game Loading Animation (with Remove Animation + Restore Default Animation)
+            val animInfo = LoadingArtwork.inspect(context, false)
+            val animCustom = animInfo.kind != LoadingArtwork.ArtworkKind.DEFAULT
+            val animRemoved = !p.optBoolean("loadingAnimationEnabled", true)
+            val animDetail = when {
+                animRemoved -> ui.t("Game loading animation removed")
+                animInfo.kind == LoadingArtwork.ArtworkKind.FRAME_SEQUENCE ->
+                    "ZIP · ${animInfo.frameCount} ${ui.t("frames")} · ${animInfo.spec.fps} FPS"
+                animInfo.kind == LoadingArtwork.ArtworkKind.STATIC_OR_SPRITESHEET && animInfo.spec.isSpritesheet ->
+                    "${ui.t("Spritesheet")} ${animInfo.spec.columns}×${animInfo.spec.rows} · ${animInfo.spec.frameCount} ${ui.t("frames")} · ${animInfo.spec.fps} FPS"
+                else -> ui.t("Custom loading animation (GIF / WebP / PNG / MP4 / ZIP frame sequence)")
+            }
+            val animBtns = mutableListOf<BtnOut>()
+            if (!animRemoved && animInfo.kind == LoadingArtwork.ArtworkKind.FRAME_SEQUENCE) {
+                animBtns.add(BtnOut(ui.t("Frame sequence settings"), "artwork.spritesheet:0", enabled = !cfg.loadingArtworkBusy))
+            } else if (!animRemoved && animInfo.kind == LoadingArtwork.ArtworkKind.STATIC_OR_SPRITESHEET) {
+                animBtns.add(BtnOut(ui.t("Spritesheet settings"), "artwork.spritesheet:0", enabled = !cfg.loadingArtworkBusy))
+            }
+            animBtns.add(BtnOut(ui.t("Choose animation"), "artwork.pick:0", enabled = !cfg.loadingArtworkBusy))
+            if (!animRemoved) {
+                animBtns.add(BtnOut(ui.t("Remove animation"), "artwork.removeAnim", style = 3, enabled = !cfg.loadingArtworkBusy))
+            }
+            if (animCustom || animRemoved) {
+                animBtns.add(BtnOut(ui.t("Restore default animation"), "artwork.restore:0", style = 2, enabled = !cfg.loadingArtworkBusy))
+            }
+            loadPanel.blocks.add(BlockOut.ActionRow(ui.t("Game loading animation"), animDetail, buttons = animBtns))
+
+            // Game Loading Background
+            val bgInfo = LoadingArtwork.inspect(context, true)
+            val bgCustom = bgInfo.kind != LoadingArtwork.ArtworkKind.DEFAULT
+            val bgDetail = when {
+                bgInfo.kind == LoadingArtwork.ArtworkKind.FRAME_SEQUENCE ->
+                    "ZIP · ${bgInfo.frameCount} ${ui.t("frames")} · ${bgInfo.spec.fps} FPS"
+                bgInfo.kind == LoadingArtwork.ArtworkKind.STATIC_OR_SPRITESHEET && bgInfo.spec.isSpritesheet ->
+                    "${ui.t("Spritesheet")} ${bgInfo.spec.columns}×${bgInfo.spec.rows} · ${bgInfo.spec.frameCount} ${ui.t("frames")} · ${bgInfo.spec.fps} FPS"
+                else -> "PNG / JPEG / GIF / WebP / MP4 / ZIP"
+            }
+            val bgBtns = mutableListOf<BtnOut>()
+            if (bgInfo.kind == LoadingArtwork.ArtworkKind.FRAME_SEQUENCE) {
+                bgBtns.add(BtnOut(ui.t("Frame sequence settings"), "artwork.spritesheet:1", enabled = !cfg.loadingArtworkBusy))
+            } else if (bgInfo.kind == LoadingArtwork.ArtworkKind.STATIC_OR_SPRITESHEET) {
+                bgBtns.add(BtnOut(ui.t("Spritesheet settings"), "artwork.spritesheet:1", enabled = !cfg.loadingArtworkBusy))
+            }
+            bgBtns.add(BtnOut(ui.t("Choose background file"), "artwork.pick:1", enabled = !cfg.loadingArtworkBusy))
+            if (bgCustom) {
+                bgBtns.add(BtnOut(ui.t("Restore theme background"), "artwork.restore:1", style = 2, enabled = !cfg.loadingArtworkBusy))
+            }
+            loadPanel.blocks.add(BlockOut.ActionRow(ui.t("Game loading background"), bgDetail, buttons = bgBtns))
+            if (LoadingArtwork.isCustomVideo(context, background = true)) {
+                val audio = p.optBoolean("loadingBackgroundVideoAudio", false)
+                loadPanel.blocks.add(BlockOut.ToggleRow(ui.t("Play loading background video audio"), checked = audio,
+                    action = "pref.bool:loadingBackgroundVideoAudio=${if (audio) 0 else 1}"))
+            }
+            loadPanel.blocks.add(BlockOut.ActionRow(ui.t("Loading screen customization"), buttons = listOf(
+                BtnOut(ui.t("Settings"), "settings.loading", style = 1),
+            )))
+        }
+        out.add(loadPanel)
     }
 
     private fun buildStorage(ui: LauncherUi, cfg: RustSettingsState, out: MutableList<PanelOut>) {
@@ -1516,6 +1599,17 @@ internal object RustSettingsPacker {
         val wifi = p.optBoolean("wifiOnly", false)
         panel.blocks.add(BlockOut.ToggleRow(ui.t("Download Only on Wi-Fi"), ui.t("Prevent downloads over metered networks."), wifi, action = "pref.bool:wifiOnly=${if (wifi) 0 else 1}"))
         panel.blocks.add(BlockOut.ActionRow(ui.t("Save backups"), ui.t("Back up or restore characters and worlds in this instance."), buttons = listOf(BtnOut(ui.t("Manage backups"), "nav:backups"))))
+        val presetBusy = ui.state.optBoolean("busy")
+        panel.blocks.add(
+            BlockOut.ActionRow(
+                title = ui.t("Settings preset"),
+                detail = ui.t("Export or import performance and rendering settings."),
+                buttons = listOf(
+                    BtnOut(ui.t("Export"), "settings.exportPreset", enabled = !presetBusy),
+                    BtnOut(ui.t("Import"), "settings.importPreset", enabled = !presetBusy),
+                ),
+            ),
+        )
         val instance = ui.state.optString("activeInstance")
         val running = ui.state.optBoolean("gameRunning")
         if (BuildConfig.DECK_POCKET) {
@@ -1523,35 +1617,6 @@ internal object RustSettingsPacker {
                 BtnOut(ui.t("Manage"), "steam.manage", enabled = !running && !ui.state.optBoolean("busy")),
             )))
         }
-        val canReset = instance.isNotBlank() && !running && !ui.state.optBoolean("busy")
-        fun resetButton(label: String, action: String, message: String, style: Int, button: String = label): BtnOut {
-            val title = ui.t(label)
-            val body = ui.t(message) + "\n" + ui.t("Original files will move to userdata/ConfigBackups. Saves, mods and touch layouts will stay intact.")
-            return BtnOut(ui.t(button), "confirm:$action:$instance\u001f$title\u001f$body\u001f${ui.t("Reset")}\u001f1", style, canReset)
-        }
-        panel.blocks.add(
-            BlockOut.ActionRow(
-                ui.t("Reset game settings"),
-                ui.t(if (running) "Close the game and server before resetting settings." else "If menu buttons light up but don't respond, try resetting input first."),
-                buttons = listOf(
-                    resetButton("Reset input only", "storage.resetInput", "Reset only the key bindings for this instance (input profiles.json).", 2),
-                    resetButton("Reset settings & input", "storage.resetGame", "Reset game settings and key bindings for this instance (config.json and input profiles.json).", 3),
-                ),
-            ),
-        )
-        panel.blocks.add(
-            BlockOut.ActionRow(
-                ui.t("Reset mod settings"),
-                ui.t(if (running) "Close the game and server before resetting settings." else "Mod settings are kept by default. Resetting them keeps your enabled mods."),
-                buttons = listOf(
-                    resetButton(
-                        "Reset mod settings", "storage.resetMods",
-                        "Reset all mod settings in this instance's ModConfigs folder? The enabled mod list will stay unchanged.",
-                        style = 3, button = "Reset",
-                    ),
-                ),
-            ),
-        )
         panel.blocks.add(
             BlockOut.ActionRow(
                 ui.t("Manage cache"),
@@ -1581,6 +1646,46 @@ internal object RustSettingsPacker {
             ),
         )
         out.add(panel)
+
+        // Collapsible Reset panel keeps destructive buttons tucked away from casual scrolling.
+        val resetPanel = PanelOut(
+            title = ui.t("Reset Settings"),
+            collapsible = true,
+            expanded = cfg.resetSettingsExpanded,
+            expandAction = "settings.toggleResetSettings",
+        )
+        if (cfg.resetSettingsExpanded) {
+            val canReset = instance.isNotBlank() && !running && !ui.state.optBoolean("busy")
+            fun resetButton(label: String, action: String, message: String, style: Int, button: String = label): BtnOut {
+                val title = ui.t(label)
+                val body = ui.t(message) + "\n" + ui.t("Original files will move to userdata/ConfigBackups. Saves, mods and touch layouts will stay intact.")
+                return BtnOut(ui.t(button), "confirm:$action:$instance\u001f$title\u001f$body\u001f${ui.t("Reset")}\u001f1", style, canReset)
+            }
+            resetPanel.blocks.add(
+                BlockOut.ActionRow(
+                    ui.t("Reset game settings"),
+                    ui.t(if (running) "Close the game and server before resetting settings." else "If menu buttons light up but don't respond, try resetting input first."),
+                    buttons = listOf(
+                        resetButton("Reset input only", "storage.resetInput", "Reset only the key bindings for this instance (input profiles.json).", 2),
+                        resetButton("Reset settings & input", "storage.resetGame", "Reset game settings and key bindings for this instance (config.json and input profiles.json).", 3),
+                    ),
+                ),
+            )
+            resetPanel.blocks.add(
+                BlockOut.ActionRow(
+                    ui.t("Reset mod settings"),
+                    ui.t(if (running) "Close the game and server before resetting settings." else "Mod settings are kept by default. Resetting them keeps your enabled mods."),
+                    buttons = listOf(
+                        resetButton(
+                            "Reset mod settings", "storage.resetMods",
+                            "Reset all mod settings in this instance's ModConfigs folder? The enabled mod list will stay unchanged.",
+                            style = 3, button = "Reset",
+                        ),
+                    ),
+                ),
+            )
+        }
+        out.add(resetPanel)
 
         // Collapsible Folder Locations panel (hides verbose raw file paths by default)
         val dirPanel = PanelOut(
@@ -1652,7 +1757,6 @@ internal object RustSettingsPacker {
                 ),
             ),
         )
-        out.add(p1)
 
         val licenseText = listOf(
             "SteamKit2: LGPL-2.1-only. The unmodified standalone assembly comes from SteamRE/SteamKit.",
@@ -1660,8 +1764,8 @@ internal object RustSettingsPacker {
             "The APK includes the full license files.",
         ).joinToString("\n\n") { ui.t(it) }
 
-        val p2 = PanelOut(title = ui.t("Community"))
-        p2.blocks.add(
+        p1.blocks.add(BlockOut.Divider())
+        p1.blocks.add(
             BlockOut.ActionRow(
                 ui.t("Community"),
                 buttons = listOf(
@@ -1671,7 +1775,7 @@ internal object RustSettingsPacker {
                 ),
             ),
         )
-        p2.blocks.add(
+        p1.blocks.add(
             BlockOut.ActionRow(
                 ui.t("Companion apps"),
                 buttons = listOf(
@@ -1679,7 +1783,7 @@ internal object RustSettingsPacker {
                 ),
             ),
         )
-        p2.blocks.add(
+        p1.blocks.add(
             BlockOut.ActionRow(
                 ui.t("Support us"),
                 buttons = listOf(
@@ -1688,7 +1792,7 @@ internal object RustSettingsPacker {
                 ),
             ),
         )
-        p2.blocks.add(
+        p1.blocks.add(
             BlockOut.ActionRow(
                 ui.t("Logs and licenses"),
                 buttons = listOf(
@@ -1699,7 +1803,7 @@ internal object RustSettingsPacker {
                 ) else emptyList(),
             ),
         )
-        out.add(p2)
+        out.add(p1)
     }
 
     // -----------------------------------------------------------------------
@@ -1712,8 +1816,9 @@ internal object RustSettingsPacker {
         val activeId = listing?.optString("activeId").orEmpty()
         val selId = cfg.controlSelectedId
         val selected = packs.find { it.optString("id") == selId }
-        val busy = cfg.controlBusy || ui.state.optBoolean("busy")
+        val busy = cfg.controlBusy || cfg.controlsSaving || ui.state.optBoolean("busy")
         val canPe = cfg.hasPeTextures(ui)
+        val controlMode = MobileControlsSettings.controlModeIndex(cfg.controlsProfile)
         val preview = cfg.controlPreview
         val missingPe = !canPe && (preview?.optString("textureSource") == "pe" || selected?.optString("textureSource") == "pe")
 
@@ -1743,7 +1848,7 @@ internal object RustSettingsPacker {
         w.bool(cfg.controlLoading || cfg.controlArtworkLoading || (selected != null && preview == null && cfg.controlError.isEmpty()))
         w.str(cfg.controlError)
         w.str(if (missingPe) ui.t(PE_TEXTURES_UNAVAILABLE) else "")
-        w.bool(selected?.optBoolean("classic") != true)
+        w.bool(selected?.optBoolean("bundled") != true)
         w.bool(cfg.controlShowBg)
         w.u64(cfg.controlBgThumbId)
         w.str(selId)
@@ -1767,6 +1872,12 @@ internal object RustSettingsPacker {
         w.str(ui.t("Refresh"))
         w.str(ui.t("Apply this pack’s controls and interface style together?"))
         w.str(ui.t("Delete this layout pack?"))
+        w.u8(controlMode)
+        w.str(ui.t("Control Mode"))
+        w.str(ui.t("Mobile"))
+        w.str("RAL")
+        w.str("PC")
+        w.str(ui.t("No on-screen touch controls in PC mode"))
 
         w.i32(packs.size)
         for (pk in packs) {

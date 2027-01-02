@@ -791,6 +791,12 @@ pub struct ControlsState {
     pub s_refresh: String,
     pub s_apply_confirm: String,
     pub s_delete_confirm: String,
+    pub control_mode: u8,
+    pub s_mode_label: String,
+    pub s_mode_mobile: String,
+    pub s_mode_ral: String,
+    pub s_mode_pc: String,
+    pub s_pc_canvas_hint: String,
     pub packs: Vec<ControlPackItem>,
     pub nodes: Vec<ControlCanvasNode>,
 }

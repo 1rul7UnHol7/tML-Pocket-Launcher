@@ -8,16 +8,20 @@ internal static partial class MobileJoystickInput
 {
 	// Compare passes first. Within a pass the last button wins, then the last
 	// stick. Only a new press is tested; a drag keeps its original owner.
-	private static (MobileControlButton? Button, MobileControlStick? Stick) TopControlAt(Vector2 point, MobileControlLayout layout)
+	private static (MobileControlButton? Button, MobileControlStick? Stick) TopControlAt(Vector2 point, MobileControlLayout layout, bool excludePassThrough = false)
 	{
-		if (Main.hideUI || MobileInventorySystem.LoadoutPickerOpen || MobileInventorySystem.HotbarDetailsContains(point)
-			|| MobileChatSystem.IsOpen && MobileChatSystem.BlocksControl(point)) return default;
+		if (Main.hideUI) return default;
+		bool ralMode = MobileJoystickConfig.Instance?.IsRalMode == true;
+		if (!ralMode && (MobileInventorySystem.LoadoutPickerOpen || MobileInventorySystem.HotbarDetailsContains(point)
+			|| MobileChatSystem.IsOpen && MobileChatSystem.BlocksControl(point))) return default;
 		int highest = -1;
 		(MobileControlButton? Button, MobileControlStick? Stick) best = default;
 		for (int i = layout.Buttons.Length - 1; i >= 0; i--) {
 			var button = layout.Buttons[i];
+			if (excludePassThrough && button.Launcher?.Flag("isPassThrough") == true) continue;
 			if (!button.Contains(point) || !IsButtonAvailable(button)
-				|| MobileExternalUiSystem.YieldsToPanel(button.Id, button.Center)) continue;
+				|| !ralMode && MobileExternalUiSystem.YieldsToPanel(button.Id, button.Center)) continue;
+			if (ralMode) return (button, null);
 			int order = MobileExternalUiSystem.ControlOrder(button.Id);
 			if (order == int.MaxValue) return (button, null);
 			if (order <= highest) continue;
@@ -28,17 +32,18 @@ internal static partial class MobileJoystickInput
 			var stick = layout.Sticks[i];
 			if (stick.Role is not (MobileJoystickRole.Move or MobileJoystickRole.Aim) || !IsStickAvailable(stick)
 				|| Vector2.DistanceSquared(point, stick.Center) > stick.Radius * stick.Radius
-				|| MobileExternalUiSystem.YieldsToPanel(stick.Id, stick.Center)) continue;
+				|| !ralMode && MobileExternalUiSystem.YieldsToPanel(stick.Id, stick.Center)) continue;
+			if (ralMode) return (null, stick);
 			int order = MobileExternalUiSystem.ControlOrder(stick.Id);
 			if (order <= highest) continue;
 			best = (null, stick);
 			highest = order;
 		}
-		return highest < 0 || MobileExternalUiSystem.CoversControl(point, highest) ? default : best;
+		return highest < 0 || !ralMode && MobileExternalUiSystem.CoversControl(point, highest) ? default : best;
 	}
 
-	private static bool ForegroundControlAt(Vector2 point, MobileControlLayout layout)
-		=> TopControlAt(point, layout) is { Button: not null } or { Stick: not null };
+	private static bool ForegroundControlAt(Vector2 point, MobileControlLayout layout, bool excludePassThrough = false)
+		=> TopControlAt(point, layout, excludePassThrough) is { Button: not null } or { Stick: not null };
 
 	// Scrollbars poll before CaptureButtons. Hit-test the same DOWN point here,
 	// then rely on the captured finger ID for the rest of the gesture.
@@ -97,12 +102,16 @@ internal static partial class MobileJoystickInput
 			if (!Main.gameMenu && !Main.inFancyUI && !Main.ingameOptionsWindow && Main.playerInventory
 				&& config?.EnableMobileControls == true && MobileExternalUiSystem.HitsModPopup(contact.Position))
 				return TouchPointerRoute.Interface;
-			if (MobileInventorySystem.HitsGestureSlot(contact.Position) && !MobileExternalUiSystem.BlocksInventory(contact.Position))
+			if (config?.EnableMobileControls == true && MobileInventorySystem.HitsGestureSlot(contact.Position) && !MobileExternalUiSystem.BlocksInventory(contact.Position))
 				return TouchPointerRoute.Control;
 			return TouchPointerRoute.Direct;
 		}
 		var layout = CreateLayout(config);
 		var point = contact.Position;
+		if (config.IsRalMode) {
+			return ForegroundControlAt(point, layout, excludePassThrough: true)
+				? TouchPointerRoute.Control : TouchPointerRoute.Direct;
+		}
 		if ((!Main.drawingPlayerChat || MobileChatSystem.IsOpen) && ForegroundControlAt(point, layout))
 			return TouchPointerRoute.Control;
 		if (MobileInventorySystem.OwnsContact(contact.Id) || MobileNpcDialogSystem.OwnsContact(contact.Id)

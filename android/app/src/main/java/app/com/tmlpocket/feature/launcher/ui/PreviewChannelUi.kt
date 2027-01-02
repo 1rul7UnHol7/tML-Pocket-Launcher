@@ -300,7 +300,7 @@ internal fun ReleaseChannelSection(
 
     var verifiedKey by remember { mutableStateOf(PreviewKeyManager.currentVerifiedKey(context)) }
     val unlocked = verifiedKey != null
-    val inPreview = BuildConfig.IS_PREVIEW
+    val inPreview = BuildConfig.PREVIEW_CHANNEL
     val stableInstalled = remember { isPackageInstalled(context, PreviewKeyManager.STABLE_PACKAGE) }
     val previewInstalled = remember { isPackageInstalled(context, PreviewKeyManager.PREVIEW_PACKAGE) }
 

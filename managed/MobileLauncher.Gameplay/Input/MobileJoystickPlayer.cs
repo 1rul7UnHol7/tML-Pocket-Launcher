@@ -60,7 +60,8 @@ public class MobileJoystickPlayer
 		}
 
 		// Vanilla sees the fallback mouse press too. Preserve independent keyboard use.
-		if ((MobileJoystickInput.HasAnyControlTouch && !MobileJoystickInput.TouchpadLeft || MobileJoystickInput.HasExternalUiTouch) && !KeyboardUseItemHeld()) {
+		if (MobileJoystickConfig.Instance?.EnableMobileControls == true
+			&& (MobileJoystickInput.HasAnyControlTouch && !MobileJoystickInput.TouchpadLeft || MobileJoystickInput.HasExternalUiTouch) && !KeyboardUseItemHeld()) {
 			player.controlUseItem = false;
 		}
 		if (mobileBag)
@@ -111,14 +112,15 @@ public class MobileJoystickPlayer
 
 		// Keep smart cursor active when mining with touch sticks while the mobile bag is open,
 		// without overwriting keyboard/mouse smart cursor state or mutating it while unfocused.
-		if (Main.hasFocus) {
+		if (MobileJoystickConfig.Instance?.EnableMobileControls == true && Main.hasFocus) {
 			Main.SmartCursorWanted_Mouse = MobileJoystickInput.SmartCursorEnabled
 				&& (!Main.playerInventory || MobileJoystickInput.InventoryGameplayControls && MobileJoystickInput.ItemUseControlHeld);
 			player.controlSmart = Main.SmartCursorWanted_Mouse;
 		}
 
 		// QuickBuff/QuickHeal/QuickMana/QuickMount are injected via PlayerInput.Triggers in PostUpdateInput.
-		MobileWorldInteraction.SetControls(player);
+		if (MobileJoystickConfig.Instance?.EnableMobileControls == true)
+			MobileWorldInteraction.SetControls(player);
 		// A direct world finger owns the final aim; movement, jumping and hook input have already been applied.
 		if (mobileBag) CursorUseApplied = MobileInventorySystem.ApplyCursorUse(player);
 		if (canUseWorldItem && MobileJoystickInput.IsActionDown(MobileControlAction.MouseLeftAndRight)) {

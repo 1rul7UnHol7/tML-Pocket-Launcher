@@ -172,14 +172,25 @@ internal class MobileControlsSettings(val userData: File) {
         private val SUPPORTED_TYPES = setOf("joystick", "button", "radialmenu", "touchpad")
         private val SUPPORTED_KINDS = SUPPORTED_TYPES + setOf("0", "1", "2", "4")
         private val RETIRED_ACTIONS = setOf("36", "TogglePointerMode")
-        private val REMOVED_BINDINGS = setOf("SPECIAL_TOUCHPAD_RIGHT_BUTTON", "ACTION_TogglePointerMode")
+        private val REMOVED_BINDINGS = setOf("ACTION_TogglePointerMode")
         private val CONTROL_FIELDS = setOf(
+            "ControlMode",
             "ControlLayout", "ActiveCustomPresetIndex", "CustomPresets", "EditedSimple", "EditedAdvanced", "ControlScale",
             "LeftStickOffsetX", "LeftStickOffsetY", "RightStickOffsetX", "RightStickOffsetY",
             "Opacity", "JoystickDeadzone", "JoystickUpJumps", "MoveStickAim", "EnablePinchZoom", "ShowTopButtons",
             "EnableTouchInput", "EnableMouseFallback", "HideGameControls",
             "AutoHideControlsForKeyboardMouse", "ShowModHotkeyWheel", "ShowMouseCursor",
         )
+        fun normalizeControlMode(value: String?): String = when (value?.trim()?.lowercase()) {
+            "1", "ral" -> "Ral"
+            "2", "pc" -> "Pc"
+            else -> "Mobile"
+        }
+        fun controlModeIndex(profile: JSONObject?): Int = when (normalizeControlMode(profile?.optString("ControlMode"))) {
+            "Ral" -> 1
+            "Pc" -> 2
+            else -> 0
+        }
         private val INTERFACE_FIELDS = setOf("UIFontScale", "HotbarOrientation", "InterfaceLayout", "InterfaceLayouts", "EdgePadding")
         const val AUTOMATIC_LAYOUT = "LauncherAutomaticLayout"
         const val ACTIVE_PACK = "LauncherActiveLayoutPack"

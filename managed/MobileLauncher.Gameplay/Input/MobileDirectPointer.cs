@@ -72,15 +72,22 @@ internal static class MobileDirectPointer
             return menuMouse;
         }
 
+        var config = MobileJoystickConfig.Instance;
+        bool mobileUi = config?.EnableMobileControls == true;
         if (InputDeviceHud.CapturedThisSample) parkDirectPointer = true;
         bool wasHeld = owner.Held;
         var pointer = owner.Sample(contacts, Classify);
-        UpdateInterfaceTap(wasHeld);
-        // A draw can run before the next UpdateUI. Remember the empty cursor
-        // and source while the SDL press is still being sampled.
-        if (!wasHeld && owner.Held && owner.InterfaceActive && !rightPress
-            && Main.playerInventory && MobileControlsSession.TryGet<MobileInventorySystem>(out var bag))
-            bag.BeginExternalPickup();
+        if (mobileUi) {
+            UpdateInterfaceTap(wasHeld);
+            // A draw can run before the next UpdateUI. Remember the empty cursor
+            // and source while the SDL press is still being sampled.
+            if (!wasHeld && owner.Held && owner.InterfaceActive && !rightPress
+                && Main.playerInventory && MobileControlsSession.TryGet<MobileInventorySystem>(out var bag))
+                bag.BeginExternalPickup();
+        } else {
+            firstTarget = null;
+            rightPress = false;
+        }
         if (PlayerInput.UsingGamepad) parkDirectPointer = false;
         if (pointer is { } sample)
         {
@@ -88,9 +95,14 @@ internal static class MobileDirectPointer
             if (sample.Position.X >= 0) SetScreenPosition(sample.Position);
             return (sample.Position, sample.Pressed && !rightPress);
         }
+        if (config?.IsRalMode == true && MobileJoystickInput.RalMouseCursor is { } ralStick)
+        {
+            SetScreenPosition(ralStick);
+            return (ralStick, MobileJoystickInput.RalMouseLeftDown);
+        }
         // Follow the inventory finger for native hover and tooltip hit tests. Terraria
         // places a carried item on a fresh press, never while crossing intervening cells.
-        if (contacts.Count != 0 && MobileInventorySystem.Active) {
+        if (mobileUi && contacts.Count != 0 && MobileInventorySystem.Active) {
             foreach (var contact in contacts) {
                 if (!MobileInventorySystem.DragFinger(contact.Id) || contact.State == TouchPhase.Invalid) continue;
                 SetScreenPosition(contact.Position);

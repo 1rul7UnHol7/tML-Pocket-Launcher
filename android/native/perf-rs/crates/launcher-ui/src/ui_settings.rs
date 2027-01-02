@@ -91,7 +91,7 @@ pub fn build_settings(
     let show_rail = !settings.standalone && !settings.categories.is_empty();
     // A short landscape window must not clip the last categories. The compact
     // header scrolls with the page, unlike the fixed rail.
-    let min_rail_h = (44.0 + 14.0 + 32.0 * settings.categories.len() as f32) * dp;
+    let min_rail_h = (38.0 + 10.0 + 28.0 * settings.categories.len() as f32) * dp;
     let split_landscape =
         show_rail && !portrait && body_rect.w >= 580.0 * dp && body_rect.h >= min_rail_h;
 
@@ -100,13 +100,13 @@ pub fn build_settings(
 
     if split_landscape {
         let rail_w = if body_rect.w <= 760.0 * dp {
-            164.0 * dp
+            160.0 * dp
         } else if body_rect.w >= 960.0 * dp {
-            216.0 * dp
+            208.0 * dp
         } else {
-            186.0 * dp
+            180.0 * dp
         };
-        let gap = 12.0 * dp;
+        let gap = 10.0 * dp;
         let rail_r = Rect::new(body_rect.x, body_rect.y, rail_w, body_rect.h);
         pane_rect = Rect::new(
             rail_r.right() + gap,
@@ -120,7 +120,7 @@ pub fn build_settings(
         let prev_clip = ctrl.hit_clip;
         ctrl.hit_clip = Some(rail_r);
         let mut ry = rail_r.y;
-        let search_r = Rect::new(rail_r.x, ry, rail_r.w, 36.0 * dp);
+        let search_r = Rect::new(rail_r.x, ry, rail_r.w, 32.0 * dp);
         let (p_srch, srch_d) =
             ctrl.push_hit_bounced(4000, search_r, "prompt:settings.search", true);
         if let Some(clr_r) = draw_search_bar(
@@ -139,19 +139,19 @@ pub fn build_settings(
         ) {
             ctrl.push_hit(4001, clr_r, "search.clear:settings", true);
         }
-        ry += 44.0 * dp;
+        ry += 38.0 * dp;
 
         let n_cats = settings.categories.len().max(1) as f32;
         let avail_h = (rail_r.bottom() - ry).max(60.0 * dp);
-        let row_step = ((avail_h - 14.0 * dp) / n_cats).clamp(32.0 * dp, 48.0 * dp);
-        let item_h = (row_step - 4.0 * dp).max(28.0 * dp);
-        let rail_box_h = (n_cats * row_step + 14.0 * dp).min(avail_h);
+        let row_step = ((avail_h - 10.0 * dp) / n_cats).clamp(28.0 * dp, 40.0 * dp);
+        let item_h = (row_step - 3.0 * dp).max(25.0 * dp);
+        let rail_box_h = (n_cats * row_step + 10.0 * dp).min(avail_h);
         let rail_panel = Rect::new(rail_r.x, ry, rail_r.w, rail_box_h);
         list.glass(glass_spec(
             state,
             palette,
             rail_panel,
-            if liquid { 24.0 * dp } else { card_r },
+            if liquid { 22.0 * dp } else { card_r },
             power,
             1.05,
             Rgba::TRANSPARENT,
@@ -161,7 +161,7 @@ pub fn build_settings(
 
         let mut cat_rects: Vec<Rect> = Vec::with_capacity(settings.categories.len());
         let mut sel_idx: Option<usize> = None;
-        let mut cy = rail_panel.y + 7.0 * dp;
+        let mut cy = rail_panel.y + 5.0 * dp;
         for (i, cat) in settings.categories.iter().enumerate() {
             cat_rects.push(Rect::new(
                 rail_panel.x + 7.0 * dp,
@@ -313,7 +313,7 @@ pub fn build_settings(
         if show_rail {
             // Compact portrait header: inline glass search + bounced category chips
             let mut y = start_y;
-            let search_r = Rect::new(body_rect.x, y, body_rect.w, 38.0 * dp);
+            let search_r = Rect::new(body_rect.x, y, body_rect.w, 34.0 * dp);
             let (p_srch, srch_d) =
                 ctrl.push_hit_bounced(4000, search_r, "prompt:settings.search", true);
             if let Some(clr_r) = draw_search_bar(
@@ -332,15 +332,15 @@ pub fn build_settings(
             ) {
                 ctrl.push_hit(4001, clr_r, "search.clear:settings", true);
             }
-            y += 46.0 * dp;
+            y += 40.0 * dp;
 
             let mut flow = FlowLayout::new(
                 body_rect.x,
                 body_rect.right(),
                 y,
-                34.0 * dp,
-                6.0 * dp,
-                6.0 * dp,
+                30.0 * dp,
+                5.0 * dp,
+                5.0 * dp,
             );
             for (i, cat) in settings.categories.iter().enumerate() {
                 let lbl = if cat.badge.is_empty() {
@@ -348,7 +348,7 @@ pub fn build_settings(
                 } else {
                     format!("{} {}", cat.label, cat.badge)
                 };
-                let w = measure_pill_w(atlas, &lbl, 12.0 * dp, true, dp);
+                let w = measure_pill_w(atlas, &lbl, 11.5 * dp, true, dp);
                 let cr = flow.place(w);
                 let (p, cr_d) = ctrl.push_hit_bounced(
                     4010 + i as u32,
@@ -374,7 +374,7 @@ pub fn build_settings(
                     list,
                 );
             }
-            start_y = flow.bottom() + 10.0 * dp;
+            start_y = flow.bottom() + 8.0 * dp;
         }
     }
 
@@ -429,15 +429,15 @@ pub fn build_settings(
             &mut hit_id,
             atlas,
             list,
-        ) + 10.0 * dp;
+        ) + 8.0 * dp;
     }
 
     if split_landscape {
         list.pop_scissor();
         ctrl.hit_clip = prev_pane_clip;
-        (y - (pane_rect.y - ctrl.scroll_y)) + 16.0 * dp
+        (y - (pane_rect.y - ctrl.scroll_y)) + 12.0 * dp
     } else {
-        (y - origin_y) + 16.0 * dp
+        (y - origin_y) + 12.0 * dp
     }
 }
 
@@ -456,10 +456,10 @@ fn draw_settings_panel(
 ) -> f32 {
     let liquid = state.skin == Skin::Liquid;
     let aero = state.skin == Skin::Aero;
-    let card_r = if liquid { 24.0 * dp } else if aero { 6.0 * dp } else { 12.0 * dp };
+    let card_r = if liquid { 20.0 * dp } else if aero { 6.0 * dp } else { 12.0 * dp };
     let power = if liquid { 4.0 } else { 2.0 };
     let pad = if liquid { 18.0 * dp } else { 16.0 * dp };
-    let block_gap = if liquid { 12.0 * dp } else { 10.0 * dp };
+    let block_gap = if liquid { 8.0 * dp } else { 7.0 * dp };
     let inner_x = pane_rect.x + pad;
     let inner_w = (pane_rect.w - pad * 2.0).max(100.0 * dp);
 
@@ -472,29 +472,38 @@ fn draw_settings_panel(
     // Pass 1 (zero GPU text uploads): estimate panel & block heights from cache/estimates
     // so off-screen panels and blocks NEVER crowd the GPU text atlas.
     let has_header = !panel.title.is_empty() || panel.collapsible || panel.has_master_toggle;
+    let show_blocks = !panel.collapsible || panel.expanded;
     let single_picker = !has_header
         && matches!(
             panel.blocks.as_slice(),
             [SettingBlock::ChipsRow { title, chips, .. }]
                 if is_dropdown_chips(title, chips) && is_language_picker(chips)
         );
-    let pad_y = if single_picker { 6.0 * dp } else { pad };
+    let pad_y = if single_picker {
+        6.0 * dp
+    } else if !show_blocks {
+        8.0 * dp
+    } else if liquid {
+        12.0 * dp
+    } else {
+        10.0 * dp
+    };
+    let header_row_h = 28.0 * dp;
     let mut h = pad_y;
     let mut header_h = 0.0;
     if has_header {
-        header_h += 34.0 * dp;
-        if !panel.subtitle.is_empty() && (!panel.collapsible || panel.expanded) {
+        header_h += header_row_h;
+        if !panel.subtitle.is_empty() && show_blocks {
             let (_, sh) =
-                measure_text_cached_or_est(atlas, &panel.subtitle, 11.5 * dp, false, inner_w, 4);
-            header_h += sh + 6.0 * dp;
+                measure_text_cached_or_est(atlas, &panel.subtitle, 11.0 * dp, false, inner_w, 4);
+            header_h += sh + 4.0 * dp;
         }
-        if !panel.collapsible || panel.expanded {
-            header_h += 8.0 * dp;
+        if show_blocks {
+            header_h += 6.0 * dp;
         }
         h += header_h;
     }
 
-    let show_blocks = !panel.collapsible || panel.expanded;
     let mut block_heights: Vec<f32> =
         Vec::with_capacity(if show_blocks { panel.blocks.len() } else { 0 });
     if show_blocks {
@@ -511,20 +520,19 @@ fn draw_settings_panel(
             h += bh + block_gap;
         }
         if !panel.blocks.is_empty() {
-            h -= block_gap - 2.0 * dp;
+            h -= block_gap;
         }
     }
-    h += pad_y - 2.0 * dp;
+    h += pad_y;
 
+    let panel_base = *hit_id;
+    let header_slots: u32 = if has_header { 2 } else { 0 };
+    let block_stride: u32 = if single_picker { 1 } else { 128 };
+    let panel_stride =
+        header_slots.wrapping_add((panel.blocks.len() as u32).wrapping_mul(block_stride));
     let panel_r = Rect::new(pane_rect.x, start_y, pane_rect.w, h);
     if !is_visible_y(start_y, h, pane_rect, dp) {
-        // A single picker consumes one ID. Keep subsequent actions stable during scrolling.
-        let reserved = if single_picker {
-            1
-        } else {
-            panel.blocks.len() as u32 * 24 + 8
-        };
-        *hit_id = hit_id.wrapping_add(reserved);
+        *hit_id = panel_base.wrapping_add(panel_stride);
         return panel_r.bottom();
     }
 
@@ -547,10 +555,15 @@ fn draw_settings_panel(
         let mut right_edge = inner_x + inner_w;
 
         if panel.has_master_toggle {
-            let sw_w = if liquid { 48.0 * dp } else { 40.0 * dp };
-            let sw_h = if liquid { 26.0 * dp } else { 24.0 * dp };
-            let sw_r = Rect::new(right_edge - sw_w, cy + (34.0 * dp - sw_h) * 0.5, sw_w, sw_h);
-            let hid = next_id(hit_id);
+            let sw_w = if liquid { 44.0 * dp } else { 38.0 * dp };
+            let sw_h = if liquid { 24.0 * dp } else { 22.0 * dp };
+            let sw_r = Rect::new(
+                right_edge - sw_w,
+                cy + (header_row_h - sw_h) * 0.5,
+                sw_w,
+                sw_h,
+            );
+            let hid = panel_base;
             let p_sw = ctrl.push_hit(
                 hid,
                 sw_r.inset(-6.0 * dp, -6.0 * dp),
@@ -567,16 +580,16 @@ fn draw_settings_panel(
                 dp,
                 list,
             );
-            right_edge = sw_r.x - 10.0 * dp;
+            right_edge = sw_r.x - 8.0 * dp;
             if !panel.master_label.is_empty() {
                 let (lw, lh) =
-                    measure_text_w(atlas, &panel.master_label, 11.5 * dp, true, 72.0 * dp);
+                    measure_text_w(atlas, &panel.master_label, 11.0 * dp, true, 72.0 * dp);
                 list.text(
                     atlas,
                     &panel.master_label,
                     right_edge - lw,
-                    cy + (34.0 * dp - lh) * 0.5,
-                    11.5 * dp,
+                    cy + (header_row_h - lh) * 0.5,
+                    11.0 * dp,
                     true,
                     72.0 * dp,
                     1,
@@ -594,19 +607,24 @@ fn draw_settings_panel(
         if panel.collapsible {
             let hdr_hit = Rect::new(
                 inner_x - 6.0 * dp,
-                cy - 2.0 * dp,
+                cy - 4.0 * dp,
                 (right_edge - inner_x + 6.0 * dp).max(60.0 * dp),
-                36.0 * dp,
+                header_row_h + 8.0 * dp,
             );
-            let hid = next_id(hit_id);
+            let hid = panel_base.wrapping_add(1);
             let (p_hdr, hdr_d) =
                 ctrl.push_hit_bounced(hid, hdr_hit, panel.expand_action.as_str(), true);
             if p_hdr > 0.01 {
-                list.rect_rounded(hdr_d, 12.0 * dp, 2.0, palette.on_surface.with_alpha(0.06));
+                list.rect_rounded(hdr_d, 10.0 * dp, 2.0, palette.on_surface.with_alpha(0.06));
             }
-            let pill_sz = 24.0 * dp;
-            let pill_r = Rect::new(title_x, cy + (34.0 * dp - pill_sz) * 0.5, pill_sz, pill_sz)
-                .scale_centered(ctrl.bounce_scale(hid));
+            let pill_sz = 22.0 * dp;
+            let pill_r = Rect::new(
+                title_x,
+                cy + (header_row_h - pill_sz) * 0.5,
+                pill_sz,
+                pill_sz,
+            )
+            .scale_centered(ctrl.bounce_scale(hid));
             list.rect_rounded(
                 pill_r,
                 pill_sz * 0.5,
@@ -616,13 +634,13 @@ fn draw_settings_panel(
                     .with_alpha(if state.dark { 0.16 } else { 0.11 }),
             );
             let arrow = if panel.expanded { "▾" } else { "▸" };
-            let (_, ah) = measure_text_w(atlas, arrow, 13.0 * dp, true, pill_sz);
+            let (_, ah) = measure_text_w(atlas, arrow, 12.5 * dp, true, pill_sz);
             list.text(
                 atlas,
                 arrow,
                 pill_r.x,
                 pill_r.y + (pill_r.h - ah) * 0.5,
-                13.0 * dp,
+                12.5 * dp,
                 true,
                 pill_sz,
                 1,
@@ -633,20 +651,20 @@ fn draw_settings_panel(
         }
 
         let max_tw = (right_edge - title_x).max(60.0 * dp);
-        let (_, th) = measure_text_w(atlas, &panel.title, 15.5 * dp, true, max_tw);
+        let (_, th) = measure_text_w(atlas, &panel.title, 14.5 * dp, true, max_tw);
         list.text(
             atlas,
             &panel.title,
             title_x,
-            cy + (34.0 * dp - th) * 0.5,
-            15.5 * dp,
+            cy + (header_row_h - th) * 0.5,
+            14.5 * dp,
             true,
             max_tw,
             1,
             0,
             palette.on_surface,
         );
-        cy += 34.0 * dp;
+        cy += header_row_h;
 
         if !panel.subtitle.is_empty() && show_blocks {
             let (_, sh) = list.text(
@@ -654,19 +672,19 @@ fn draw_settings_panel(
                 &panel.subtitle,
                 inner_x,
                 cy,
-                11.5 * dp,
+                11.0 * dp,
                 false,
                 inner_w,
                 4,
                 0,
                 palette.on_surface_variant,
             );
-            cy += sh + 6.0 * dp;
+            cy += sh + 4.0 * dp;
         }
         if show_blocks {
             if liquid && !panel.blocks.is_empty() {
                 list.rect_rounded(
-                    Rect::new(inner_x, cy + 2.0 * dp, inner_w, 0.75 * dp),
+                    Rect::new(inner_x, cy + 1.5 * dp, inner_w, 0.75 * dp),
                     0.0,
                     2.0,
                     palette
@@ -674,7 +692,7 @@ fn draw_settings_panel(
                         .with_alpha(if state.dark { 0.10 } else { 0.07 }),
                 );
             }
-            cy += 8.0 * dp;
+            cy += 6.0 * dp;
         }
     }
 
@@ -682,6 +700,9 @@ fn draw_settings_panel(
         let total_blocks = panel.blocks.len();
         for (idx, (block, &bh)) in panel.blocks.iter().zip(block_heights.iter()).enumerate() {
             let br = Rect::new(inner_x, cy, inner_w, bh);
+            *hit_id = panel_base
+                .wrapping_add(header_slots)
+                .wrapping_add((idx as u32).wrapping_mul(block_stride));
             if is_visible_y(cy, bh, pane_rect, dp) {
                 draw_setting_block(ctrl, state, block, palette, br, dp, hit_id, atlas, list);
                 // Clean iOS 26 inset hairline between adjacent setting rows inside a frosted panel
@@ -702,13 +723,12 @@ fn draw_settings_panel(
                         );
                     }
                 }
-            } else {
-                *hit_id = hit_id.wrapping_add(if single_picker { 1 } else { 24 });
             }
             cy += bh + block_gap;
         }
     }
 
+    *hit_id = panel_base.wrapping_add(panel_stride);
     panel_r.bottom()
 }
 
@@ -763,6 +783,39 @@ fn is_language_picker(chips: &[SettingChip]) -> bool {
         .is_some_and(|chip| chip.action.starts_with("pref.set:language="))
 }
 
+fn option_card_cols(cols_wide: u8, count: usize, width: f32, dp: f32) -> usize {
+    let want = (cols_wide as usize).clamp(1, 5).min(count.max(1));
+    if want == 5 {
+        if width >= 480.0 * dp {
+            5
+        } else if width >= 320.0 * dp {
+            3
+        } else {
+            2
+        }
+    } else if width >= 460.0 * dp {
+        want
+    } else if width >= 320.0 * dp {
+        want.min(3)
+    } else {
+        want.min(2)
+    }
+}
+
+fn option_card_metrics(
+    cols_wide: u8,
+    count: usize,
+    width: f32,
+    dp: f32,
+) -> (usize, f32, f32, bool) {
+    let cols = option_card_cols(cols_wide, count, width, dp);
+    let gap = 6.0 * dp;
+    let cw = (width - gap * (cols.saturating_sub(1) as f32)) / (cols as f32);
+    let compact = cw < 124.0 * dp;
+    let ch = if compact { 70.0 * dp } else { 62.0 * dp };
+    (cols, gap, ch, compact)
+}
+
 fn measure_setting_block_lazy(
     block: &SettingBlock,
     width: f32,
@@ -780,11 +833,11 @@ fn measure_setting_block_lazy(
                 m_pill(atlas, btn_label, 11.5 * dp, false, dp, req) + 10.0 * dp
             };
             let tw = (width - 20.0 * dp - bw).max(80.0 * dp);
-            let (_, th) = m_text(atlas, text, 11.5 * dp, false, tw, 5, req);
-            (th + 18.0 * dp).max(if btn_label.is_empty() {
-                34.0 * dp
+            let (_, th) = m_text(atlas, text, 11.0 * dp, false, tw, 5, req);
+            (th + 12.0 * dp).max(if btn_label.is_empty() {
+                28.0 * dp
             } else {
-                44.0 * dp
+                36.0 * dp
             })
         }
         SettingBlock::ActionRow {
@@ -799,10 +852,10 @@ fn measure_setting_block_lazy(
             let mut right_w = if badge.is_empty() {
                 0.0
             } else {
-                m_text(atlas, badge, 11.0 * dp, true, 160.0 * dp, 1, req).0 + 22.0 * dp
+                m_text(atlas, badge, 10.5 * dp, true, 160.0 * dp, 1, req).0 + 20.0 * dp
             };
             for b in buttons {
-                right_w += m_pill(atlas, &b.label, 12.0 * dp, false, dp, req) + 6.0 * dp;
+                right_w += m_pill(atlas, &b.label, 11.5 * dp, false, dp, req) + 6.0 * dp;
             }
             let stacked = narrow || right_w > width * 0.54;
             let text_w = if stacked {
@@ -814,22 +867,22 @@ fn measure_setting_block_lazy(
             let dh = if detail.is_empty() {
                 0.0
             } else {
-                m_text(atlas, detail, 11.5 * dp, false, text_w, 5, req).1 + 4.0 * dp
+                m_text(atlas, detail, 11.0 * dp, false, text_w, 5, req).1 + 2.0 * dp
             };
             let text_h = th + dh;
             if stacked && (!buttons.is_empty() || !badge.is_empty()) {
-                let mut flow = FlowLayout::new(0.0, width, 0.0, 32.0 * dp, 6.0 * dp, 6.0 * dp);
+                let mut flow = FlowLayout::new(0.0, width, 0.0, 28.0 * dp, 5.0 * dp, 5.0 * dp);
                 if !badge.is_empty() {
                     let bw =
-                        m_text(atlas, badge, 11.0 * dp, true, 180.0 * dp, 1, req).0 + 18.0 * dp;
+                        m_text(atlas, badge, 10.5 * dp, true, 180.0 * dp, 1, req).0 + 16.0 * dp;
                     flow.place(bw);
                 }
                 for b in buttons {
-                    flow.place(m_pill(atlas, &b.label, 12.0 * dp, false, dp, req));
+                    flow.place(m_pill(atlas, &b.label, 11.5 * dp, false, dp, req));
                 }
-                text_h + 10.0 * dp + flow.bottom() + 4.0 * dp
+                text_h + 6.0 * dp + flow.bottom() + 2.0 * dp
             } else {
-                text_h.max(38.0 * dp) + 4.0 * dp
+                text_h.max(32.0 * dp) + 2.0 * dp
             }
         }
         SettingBlock::ToggleRow {
@@ -838,19 +891,19 @@ fn measure_setting_block_lazy(
             warning,
             ..
         } => {
-            let text_w = (width - 54.0 * dp).max(80.0 * dp);
+            let text_w = (width - 52.0 * dp).max(80.0 * dp);
             let (_, th) = m_text(atlas, title, 13.0 * dp, true, text_w, 2, req);
             let dh = if detail.is_empty() {
                 0.0
             } else {
-                m_text(atlas, detail, 11.5 * dp, false, text_w, 4, req).1 + 4.0 * dp
+                m_text(atlas, detail, 11.0 * dp, false, text_w, 4, req).1 + 2.0 * dp
             };
             let wh = if warning.is_empty() {
                 0.0
             } else {
-                m_text(atlas, warning, 11.0 * dp, false, width, 3, req).1 + 6.0 * dp
+                m_text(atlas, warning, 10.5 * dp, false, width, 3, req).1 + 4.0 * dp
             };
-            (th + dh).max(34.0 * dp) + wh + 4.0 * dp
+            (th + dh).max(30.0 * dp) + wh + 2.0 * dp
         }
         SettingBlock::ChipsRow {
             title,
@@ -874,74 +927,68 @@ fn measure_setting_block_lazy(
                 } else {
                     (width - trig_w - 12.0 * dp).max(90.0 * dp)
                 };
-                let title_px = if is_language_picker(chips) {
-                    15.5
-                } else {
-                    13.0
-                } * dp;
+                let language = is_language_picker(chips);
+                let title_px = if language { 15.5 } else { 13.0 } * dp;
                 let (_, th) = m_text(atlas, title, title_px, true, text_w, 2, req);
                 let dh = if detail.is_empty() {
                     0.0
                 } else {
-                    m_text(atlas, detail, 11.5 * dp, false, text_w, 4, req).1 + 4.0 * dp
+                    m_text(atlas, detail, 11.0 * dp, false, text_w, 4, req).1 + 2.0 * dp
                 };
                 let wh = if warning.is_empty() {
                     0.0
                 } else {
-                    m_text(atlas, warning, 11.0 * dp, false, width, 3, req).1 + 6.0 * dp
+                    m_text(atlas, warning, 10.5 * dp, false, width, 3, req).1 + 4.0 * dp
                 };
+                let trig_h = if stacked || language { 36.0 } else { 30.0 } * dp;
                 let body_h = if stacked {
-                    th + dh + 8.0 * dp + 36.0 * dp
+                    th + dh + 6.0 * dp + trig_h
                 } else {
-                    (th + dh).max(38.0 * dp)
+                    (th + dh).max(if language { 38.0 } else { 32.0 } * dp)
                 };
-                return body_h + wh + 4.0 * dp;
+                return body_h + wh + 2.0 * dp;
             }
             let mut h = 0.0;
             if !title.is_empty() {
                 let (_, th) = m_text(atlas, title, 13.0 * dp, true, width, 2, req);
-                h += th + 3.0 * dp;
+                h += th + 2.0 * dp;
             }
             if !detail.is_empty() {
-                let (_, dh) = m_text(atlas, detail, 11.5 * dp, false, width, 4, req);
-                h += dh + 6.0 * dp;
+                let (_, dh) = m_text(atlas, detail, 11.0 * dp, false, width, 4, req);
+                h += dh + 4.0 * dp;
             }
             if !chips.is_empty() {
-                let mut flow = FlowLayout::new(0.0, width, 0.0, 32.0 * dp, 6.0 * dp, 6.0 * dp);
+                let mut flow = FlowLayout::new(0.0, width, 0.0, 28.0 * dp, 5.0 * dp, 5.0 * dp);
                 for ch in chips {
-                    flow.place(m_pill(atlas, &ch.label, 11.5 * dp, false, dp, req));
+                    flow.place(m_pill(atlas, &ch.label, 11.0 * dp, false, dp, req));
                 }
-                h += flow.bottom() + 4.0 * dp;
+                h += flow.bottom() + 2.0 * dp;
             }
             if !warning.is_empty() {
-                let (_, wh) = m_text(atlas, warning, 11.0 * dp, false, width, 3, req);
+                let (_, wh) = m_text(atlas, warning, 10.5 * dp, false, width, 3, req);
                 h += wh + 4.0 * dp;
             }
-            h.max(36.0 * dp)
+            h.max(30.0 * dp)
         }
         SettingBlock::OptionCards { cols_wide, cards } => {
             if cards.is_empty() {
                 return 0.0;
             }
-            let cols = if width >= 540.0 * dp {
-                (*cols_wide as usize).clamp(1, 4)
-            } else {
-                (*cols_wide as usize).min(2).max(1)
-            };
+            let (cols, gap, ch, _) = option_card_metrics(*cols_wide, cards.len(), width, dp);
             let rows = (cards.len() + cols - 1) / cols;
-            rows as f32 * 76.0 * dp + (rows.saturating_sub(1)) as f32 * 8.0 * dp
+            rows as f32 * ch + (rows.saturating_sub(1)) as f32 * gap
         }
         SettingBlock::MeterBar { metrics, .. } => {
             if width < 360.0 * dp && metrics.len() >= 3 {
-                68.0 * dp
+                58.0 * dp
             } else {
-                40.0 * dp
+                34.0 * dp
             }
         }
         SettingBlock::KeyValueGrid { pairs } => {
             let cols = if width >= 460.0 * dp { 2 } else { 1 };
             let rows = (pairs.len() + cols - 1) / cols;
-            rows as f32 * 26.0 * dp + 14.0 * dp
+            rows as f32 * 22.0 * dp + 10.0 * dp
         }
         SettingBlock::SliderBlock {
             title,
@@ -961,45 +1008,45 @@ fn measure_setting_block_lazy(
                     2,
                     req,
                 );
-                h += th.max(24.0 * dp) + 4.0 * dp;
+                h += th.max(22.0 * dp) + 2.0 * dp;
             }
             if !detail.is_empty() {
-                let (_, dh) = m_text(atlas, detail, 11.5 * dp, false, width, 4, req);
-                h += dh + 6.0 * dp;
+                let (_, dh) = m_text(atlas, detail, 11.0 * dp, false, width, 4, req);
+                h += dh + 4.0 * dp;
             }
-            h += 38.0 * dp; // draggable slider track + stepper row
+            h += 32.0 * dp; // draggable slider track + stepper row
             if !presets.is_empty() {
-                let mut flow = FlowLayout::new(0.0, width, 0.0, 30.0 * dp, 6.0 * dp, 6.0 * dp);
+                let mut flow = FlowLayout::new(0.0, width, 0.0, 26.0 * dp, 5.0 * dp, 5.0 * dp);
                 for p in presets {
-                    flow.place(m_pill(atlas, &p.label, 11.5 * dp, false, dp, req));
+                    flow.place(m_pill(atlas, &p.label, 11.0 * dp, false, dp, req));
                 }
-                h += 6.0 * dp + flow.bottom();
+                h += 4.0 * dp + flow.bottom();
             }
             if !warning.is_empty() {
-                let (_, wh) = m_text(atlas, warning, 11.0 * dp, false, width, 3, req);
-                h += 6.0 * dp + wh;
+                let (_, wh) = m_text(atlas, warning, 10.5 * dp, false, width, 3, req);
+                h += 4.0 * dp + wh;
             }
-            h + 4.0 * dp
+            h + 2.0 * dp
         }
-        SettingBlock::RamBar { .. } => 26.0 * dp,
+        SettingBlock::RamBar { .. } => 24.0 * dp,
         SettingBlock::HeroHeader {
             thumb_id, subtitle, ..
         } => {
             if *thumb_id != 0 && atlas.has_thumb(*thumb_id) {
                 let banner_h = (width * 0.40).clamp(110.0 * dp, 188.0 * dp);
-                let (_, sh) = m_text(atlas, subtitle, 12.0 * dp, false, width, 4, req);
-                banner_h + 12.0 * dp + 26.0 * dp + sh + 34.0 * dp
+                let (_, sh) = m_text(atlas, subtitle, 11.5 * dp, false, width, 4, req);
+                banner_h + 10.0 * dp + 24.0 * dp + sh + 30.0 * dp
             } else {
-                let tw = (width - 68.0 * dp).max(80.0 * dp);
-                let (_, sh) = m_text(atlas, subtitle, 12.0 * dp, false, tw, 4, req);
-                (sh + 52.0 * dp).max(76.0 * dp)
+                let tw = (width - 58.0 * dp).max(80.0 * dp);
+                let (_, sh) = m_text(atlas, subtitle, 11.5 * dp, false, tw, 4, req);
+                (sh + 42.0 * dp).max(62.0 * dp)
             }
         }
         SettingBlock::Divider { label } => {
             if label.is_empty() {
-                8.0 * dp
+                6.0 * dp
             } else {
-                26.0 * dp
+                22.0 * dp
             }
         }
     }
@@ -1064,9 +1111,9 @@ fn draw_setting_block(
                 let bw = measure_pill_w(atlas, btn_label, 11.5 * dp, false, dp);
                 let br = Rect::new(
                     r.right() - 10.0 * dp - bw,
-                    r.y + (r.h - 30.0 * dp) * 0.5,
+                    r.y + (r.h - 28.0 * dp) * 0.5,
                     bw,
-                    30.0 * dp,
+                    28.0 * dp,
                 );
                 let hid = next_id(hit_id);
                 let (p, br_d) = ctrl.push_hit_bounced(hid, br, btn_action.as_str(), true);
@@ -1085,13 +1132,13 @@ fn draw_setting_block(
                 );
                 max_tw = (br.x - r.x - 18.0 * dp).max(60.0 * dp);
             }
-            let (_, th) = measure_text_multiline(atlas, text, 11.5 * dp, false, max_tw, 5);
+            let (_, th) = measure_text_multiline(atlas, text, 11.0 * dp, false, max_tw, 5);
             list.text(
                 atlas,
                 text,
                 r.x + 10.0 * dp,
                 r.y + (r.h - th) * 0.5,
-                11.5 * dp,
+                11.0 * dp,
                 false,
                 max_tw,
                 5,
@@ -1111,10 +1158,10 @@ fn draw_setting_block(
             let mut right_w = if badge.is_empty() {
                 0.0
             } else {
-                measure_text_w(atlas, badge, 11.0 * dp, true, 160.0 * dp).0 + 22.0 * dp
+                measure_text_w(atlas, badge, 10.5 * dp, true, 160.0 * dp).0 + 20.0 * dp
             };
             for b in buttons {
-                right_w += measure_pill_w(atlas, &b.label, 12.0 * dp, false, dp) + 6.0 * dp;
+                right_w += measure_pill_w(atlas, &b.label, 11.5 * dp, false, dp) + 6.0 * dp;
             }
             let stacked = narrow || right_w > r.w * 0.54;
             let tx = r.x + icon_w;
@@ -1135,7 +1182,7 @@ fn draw_setting_block(
                 atlas,
                 title,
                 tx,
-                r.y + 2.0 * dp,
+                r.y + 1.0 * dp,
                 13.0 * dp,
                 true,
                 text_w,
@@ -1143,50 +1190,50 @@ fn draw_setting_block(
                 0,
                 palette.on_surface,
             );
-            let mut text_bottom = r.y + 2.0 * dp + th;
+            let mut text_bottom = r.y + 1.0 * dp + th;
             if !detail.is_empty() {
                 let (_, dh) = list.text(
                     atlas,
                     detail,
                     tx,
-                    text_bottom + 4.0 * dp,
-                    11.5 * dp,
+                    text_bottom + 2.0 * dp,
+                    11.0 * dp,
                     false,
                     text_w,
                     5,
                     0,
                     palette.on_surface_variant,
                 );
-                text_bottom += 4.0 * dp + dh;
+                text_bottom += 2.0 * dp + dh;
             }
 
             if stacked {
                 let mut flow = FlowLayout::new(
                     r.x,
                     r.right(),
-                    text_bottom + 8.0 * dp,
-                    32.0 * dp,
-                    6.0 * dp,
-                    6.0 * dp,
+                    text_bottom + 6.0 * dp,
+                    28.0 * dp,
+                    5.0 * dp,
+                    5.0 * dp,
                 );
                 if !badge.is_empty() {
                     let bw =
-                        measure_text_w(atlas, badge, 11.0 * dp, true, 180.0 * dp).0 + 18.0 * dp;
+                        measure_text_w(atlas, badge, 10.5 * dp, true, 180.0 * dp).0 + 16.0 * dp;
                     let br = flow.place(bw);
-                    let b_centered = Rect::new(br.x, br.y + 4.0 * dp, br.w, 24.0 * dp);
+                    let b_centered = Rect::new(br.x, br.y + 3.0 * dp, br.w, 22.0 * dp);
                     draw_badge(
                         b_centered,
                         badge,
                         palette.selected,
                         palette.primary,
-                        11.0 * dp,
+                        10.5 * dp,
                         true,
                         atlas,
                         list,
                     );
                 }
                 for b in buttons {
-                    let br = flow.place(measure_pill_w(atlas, &b.label, 12.0 * dp, false, dp));
+                    let br = flow.place(measure_pill_w(atlas, &b.label, 11.5 * dp, false, dp));
                     let hid = next_id(hit_id);
                     let (p, br_d) = ctrl.push_hit_bounced(hid, br, b.action.as_str(), b.enabled);
                     draw_pill_button(
@@ -1206,8 +1253,8 @@ fn draw_setting_block(
             } else {
                 let mut rx = r.right();
                 for b in buttons.iter().rev() {
-                    let bw = measure_pill_w(atlas, &b.label, 12.0 * dp, false, dp);
-                    let br = Rect::new(rx - bw, r.y + (r.h - 34.0 * dp) * 0.5, bw, 34.0 * dp);
+                    let bw = measure_pill_w(atlas, &b.label, 11.5 * dp, false, dp);
+                    let br = Rect::new(rx - bw, r.y + (r.h - 30.0 * dp) * 0.5, bw, 30.0 * dp);
                     let hid = next_id(hit_id);
                     let (p, br_d) = ctrl.push_hit_bounced(hid, br, b.action.as_str(), b.enabled);
                     draw_pill_button(
@@ -1227,14 +1274,14 @@ fn draw_setting_block(
                 }
                 if !badge.is_empty() {
                     let bw =
-                        measure_text_w(atlas, badge, 11.0 * dp, true, 160.0 * dp).0 + 18.0 * dp;
-                    let br = Rect::new(rx - bw, r.y + (r.h - 24.0 * dp) * 0.5, bw, 24.0 * dp);
+                        measure_text_w(atlas, badge, 10.5 * dp, true, 160.0 * dp).0 + 16.0 * dp;
+                    let br = Rect::new(rx - bw, r.y + (r.h - 22.0 * dp) * 0.5, bw, 22.0 * dp);
                     draw_badge(
                         br,
                         badge,
                         palette.selected,
                         palette.primary,
-                        11.0 * dp,
+                        10.5 * dp,
                         true,
                         atlas,
                         list,
@@ -1250,14 +1297,14 @@ fn draw_setting_block(
             action,
             warning,
         } => {
-            let sw_w = if liquid { 48.0 * dp } else { 40.0 * dp };
-            let sw_h = if liquid { 26.0 * dp } else { 24.0 * dp };
-            let text_w = (r.w - sw_w - 16.0 * dp).max(80.0 * dp);
+            let sw_w = if liquid { 44.0 * dp } else { 38.0 * dp };
+            let sw_h = if liquid { 24.0 * dp } else { 22.0 * dp };
+            let text_w = (r.w - sw_w - 14.0 * dp).max(80.0 * dp);
             let (_, th) = list.text(
                 atlas,
                 title,
                 r.x,
-                r.y + 2.0 * dp,
+                r.y + 1.0 * dp,
                 13.0 * dp,
                 true,
                 text_w,
@@ -1265,28 +1312,28 @@ fn draw_setting_block(
                 0,
                 palette.on_surface,
             );
-            let mut cy = r.y + 2.0 * dp + th;
+            let mut cy = r.y + 1.0 * dp + th;
             if !detail.is_empty() {
                 let (_, dh) = list.text(
                     atlas,
                     detail,
                     r.x,
-                    cy + 4.0 * dp,
-                    11.5 * dp,
+                    cy + 2.0 * dp,
+                    11.0 * dp,
                     false,
                     text_w,
                     4,
                     0,
                     palette.on_surface_variant,
                 );
-                cy += 4.0 * dp + dh;
+                cy += 2.0 * dp + dh;
             }
-            let sw_y = r.y + ((cy - r.y).max(34.0 * dp) - sw_h) * 0.5;
+            let sw_y = r.y + ((cy - r.y).max(30.0 * dp) - sw_h) * 0.5;
             let sw_r = Rect::new(r.right() - sw_w, sw_y, sw_w, sw_h);
             let hid = next_id(hit_id);
             let p_sw = ctrl.push_hit(
                 hid,
-                Rect::new(r.x, r.y, r.w, (cy - r.y).max(36.0 * dp)),
+                Rect::new(r.x, r.y, r.w, (cy - r.y).max(32.0 * dp)),
                 action.as_str(),
                 *enabled,
             );
@@ -1306,8 +1353,8 @@ fn draw_setting_block(
                     atlas,
                     warning,
                     r.x,
-                    cy + 6.0 * dp,
-                    11.0 * dp,
+                    cy + 4.0 * dp,
+                    10.5 * dp,
                     false,
                     r.w,
                     3,
@@ -1369,25 +1416,25 @@ fn draw_setting_block(
                         atlas,
                         detail,
                         r.x,
-                        text_bottom + 4.0 * dp,
-                        11.5 * dp,
+                        text_bottom + 2.0 * dp,
+                        11.0 * dp,
                         false,
                         text_w,
                         4,
                         0,
                         palette.on_surface_variant,
                     );
-                    text_bottom += 4.0 * dp + dh;
+                    text_bottom += 2.0 * dp + dh;
                 }
 
-                let trig_h = if stacked || language { 36.0 } else { 34.0 } * dp;
+                let trig_h = if stacked || language { 36.0 } else { 30.0 } * dp;
                 let trig_r = if stacked {
-                    Rect::new(r.x, text_bottom + 8.0 * dp, r.w, trig_h)
+                    Rect::new(r.x, text_bottom + 6.0 * dp, r.w, trig_h)
                 } else {
                     let row_h = if centered {
                         r.h
                     } else {
-                        (text_bottom - r.y).max(38.0 * dp)
+                        (text_bottom - r.y).max(if language { 38.0 } else { 32.0 } * dp)
                     };
                     Rect::new(
                         r.right() - trig_w,
@@ -1530,7 +1577,7 @@ fn draw_setting_block(
                     0,
                     palette.on_surface,
                 );
-                cy += th + 3.0 * dp;
+                cy += th + 2.0 * dp;
             }
             if !detail.is_empty() {
                 let (_, dh) = list.text(
@@ -1538,19 +1585,19 @@ fn draw_setting_block(
                     detail,
                     r.x,
                     cy,
-                    11.5 * dp,
+                    11.0 * dp,
                     false,
                     r.w,
                     4,
                     0,
                     palette.on_surface_variant,
                 );
-                cy += dh + 6.0 * dp;
+                cy += dh + 4.0 * dp;
             }
             if !chips.is_empty() {
-                let mut flow = FlowLayout::new(r.x, r.right(), cy, 32.0 * dp, 6.0 * dp, 6.0 * dp);
+                let mut flow = FlowLayout::new(r.x, r.right(), cy, 28.0 * dp, 5.0 * dp, 5.0 * dp);
                 for ch in chips {
-                    let cw = measure_pill_w(atlas, &ch.label, 11.5 * dp, false, dp);
+                    let cw = measure_pill_w(atlas, &ch.label, 11.0 * dp, false, dp);
                     let cr = flow.place(cw);
                     let hid = next_id(hit_id);
                     let (p, cr_d) = ctrl.push_hit_bounced(hid, cr, ch.action.as_str(), ch.enabled);
@@ -1574,13 +1621,13 @@ fn draw_setting_block(
                             );
                         }
                         let (_, th) =
-                            measure_text_w(atlas, &ch.label, 11.5 * dp, true, cr_d.w - 12.0 * dp);
+                            measure_text_w(atlas, &ch.label, 11.0 * dp, true, cr_d.w - 12.0 * dp);
                         list.text(
                             atlas,
                             &ch.label,
                             cr_d.x + 6.0 * dp,
                             cr_d.y + (cr_d.h - th) * 0.5,
-                            11.5 * dp,
+                            11.0 * dp,
                             true,
                             cr_d.w - 12.0 * dp,
                             1,
@@ -1607,7 +1654,7 @@ fn draw_setting_block(
                         );
                     }
                 }
-                cy = flow.bottom() + 4.0 * dp;
+                cy = flow.bottom() + 2.0 * dp;
             }
             if !warning.is_empty() {
                 list.text(
@@ -1615,7 +1662,7 @@ fn draw_setting_block(
                     warning,
                     r.x,
                     cy + 2.0 * dp,
-                    11.0 * dp,
+                    10.5 * dp,
                     false,
                     r.w,
                     3,
@@ -1628,15 +1675,9 @@ fn draw_setting_block(
             if cards.is_empty() {
                 return;
             }
-            let cols = if r.w >= 540.0 * dp {
-                (*cols_wide as usize).clamp(1, 4)
-            } else {
-                (*cols_wide as usize).min(2).max(1)
-            };
-            let gap = 8.0 * dp;
+            let (cols, gap, ch, compact) = option_card_metrics(*cols_wide, cards.len(), r.w, dp);
             let cw = (r.w - gap * (cols.saturating_sub(1) as f32)) / (cols as f32);
-            let ch = 76.0 * dp;
-            let rad = if liquid { 18.0 * dp } else { 10.0 * dp };
+            let rad = if liquid { 15.0 * dp } else { 9.0 * dp };
             for (i, card) in cards.iter().enumerate() {
                 let col = i % cols;
                 let row = i / cols;
@@ -1647,7 +1688,12 @@ fn draw_setting_block(
                     ch,
                 );
                 let hid = next_id(hit_id);
-                let (p, cr) = ctrl.push_hit_bounced(hid, cr_raw, card.action.as_str(), true);
+                let (p, cr) = ctrl.push_hit_bounced(
+                    hid,
+                    cr_raw,
+                    card.action.as_str(),
+                    !card.action.is_empty(),
+                );
                 let fill = if card.selected {
                     palette
                         .primary
@@ -1685,49 +1731,122 @@ fn draw_setting_block(
                     );
                 }
 
-                let ix = cr.x + 11.0 * dp;
-                let mut max_tw = cr.w - 22.0 * dp;
-                if !card.tag.is_empty() {
-                    let tw_tag =
-                        measure_text_w(atlas, &card.tag, 9.5 * dp, true, 72.0 * dp).0 + 12.0 * dp;
-                    let tr = Rect::new(
-                        cr.right() - 8.0 * dp - tw_tag,
-                        cr.y + 8.0 * dp,
-                        tw_tag,
-                        18.0 * dp,
+                let pad_x = if compact { 8.0 * dp } else { 10.0 * dp };
+                let ix = cr.x + pad_x;
+                let inner_cw = (cr.w - pad_x * 2.0).max(36.0 * dp);
+                let (tbg, tfg) = if card.selected || card.highlighted_tag {
+                    (palette.primary, palette.on_primary)
+                } else {
+                    (palette.selected, palette.on_surface_variant)
+                };
+                if compact {
+                    list.text(
+                        atlas,
+                        &card.title,
+                        ix,
+                        cr.y + 6.0 * dp,
+                        11.5 * dp,
+                        true,
+                        inner_cw,
+                        1,
+                        0,
+                        palette.on_surface,
                     );
-                    let (tbg, tfg) = if card.selected || card.highlighted_tag {
-                        (palette.primary, palette.on_primary)
+                    let mut sum_y = cr.y + 23.0 * dp;
+                    if !card.tag.is_empty() {
+                        let tw_tag = (measure_text_w(atlas, &card.tag, 9.0 * dp, true, inner_cw).0
+                            + 10.0 * dp)
+                            .min(inner_cw);
+                        let tr = Rect::new(ix, sum_y, tw_tag, 15.0 * dp);
+                        draw_badge(tr, &card.tag, tbg, tfg, 9.0 * dp, true, atlas, list);
+                        sum_y += 18.0 * dp;
+                    }
+                    list.text(
+                        atlas,
+                        &card.summary,
+                        ix,
+                        sum_y,
+                        9.5 * dp,
+                        false,
+                        inner_cw,
+                        2,
+                        0,
+                        palette.on_surface_variant,
+                    );
+                } else {
+                    let tw_tag = if card.tag.is_empty() {
+                        0.0
                     } else {
-                        (palette.selected, palette.on_surface_variant)
+                        (measure_text_w(atlas, &card.tag, 9.0 * dp, true, 68.0 * dp).0 + 10.0 * dp)
+                            .min(inner_cw)
                     };
-                    draw_badge(tr, &card.tag, tbg, tfg, 9.5 * dp, true, atlas, list);
-                    max_tw = (tr.x - ix - 4.0 * dp).max(36.0 * dp);
+                    let stack_tag =
+                        !card.tag.is_empty() && inner_cw - tw_tag - 4.0 * dp < 48.0 * dp;
+                    if stack_tag {
+                        list.text(
+                            atlas,
+                            &card.title,
+                            ix,
+                            cr.y + 6.0 * dp,
+                            11.5 * dp,
+                            true,
+                            inner_cw,
+                            1,
+                            0,
+                            palette.on_surface,
+                        );
+                        let tr = Rect::new(ix, cr.y + 23.0 * dp, tw_tag, 14.0 * dp);
+                        draw_badge(tr, &card.tag, tbg, tfg, 8.5 * dp, true, atlas, list);
+                        list.text(
+                            atlas,
+                            &card.summary,
+                            ix,
+                            cr.y + 40.0 * dp,
+                            9.5 * dp,
+                            false,
+                            inner_cw,
+                            1,
+                            0,
+                            palette.on_surface_variant,
+                        );
+                    } else {
+                        let mut max_tw = inner_cw;
+                        if !card.tag.is_empty() {
+                            let tr = Rect::new(
+                                cr.right() - pad_x - tw_tag,
+                                cr.y + 6.0 * dp,
+                                tw_tag,
+                                16.0 * dp,
+                            );
+                            draw_badge(tr, &card.tag, tbg, tfg, 9.0 * dp, true, atlas, list);
+                            max_tw = (tr.x - ix - 4.0 * dp).max(0.0);
+                        }
+                        list.text(
+                            atlas,
+                            &card.title,
+                            ix,
+                            cr.y + 7.0 * dp,
+                            12.0 * dp,
+                            true,
+                            max_tw,
+                            1,
+                            0,
+                            palette.on_surface,
+                        );
+                        list.text(
+                            atlas,
+                            &card.summary,
+                            ix,
+                            cr.y + 27.0 * dp,
+                            10.0 * dp,
+                            false,
+                            inner_cw,
+                            2,
+                            0,
+                            palette.on_surface_variant,
+                        );
+                    }
                 }
-                list.text(
-                    atlas,
-                    &card.title,
-                    ix,
-                    cr.y + 9.0 * dp,
-                    12.5 * dp,
-                    true,
-                    max_tw,
-                    1,
-                    0,
-                    palette.on_surface,
-                );
-                list.text(
-                    atlas,
-                    &card.summary,
-                    ix,
-                    cr.y + 32.0 * dp,
-                    10.5 * dp,
-                    false,
-                    cr.w - 22.0 * dp,
-                    2,
-                    0,
-                    palette.on_surface_variant,
-                );
             }
         }
         SettingBlock::MeterBar {
@@ -1750,12 +1869,8 @@ fn draw_setting_block(
                 1.0 * dp,
             );
             let mut x = r.x + 10.0 * dp;
-            let row_y = r.y
-                + if r.h > 50.0 * dp {
-                    14.0 * dp
-                } else {
-                    r.h * 0.5
-                };
+            let stacked_meter = r.h > 46.0 * dp;
+            let row_y = r.y + if stacked_meter { 13.0 * dp } else { r.h * 0.5 };
             for m in metrics {
                 let (lw, lh) = measure_text_w(atlas, &m.label, 11.0 * dp, false, 64.0 * dp);
                 list.text(
@@ -1787,15 +1902,15 @@ fn draw_setting_block(
             }
             if !toggle_label.is_empty() {
                 let bw =
-                    measure_text_w(atlas, toggle_label, 11.5 * dp, true, 160.0 * dp).0 + 18.0 * dp;
-                let br = if r.h > 50.0 * dp {
-                    Rect::new(r.x + 10.0 * dp, r.bottom() - 32.0 * dp, bw, 26.0 * dp)
+                    measure_text_w(atlas, toggle_label, 11.0 * dp, true, 160.0 * dp).0 + 16.0 * dp;
+                let br = if stacked_meter {
+                    Rect::new(r.x + 10.0 * dp, r.bottom() - 28.0 * dp, bw, 24.0 * dp)
                 } else {
                     Rect::new(
-                        r.right() - 8.0 * dp - bw,
-                        r.y + (r.h - 28.0 * dp) * 0.5,
+                        r.right() - 6.0 * dp - bw,
+                        r.y + (r.h - 24.0 * dp) * 0.5,
                         bw,
-                        28.0 * dp,
+                        24.0 * dp,
                     )
                 };
                 let hid = next_id(hit_id);
@@ -1837,14 +1952,14 @@ fn draw_setting_block(
                 let col = i % cols;
                 let row = i / cols;
                 let px = r.x + 10.0 * dp + (col as f32) * (cw + gap);
-                let py = r.y + 8.0 * dp + (row as f32) * 26.0 * dp;
+                let py = r.y + 6.0 * dp + (row as f32) * 22.0 * dp;
                 let kw = cw * 0.44;
                 list.text(
                     atlas,
                     k,
                     px,
                     py,
-                    11.5 * dp,
+                    11.0 * dp,
                     false,
                     kw,
                     1,
@@ -1856,7 +1971,7 @@ fn draw_setting_block(
                     v,
                     px + kw,
                     py,
-                    11.5 * dp,
+                    11.0 * dp,
                     true,
                     cw - kw,
                     1,
@@ -1893,22 +2008,22 @@ fn draw_setting_block(
                 let mut ty = cy;
                 if !title.is_empty() {
                     let (_, th) = measure_text_multiline(atlas, title, 13.0 * dp, true, title_w, 2);
-                    ty += th.max(24.0 * dp) + 4.0 * dp;
+                    ty += th.max(22.0 * dp) + 2.0 * dp;
                 }
                 if !detail.is_empty() {
-                    let (_, dh) = measure_text_multiline(atlas, detail, 11.5 * dp, false, r.w, 4);
-                    ty += dh + 6.0 * dp;
+                    let (_, dh) = measure_text_multiline(atlas, detail, 11.0 * dp, false, r.w, 4);
+                    ty += dh + 4.0 * dp;
                 }
                 ty
             };
 
             let track_rect = Rect::new(
                 r.x + 10.0 * dp,
-                track_y_est + 6.0 * dp,
+                track_y_est + 4.0 * dp,
                 (r.w - 20.0 * dp).max(60.0 * dp),
-                24.0 * dp,
+                22.0 * dp,
             );
-            let hit_rect = Rect::new(r.x, track_y_est - 2.0 * dp, r.w, 40.0 * dp);
+            let hit_rect = Rect::new(r.x, track_y_est - 2.0 * dp, r.w, 34.0 * dp);
             let dragged = ctrl.push_slider(
                 *id,
                 track_rect,
@@ -1931,7 +2046,7 @@ fn draw_setting_block(
                     atlas,
                     title,
                     r.x,
-                    cy + 2.0 * dp,
+                    cy + 1.0 * dp,
                     13.0 * dp,
                     true,
                     title_w,
@@ -1941,10 +2056,10 @@ fn draw_setting_block(
                 );
 
                 // Stepper pill
-                let st_r = Rect::new(r.right() - stepper_w, cy - 2.0 * dp, stepper_w, 28.0 * dp);
+                let st_r = Rect::new(r.right() - stepper_w, cy - 2.0 * dp, stepper_w, 26.0 * dp);
                 list.rect_bordered(
                     st_r,
-                    14.0 * dp,
+                    13.0 * dp,
                     2.0,
                     palette
                         .on_surface
@@ -1956,7 +2071,7 @@ fn draw_setting_block(
                     },
                     0.85 * dp,
                 );
-                let btn_w = 28.0 * dp;
+                let btn_w = 26.0 * dp;
                 let dec_r = Rect::new(st_r.x, st_r.y, btn_w, st_r.h);
                 let inc_r = Rect::new(st_r.right() - btn_w, st_r.y, btn_w, st_r.h);
                 let mid_r = Rect::new(
@@ -1966,10 +2081,13 @@ fn draw_setting_block(
                     st_r.h,
                 );
 
-                let can_dec = disp_val > *min;
-                let can_inc = disp_val < *max;
-                let prev_val = (disp_val - *step).clamp(*min, *max);
-                let next_val = (disp_val + *step).clamp(*min, *max);
+                let lo = (*min).min(*max);
+                let hi = (*min).max(*max);
+                let clamped_val = disp_val.clamp(lo, hi);
+                let can_dec = clamped_val > lo;
+                let can_inc = clamped_val < hi;
+                let prev_val = clamped_val.saturating_sub(*step).clamp(lo, hi);
+                let next_val = clamped_val.saturating_add(*step).clamp(lo, hi);
 
                 let hid_d = next_id(hit_id);
                 let (_, dec_d) = ctrl.push_hit_bounced(
@@ -1982,7 +2100,7 @@ fn draw_setting_block(
                     atlas,
                     "−",
                     dec_d.x,
-                    dec_d.y + 5.0 * dp,
+                    dec_d.y + 4.0 * dp,
                     13.0 * dp,
                     true,
                     dec_d.w,
@@ -2004,7 +2122,7 @@ fn draw_setting_block(
                     atlas,
                     "+",
                     inc_d.x,
-                    inc_d.y + 5.0 * dp,
+                    inc_d.y + 4.0 * dp,
                     13.0 * dp,
                     true,
                     inc_d.w,
@@ -2019,13 +2137,13 @@ fn draw_setting_block(
                     let hid_e = next_id(hit_id);
                     ctrl.push_hit(hid_e, mid_r, edit_action.as_str(), true);
                 }
-                let (_, vh) = measure_text_w(atlas, &disp_str, 11.5 * dp, true, mid_r.w);
+                let (_, vh) = measure_text_w(atlas, &disp_str, 11.0 * dp, true, mid_r.w);
                 list.text(
                     atlas,
                     &disp_str,
                     mid_r.x,
                     mid_r.y + (mid_r.h - vh) * 0.5,
-                    11.5 * dp,
+                    11.0 * dp,
                     true,
                     mid_r.w,
                     1,
@@ -2037,7 +2155,7 @@ fn draw_setting_block(
                     },
                 );
 
-                cy += th.max(24.0 * dp) + 4.0 * dp;
+                cy += th.max(22.0 * dp) + 2.0 * dp;
             }
 
             if !detail.is_empty() {
@@ -2046,7 +2164,7 @@ fn draw_setting_block(
                     detail,
                     r.x,
                     cy,
-                    11.5 * dp,
+                    11.0 * dp,
                     false,
                     r.w,
                     4,
@@ -2067,14 +2185,14 @@ fn draw_setting_block(
                 dp,
                 list,
             );
-            cy = track_y_est + 38.0 * dp;
+            cy = track_y_est + 32.0 * dp;
 
             // Quick preset chips
             if !presets.is_empty() {
                 let mut flow =
-                    FlowLayout::new(r.x, r.right(), cy + 6.0 * dp, 30.0 * dp, 6.0 * dp, 6.0 * dp);
+                    FlowLayout::new(r.x, r.right(), cy + 4.0 * dp, 26.0 * dp, 5.0 * dp, 5.0 * dp);
                 for pr in presets {
-                    let pw = measure_pill_w(atlas, &pr.label, 11.5 * dp, false, dp);
+                    let pw = measure_pill_w(atlas, &pr.label, 11.0 * dp, false, dp);
                     let pr_r = flow.place(pw);
                     let hid = next_id(hit_id);
                     let (p, pr_d) =
@@ -2105,8 +2223,8 @@ fn draw_setting_block(
                     atlas,
                     warning,
                     r.x,
-                    cy + 6.0 * dp,
-                    11.0 * dp,
+                    cy + 4.0 * dp,
+                    10.5 * dp,
                     false,
                     r.w,
                     3,
@@ -2236,12 +2354,12 @@ fn draw_setting_block(
                     );
                 }
             } else {
-                let isz = 52.0 * dp;
+                let isz = 44.0 * dp;
                 let is_color = *icon == icon_id::POCKET_LAUNCHER
                     || *icon == icon_id::TERRARIA_LOGO
                     || *icon == icon_id::TML_LOGO;
                 list.icon(
-                    Rect::new(r.x, r.y + 4.0 * dp, isz, isz),
+                    Rect::new(r.x, r.y + 3.0 * dp, isz, isz),
                     *icon,
                     if is_color {
                         Rgba::WHITE
@@ -2249,44 +2367,44 @@ fn draw_setting_block(
                         palette.primary
                     },
                 );
-                let tx = r.x + isz + 14.0 * dp;
+                let tx = r.x + isz + 12.0 * dp;
                 let tw = (r.right() - tx).max(80.0 * dp);
                 let (_, th) = list.text(
                     atlas,
                     title,
                     tx,
-                    r.y + 2.0 * dp,
-                    16.0 * dp,
+                    r.y + 1.0 * dp,
+                    15.0 * dp,
                     true,
                     tw,
                     1,
                     0,
                     palette.on_surface,
                 );
-                let mut cy = r.y + 4.0 * dp + th;
+                let mut cy = r.y + 3.0 * dp + th;
                 if !subtitle.is_empty() {
                     let (_, sh) = list.text(
                         atlas,
                         subtitle,
                         tx,
                         cy,
-                        12.0 * dp,
+                        11.5 * dp,
                         false,
                         tw,
                         4,
                         0,
                         palette.on_surface_variant,
                     );
-                    cy += sh + 6.0 * dp;
+                    cy += sh + 5.0 * dp;
                 }
                 if !badge.is_empty() {
-                    let bw = measure_text_w(atlas, badge, 11.0 * dp, true, tw).0 + 18.0 * dp;
+                    let bw = measure_text_w(atlas, badge, 10.5 * dp, true, tw).0 + 16.0 * dp;
                     draw_badge(
-                        Rect::new(tx, cy, bw, 22.0 * dp),
+                        Rect::new(tx, cy, bw, 20.0 * dp),
                         badge,
                         palette.selected,
                         palette.primary,
-                        11.0 * dp,
+                        10.5 * dp,
                         true,
                         atlas,
                         list,
@@ -2295,7 +2413,7 @@ fn draw_setting_block(
             }
         }
         SettingBlock::Divider { label } => {
-            let line_y = r.y + 3.0 * dp;
+            let line_y = r.y + 2.0 * dp;
             list.rect_rounded(
                 Rect::new(r.x, line_y, r.w, 1.0 * dp),
                 0.5,
@@ -2307,8 +2425,8 @@ fn draw_setting_block(
                     atlas,
                     label,
                     r.x,
-                    line_y + 6.0 * dp,
-                    12.0 * dp,
+                    line_y + 4.0 * dp,
+                    11.5 * dp,
                     true,
                     r.w,
                     1,
@@ -2339,7 +2457,7 @@ impl PackLayout {
         let wide = !portrait && body.w >= 532.0 * dp;
         let gap = 10.0 * dp;
         let pad = 12.0 * dp;
-        let chrome = 108.0 * dp;
+        let chrome = 140.0 * dp;
         let max_canvas_h = (body.h - chrome).max(148.0 * dp);
         let library_w = if wide {
             // Give spare width to the list when a short screen limits the 16:9 preview.
@@ -2394,7 +2512,7 @@ impl PackLayout {
         };
         let canvas = Rect::new(
             preview.x + (preview.w - canvas_w) * 0.5,
-            preview.y + 56.0 * dp,
+            preview.y + 88.0 * dp,
             canvas_w,
             canvas_h,
         );
@@ -2727,6 +2845,86 @@ pub fn build_controls(
             list,
         );
     }
+    // Control Mode bar (Mobile / RAL / PC) directly above the 16:9 canvas.
+    let mode_y = preview.y + 52.0 * dp;
+    let mode_h = 30.0 * dp;
+    let mode_gap = 6.0 * dp;
+    let m_mobile = if co.s_mode_mobile.is_empty() {
+        "Mobile"
+    } else {
+        co.s_mode_mobile.as_str()
+    };
+    let m_ral = if co.s_mode_ral.is_empty() {
+        "RAL"
+    } else {
+        co.s_mode_ral.as_str()
+    };
+    let m_pc = if co.s_mode_pc.is_empty() {
+        "PC"
+    } else {
+        co.s_mode_pc.as_str()
+    };
+    let avail_w = (right - x).max(90.0 * dp);
+    let label_w = if !co.s_mode_label.is_empty() {
+        measure_text_w(atlas, &co.s_mode_label, 11.5 * dp, true, avail_w * 0.36).0 + 10.0 * dp
+    } else {
+        0.0
+    };
+    let show_mode_label = label_w > 0.0 && avail_w - label_w >= 176.0 * dp;
+    let pills_x = if show_mode_label {
+        let (_, lth) = measure_text_w(atlas, &co.s_mode_label, 11.5 * dp, true, label_w);
+        list.text(
+            atlas,
+            &co.s_mode_label,
+            x,
+            mode_y + (mode_h - lth) * 0.5,
+            11.5 * dp,
+            true,
+            label_w - 6.0 * dp,
+            1,
+            0,
+            muted,
+        );
+        x + label_w
+    } else {
+        x
+    };
+    let pill_w = ((right - pills_x - mode_gap * 2.0) / 3.0).max(24.0 * dp);
+    let mode_enabled = !co.busy;
+    for (idx, (m_idx, lbl, action)) in [
+        (0u8, m_mobile, "input.mode:Mobile"),
+        (1u8, m_ral, "input.mode:Ral"),
+        (2u8, m_pc, "input.mode:Pc"),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let mr = Rect::new(
+            pills_x + idx as f32 * (pill_w + mode_gap),
+            mode_y,
+            pill_w,
+            mode_h,
+        );
+        let selected = co.control_mode == m_idx;
+        let mp = ctrl.push_hit(5225 + idx as u32, mr, action, mode_enabled);
+        draw_pill_button(
+            state,
+            palette,
+            mr,
+            lbl,
+            None,
+            if selected {
+                PillStyle::Primary
+            } else {
+                PillStyle::Normal
+            },
+            mode_enabled,
+            mp,
+            dp,
+            atlas,
+            list,
+        );
+    }
     if !co.unavailable.is_empty() {
         draw_empty_state(
             state,
@@ -3005,6 +3203,322 @@ mod pack_tests {
                 .any(|i| i.action.starts_with("confirm:controls.delete:")));
         }
     }
+
+    #[test]
+    fn control_mode_pills_and_pc_canvas_hint_render_without_overlap() {
+        for (width, height) in [(310., 690.), (740., 324.)] {
+            let mut co = ControlsState {
+                active_id: "0".into(),
+                selected_id: "1".into(),
+                selected_title: "RAL layout".into(),
+                s_apply: "Apply".into(),
+                s_more: "More".into(),
+                s_bg_label: "Preview background".into(),
+                s_notes_label: "Description".into(),
+                control_mode: 1,
+                s_mode_label: "Control Mode".into(),
+                s_mode_mobile: "Mobile".into(),
+                s_mode_ral: "RAL".into(),
+                s_mode_pc: "PC".into(),
+                s_pc_canvas_hint: "No on-screen touch controls in PC mode".into(),
+                packs: vec![ControlPackItem {
+                    id: "1".into(),
+                    name: "RAL layout".into(),
+                    active: false,
+                    selected: true,
+                    locked: false,
+                }],
+                nodes: vec![ControlCanvasNode {
+                    x: 0.2,
+                    y: 0.5,
+                    w: 0.12,
+                    h: 0.2,
+                    kind: 0,
+                    is_rect: false,
+                    label: "Move".into(),
+                    bg_argb: 0xB8243648,
+                    stroke_argb: 0xAAD8E6FF,
+                    opacity: 0.85,
+                    knob_ratio: 0.42,
+                    thumb_id: 0,
+                }],
+                ..Default::default()
+            };
+            let body = Rect::new(0., 0., width, height);
+            let run = |co: &ControlsState| {
+                let mut ctrl = UiController::new();
+                ctrl.hit_clip = Some(body);
+                let st = UiState::default();
+                let mut list = DrawList::new();
+                build_controls(
+                    &mut ctrl,
+                    &st,
+                    co,
+                    &ThemePalette::for_skin(st.skin, st.dark),
+                    body,
+                    width < 480.,
+                    1.,
+                    &mut TextureAtlas::new(),
+                    &mut list,
+                );
+                (ctrl, list)
+            };
+            let (ral_ctrl, ral_list) = run(&co);
+            for act in ["input.mode:Mobile", "input.mode:Ral", "input.mode:Pc"] {
+                assert!(
+                    ral_ctrl.hits.iter().any(|h| h.enabled && h.action == act),
+                    "missing enabled hit {act} at {width}x{height}"
+                );
+            }
+            for (i, hit) in ral_ctrl.hits.iter().enumerate() {
+                for other in &ral_ctrl.hits[..i] {
+                    let (a, b) = (hit.rect, other.rect);
+                    assert!(
+                        a.right() <= b.x
+                            || b.right() <= a.x
+                            || a.bottom() <= b.y
+                            || b.bottom() <= a.y,
+                        "overlap between {} and {} at {width}x{height}",
+                        hit.action,
+                        other.action
+                    );
+                }
+            }
+            co.control_mode = 2;
+            let (_pc_ctrl, pc_list) = run(&co);
+            assert!(pc_list.ops.len() < ral_list.ops.len());
+        }
+    }
+
+    #[test]
+    fn dropdown_hit_id_stays_stable_when_preceding_panel_scrolls_off_screen() {
+        let pane = Rect::new(0., 0., 560., 220.);
+        let st = UiState::default();
+        let palette = ThemePalette::for_skin(st.skin, st.dark);
+        let first = SettingPanel {
+            title: "First".into(),
+            blocks: vec![
+                SettingBlock::ToggleRow {
+                    title: "A".into(),
+                    detail: String::new(),
+                    checked: true,
+                    enabled: true,
+                    action: "a".into(),
+                    warning: String::new(),
+                },
+                SettingBlock::ToggleRow {
+                    title: "B".into(),
+                    detail: String::new(),
+                    checked: false,
+                    enabled: true,
+                    action: "b".into(),
+                    warning: String::new(),
+                },
+            ],
+            ..Default::default()
+        };
+        let second = SettingPanel {
+            title: "Second".into(),
+            blocks: vec![SettingBlock::ChipsRow {
+                title: "Mode".into(),
+                detail: String::new(),
+                chips: vec![
+                    SettingChip {
+                        label: "Fast".into(),
+                        action: "m:fast".into(),
+                        selected: true,
+                        enabled: true,
+                        progress: -1,
+                    },
+                    SettingChip {
+                        label: "Safe".into(),
+                        action: "m:safe".into(),
+                        selected: false,
+                        enabled: true,
+                        progress: -1,
+                    },
+                ],
+                warning: String::new(),
+            }],
+            ..Default::default()
+        };
+        let render_dropdown_action = |scroll_y: f32| {
+            let mut ctrl = UiController::new();
+            let mut hit_id = 4100;
+            let mut atlas = TextureAtlas::new();
+            let mut list = DrawList::new();
+            let y1 = draw_settings_panel(
+                &mut ctrl,
+                &st,
+                &first,
+                &palette,
+                pane,
+                -scroll_y,
+                1.,
+                &mut hit_id,
+                &mut atlas,
+                &mut list,
+            );
+            draw_settings_panel(
+                &mut ctrl,
+                &st,
+                &second,
+                &palette,
+                pane,
+                y1 + 10.,
+                1.,
+                &mut hit_id,
+                &mut atlas,
+                &mut list,
+            );
+            ctrl.hits
+                .into_iter()
+                .find(|h| h.action.starts_with("dropdown.toggle:"))
+                .map(|h| h.action)
+                .unwrap()
+        };
+        let at_top = render_dropdown_action(0.);
+        let scrolled = render_dropdown_action(260.);
+        assert_eq!(at_top, scrolled);
+    }
+
+    #[test]
+    fn five_option_cards_fit_one_landscape_row_and_balanced_portrait_rows() {
+        assert_eq!(option_card_cols(5, 5, 520., 1.), 5);
+        assert_eq!(option_card_cols(5, 5, 360., 1.), 3);
+        assert_eq!(option_card_cols(5, 5, 290., 1.), 2);
+        let (cols_land, _, ch_land, compact_land) = option_card_metrics(5, 5, 520., 1.);
+        assert_eq!(cols_land, 5);
+        assert!(compact_land);
+        assert_eq!(ch_land, 70.);
+        let (_, _, ch_wide, compact_wide) = option_card_metrics(5, 5, 720., 1.);
+        assert!(!compact_wide);
+        assert_eq!(ch_wide, 62.);
+    }
+
+    #[test]
+    fn collapsed_panel_is_compact_and_five_cards_do_not_overlap() {
+        let pane = Rect::new(0., 0., 560., 600.);
+        let st = UiState::default();
+        let palette = ThemePalette::for_skin(st.skin, st.dark);
+
+        let collapsed = SettingPanel {
+            title: "CPU & Scheduler".into(),
+            collapsible: true,
+            expanded: false,
+            expand_action: "settings.toggleCpuAdvanced".into(),
+            ..Default::default()
+        };
+        let mut ctrl = UiController::new();
+        let mut hit_id = 4100;
+        let collapsed_bottom = draw_settings_panel(
+            &mut ctrl,
+            &st,
+            &collapsed,
+            &palette,
+            pane,
+            0.,
+            1.,
+            &mut hit_id,
+            &mut TextureAtlas::new(),
+            &mut DrawList::new(),
+        );
+        assert!((collapsed_bottom - 44.).abs() < 0.01);
+
+        let cards_panel = SettingPanel {
+            title: "Performance Profile".into(),
+            blocks: vec![SettingBlock::OptionCards {
+                cols_wide: 5,
+                cards: (0..5)
+                    .map(|i| SettingOptionCard {
+                        title: format!("Tier {i}"),
+                        tag: "Tag".into(),
+                        summary: "Short summary".into(),
+                        selected: i == 1,
+                        highlighted_tag: i == 1,
+                        action: format!("pref.set:performanceProfile={i}"),
+                    })
+                    .collect(),
+            }],
+            ..Default::default()
+        };
+        let mut ctrl2 = UiController::new();
+        let mut hit_id2 = 4100;
+        draw_settings_panel(
+            &mut ctrl2,
+            &st,
+            &cards_panel,
+            &palette,
+            pane,
+            0.,
+            1.,
+            &mut hit_id2,
+            &mut TextureAtlas::new(),
+            &mut DrawList::new(),
+        );
+        assert_eq!(ctrl2.hits.len(), 5);
+        let y0 = ctrl2.hits[0].rect.y;
+        for (i, hit) in ctrl2.hits.iter().enumerate() {
+            assert!((hit.rect.y - y0).abs() < 0.01);
+            for other in &ctrl2.hits[..i] {
+                let (a, b) = (hit.rect, other.rect);
+                assert!(a.right() <= b.x || b.right() <= a.x);
+            }
+        }
+    }
+
+    #[test]
+    fn eight_category_rail_fits_landscape_phone_without_clipping() {
+        let body = Rect::new(0., 0., 760., 280.);
+        let st = UiState::default();
+        let palette = ThemePalette::for_skin(st.skin, st.dark);
+        let settings = SettingsState {
+            s_search_hint: "Search settings…".into(),
+            categories: [
+                ("Performance", icon_id::CHART),
+                ("Display & GPU", icon_id::WALLPAPER),
+                ("Game patches", icon_id::PATCH),
+                ("Memory & Runtime", icon_id::WRENCH),
+                ("Controls", icon_id::JOYSTICK),
+                ("Appearance", icon_id::SLIDERS),
+                ("Language", icon_id::LANGUAGE),
+                ("Storage & About", icon_id::FOLDER),
+            ]
+            .into_iter()
+            .enumerate()
+            .map(|(i, (name, icon))| SettingCategory {
+                id: name.into(),
+                label: name.into(),
+                icon,
+                badge: String::new(),
+                selected: i == 2,
+            })
+            .collect(),
+            ..Default::default()
+        };
+        let mut ctrl = UiController::new();
+        build_settings(
+            &mut ctrl,
+            &st,
+            &settings,
+            &palette,
+            body,
+            false,
+            1.,
+            &mut TextureAtlas::new(),
+            &mut DrawList::new(),
+        );
+        let cat_hits: Vec<_> = ctrl
+            .hits
+            .iter()
+            .filter(|h| h.action.starts_with("settings.cat:"))
+            .collect();
+        assert_eq!(cat_hits.len(), 8);
+        assert!(cat_hits.last().unwrap().rect.bottom() <= body.bottom());
+        for pair in cat_hits.windows(2) {
+            assert!(pair[0].rect.bottom() <= pair[1].rect.y);
+        }
+    }
 }
 
 fn draw_control_canvas(
@@ -3048,6 +3562,30 @@ fn draw_control_canvas(
                 gcol,
             );
         }
+    }
+
+    if co.control_mode == 2 {
+        let hint = if co.s_pc_canvas_hint.is_empty() {
+            "No on-screen touch controls in PC mode"
+        } else {
+            co.s_pc_canvas_hint.as_str()
+        };
+        let tw = (canvas_r.w - 28.0 * dp).max(40.0 * dp);
+        let (_, th) = measure_text_w(atlas, hint, 13.0 * dp, true, tw);
+        list.text(
+            atlas,
+            hint,
+            canvas_r.x + 14.0 * dp,
+            canvas_r.y + (canvas_r.h - th) * 0.5,
+            13.0 * dp,
+            true,
+            tw,
+            2,
+            1,
+            Rgba::WHITE.with_alpha(0.88),
+        );
+        list.pop_scissor();
+        return;
     }
 
     for node in &co.nodes {

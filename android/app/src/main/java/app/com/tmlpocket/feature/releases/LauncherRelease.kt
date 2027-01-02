@@ -35,6 +35,24 @@ internal object LauncherRelease {
         }
     }
 
+    private const val MAX_API_RESPONSE_BYTES = 4 * 1024 * 1024
+
+    private fun readBoundedUtf8(input: java.io.InputStream, maxBytes: Int): String {
+        val out = java.io.ByteArrayOutputStream()
+        val buf = ByteArray(16 * 1024)
+        var total = 0
+        input.use { stream ->
+            while (true) {
+                val n = stream.read(buf)
+                if (n < 0) break
+                total += n
+                if (total > maxBytes) throw java.io.IOException("GitHub API response too large")
+                out.write(buf, 0, n)
+            }
+        }
+        return out.toString(Charsets.UTF_8.name())
+    }
+
     fun latest(
         packageName: String = "",
         supportedAbis: List<String> = emptyList(),
@@ -43,6 +61,7 @@ internal object LauncherRelease {
     ): JSONObject {
         val url = URL(releaseApiUrl(isPreview))
         val connection = url.openConnection() as HttpURLConnection
+        connection.instanceFollowRedirects = false
         connection.connectTimeout = 8000
         connection.readTimeout = 12000
         connection.setRequestProperty("Accept", "application/vnd.github+json")
@@ -50,7 +69,7 @@ internal object LauncherRelease {
         try {
             val status = connection.responseCode
             check(status == 200) { "GitHub HTTP $status" }
-            val body = connection.inputStream.bufferedReader().use { it.readText() }
+            val body = readBoundedUtf8(connection.inputStream, MAX_API_RESPONSE_BYTES)
             val isInferFlavor = packageName.endsWith(".infer")
             return parseReleaseResponse(body, isPreview, supportedAbis, isInferFlavor, isAntutuFlavor)
         } finally {

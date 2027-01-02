@@ -68,6 +68,7 @@ internal class VulkanDriverCatalogDownloader(
         onProgress: (Int) -> Unit = {},
     ): ImportedVulkanDrivers.Driver {
         require(driver.minApi <= sdkInt) { "This Vulkan driver requires Android API ${driver.minApi}+" }
+        require(isSafeDriverId(driver.id)) { "Invalid driver identifier" }
         val expectedSha = requireValidSha256(driver)
         requireHttpsUrl(driver.downloadUrl)
 
@@ -276,8 +277,12 @@ internal class VulkanDriverCatalogDownloader(
         internal const val CATALOG_URL =
             "https://raw.githubusercontent.com/Khuraie/tML-Pocket-Renderers/main/drivers.json"
         private const val CACHE_TTL_MS = 15L * 60L * 1000L
+        private val SAFE_ID_REGEX = Regex("^[A-Za-z0-9._-]{1,128}$")
         private val SHA256_REGEX = Regex("^[0-9a-f]{64}$")
         private val OPEN_SOURCE_LICENSES = setOf("mit", "mesa", "apache-2.0", "bsd-2-clause", "bsd-3-clause")
+
+        private fun isSafeDriverId(id: String): Boolean =
+            SAFE_ID_REGEX.matches(id) && ".." !in id && id != "." && id != ".."
 
         internal fun parseCatalogJson(raw: String): List<RemoteVulkanDriver> {
             val root = JSONObject(raw)
@@ -296,7 +301,7 @@ internal class VulkanDriverCatalogDownloader(
                 val url = o.optString("downloadUrl").trim()
                 val license = o.optString("license").trim()
                 val aligned16k = o.optBoolean("pageSizeAligned16k", false)
-                if (id.isEmpty() || !seenIds.add(id)) continue
+                if (!isSafeDriverId(id) || !seenIds.add(id)) continue
                 if (name.isEmpty() || !SHA256_REGEX.matches(sha256)) continue
                 if (!url.startsWith("https://", ignoreCase = true)) continue
                 if (license.lowercase(Locale.ROOT) !in OPEN_SOURCE_LICENSES) continue

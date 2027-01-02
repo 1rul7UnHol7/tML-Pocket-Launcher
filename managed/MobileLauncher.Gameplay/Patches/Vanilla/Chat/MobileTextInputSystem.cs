@@ -78,6 +78,7 @@ public sealed class MobileTextInputSystem : MobileSystem
     // beyond 10 per frame when Android IME autocorrect/suggestions send backspaces + replacement text.
     private static void CaptureOverflowKey(char keyStroke)
     {
+        if (!HasTextReader) return;
         int current = Main.keyCount;
         if (current < seenKeyCount) {
             overflowKeys.Clear();
@@ -110,8 +111,7 @@ public sealed class MobileTextInputSystem : MobileSystem
         bool shift = keyboard.IsKeyDown(Keys.LeftShift) || keyboard.IsKeyDown(Keys.RightShift);
         bool shortcut = control && !alt
             || shift && (keyboard.IsKeyDown(Keys.Insert) || keyboard.IsKeyDown(Keys.Delete));
-        if (MobileJoystickConfig.Instance?.EnableMobileControls != true || !Main.hasFocus
-            || keyboard.IsKeyDown(Keys.Back) || shortcut) {
+        if (!Main.hasFocus || keyboard.IsKeyDown(Keys.Back) || shortcut) {
             overflowKeys.Clear();
             seenKeyCount = 0;
             return orig(oldString, allowMultiLine);
