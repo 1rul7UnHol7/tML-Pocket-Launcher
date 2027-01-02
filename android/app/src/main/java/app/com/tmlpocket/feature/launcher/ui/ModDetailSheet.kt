@@ -1052,7 +1052,6 @@ internal fun ModDetailSheet(
                                                         )
                                                     }
                                                 }
-                                                }
                                             }
                                             val updTarget = modUpdateTarget(localMod, target.updateMatch, title)
                                             if (updTarget != null) {

@@ -837,8 +837,6 @@ object AndroidBridge {
 
     fun postKeyboardRequest() = post(EVENT_KEYBOARD_REQUEST)
 
-    fun postBack() = post(EVENT_BACK)
-
     @JvmStatic
     fun postKey(event: KeyEvent) =
         post(

@@ -423,7 +423,6 @@ internal fun ModConfigEditorTab(
                                 Text(ui.t("Reset to default values"), fontSize = 11.sp, color = colors.error)
                             }
                         }
-                        }
                     }
                 }
 
