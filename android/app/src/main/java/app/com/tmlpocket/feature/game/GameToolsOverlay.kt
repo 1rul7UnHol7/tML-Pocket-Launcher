@@ -45,7 +45,7 @@ internal class GameToolsOverlay(
             steamAction,
             controlsHidden,
             virtualMouse,
-            ::setVirtualMouse,
+            ::updateVirtualMouse,
             alwaysShow,
             { tuckToEdge() },
         )
@@ -85,7 +85,7 @@ internal class GameToolsOverlay(
         if (alwaysShow) applyTuckVisual(animate = false)
     }
 
-    private fun setVirtualMouse(enabled: Boolean) {
+    private fun updateVirtualMouse(enabled: Boolean) {
         virtualMouse = NativeCoreClr.nativeSetVirtualMouse(enabled)
     }
 
