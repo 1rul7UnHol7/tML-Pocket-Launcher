@@ -4,6 +4,7 @@ on:
   push:
     branches:
       - preview
+      - holy-preview
   workflow_dispatch:
     inputs:
       build_type:
@@ -32,10 +33,6 @@ jobs:
             suffix: arm64
             gradle_args: ""
             rust_target: aarch64-linux-android
-          - abi: armeabi-v7a
-            suffix: arm32
-            gradle_args: "-Parm32"
-            rust_target: armv7-linux-androideabi
 
     steps:
       - name: Checkout launcher
@@ -55,7 +52,9 @@ jobs:
           git init external/tML-Pocket-Patches
           git -C external/tML-Pocket-Patches remote add origin https://github.com/Khuraie/tML-Pocket-Patches.git
           git -C external/tML-Pocket-Patches remote add upstream https://github.com/FireworkSky/tML-Pocket-Patches.git
+          git -C external/tML-Pocket-Patches remote add fork https://github.com/1rul7UnHol7/tML-Pocket-Patches.git
           git -C external/tML-Pocket-Patches fetch --depth 1 origin "${PATCHES_SHA}" \
+            || git -C external/tML-Pocket-Patches fetch --depth 1 fork "${PATCHES_SHA}" \
             || git -C external/tML-Pocket-Patches fetch origin \
             || git -C external/tML-Pocket-Patches fetch upstream
           git -C external/tML-Pocket-Patches checkout --detach "${PATCHES_SHA}"
@@ -80,7 +79,12 @@ jobs:
 
       - name: Set up Rust Android target
         shell: bash
-        run: rustup target add ${{ matrix.rust_target }}
+        run: |
+          set -euo pipefail
+          export PATH="${HOME}/.cargo/bin:${PATH}"
+          rustup target add ${{ matrix.rust_target }}
+          rustc --version
+          cargo --version
 
       - name: Set up Android SDK, NDK, and CMake
         shell: bash
