@@ -150,15 +150,15 @@ internal static class MobileTrackpad
         float slop = Math.Max(4f, Math.Min(bounds.X, bounds.Y) * .008f);
         if (pairFirst != NoContact) {
             Vector2 firstPosition = pairFirstStart, secondPosition = pairSecondStart;
-            bool firstDown = false, secondDown = false;
+            bool pairFirstDown = false, pairSecondDown = false;
             foreach (var touch in touches) {
                 bool down = IsDown(touch);
-                if (touch.Id == pairFirst) { firstDown = down; if (down) firstPosition = touch.Position; }
-                else if (touch.Id == pairSecond) { secondDown = down; if (down) secondPosition = touch.Position; }
+                if (touch.Id == pairFirst) { pairFirstDown = down; if (down) firstPosition = touch.Position; }
+                else if (touch.Id == pairSecond) { pairSecondDown = down; if (down) secondPosition = touch.Position; }
             }
-            if (!firstDown) pairFirstReleased = true;
+            if (!pairFirstDown) pairFirstReleased = true;
             else if (Vector2.DistanceSquared(firstPosition, pairFirstStart) > slop * slop) pairMoved = true;
-            if (!secondDown) pairSecondReleased = true;
+            if (!pairSecondDown) pairSecondReleased = true;
             else if (Vector2.DistanceSquared(secondPosition, pairSecondStart) > slop * slop) pairMoved = true;
             if (!pairMoved && now - pairStartedAt > TapMilliseconds) pairMoved = true;
             if (pairFirstReleased && pairSecondReleased) {
