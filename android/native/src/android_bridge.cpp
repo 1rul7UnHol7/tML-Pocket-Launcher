@@ -1008,8 +1008,11 @@ Java_app_com_tmlpocket_core_platform_NativeCoreClr_nativeVirtualMouseState(JNIEn
 
 extern "C" JNIEXPORT jboolean JNICALL
 Java_app_com_tmlpocket_core_platform_NativeCoreClr_nativeSetVirtualMouse(JNIEnv*, jclass, jboolean enabled) {
-    g_virtual_mouse_request.store(enabled == JNI_TRUE ? 1 : 0, std::memory_order_release);
-    return JNI_TRUE;
+    int requested = enabled == JNI_TRUE ? 1 : 0;
+    g_virtual_mouse_request.store(requested, std::memory_order_release);
+    // Reflect the tap immediately; the managed pass publishes the saved value once applied.
+    g_virtual_mouse_state.store(requested, std::memory_order_release);
+    return requested != 0 ? JNI_TRUE : JNI_FALSE;
 }
 
 extern "C" int tml_pocket_bridge_sync_virtual_mouse(int current) {

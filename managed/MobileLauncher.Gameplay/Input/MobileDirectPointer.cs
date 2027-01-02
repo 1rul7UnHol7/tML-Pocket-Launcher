@@ -69,6 +69,7 @@ internal static class MobileDirectPointer
         if (!Main.hasFocus || Main.gameMenu || Main.inFancyUI || MobileMenuSystem.UsesDirectEditorTouch)
         {
             Reset();
+            if (menuMouse is { } menu) SetScreenPosition(menu.Position);
             return menuMouse;
         }
 

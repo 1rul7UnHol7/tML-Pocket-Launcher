@@ -214,9 +214,13 @@ public partial class MobileJoystickSystem : MobileSystem
 		bool trim = MobileJoystickConfig.Instance?.EnableMobileControls == true && UiTextureAssets.UseOrnateTextures && Main.menuMode == 0;
 		bool cursorVisible = !HideNativeCursor && !PlayerInput.UsingGamepad && TextureAssets.Cursors[0]?.IsLoaded == true;
 		if (!trim && !cursorVisible) return;
-		Vector2 cursor = MobileTouchInput.UsingKeyboardMouse || MobileJoystickConfig.Instance?.IsPcMode == true
+		Vector2 cursor = MobileTouchInput.UsingKeyboardMouse
 			? new Vector2(Main.mouseX, Main.mouseY)
-			: MobileDirectPointer.ScreenPosition;
+			: MobileTrackpad.ShouldHandlePointer
+				? MobileTrackpad.ScreenPosition
+				: MobileJoystickConfig.Instance?.IsPcMode == true
+					? new Vector2(Main.mouseX, Main.mouseY)
+					: MobileDirectPointer.ScreenPosition;
 		int oldX = Main.mouseX, oldY = Main.mouseY;
 		Main.spriteBatch.Begin(SpriteSortMode.Deferred, BlendState.AlphaBlend, SamplerState.PointClamp,
 			DepthStencilState.None, RasterizerState.CullCounterClockwise);
